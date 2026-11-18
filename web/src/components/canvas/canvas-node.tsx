@@ -297,7 +297,9 @@ export const CanvasNode = React.memo(function CanvasNode({
             startWidth: data.width,
             startHeight: data.height,
             keepRatio: (data.type === CanvasNodeType.Image && !data.metadata?.freeResize) || data.type === CanvasNodeType.Video || Boolean(definition?.keepAspectRatio?.(data)),
-            ratio: (data.metadata?.naturalWidth || data.width) / (data.metadata?.naturalHeight || data.height || 1),
+            ratio: data.metadata?.keepMediaFrame
+                ? data.width / data.height
+                : (data.metadata?.naturalWidth || data.width) / (data.metadata?.naturalHeight || data.height || 1),
         };
         window.addEventListener("mousemove", handleResizeMove);
         window.addEventListener("mouseup", handleResizeUp);
@@ -837,7 +839,7 @@ function ImageContent({
                         alt={node.title}
                         draggable={false}
                         onDragStart={(event) => event.preventDefault()}
-                        className={`pointer-events-none block h-full w-full select-none ${node.metadata?.freeResize && !node.metadata.keepMediaFrame ? "object-fill" : "object-contain"}`}
+                        className="pointer-events-none block h-full w-full select-none object-contain"
                     />
                 ) : (
                     <ImageSlotStatus image={primaryImage} />
