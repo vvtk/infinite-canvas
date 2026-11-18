@@ -1,0 +1,73 @@
+import { CanvasNodeType, type CanvasNodeData, type Position } from "@/types/canvas";
+
+export const GENERATION_PANEL_WIDTH = 600;
+// Includes the top padding and enough room for the built-in prompt panel or config composer.
+const PANEL_HEIGHT_RESERVE = 384;
+const GAP = 24;
+const placementToken = Symbol("generation placement");
+
+type PanelSize = { width: number; height: number };
+type Rect = { left: number; top: number; right: number; bottom: number };
+
+export type GenerationPlacement = { panelSize: (node: CanvasNodeData) => PanelSize | undefined };
+
+export function showsGenerationPanel(node: CanvasNodeData, alwaysShow: boolean, openNodeId: string | null, hidden = false) {
+    return !hidden && node.type !== CanvasNodeType.Group && ((node.metadata?.panelPinned ?? alwaysShow) || openNodeId === node.id);
+}
+
+export function readGenerationPanelSizes(container: HTMLElement | null, scale: number) {
+    const sizes = new Map<string, PanelSize>();
+    container?.querySelectorAll<HTMLElement>("[data-node-panel]").forEach((panel) => {
+        const id = panel.dataset.nodePanel;
+        const { width, height } = panel.getBoundingClientRect();
+        if (id && width > 0 && height > 0) sizes.set(id, { width: width / scale, height: height / scale });
+    });
+    return sizes;
+}
+
+export const RESERVED_GENERATION_PANEL = { width: GENERATION_PANEL_WIDTH, height: PANEL_HEIGHT_RESERVE };
+
+function occupiedRects(node: CanvasNodeData, placement: GenerationPlacement): Rect[] {
+    const { x, y } = node.position;
+    const { width, height } = node;
+    const body = { left: x, top: y, right: x + width, bottom: y + height };
+    const panel = placement.panelSize(node);
+    if (!panel) return [body];
+    const left = x + (width - panel.width) / 2;
+    return [body, { left, top: body.bottom, right: left + panel.width, bottom: body.bottom + panel.height }];
+}
+
+export function placeGeneratedNode(node: CanvasNodeData, existing: readonly CanvasNodeData[], placement: GenerationPlacement, direction: "right" | "down" = "right", token?: object): CanvasNodeData {
+    const moving = occupiedRects(node, placement);
+    const horizontal = direction === "right";
+    const blocked: { start: number; end: number }[] = [];
+    // Each pair forbids an interval of offsets along the chosen axis. Skip whole intervals instead of stepping across the canvas.
+    for (const other of existing) {
+        if (other.id === node.id) continue;
+        for (const obstacle of occupiedRects(other, placement)) {
+            for (const rect of moving) {
+                if (horizontal ? rect.bottom + GAP <= obstacle.top || rect.top >= obstacle.bottom + GAP : rect.right + GAP <= obstacle.left || rect.left >= obstacle.right + GAP) continue;
+                const start = (horizontal ? obstacle.left - rect.right : obstacle.top - rect.bottom) - GAP;
+                const end = (horizontal ? obstacle.right - rect.left : obstacle.bottom - rect.top) + GAP;
+                if (end > 0) blocked.push({ start, end });
+            }
+        }
+    }
+    blocked.sort((a, b) => a.start - b.start);
+    let offset = 0;
+    for (const { start, end } of blocked) {
+        if (start >= offset) break;
+        offset = Math.max(offset, end);
+    }
+    const position = { x: node.position.x + (horizontal ? offset : 0), y: node.position.y + (horizontal ? 0 : offset) };
+    // Dragging replaces the position object. The token stays out of saved data.
+    if (token) Object.defineProperty(position, placementToken, { value: token });
+    return { ...node, position };
+}
+
+export function settleGeneratedNode(current: CanvasNodeData, result: CanvasNodeData, existing: readonly CanvasNodeData[], placement: GenerationPlacement, token?: object) {
+    if (!token) return result;
+    const anchored = { ...result, position: current.position };
+    if ((current.position as Position & { [placementToken]?: object })[placementToken] !== token || (current.width === result.width && current.height === result.height)) return anchored;
+    return placeGeneratedNode(anchored, existing, placement);
+}

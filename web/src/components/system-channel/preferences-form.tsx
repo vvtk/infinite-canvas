@@ -5,12 +5,22 @@ import { audioFormatOptions, audioVoiceOptions, normalizeAudioVoiceValue } from 
 import { computeMediaSize, inferMediaRatio, inferMediaScale, mediaScaleOptions } from "@/lib/media-size";
 import type { SystemModel, SystemPreferences } from "../../../../shared/system-channel";
 
-export function SystemPreferencesForm({ value, models, onChange, overrides, onReset }: {
+export function SystemPreferencesForm({ value, models, onChange, overrides, onReset, showOverrideStatus = false }: {
     value: SystemPreferences; models: SystemModel[];
     onChange: <K extends keyof SystemPreferences>(key: K, value: SystemPreferences[K]) => void;
     overrides?: Partial<SystemPreferences>; onReset?: (key: keyof SystemPreferences) => void;
+    showOverrideStatus?: boolean;
 }) {
-    const field = (key: keyof SystemPreferences, label: string, control: ReactNode) => <Form.Item key={key} label={<span className="flex flex-wrap items-center gap-2">{label}{overrides ? <><Tag bordered={false}>{key in overrides ? "本地覆盖" : "继承系统"}</Tag>{key in overrides ? <Button type="text" size="small" icon={<RotateCcw className="size-3" />} onClick={() => onReset?.(key)}>恢复默认</Button> : null}</> : null}</span>} className="!mb-0">{control}</Form.Item>;
+    const field = (key: keyof SystemPreferences, label: string, control: ReactNode) => {
+        const isOverridden = overrides !== undefined && key in overrides;
+        return <Form.Item key={key} label={
+            <span className="flex flex-wrap items-center gap-2">
+                {label}
+                {showOverrideStatus && overrides ? <Tag bordered={false}>{isOverridden ? "本地覆盖" : "继承系统"}</Tag> : null}
+                {isOverridden && onReset ? <Button type="text" size="small" icon={<RotateCcw className="size-3" />} onClick={() => onReset(key)}>恢复默认</Button> : null}
+            </span>
+        } className="!mb-0">{control}</Form.Item>;
+    };
     const select = <K extends keyof SystemPreferences>(key: K, options: { label: string; value: string }[]) => <Select value={String(value[key])} options={options} onChange={next => onChange(key, next as SystemPreferences[K])} />;
     const number = (key: "count" | "canvasImageCount" | "videoSeconds" | "audioSpeed", min: number, max: number, step = 1) => <InputNumber className="!w-full" value={Number(value[key])} min={min} max={max} step={step} onChange={next => { if (next !== null) onChange(key, String(next)); }} />;
     return <Form layout="vertical" className="space-y-6" requiredMark={false}>

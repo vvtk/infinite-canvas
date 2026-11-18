@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Download, Home, Images, Menu, Plus, Redo2, Trash2, Undo2, Upload } from "lucide-react";
+import { Bot, Download, Home, Images, Menu, Plus, Redo2, Trash2, Undo2, Upload } from "lucide-react";
 import { Dropdown } from "antd";
 import { useTranslation } from "react-i18next";
 
@@ -8,6 +8,8 @@ import { UserStatusActions } from "@/components/layout/user-status-actions";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { canvasShortcutLabel } from "@/lib/canvas/keyboard-shortcuts";
 import { useCanvasShortcutStore } from "@/stores/canvas/use-canvas-shortcut-store";
+import { useAgentStore } from "@/stores/use-agent-store";
+import { useConfigStore } from "@/stores/use-config-store";
 import { useThemeStore } from "@/stores/use-theme-store";
 
 export function CanvasTopBar({
@@ -48,14 +50,14 @@ export function CanvasTopBar({
     onOpenPlugins: () => void;
     onUndo: () => void;
     onRedo: () => void;
-    agentOpen: boolean;
-    compactAgentStatus: { connected: boolean; enabled: boolean; activity: string };
-    onToggleAgent: () => void;
 }) {
     const colorTheme = useThemeStore((state) => state.theme);
     const { t } = useTranslation();
     const theme = canvasThemes[colorTheme];
     const shortcutBindings = useCanvasShortcutStore((state) => state.bindings);
+    const showAgent = useConfigStore((state) => state.canvasPreferences.showAgent);
+    const agentOpen = useAgentStore((state) => state.panelOpen);
+    const toggleAgent = useAgentStore((state) => state.togglePanel);
     const titleRef = useRef<HTMLDivElement>(null);
     const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
@@ -122,8 +124,22 @@ export function CanvasTopBar({
                     </div>
                 </div>
 
-                <div className="pointer-events-auto flex items-center gap-1.5">
+                <div className="pointer-events-auto flex shrink-0 items-center gap-1.5">
                     <UserStatusActions variant="canvas" onOpenShortcuts={() => setShortcutsOpen(true)} onOpenPlugins={onOpenPlugins} />
+                    {showAgent ? (
+                        <button
+                            type="button"
+                            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2 text-sm font-medium transition hover:brightness-95 dark:hover:brightness-110"
+                            style={{ background: agentOpen ? theme.toolbar.activeBg : theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}
+                            aria-expanded={agentOpen}
+                            aria-label="Agent"
+                            title={t("canvas.openAgent")}
+                            onClick={toggleAgent}
+                        >
+                            <Bot className="size-4" aria-hidden="true" />
+                            <span className="hidden sm:inline">Agent</span>
+                        </button>
+                    ) : null}
                 </div>
             </div>
             <CanvasShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />

@@ -17,6 +17,7 @@ export function SystemChannelConfigCard() {
     const snapshot = useConfigStore(state => state.systemSnapshot);
     const catalog = useConfigStore(state => state.systemCatalog);
     const overrides = useConfigStore(state => state.systemOverrides);
+    const developerMode = useConfigStore(state => state.canvasPreferences.developerMode);
     const error = useConfigStore(state => state.systemError);
     const loading = useConfigStore(state => state.systemLoading);
     const active = useConfigStore(state => Boolean(channel && systemModelKeys.every(key => decodeChannelModel(state.config[key])?.channelId === channel.id)));
@@ -45,6 +46,10 @@ export function SystemChannelConfigCard() {
             <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="flex items-center gap-2 text-sm font-semibold"><Cloud className="size-4" />系统渠道</h2><p className="mt-1 text-xs text-muted-foreground">{user ? `登录账号专用渠道，当前可用 ${models.length} 个模型。模型请求由浏览器直连。` : "登录后使用管理员配置的模型和默认值。"}</p></div>{channel ? <Button disabled={!snapshot || active} onClick={useDefaults}>{active ? "已使用" : "使用此渠道"}</Button> : <Button icon={!user ? <LogIn className="size-4" /> : undefined} loading={Boolean(user) && (adding || loading)} onClick={() => void add()}>{!user ? t("account.login") : "添加系统渠道"}</Button>}</div>
             {error ? <Alert className="mt-3" type="error" showIcon title={error} action={<Button size="small" onClick={() => void add()}>重试</Button>} /> : null}
         </section>
-        {user && channel ? snapshot ? <div className="space-y-5"><div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-muted-foreground">仅保存在当前账号的本机浏览器；未修改字段跟随后台默认值。</p><Button type="text" icon={<RotateCcw className="size-4" />} onClick={() => useConfigStore.setState({ systemOverrides: {} })}>全部恢复系统默认</Button></div>{error ? <Alert type="warning" title="系统配置刷新失败，当前使用上次成功读取的配置" /> : null}<SystemPreferencesForm value={{ ...snapshot.data.defaults, ...overrides }} models={models} overrides={overrides} onChange={update} onReset={key => update(key, undefined)} /></div> : !error ? <Alert type="info" title={loading ? "正在加载系统渠道配置" : "系统渠道配置尚未加载"} /> : null : null}
+        {user && channel ? snapshot ? <div className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-muted-foreground">仅保存在当前账号的本机浏览器；未修改字段跟随后台默认值。</p><Button type="text" icon={<RotateCcw className="size-4" />} onClick={() => useConfigStore.setState({ systemOverrides: {} })}>全部恢复系统默认</Button></div>
+            {error ? <Alert type="warning" title="系统配置刷新失败，当前使用上次成功读取的配置" /> : null}
+            <SystemPreferencesForm value={{ ...snapshot.data.defaults, ...overrides }} models={models} overrides={overrides} showOverrideStatus={developerMode} onChange={update} onReset={key => update(key, undefined)} />
+        </div> : !error ? <Alert type="info" title={loading ? "正在加载系统渠道配置" : "系统渠道配置尚未加载"} /> : null : null}
     </>;
 }

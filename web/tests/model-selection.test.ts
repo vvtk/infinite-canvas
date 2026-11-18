@@ -18,7 +18,7 @@ afterAll(() => {
     else Reflect.deleteProperty(globalThis, "localStorage");
 });
 
-const { defaultConfig, resolveModelForCapability, useConfigStore } = await import("../src/stores/use-config-store");
+const { defaultConfig, modelOptionLabel, resolveModelForCapability, useConfigStore } = await import("../src/stores/use-config-store");
 const { buildGenerationConfig } = await import("../src/lib/canvas/canvas-generation-helpers");
 const { CanvasNodeType } = await import("../src/types/canvas");
 
@@ -97,4 +97,15 @@ test("unavailable explicit selections are preserved for every generation capabil
     for (const capability of ["image", "video", "text", "audio"] as ModelCapability[]) {
         expect(resolveModelForCapability(config, `removed::${capability}`, capability)).toBe(`removed::${capability}`);
     }
+});
+
+test("model labels omit only the system channel suffix", () => {
+    const systemModel = "managed::image-a";
+    const mixedConfig = {
+        ...config,
+        channels: [...config.channels, { ...config.channels[0], id: "managed", managedAccount: "test-account" }],
+    };
+    expect(modelOptionLabel(mixedConfig, systemModel)).toBe("image-a");
+    expect(modelOptionLabel(mixedConfig, "replacement::image-a")).toBe("image-a（Replacement）");
+    expect(modelOptionLabel(mixedConfig, "workflow-unresolved::image-a")).toBe("image-a（待选择渠道）");
 });

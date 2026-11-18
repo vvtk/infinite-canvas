@@ -79,12 +79,14 @@ export type ConfigTabKey = "channels" | "system-channel" | "local-proxy" | "pref
 export type CanvasPreferences = {
     alwaysShowPanels: boolean;
     hideImageBackground: boolean;
+    showAgent: boolean;
     developerMode: boolean;
 };
 
 export const defaultCanvasPreferences: CanvasPreferences = {
     alwaysShowPanels: false,
     hideImageBackground: true,
+    showAgent: false,
     developerMode: false,
 };
 
@@ -519,7 +521,7 @@ export function modelOptionLabel(config: AiConfig, value: string) {
     if (!decoded) return value;
     if (decoded.channelId === "workflow-unresolved") return `${decoded.model}（待选择渠道）`;
     const channel = config.channels.find((item) => item.id === decoded.channelId);
-    return channel ? `${decoded.model}（${channel.managedAccount ? "系统渠道" : channel.name}）` : decoded.model;
+    return channel && !channel.managedAccount ? `${decoded.model}（${channel.name}）` : decoded.model;
 }
 
 export function modelOptionsFromChannels(channels: ModelChannel[]) {

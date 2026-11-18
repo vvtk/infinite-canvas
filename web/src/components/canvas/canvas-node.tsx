@@ -15,6 +15,7 @@ import { useConfigStore } from "@/stores/use-config-store";
 import { CanvasResourceMentionTextarea } from "./canvas-resource-mention-textarea";
 import { CanvasImageNavigation } from "./canvas-image-navigation";
 import { CanvasNodeType, type CanvasNodeData, type CanvasNodeImage, type CanvasNodeText, type Position } from "@/types/canvas";
+import { GENERATION_PANEL_WIDTH } from "@/lib/canvas/canvas-generation-placement";
 import type { CanvasNodeContext, CanvasPluginHost } from "@/types/canvas-plugin";
 import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import { useTranslation } from "react-i18next";
@@ -462,7 +463,7 @@ export const CanvasNode = React.memo(function CanvasNode({
             {!referenceSelectionState && (definition?.hasSourceHandle ?? true) && data.type !== CanvasNodeType.Config ? <ConnectionHandleDot side="right" visible={hovered || isSelected || isConnecting} onMouseDown={(event) => onConnectStart(event, data.id, "source")} /> : null}
 
             {showPanel && !isGroup && renderPanel ? (
-                <div className="absolute left-1/2 top-full z-[70] w-[600px] -translate-x-1/2 pt-4 [&_[data-canvas-panel-heading]]:pr-6" data-node-panel={data.id}>
+                <div className="absolute left-1/2 top-full z-[70] -translate-x-1/2 pt-4 [&_[data-canvas-panel-heading]]:pr-6" style={{ width: GENERATION_PANEL_WIDTH }} data-node-panel={data.id}>
                     <button
                         type="button"
                         className="absolute right-3 top-7 z-10 grid size-5 place-items-center rounded bg-transparent transition hover:bg-black/5 dark:hover:bg-white/10"
