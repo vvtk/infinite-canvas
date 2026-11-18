@@ -434,6 +434,8 @@ export default {
             title: "Canvas settings",
             alwaysShowPanels: "Always show panels",
             alwaysShowPanelsDescription: "Keep generation panels visible by default. Each pin can override this setting; manually pinned panels stay visible when this is off.",
+            matchNodePanelWidth: "Match node width to panel width",
+            matchNodePanelWidthDescription: "New image, text, video, and generation config nodes start with the same width as their panels.",
             hideImageBackground: "Hide image node backgrounds",
             hideImageBackgroundDescription: "Hide the card fill without changing the original image or generation parameters.",
             showAgent: "Agent",

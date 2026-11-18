@@ -78,6 +78,7 @@ export type ConfigTabKey = "channels" | "system-channel" | "local-proxy" | "pref
 
 export type CanvasPreferences = {
     alwaysShowPanels: boolean;
+    matchNodePanelWidth: boolean;
     hideImageBackground: boolean;
     showAgent: boolean;
     developerMode: boolean;
@@ -85,6 +86,7 @@ export type CanvasPreferences = {
 
 export const defaultCanvasPreferences: CanvasPreferences = {
     alwaysShowPanels: false,
+    matchNodePanelWidth: true,
     hideImageBackground: true,
     showAgent: false,
     developerMode: false,

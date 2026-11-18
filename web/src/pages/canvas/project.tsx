@@ -26,7 +26,7 @@ import { fitNodeSize, nodeSizeFromRatio } from "@/lib/canvas/canvas-node-size";
 import { placeGeneratedNode, readGenerationPanelSizes, reservedGenerationPanel, settleGeneratedNode, showsGenerationPanel, type GenerationPlacement } from "@/lib/canvas/canvas-generation-placement";
 import { captureVideoFrame, type VideoFramePosition } from "@/lib/canvas/canvas-video-frame";
 import { App, Button, Modal } from "antd";
-import { NODE_DEFAULT_SIZE, getNodeSpec } from "@/constant/canvas";
+import { NODE_DEFAULT_SIZE } from "@/constant/canvas";
 import { ActiveConnectionPath, ConnectionPath } from "@/components/canvas/canvas-connections";
 import { CanvasConfigComposer } from "@/components/canvas/canvas-config-composer";
 import { CanvasConfigNodePanel } from "@/components/canvas/canvas-config-node-panel";
@@ -58,7 +58,7 @@ import { useAgentBridge } from "@/pages/canvas/hooks/use-agent-bridge";
 import { usePluginHost } from "@/pages/canvas/hooks/use-plugin-host";
 import { buildNodeMentionReferences, getGroupResourceNodes, isCanvasReferenceNode, type CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import { exportCanvasProjects } from "@/lib/canvas/canvas-export";
-import { applyNodeConfigPatch, audioMetadata, buildAudioGenerationMetadata, buildImageGenerationMetadata, createCanvasNode, imageMetadata, videoMetadata } from "@/lib/canvas/canvas-node-factory";
+import { applyNodeConfigPatch, audioMetadata, buildAudioGenerationMetadata, buildImageGenerationMetadata, createCanvasNode, getNewCanvasNodeSpec, imageMetadata, videoMetadata } from "@/lib/canvas/canvas-node-factory";
 import { applyGroupSelection, applyUngroupSelection, canGroupSelectedNodes, canUngroupSelectedNodes, collectGroupMemberNodes, findContainingGroupId, findGroupDropTarget, focusViewportForNode, getConnectionTargetAnchor, getGroupWrapRect, normalizeConnection, snapNodesIntoGroup } from "@/lib/canvas/canvas-node-geometry";
 import {
     audioExtension,
@@ -2085,8 +2085,8 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
             }
 
             const gap = 96;
-            const textSpec = NODE_DEFAULT_SIZE[CanvasNodeType.Text];
-            const configSpec = NODE_DEFAULT_SIZE[CanvasNodeType.Config];
+            const textSpec = getNewCanvasNodeSpec(CanvasNodeType.Text);
+            const configSpec = getNewCanvasNodeSpec(CanvasNodeType.Config);
             const centerY = node.position.y + node.height / 2;
             const textNode = {
                 ...createCanvasNode(CanvasNodeType.Text, { x: node.position.x + node.width + gap + textSpec.width / 2, y: centerY }, { content: t("canvas.projectPage.reversePreset"), prompt: t("canvas.projectPage.reversePreset"), status: NODE_STATUS_SUCCESS, fontSize: 14 }),
@@ -2202,7 +2202,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
             const [maskImage, ...uploadedReferences] = await Promise.all([uploadImage(payload.maskDataUrl), ...payload.referenceImages.map((image) => uploadImage(image.dataUrl))]);
             const maskNodeId = nanoid();
             const childId = nanoid();
-            const referenceSize = NODE_DEFAULT_SIZE[CanvasNodeType.Image];
+            const referenceSize = getNewCanvasNodeSpec(CanvasNodeType.Image);
             const referenceNodes: Omit<CanvasNodeData, "position">[] = uploadedReferences.map((image, index) => ({
                 id: payload.referenceImages[index].id,
                 type: CanvasNodeType.Image,
@@ -2322,7 +2322,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
             const node = confirmImageToolSource(source);
             if (!node?.metadata?.content) return;
             const childId = nanoid();
-            const imageConfig = NODE_DEFAULT_SIZE[CanvasNodeType.Image];
+            const imageConfig = getNewCanvasNodeSpec(CanvasNodeType.Image);
             const title = buildAngleLabel(params);
             const prompt = buildAnglePrompt(params);
             const generationMetadata = buildImageGenerationMetadata("edit", generationConfig, 1, [
@@ -2653,7 +2653,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                     const generationType = referenceImages.length ? ("edit" as const) : ("generation" as const);
                     const generationMetadata = buildImageGenerationMetadata(generationType, generationConfig, count, referenceImages);
                     const parentConfig = NODE_DEFAULT_SIZE[isConfigNode ? CanvasNodeType.Config : isImageNode ? CanvasNodeType.Image : CanvasNodeType.Text];
-                    const imageConfig = NODE_DEFAULT_SIZE[CanvasNodeType.Image];
+                    const imageConfig = getNewCanvasNodeSpec(CanvasNodeType.Image);
                     const parentPosition = sourceNode?.position || { x: 0, y: 0 };
                     const rootId = reuseImageNode ? nodeId : nanoid();
                     const imageIds = Array.from({ length: count }, () => nanoid());
@@ -2663,8 +2663,8 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                         type: CanvasNodeType.Image,
                         title: effectivePrompt.slice(0, 32) || "Generated Image",
                         position: {
-                            x: reuseImageNode ? parentPosition.x : parentPosition.x + parentConfig.width + 96,
-                            y: parentPosition.y + parentConfig.height / 2 - imageConfig.height / 2,
+                            x: reuseImageNode ? parentPosition.x : parentPosition.x + (sourceNode?.width ?? parentConfig.width) + 96,
+                            y: parentPosition.y + (sourceNode?.height ?? parentConfig.height) / 2 - imageConfig.height / 2,
                         },
                         width: reuseImageNode ? sourceNode?.width || imageConfig.width : imageConfig.width,
                         height: reuseImageNode ? sourceNode?.height || imageConfig.height : imageConfig.height,
@@ -2877,7 +2877,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                 const isConfigNode = sourceNode?.type === CanvasNodeType.Config;
                 const textCount = getGenerationCount(String(sourceNode?.metadata?.textCount || 1));
                 const parentConfig = NODE_DEFAULT_SIZE[isConfigNode ? CanvasNodeType.Config : CanvasNodeType.Text];
-                const textConfig = NODE_DEFAULT_SIZE[CanvasNodeType.Text];
+                const textConfig = getNewCanvasNodeSpec(CanvasNodeType.Text);
                 const parentPosition = sourceNode?.position || { x: 0, y: 0 };
                 const isEmptyTextNode = sourceNode?.type === CanvasNodeType.Text && !sourceTextContent;
                 const reuseTextNode = sourceNode?.type === CanvasNodeType.Text && (overwriteExisting || isEmptyTextNode);
@@ -2887,7 +2887,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                     id: rootId,
                     type: CanvasNodeType.Text,
                     title: effectivePrompt.slice(0, 32) || "Generated Text",
-                    position: reuseTextNode ? sourceNode.position : { x: parentPosition.x + parentConfig.width + 96, y: parentPosition.y + parentConfig.height / 2 - textConfig.height / 2 },
+                    position: reuseTextNode ? sourceNode.position : { x: parentPosition.x + (sourceNode?.width ?? parentConfig.width) + 96, y: parentPosition.y + (sourceNode?.height ?? parentConfig.height) / 2 - textConfig.height / 2 },
                     width: reuseTextNode ? sourceNode.width : textConfig.width,
                     height: reuseTextNode ? sourceNode.height : textConfig.height,
                     metadata: {
@@ -3199,7 +3199,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
             }
             const sourceNode = nodesRef.current.find((item) => item.id === node.id);
             if (!sourceNode) return;
-            const nodeSize = getNodeSpec(CanvasNodeType.Config);
+            const nodeSize = getNewCanvasNodeSpec(CanvasNodeType.Config);
             const configNode = createCanvasNode(
                 CanvasNodeType.Config,
                 {

@@ -1,13 +1,22 @@
 import { getNodeSpec, NODE_DEFAULT_SIZE } from "@/constant/canvas";
 import { nodeSizeFromRatio } from "@/lib/canvas/canvas-node-size";
-import type { AiConfig } from "@/stores/use-config-store";
+import { useConfigStore, type AiConfig } from "@/stores/use-config-store";
+import { generationPanelWidth } from "@/lib/canvas/canvas-generation-placement";
 import type { UploadedImage } from "@/services/image-storage";
 import type { UploadedFile } from "@/services/file-storage";
 import type { ReferenceImage } from "@/types/image";
 import { CanvasNodeType, type CanvasImageGenerationType, type CanvasNodeData, type CanvasNodeMetadata, type CanvasNodeTypeId, type Position } from "@/types/canvas";
 
-export function createCanvasNode(type: CanvasNodeTypeId, position: Position, metadata?: CanvasNodeMetadata): CanvasNodeData {
+export function getNewCanvasNodeSpec(type: CanvasNodeTypeId) {
     const spec = getNodeSpec(type);
+    if (!useConfigStore.getState().canvasPreferences.matchNodePanelWidth) return spec;
+    if (type !== CanvasNodeType.Image && type !== CanvasNodeType.Text && type !== CanvasNodeType.Video && type !== CanvasNodeType.Config) return spec;
+    const width = generationPanelWidth(type);
+    return { ...spec, width, height: Math.round(spec.height * width / spec.width) };
+}
+
+export function createCanvasNode(type: CanvasNodeTypeId, position: Position, metadata?: CanvasNodeMetadata): CanvasNodeData {
+    const spec = getNewCanvasNodeSpec(type);
     const id = `${type}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
     return {

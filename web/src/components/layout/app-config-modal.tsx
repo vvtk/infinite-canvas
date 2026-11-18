@@ -370,7 +370,7 @@ export function AppConfigPanel({ showDoneButton = false, initialTab = "system-ch
                         label: t("config.canvas.title"),
                         children: (
                             <div className="space-y-5 rounded-lg border border-stone-200 p-4 dark:border-stone-800">
-                                {(["alwaysShowPanels", "hideImageBackground", "showAgent", "developerMode"] as const).map((key) => (
+                                {(["alwaysShowPanels", "matchNodePanelWidth", "hideImageBackground", "showAgent", "developerMode"] as const).map((key) => (
                                     <div key={key} className="flex items-center justify-between gap-6">
                                         <div>
                                             <div className="text-sm font-medium">{t(`config.canvas.${key}`)}</div>
