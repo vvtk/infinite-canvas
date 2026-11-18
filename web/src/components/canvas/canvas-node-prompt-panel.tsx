@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import { ModelPicker } from "@/components/model-picker";
 import { useConfigStore, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
+import { usesCompactPromptPanel } from "@/lib/canvas/canvas-generation-placement";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { cn } from "@/lib/utils";
 import { useThemeStore } from "@/stores/use-theme-store";
@@ -43,9 +44,8 @@ export function CanvasNodePromptPanel({ node, nodes, isRunning, onPromptChange, 
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const mode = modeOverride ?? defaultMode(node.type);
-    const growsWithPrompt = node.type === CanvasNodeType.Text || node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video;
-    const hasFullWidthGenerate = growsWithPrompt || node.type === CanvasNodeType.Audio;
-    const settingsButtonClass = hasFullWidthGenerate ? "!h-8 !w-full !min-w-0 !justify-start !rounded-full !px-2.5" : undefined;
+    const compact = usesCompactPromptPanel(node.type);
+    const settingsButtonClass = compact ? "!h-8 !w-full !min-w-0 !justify-start !rounded-full !px-2.5" : undefined;
     const config = buildGenerationConfig(globalConfig, node, mode);
     const hasTextContent = node.type === CanvasNodeType.Text && Boolean(node.metadata?.content?.trim());
     const hasImageContent = node.type === CanvasNodeType.Image && Boolean(node.metadata?.content);
@@ -90,12 +90,12 @@ export function CanvasNodePromptPanel({ node, nodes, isRunning, onPromptChange, 
                 references={mentionReferences}
                 onChange={updatePrompt}
                 onSubmit={submit}
-                className={cn("thin-scrollbar w-full cursor-text rounded-xl px-3 py-2 text-sm leading-5", growsWithPrompt ? "min-h-[80px] max-h-[200px] overscroll-contain" : "h-40")}
+                className={cn("thin-scrollbar w-full cursor-text rounded-xl px-3 py-2 text-sm leading-5", compact ? "min-h-[80px] max-h-[200px] overscroll-contain" : "h-40")}
                 style={{ background: "transparent", color: theme.node.text }}
                 placeholder={t(`canvas.promptPanel.${mode === "image" && hasImageContent ? "editImage" : mode === "text" && hasTextContent ? "editText" : mode}`)}
             />
 
-            <div className={cn("mt-2 min-w-0 items-center gap-2", hasFullWidthGenerate ? "grid grid-cols-[auto_minmax(0,1fr)_minmax(0,1.15fr)]" : "flex flex-wrap")}>
+            <div className={cn("mt-2 min-w-0 items-center gap-2", compact ? "grid grid-cols-[auto_minmax(0,1fr)_minmax(0,1.15fr)]" : "flex flex-wrap")}>
                 <div className="flex shrink-0 items-center gap-1">
                     <Tooltip title={t("canvas.promptPanel.expandEditor")}>
                         <Button type="text" className="!h-8 !w-8 !min-w-8 shrink-0 !rounded-full !bg-transparent !p-0" style={{ color: theme.node.text }} icon={<Maximize2 className="size-3.5" />} onClick={openExpandedEditor} aria-label={t("canvas.promptPanel.expandEditor")} />
@@ -109,7 +109,7 @@ export function CanvasNodePromptPanel({ node, nodes, isRunning, onPromptChange, 
                     capability={mode}
                     onMissingConfig={() => openConfigDialog(true)}
                     fullWidth
-                    className={hasFullWidthGenerate ? undefined : "min-w-28 max-w-[190px] flex-[1_1_7rem]"}
+                    className={compact ? undefined : "min-w-28 max-w-[190px] flex-[1_1_7rem]"}
                 />
                 {mode === "image" ? (
                     <CanvasImageSettingsPopover
@@ -129,11 +129,11 @@ export function CanvasNodePromptPanel({ node, nodes, isRunning, onPromptChange, 
                 )}
                 <Button
                     type="primary"
-                    className={hasFullWidthGenerate ? "col-span-full !h-9 !w-full !rounded-lg" : "ml-auto !h-10 !min-w-10 shrink-0 !rounded-full !px-3"}
+                    className={compact ? "col-span-full !h-9 !w-full !rounded-lg" : "ml-auto !h-10 !min-w-10 shrink-0 !rounded-full !px-3"}
                     danger={isRunning}
                     disabled={!isRunning && !prompt.trim()}
                     onClick={() => (isRunning ? onStop(node.id) : submit())}
-                    aria-label={t(isRunning ? "canvas.promptPanel.stopGeneration" : hasFullWidthGenerate ? "canvas.configNode.generate" : "canvas.promptPanel.generate")}
+                    aria-label={t(isRunning ? "canvas.promptPanel.stopGeneration" : compact ? "canvas.configNode.generate" : "canvas.promptPanel.generate")}
                 >
                     <span className="flex items-center gap-1.5">
                         {isRunning ? (
@@ -142,7 +142,7 @@ export function CanvasNodePromptPanel({ node, nodes, isRunning, onPromptChange, 
                                 <Square className="size-3.5 fill-current" />
                                 <span className="text-xs font-medium">{t("canvas.promptPanel.stop")}</span>
                             </>
-                        ) : hasFullWidthGenerate ? (
+                        ) : compact ? (
                             <>
                                 <Play className="size-4" />
                                 <span>{t("canvas.configNode.generate")}</span>

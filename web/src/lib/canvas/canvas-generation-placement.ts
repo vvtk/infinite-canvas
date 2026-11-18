@@ -15,8 +15,9 @@ export function generationPanelWidth(nodeType: CanvasNodeData["type"]) {
             return LEGACY_PLUGIN_PANEL_WIDTH;
     }
 }
-// Includes the top padding and enough room for the built-in prompt panel or config composer.
+// Includes top padding for the panel and space for its controls.
 const PANEL_HEIGHT_RESERVE = 384;
+const COMPACT_PROMPT_PANEL_HEIGHT_RESERVE = 416;
 const GAP = 24;
 const placementToken = Symbol("generation placement");
 
@@ -39,9 +40,18 @@ export function readGenerationPanelSizes(container: HTMLElement | null, scale: n
     return sizes;
 }
 
+export function usesCompactPromptPanel(nodeType: CanvasNodeData["type"]) {
+    return nodeType === CanvasNodeType.Text
+        || nodeType === CanvasNodeType.Image
+        || nodeType === CanvasNodeType.Video
+        || nodeType === CanvasNodeType.Audio;
+}
+
 export function reservedGenerationPanel(nodeType: CanvasNodeData["type"]): PanelSize {
-    const hasGrowingPrompt = nodeType === CanvasNodeType.Text || nodeType === CanvasNodeType.Image || nodeType === CanvasNodeType.Video;
-    return { width: generationPanelWidth(nodeType), height: hasGrowingPrompt ? 416 : PANEL_HEIGHT_RESERVE };
+    return {
+        width: generationPanelWidth(nodeType),
+        height: usesCompactPromptPanel(nodeType) ? COMPACT_PROMPT_PANEL_HEIGHT_RESERVE : PANEL_HEIGHT_RESERVE,
+    };
 }
 
 function occupiedRects(node: CanvasNodeData, placement: GenerationPlacement): Rect[] {
