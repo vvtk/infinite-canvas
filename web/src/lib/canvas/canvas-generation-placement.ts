@@ -1,10 +1,19 @@
 import { CanvasNodeType, type CanvasNodeData, type Position } from "@/types/canvas";
 
-export const GENERATION_PANEL_WIDTH = 600;
-export const CONFIG_COMPOSER_WIDTH = 400;
+export const GENERATION_PANEL_WIDTH = 400;
+const LEGACY_PLUGIN_PANEL_WIDTH = 600;
 
 export function generationPanelWidth(nodeType: CanvasNodeData["type"]) {
-    return nodeType === CanvasNodeType.Config ? CONFIG_COMPOSER_WIDTH : GENERATION_PANEL_WIDTH;
+    switch (nodeType) {
+        case CanvasNodeType.Image:
+        case CanvasNodeType.Text:
+        case CanvasNodeType.Video:
+        case CanvasNodeType.Audio:
+        case CanvasNodeType.Config:
+            return GENERATION_PANEL_WIDTH;
+        default:
+            return LEGACY_PLUGIN_PANEL_WIDTH;
+    }
 }
 // Includes the top padding and enough room for the built-in prompt panel or config composer.
 const PANEL_HEIGHT_RESERVE = 384;
