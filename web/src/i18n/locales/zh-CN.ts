@@ -435,7 +435,7 @@ export default {
             alwaysShowPanels: "面板一直显示",
             alwaysShowPanelsDescription: "默认保持生成面板显示，可用各面板图钉单独固定或取消固定；关闭后，手动固定的面板仍保持显示。",
             matchNodePanelWidth: "节点和面板大小保持一致",
-            matchNodePanelWidthDescription: "新建图片、文字、视频和生成配置节点时，默认与面板等宽。",
+            matchNodePanelWidthDescription: "新建文字、图片、视频、音频和生成配置节点时，统一使用 400 × 282 的画布尺寸，与面板等宽。",
             hideImageBackground: "隐藏图片节点背景",
             hideImageBackgroundDescription: "隐藏图片节点的卡片底色，不改变原图及生成参数。",
             showAgent: "Agent 智能体",

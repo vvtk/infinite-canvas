@@ -1,22 +1,21 @@
 import { getNodeSpec, NODE_DEFAULT_SIZE } from "@/constant/canvas";
-import { nodeSizeFromRatio } from "@/lib/canvas/canvas-node-size";
+import { MATCHED_NODE_SIZE, nodeSizeFromRatio, resizeMediaFrame } from "@/lib/canvas/canvas-node-size";
 import { useConfigStore, type AiConfig } from "@/stores/use-config-store";
-import { generationPanelWidth } from "@/lib/canvas/canvas-generation-placement";
 import type { UploadedImage } from "@/services/image-storage";
 import type { UploadedFile } from "@/services/file-storage";
 import type { ReferenceImage } from "@/types/image";
 import { CanvasNodeType, type CanvasImageGenerationType, type CanvasNodeData, type CanvasNodeMetadata, type CanvasNodeTypeId, type Position } from "@/types/canvas";
 
-export function getNewCanvasNodeSpec(type: CanvasNodeTypeId) {
+export function getNewCanvasNodeSpec(type: CanvasNodeTypeId, legacySize?: { width: number; height: number }): { width: number; height: number; title: string; metadata?: CanvasNodeMetadata } {
     const spec = getNodeSpec(type);
-    if (!useConfigStore.getState().canvasPreferences.matchNodePanelWidth) return spec;
-    if (type !== CanvasNodeType.Image && type !== CanvasNodeType.Text && type !== CanvasNodeType.Video && type !== CanvasNodeType.Config) return spec;
-    const width = generationPanelWidth(type);
-    return { ...spec, width, height: Math.round(spec.height * width / spec.width) };
+    const isVisualMedia = type === CanvasNodeType.Image || type === CanvasNodeType.Video;
+    const matchesPanel = isVisualMedia || type === CanvasNodeType.Text || type === CanvasNodeType.Audio || type === CanvasNodeType.Config;
+    if (!matchesPanel || !useConfigStore.getState().canvasPreferences.matchNodePanelWidth) return { ...spec, ...legacySize };
+    return { ...spec, ...MATCHED_NODE_SIZE, metadata: { ...spec.metadata, ...(isVisualMedia ? { keepMediaFrame: true } : {}) } };
 }
 
-export function createCanvasNode(type: CanvasNodeTypeId, position: Position, metadata?: CanvasNodeMetadata): CanvasNodeData {
-    const spec = getNewCanvasNodeSpec(type);
+export function createCanvasNode(type: CanvasNodeTypeId, position: Position, metadata?: CanvasNodeMetadata, legacySize?: { width: number; height: number }): CanvasNodeData {
+    const spec = getNewCanvasNodeSpec(type, legacySize);
     const id = `${type}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
     return {
@@ -76,5 +75,5 @@ export function applyNodeConfigPatch(node: CanvasNodeData, patch: Partial<Canvas
     const next = { ...node, metadata: { ...node.metadata, ...safePatch } };
     const spec = node.type === CanvasNodeType.Video ? NODE_DEFAULT_SIZE[CanvasNodeType.Video] : NODE_DEFAULT_SIZE[CanvasNodeType.Image];
     const size = typeof safePatch.size === "string" && !node.metadata?.content ? nodeSizeFromRatio(safePatch.size, spec.width, spec.height) : null;
-    return size && (node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video) ? { ...next, ...size, position: { x: node.position.x + node.width / 2 - size.width / 2, y: node.position.y + node.height / 2 - size.height / 2 } } : next;
+    return size && (node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video) ? { ...next, ...resizeMediaFrame(node, size) } : next;
 }

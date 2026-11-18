@@ -577,7 +577,7 @@ function MissingPluginContent({ theme, type }: Pick<NodeContentRendererProps, "t
 
 function TextContent({ node, theme, isEditingContent, textareaRef, mentionReferences, batchExpanded, onContentChange, onStopEditing, onToggleBatch, onSetBatchPrimary }: NodeContentRendererProps) {
     const { t } = useTranslation();
-    const zoom = nodeContentScale(CanvasNodeType.Text, node.width, node.height);
+    const zoom = nodeContentScale(node.width, node.height);
     const fontSize = (node.metadata?.fontSize || 14) * zoom;
     const textStyle = { fontSize: `${fontSize}px`, lineHeight: `${Math.round(fontSize * 1.65)}px`, color: theme.node.text, boxSizing: "border-box" } as React.CSSProperties;
     const texts = node.metadata?.texts || [];
@@ -586,7 +586,8 @@ function TextContent({ node, theme, isEditingContent, textareaRef, mentionRefere
     const primaryTextId = node.metadata?.primaryTextId || texts[0]?.id;
     const primaryText = texts.find((text) => text.id === primaryTextId);
     const content = primaryText?.content || node.metadata?.content || "";
-    const paddingClass = isBatchRoot ? "px-4 pb-4 pt-14" : "p-4";
+    const padding = 16 * zoom;
+    const editorStyle = { ...textStyle, padding, paddingTop: isBatchRoot ? Math.max(48, 56 * zoom) : padding };
 
     return (
         <BatchFrame batchCount={batchCount} batchExpanded={batchExpanded}>
@@ -599,8 +600,8 @@ function TextContent({ node, theme, isEditingContent, textareaRef, mentionRefere
                 {isEditingContent ? (
                     <CanvasResourceMentionTextarea
                         ref={textareaRef}
-                        className={`thin-scrollbar block h-full w-full resize-none overflow-y-auto whitespace-pre-wrap break-words border-none bg-transparent m-0 font-mono outline-none select-text appearance-none ${paddingClass}`}
-                        style={textStyle}
+                        className="thin-scrollbar block h-full w-full resize-none overflow-y-auto whitespace-pre-wrap break-words border-none bg-transparent m-0 font-mono outline-none select-text appearance-none"
+                        style={editorStyle}
                         value={content}
                         references={mentionReferences}
                         highlightLabels={false}
@@ -614,13 +615,13 @@ function TextContent({ node, theme, isEditingContent, textareaRef, mentionRefere
                         onWheel={(event) => event.stopPropagation()}
                     />
                 ) : content ? (
-                    <div className={`thin-scrollbar block h-full w-full overflow-y-auto whitespace-pre-wrap break-words bg-transparent font-mono ${paddingClass}`} style={textStyle} onWheel={(event) => event.stopPropagation()}>
+                    <div className="thin-scrollbar block h-full w-full overflow-y-auto whitespace-pre-wrap break-words bg-transparent font-mono" style={editorStyle} onWheel={(event) => event.stopPropagation()}>
                         {content}
                     </div>
                 ) : primaryText ? (
                     <TextSlotStatus text={primaryText} />
                 ) : (
-                    <div className="p-4 font-mono" style={{ color: theme.node.placeholder, zoom }}>
+                    <div className="font-mono" style={{ ...editorStyle, color: theme.node.placeholder }}>
                         {t("canvas.node.editText")}
                     </div>
                 )}
@@ -649,6 +650,8 @@ function TextContent({ node, theme, isEditingContent, textareaRef, mentionRefere
 function ExpandedTextCard({ node, text, index, onSetPrimary }: { node: CanvasNodeData; text: CanvasNodeText; index: number; onSetPrimary: () => void }) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const { t } = useTranslation();
+    const zoom = nodeContentScale(node.width, node.height);
+    const fontSize = (node.metadata?.fontSize || 14) * zoom;
     const count = node.metadata?.texts?.length || 0;
     const columns = Math.min(count, 4);
     const rows = Math.ceil(count / columns);
@@ -679,7 +682,7 @@ function ExpandedTextCard({ node, text, index, onSetPrimary }: { node: CanvasNod
         >
             {text.content ? (
                 <>
-                    <div className="thin-scrollbar h-full overflow-y-auto whitespace-pre-wrap break-words px-4 pb-4 pt-14 font-mono text-sm leading-6" style={{ color: theme.node.text }} onWheel={(event) => event.stopPropagation()}>
+                    <div className="thin-scrollbar h-full overflow-y-auto whitespace-pre-wrap break-words font-mono" style={{ color: theme.node.text, fontSize, lineHeight: `${Math.round(fontSize * 1.65)}px`, padding: 16 * zoom, paddingTop: Math.max(48, 56 * zoom) }} onWheel={(event) => event.stopPropagation()}>
                         {text.content}
                     </div>
                     <button type="button" className="pointer-events-none absolute right-2.5 top-2.5 flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium opacity-0 transition duration-150 hover:bg-black/5 group-hover/node:pointer-events-auto group-hover/node:opacity-100 dark:hover:bg-white/10" style={{ color: theme.node.text }} onClick={(event) => (event.stopPropagation(), onSetPrimary())}>
@@ -730,7 +733,7 @@ function ImageNodeContent(props: NodeContentRendererProps) {
 function EmptyImageContent({ node, theme }: NodeContentRendererProps) {
     const { t } = useTranslation();
     return (
-        <div className="flex h-full w-full flex-col items-center justify-center gap-3" style={{ color: theme.node.placeholder, zoom: nodeContentScale(CanvasNodeType.Image, node.width, node.height) }}>
+        <div className="flex h-full w-full flex-col items-center justify-center gap-3" style={{ color: theme.node.placeholder, zoom: nodeContentScale(node.width, node.height) }}>
             <div className="flex size-14 items-center justify-center rounded-2xl" style={{ background: theme.toolbar.activeBg }}>
                 <ImageIcon className="size-6 opacity-30" />
             </div>
@@ -743,7 +746,7 @@ function VideoNodeContent({ node, theme }: NodeContentRendererProps) {
     const { t } = useTranslation();
     if (!node.metadata?.content)
         return (
-            <div className="flex h-full w-full flex-col items-center justify-center gap-3" style={{ color: theme.node.placeholder, zoom: nodeContentScale(CanvasNodeType.Video, node.width, node.height) }}>
+            <div className="flex h-full w-full flex-col items-center justify-center gap-3" style={{ color: theme.node.placeholder, zoom: nodeContentScale(node.width, node.height) }}>
                 <Video className="size-7 opacity-35" />
                 <span className="text-sm">{t("canvas.node.emptyVideo")}</span>
             </div>
@@ -755,7 +758,7 @@ function AudioNodeContent({ node, theme }: NodeContentRendererProps) {
     const { t } = useTranslation();
     if (!node.metadata?.content)
         return (
-            <div className="flex h-full w-full flex-col items-center justify-center gap-2" style={{ color: theme.node.placeholder }}>
+            <div className="flex h-full w-full flex-col items-center justify-center gap-2" style={{ color: theme.node.placeholder, zoom: nodeContentScale(node.width, node.height) }}>
                 <Music2 className="size-7 opacity-35" />
                 <span className="text-sm">{t("canvas.node.emptyAudio")}</span>
             </div>
@@ -834,7 +837,7 @@ function ImageContent({
                         alt={node.title}
                         draggable={false}
                         onDragStart={(event) => event.preventDefault()}
-                        className={`pointer-events-none block h-full w-full select-none ${node.metadata?.freeResize ? "object-fill" : "object-contain"}`}
+                        className={`pointer-events-none block h-full w-full select-none ${node.metadata?.freeResize && !node.metadata.keepMediaFrame ? "object-fill" : "object-contain"}`}
                     />
                 ) : (
                     <ImageSlotStatus image={primaryImage} />

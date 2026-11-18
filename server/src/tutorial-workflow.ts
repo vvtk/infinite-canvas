@@ -12,7 +12,7 @@ const metadata = z.object({
     texts: z.array(z.object({ id: z.string().min(1), status, content: z.string() }).strict()).optional(), primaryTextId: z.string().optional(),
     seconds: z.string().optional(), vquality: z.string().optional(), generateAudio: z.string().optional(), watermark: z.string().optional(), videoMode: z.string().optional(),
     audioVoice: z.string().optional(), audioFormat: z.string().optional(), audioSpeed: z.string().optional(), audioInstructions: z.string().optional(),
-    references: z.array(z.string()).optional(), naturalWidth: nonnegative.optional(), naturalHeight: nonnegative.optional(), freeResize: z.boolean().optional(),
+    references: z.array(z.string()).optional(), naturalWidth: nonnegative.optional(), naturalHeight: nonnegative.optional(), freeResize: z.boolean().optional(), keepMediaFrame: z.boolean().optional(),
     images: z.array(z.object({ id: z.string().min(1), status, content: z.string(), storageKey: z.string().optional(), naturalWidth: nonnegative, naturalHeight: nonnegative, bytes: nonnegative, mimeType: z.string() }).strict()).optional(),
     primaryImageId: z.string().optional(), storageKey: z.string().optional(), mimeType: z.string().optional(), bytes: nonnegative.optional(), durationMs: nonnegative.optional(), groupId: z.string().optional(),
 }).strict();

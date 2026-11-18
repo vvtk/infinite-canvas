@@ -1,10 +1,21 @@
-import { NODE_DEFAULT_SIZE } from "@/constant/canvas";
-import type { CanvasNodeType } from "@/types/canvas";
+import { GENERATION_PANEL_WIDTH } from "@/lib/canvas/canvas-generation-placement";
+import type { CanvasNodeData } from "@/types/canvas";
 
-export function nodeContentScale(type: CanvasNodeType, width: number, height: number) {
-    const base = NODE_DEFAULT_SIZE[type];
-    // Keep the controls readable in smaller nodes and fit the scaled layout on both axes.
-    return Math.max(1, Math.min(width / base.width, height / base.height));
+export const MATCHED_NODE_SIZE = { width: GENERATION_PANEL_WIDTH, height: 282 };
+
+export function nodeContentScale(width: number, height: number) {
+    return Math.min(width / MATCHED_NODE_SIZE.width, height / MATCHED_NODE_SIZE.height);
+}
+
+export function resizeMediaFrame(node: CanvasNodeData, size: { width: number; height: number }, anchor: "center" | "top-left" = "center") {
+    if (node.metadata?.keepMediaFrame || (node.width === size.width && node.height === size.height)) {
+        return { width: node.width, height: node.height, position: node.position };
+    }
+    const position = anchor === "top-left" ? node.position : {
+        x: node.position.x + (node.width - size.width) / 2,
+        y: node.position.y + (node.height - size.height) / 2,
+    };
+    return { ...size, position };
 }
 
 export function fitNodeSize(width: number, height: number, maxWidth = 640, maxHeight = 640) {

@@ -22,7 +22,7 @@ import { isImeComposing } from "@/lib/keyboard-event";
 import { useAssetStore } from "@/stores/use-asset-store";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { cropDataUrl, splitDataUrl, upscaleDataUrl } from "@/lib/canvas/canvas-image-data";
-import { fitNodeSize, nodeSizeFromRatio } from "@/lib/canvas/canvas-node-size";
+import { fitNodeSize, nodeSizeFromRatio, resizeMediaFrame } from "@/lib/canvas/canvas-node-size";
 import { placeGeneratedNode, readGenerationPanelSizes, reservedGenerationPanel, settleGeneratedNode, showsGenerationPanel, type GenerationPlacement } from "@/lib/canvas/canvas-generation-placement";
 import { captureVideoFrame, type VideoFramePosition } from "@/lib/canvas/canvas-video-frame";
 import { App, Button, Modal } from "antd";
@@ -153,9 +153,7 @@ function applyGeneratedVideo(item: CanvasNodeData, video: UploadedFile, extra: C
     const videoSize = fitNodeSize(video.width || item.width, video.height || item.height, VIDEO_NODE_MAX_WIDTH, VIDEO_NODE_MAX_HEIGHT);
     return {
         ...item,
-        width: videoSize.width,
-        height: videoSize.height,
-        position: { x: item.position.x + item.width / 2 - videoSize.width / 2, y: item.position.y + item.height / 2 - videoSize.height / 2 },
+        ...resizeMediaFrame(item, videoSize),
         metadata: { ...item.metadata, ...videoMetadata(video), ...extra },
     };
 }
@@ -1634,6 +1632,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
             metadata: {
                 ...node.metadata,
                 ...newNode.metadata,
+                keepMediaFrame: node.metadata?.keepMediaFrame,
                 errorDetails: undefined,
                 freeResize: false,
                 images: undefined,
@@ -1653,42 +1652,19 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
 
     const createVideoFileNode = useCallback(async (file: File, position: Position) => {
         const video = await uploadMediaFile(file, "video");
-        const size = fitNodeSize(video.width || 1280, video.height || 720, VIDEO_NODE_MAX_WIDTH, VIDEO_NODE_MAX_HEIGHT);
-        const id = `video-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-        setNodes((prev) => [
-            ...prev,
-            {
-                id,
-                type: CanvasNodeType.Video,
-                title: file.name,
-                position: { x: position.x - size.width / 2, y: position.y - size.height / 2 },
-                width: size.width,
-                height: size.height,
-                metadata: videoMetadata(video),
-            },
-        ]);
-        setSelectedNodeIds(new Set([id]));
+        const legacySize = fitNodeSize(video.width || 1280, video.height || 720, VIDEO_NODE_MAX_WIDTH, VIDEO_NODE_MAX_HEIGHT);
+        const node = { ...createCanvasNode(CanvasNodeType.Video, position, videoMetadata(video), legacySize), title: file.name };
+        setNodes((prev) => [...prev, node]);
+        setSelectedNodeIds(new Set([node.id]));
         setSelectedConnectionId(null);
-        setDialogNodeId(id);
+        setDialogNodeId(node.id);
     }, []);
 
     const createAudioFileNode = useCallback(async (file: File, position: Position) => {
         const audio = await uploadMediaFile(file, "audio");
-        const spec = NODE_DEFAULT_SIZE[CanvasNodeType.Audio];
-        const id = `audio-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-        setNodes((prev) => [
-            ...prev,
-            {
-                id,
-                type: CanvasNodeType.Audio,
-                title: file.name,
-                position: { x: position.x - spec.width / 2, y: position.y - spec.height / 2 },
-                width: spec.width,
-                height: spec.height,
-                metadata: audioMetadata(audio),
-            },
-        ]);
-        setSelectedNodeIds(new Set([id]));
+        const node = { ...createCanvasNode(CanvasNodeType.Audio, position, audioMetadata(audio)), title: file.name };
+        setNodes((prev) => [...prev, node]);
+        setSelectedNodeIds(new Set([node.id]));
         setSelectedConnectionId(null);
     }, []);
 
@@ -1851,7 +1827,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
             prev.map((node) => {
                 if (node.id !== nodeId) return node;
                 const freeResize = !node.metadata?.freeResize;
-                if (freeResize || node.type !== CanvasNodeType.Image) return { ...node, metadata: { ...node.metadata, freeResize } };
+                if (freeResize || node.metadata?.keepMediaFrame || node.type !== CanvasNodeType.Image) return { ...node, metadata: { ...node.metadata, freeResize } };
                 const ratio = (node.metadata?.naturalWidth || node.width) / (node.metadata?.naturalHeight || node.height || 1);
                 const height = node.width / ratio;
                 return { ...node, height, position: { x: node.position.x, y: node.position.y + node.height / 2 - height / 2 }, metadata: { ...node.metadata, freeResize } };
@@ -2005,18 +1981,19 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
             if (node?.type !== CanvasNodeType.Video || !node.metadata?.content || !video) return message.error(t("canvas.videoFrames.failed"));
             try {
                 const image = await uploadImage(await captureVideoFrame(node.metadata.content, position, video.currentTime));
-                const size = fitNodeSize(image.width, image.height, VIDEO_NODE_MAX_WIDTH, VIDEO_NODE_MAX_HEIGHT);
+                const spec = getNewCanvasNodeSpec(CanvasNodeType.Image, fitNodeSize(image.width, image.height, VIDEO_NODE_MAX_WIDTH, VIDEO_NODE_MAX_HEIGHT));
                 const id = nanoid();
                 const x = node.position.x + node.width + 96;
-                let y = node.position.y + node.height / 2 - size.height / 2;
-                while (nodesRef.current.some((item) => item.id !== node.id && item.position.x < x + size.width && item.position.x + item.width > x && item.position.y < y + size.height && item.position.y + item.height > y)) y += size.height + 24;
+                let y = node.position.y + node.height / 2 - spec.height / 2;
+                while (nodesRef.current.some((item) => item.id !== node.id && item.position.x < x + spec.width && item.position.x + item.width > x && item.position.y < y + spec.height && item.position.y + item.height > y)) y += spec.height + 24;
                 const child: CanvasNodeData = {
                     id,
                     type: CanvasNodeType.Image,
                     title: t(`canvas.videoFrames.${position}Title`, { name: node.title || t("assets.kinds.video") }),
                     position: { x, y },
-                    ...size,
-                    metadata: imageMetadata(image),
+                    width: spec.width,
+                    height: spec.height,
+                    metadata: { ...spec.metadata, ...imageMetadata(image) },
                 };
                 setNodes((prev) => [...prev, child]);
                 setConnections((prev) => [...prev, { id: nanoid(), fromNodeId: node.id, toNodeId: id }]);
@@ -2122,15 +2099,17 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
         const cropped = await cropDataUrl(node.metadata.content, crop);
         const image = await uploadImage(cropped);
         const width = Math.min(node.width, Math.max(220, image.width));
+        const spec = getNewCanvasNodeSpec(CanvasNodeType.Image, { width, height: width * (image.height / image.width) });
         const childId = nanoid();
         const child: CanvasNodeData = {
             id: childId,
             type: CanvasNodeType.Image,
             title: "Cropped Image",
             position: { x: node.position.x + node.width + 96, y: node.position.y },
-            width,
-            height: width * (image.height / image.width),
+            width: spec.width,
+            height: spec.height,
             metadata: {
+                ...spec.metadata,
                 ...imageMetadata(image),
                 prompt: node.metadata?.prompt,
             },
@@ -2149,8 +2128,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
             setImageToolSource(null);
             const pieces = await splitDataUrl(node.metadata.content, params);
             const gap = 16;
-            const cellWidth = node.width / params.columns;
-            const cellHeight = node.height / params.rows;
+            const cell = getNewCanvasNodeSpec(CanvasNodeType.Image, { width: node.width / params.columns, height: node.height / params.rows });
             const startX = node.position.x + node.width + 96;
             const startY = node.position.y;
             const childNodes = await Promise.all(
@@ -2161,10 +2139,11 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                         id,
                         type: CanvasNodeType.Image,
                         title: t("canvas.projectPage.splitTitle", { name: node.title || t("assets.kinds.image"), row: piece.row + 1, column: piece.column + 1 }),
-                        position: { x: startX + piece.column * (cellWidth + gap), y: startY + piece.row * (cellHeight + gap) },
-                        width: cellWidth,
-                        height: cellHeight,
+                        position: { x: startX + piece.column * (cell.width + gap), y: startY + piece.row * (cell.height + gap) },
+                        width: cell.width,
+                        height: cell.height,
                         metadata: {
+                            ...cell.metadata,
                             ...imageMetadata(image),
                             prompt: node.metadata?.prompt,
                         },
@@ -2209,13 +2188,14 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                 title: payload.referenceImages[index].name,
                 width: referenceSize.width,
                 height: referenceSize.height,
-                metadata: imageMetadata(image),
+                metadata: { ...referenceSize.metadata, ...imageMetadata(image) },
             }));
             const source = { id: node.id, name: `${node.title || node.id}.png`, type: node.metadata.mimeType || "image/png", dataUrl: node.metadata.content, storageKey: node.metadata.storageKey };
             const maskSource = { id: maskNodeId, name: "mask.png", type: maskImage.mimeType || "image/png", dataUrl: maskImage.url, storageKey: maskImage.storageKey };
             const references = [source, maskSource, ...uploadedReferences.map((image, index) => ({ ...payload.referenceImages[index], dataUrl: image.url, storageKey: image.storageKey, type: image.mimeType }))];
             const generationMetadata = buildImageGenerationMetadata("edit", generationConfig, 1, references);
-            const childMetadata = payload.generate ? { prompt, status: NODE_STATUS_LOADING, ...generationMetadata } : { prompt };
+            const resultSpec = getNewCanvasNodeSpec(CanvasNodeType.Image, { width: node.width, height: node.height });
+            const childMetadata = { ...resultSpec.metadata, prompt, ...(payload.generate ? { status: NODE_STATUS_LOADING, ...generationMetadata } : {}) };
             const placement = readGenerationPlacement(childId);
             const placementToken = {};
             setImageToolSource(null);
@@ -2232,9 +2212,9 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                     type: CanvasNodeType.Image,
                     title: t("canvas.projectPage.maskNodeTitle"),
                     position: { x: anchor.position.x, y: anchor.position.y + anchor.height + 96 },
-                    width: node.width,
-                    height: node.height,
-                    metadata: imageMetadata(maskImage),
+                    width: resultSpec.width,
+                    height: resultSpec.height,
+                    metadata: { ...resultSpec.metadata, ...imageMetadata(maskImage) },
                 }, next, placement, "down");
                 next.push(mask);
                 let last = mask;
@@ -2247,8 +2227,8 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                     type: CanvasNodeType.Image,
                     title: userPrompt.slice(0, 32) || t("canvas.projectPage.maskResult"),
                     position: { x: anchor.position.x + anchor.width + 96, y: anchor.position.y },
-                    width: node.width,
-                    height: node.height,
+                    width: resultSpec.width,
+                    height: resultSpec.height,
                     metadata: childMetadata,
                 }, next, placement, "right", payload.generate ? placementToken : undefined));
                 return next;
@@ -2271,7 +2251,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                 const size = fitNodeSize(uploaded.width, uploaded.height, node.width, node.height);
                 const resultPlacement = readGenerationPlacement();
                 setNodes((prev) => prev.map((item) => item.id === childId
-                    ? settleGeneratedNode(item, { ...item, ...size, metadata: { ...item.metadata, ...imageMetadata(uploaded), prompt, ...generationMetadata } }, prev, resultPlacement, placementToken)
+                    ? settleGeneratedNode(item, { ...item, ...resizeMediaFrame(item, size, "top-left"), metadata: { ...item.metadata, ...imageMetadata(uploaded), prompt, ...generationMetadata } }, prev, resultPlacement, placementToken)
                     : item));
             } catch (error) {
                 if (isGenerationCanceled(error)) return;
@@ -2292,16 +2272,17 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
         setImageToolSource(null);
         const upscaled = await upscaleDataUrl(node.metadata.content, params);
         const image = await uploadImage(upscaled);
-        const size = fitNodeSize(image.width, image.height);
+        const spec = getNewCanvasNodeSpec(CanvasNodeType.Image, fitNodeSize(image.width, image.height));
         const childId = nanoid();
         const child: CanvasNodeData = {
             id: childId,
             type: CanvasNodeType.Image,
             title: "Upscaled Image",
             position: { x: node.position.x + node.width + 96, y: node.position.y },
-            width: size.width,
-            height: size.height,
+            width: spec.width,
+            height: spec.height,
             metadata: {
+                ...spec.metadata,
                 ...imageMetadata(image),
                 prompt: node.metadata?.prompt,
             },
@@ -2339,7 +2320,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                     position: { x: node.position.x + node.width + 96, y: node.position.y },
                     width: imageConfig.width,
                     height: imageConfig.height,
-                    metadata: { prompt, status: NODE_STATUS_LOADING, ...generationMetadata },
+                    metadata: { ...imageConfig.metadata, prompt, status: NODE_STATUS_LOADING, ...generationMetadata },
                 },
             ]);
             setConnections((prev) => [...prev, { id: nanoid(), fromNodeId: node.id, toNodeId: childId }]);
@@ -2355,7 +2336,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                 ).then((items) => items[0]);
                 const uploaded = await uploadImage(image.dataUrl, { signal: controller.signal });
                 const size = fitNodeSize(uploaded.width, uploaded.height, imageConfig.width, imageConfig.height);
-                setNodes((prev) => prev.map((item) => (item.id === childId ? { ...item, width: size.width, height: size.height, metadata: { ...item.metadata, ...imageMetadata(uploaded), prompt, ...generationMetadata } } : item)));
+                setNodes((prev) => prev.map((item) => (item.id === childId ? { ...item, ...resizeMediaFrame(item, size, "top-left"), metadata: { ...item.metadata, ...imageMetadata(uploaded), prompt, ...generationMetadata } } : item)));
             } catch (error) {
                 if (isGenerationCanceled(error)) return;
                 const errorDetails = error instanceof Error ? error.message : t("canvas.projectPage.generationFailed");
@@ -2412,10 +2393,8 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                                       ...node,
                                       type: CanvasNodeType.Audio,
                                       title: first.name,
-                                      position: { x: node.position.x + node.width / 2 - spec.width / 2, y: node.position.y + node.height / 2 - spec.height / 2 },
-                                      width: spec.width,
-                                      height: spec.height,
-                                      metadata: { ...node.metadata, ...audioMetadata(audio), errorDetails: undefined },
+                                      ...(node.type === CanvasNodeType.Audio ? {} : resizeMediaFrame(node, spec)),
+                                      metadata: { ...node.metadata, ...audioMetadata(audio), keepMediaFrame: undefined, errorDetails: undefined },
                                   }
                                 : node,
                         ),
@@ -2432,9 +2411,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                                       ...node,
                                       type: CanvasNodeType.Video,
                                       title: first.name,
-                                      position: { x: node.position.x + node.width / 2 - nextSize.width / 2, y: node.position.y + node.height / 2 - nextSize.height / 2 },
-                                      width: nextSize.width,
-                                      height: nextSize.height,
+                                      ...resizeMediaFrame(node, nextSize),
                                       metadata: { ...node.metadata, ...videoMetadata(video), errorDetails: undefined },
                                   }
                                 : node,
@@ -2671,6 +2648,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                         metadata: {
                             prompt: effectivePrompt,
                             status: NODE_STATUS_LOADING,
+                            keepMediaFrame: imageConfig.metadata?.keepMediaFrame,
                             images: imageIds.map((id) => ({ id, status: NODE_STATUS_LOADING, content: "", naturalWidth: 0, naturalHeight: 0, bytes: 0, mimeType: "" })),
                             primaryImageId: undefined,
                             ...generationMetadata,
@@ -2690,11 +2668,8 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                                     : reuseImageNode
                                       ? {
                                             ...node,
-                                            position: rootNode.position,
-                                            width: rootNode.width,
-                                            height: rootNode.height,
                                             title: rootNode.title,
-                                            metadata: { ...node.metadata, ...rootNode.metadata, content: undefined, storageKey: undefined, naturalWidth: undefined, naturalHeight: undefined, bytes: undefined, mimeType: undefined, errorDetails: undefined },
+                                            metadata: { ...node.metadata, ...rootNode.metadata, keepMediaFrame: node.metadata?.keepMediaFrame, content: undefined, storageKey: undefined, naturalWidth: undefined, naturalHeight: undefined, bytes: undefined, mimeType: undefined, errorDetails: undefined },
                                         }
                                       : isImageNode
                                         ? {
@@ -2729,7 +2704,8 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                                     ? await requestEdit({ ...generationConfig, count: "1" }, effectivePrompt, referenceImages, { signal: controller.signal }).then((items) => items[0])
                                     : await requestGeneration({ ...generationConfig, count: "1" }, effectivePrompt, { signal: controller.signal }).then((items) => items[0]);
                                 const uploaded = await uploadImage(image.dataUrl, { signal: controller.signal });
-                                const imageSize = fitNodeSize(uploaded.width, uploaded.height, imageConfig.width, imageConfig.height);
+                                const legacySize = NODE_DEFAULT_SIZE[CanvasNodeType.Image];
+                                const imageSize = fitNodeSize(uploaded.width, uploaded.height, legacySize.width, legacySize.height);
                                 const item: CanvasNodeImage = { id: imageId, status: NODE_STATUS_SUCCESS, content: uploaded.url, storageKey: uploaded.storageKey, naturalWidth: uploaded.width, naturalHeight: uploaded.height, bytes: uploaded.bytes, mimeType: uploaded.mimeType };
                                 const resultPlacement = placementToken ? readGenerationPlacement() : placement;
                                 setNodes((prev) =>
@@ -2737,11 +2713,9 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                                         if (node.id !== rootId) return node;
                                         const images = node.metadata?.images?.map((image) => (image.id === imageId ? item : image)) || [];
                                         if (node.metadata?.primaryImageId) return { ...node, metadata: { ...node.metadata, images } };
-                                        const center = { x: node.position.x + node.width / 2, y: node.position.y + node.height / 2 };
                                         return settleGeneratedNode(node, {
                                             ...node,
-                                            position: { x: center.x - imageSize.width / 2, y: center.y - imageSize.height / 2 },
-                                            ...imageSize,
+                                            ...resizeMediaFrame(node, imageSize),
                                             metadata: {
                                                 ...node.metadata,
                                                 content: item.content,
@@ -2790,7 +2764,8 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                 }
 
                 if (mode === "video") {
-                    const spec = nodeSizeFromRatio(generationConfig.size, NODE_DEFAULT_SIZE[CanvasNodeType.Video].width, NODE_DEFAULT_SIZE[CanvasNodeType.Video].height) || NODE_DEFAULT_SIZE[CanvasNodeType.Video];
+                    const legacy = NODE_DEFAULT_SIZE[CanvasNodeType.Video];
+                    const spec = getNewCanvasNodeSpec(CanvasNodeType.Video, nodeSizeFromRatio(generationConfig.size, legacy.width, legacy.height) || legacy);
                     const isEmptyVideoNode = sourceNode?.type === CanvasNodeType.Video && !sourceNode.metadata?.content;
                     const reuseVideoNode = sourceNode?.type === CanvasNodeType.Video && (overwriteExisting || isEmptyVideoNode);
                     const videoId = reuseVideoNode ? nodeId : nanoid();
@@ -2807,6 +2782,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                             status: NODE_STATUS_LOADING,
                             model: generationConfig.model,
                             size: generationConfig.size,
+                            keepMediaFrame: spec.metadata?.keepMediaFrame,
                             seconds: generationConfig.videoSeconds,
                             vquality: generationConfig.vquality,
                             generateAudio: generationConfig.videoGenerateAudio,
@@ -2820,7 +2796,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                     const placement = readGenerationPlacement();
                     setNodes((prev) =>
                         reuseVideoNode
-                            ? prev.map((node) => (node.id === nodeId ? { ...node, ...videoNode, metadata: { ...videoNode.metadata, panelPinned: node.metadata?.panelPinned } } : node))
+                            ? prev.map((node) => (node.id === nodeId ? { ...node, ...videoNode, width: node.width, height: node.height, position: node.position, metadata: { ...videoNode.metadata, keepMediaFrame: node.metadata?.keepMediaFrame, panelPinned: node.metadata?.panelPinned } } : node))
                             : [...prev.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, status: NODE_STATUS_SUCCESS } } : node)), placeGeneratedNode(videoNode, prev, placement, "right", placementToken)],
                     );
                     if (!reuseVideoNode) setConnections((prev) => [...prev, { id: nanoid(), fromNodeId: nodeId, toNodeId: videoId }]);
@@ -2842,7 +2818,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                 }
 
                 if (mode === "audio") {
-                    const spec = NODE_DEFAULT_SIZE[CanvasNodeType.Audio];
+                    const spec = getNewCanvasNodeSpec(CanvasNodeType.Audio);
                     const isEmptyAudioNode = sourceNode?.type === CanvasNodeType.Audio && !sourceNode.metadata?.content;
                     const reuseAudioNode = sourceNode?.type === CanvasNodeType.Audio && (overwriteExisting || isEmptyAudioNode);
                     const audioId = reuseAudioNode ? nodeId : nanoid();
@@ -2893,7 +2869,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                     metadata: {
                         prompt: effectivePrompt,
                         status: NODE_STATUS_LOADING,
-                        fontSize: 14,
+                        fontSize: reuseTextNode ? sourceNode.metadata?.fontSize ?? 14 : 14,
                         model: generationConfig.model,
                         reasoningEffort: generationConfig.reasoningEffort,
                         textCount,
@@ -3136,7 +3112,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                         return {
                             ...item,
                             type: CanvasNodeType.Image,
-                            ...(makePrimary ? { width: imageSize.width, height: imageSize.height, ...(imageId ? { position: { x: item.position.x + item.width / 2 - imageSize.width / 2, y: item.position.y + item.height / 2 - imageSize.height / 2 } } : {}) } : {}),
+                            ...(makePrimary ? resizeMediaFrame(item, imageSize, imageId ? "center" : "top-left") : {}),
                             metadata: {
                                 ...item.metadata,
                                 ...(makePrimary ? imageMetadata(uploadedImage) : { status: NODE_STATUS_SUCCESS }),
@@ -3232,23 +3208,19 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
             const storedImage = image.storageKey ? { url: image.dataUrl, storageKey: image.storageKey, width: 1, height: 1, bytes: 0, mimeType: "image/png" } : await uploadImage(image.dataUrl);
             await ensureImagePreview(storedImage.storageKey);
             const meta = storedImage.width === 1 && storedImage.height === 1 ? await readImageMeta(storedImage.url) : storedImage;
-            const config = fitNodeSize(meta.width, meta.height);
             const center = screenToCanvas((containerRef.current?.getBoundingClientRect().left || 0) + size.width / 2, (containerRef.current?.getBoundingClientRect().top || 0) + size.height / 2);
-            const id = `image-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-            const node: CanvasNodeData = {
-                id,
-                type: CanvasNodeType.Image,
+            const node = {
+                ...createCanvasNode(CanvasNodeType.Image, center, {
+                    ...imageMetadata({ ...storedImage, width: meta.width, height: meta.height }),
+                    prompt: image.prompt,
+                }, fitNodeSize(meta.width, meta.height)),
                 title: image.prompt.slice(0, 32) || "Generated Image",
-                position: { x: center.x - config.width / 2, y: center.y - config.height / 2 },
-                width: config.width,
-                height: config.height,
-                metadata: { ...imageMetadata({ ...storedImage, width: meta.width, height: meta.height }), prompt: image.prompt },
             };
 
             setNodes((prev) => [...prev, node]);
-            setSelectedNodeIds(new Set([id]));
+            setSelectedNodeIds(new Set([node.id]));
             setSelectedConnectionId(null);
-            setDialogNodeId(id);
+            setDialogNodeId(node.id);
         },
         [screenToCanvas, size.height, size.width],
     );
@@ -3275,21 +3247,16 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
             } else if (payload.kind === "video") {
                 const spec = NODE_DEFAULT_SIZE[CanvasNodeType.Video];
                 const center = screenToCanvas((containerRef.current?.getBoundingClientRect().left || 0) + size.width / 2, (containerRef.current?.getBoundingClientRect().top || 0) + size.height / 2);
-                const id = `video-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-                const nextSize = fitNodeSize(payload.width || spec.width, payload.height || spec.height, VIDEO_NODE_MAX_WIDTH, VIDEO_NODE_MAX_HEIGHT);
-                setNodes((prev) => [
-                    ...prev,
-                    {
-                        id,
-                        type: CanvasNodeType.Video,
-                        title: payload.title,
-                        position: { x: center.x - nextSize.width / 2, y: center.y - nextSize.height / 2 },
-                        width: nextSize.width,
-                        height: nextSize.height,
-                        metadata: { content: payload.url, storageKey: payload.storageKey, status: NODE_STATUS_SUCCESS, naturalWidth: payload.width, naturalHeight: payload.height },
-                    },
-                ]);
-                setSelectedNodeIds(new Set([id]));
+                const legacySize = fitNodeSize(payload.width || spec.width, payload.height || spec.height, VIDEO_NODE_MAX_WIDTH, VIDEO_NODE_MAX_HEIGHT);
+                const node = {
+                    ...createCanvasNode(CanvasNodeType.Video, center, {
+                        content: payload.url, storageKey: payload.storageKey, status: NODE_STATUS_SUCCESS,
+                        naturalWidth: payload.width, naturalHeight: payload.height,
+                    }, legacySize),
+                    title: payload.title,
+                };
+                setNodes((prev) => [...prev, node]);
+                setSelectedNodeIds(new Set([node.id]));
             } else {
                 insertAssistantImage({ id: `asset-${Date.now()}`, prompt: payload.title, dataUrl: payload.dataUrl, storageKey: payload.storageKey });
             }

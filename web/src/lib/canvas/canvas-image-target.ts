@@ -1,6 +1,6 @@
 import { nanoid } from "nanoid";
 
-import { fitNodeSize } from "@/lib/canvas/canvas-node-size";
+import { fitNodeSize, resizeMediaFrame } from "@/lib/canvas/canvas-node-size";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 
 export type CanvasImageTarget = { nodeId: string; imageId: string };
@@ -13,8 +13,7 @@ export function applyImagePrimary(node: CanvasNodeData, imageId: string): Canvas
     const size = node.metadata?.freeResize || isPrimary ? { width: node.width, height: node.height } : fitNodeSize(image.naturalWidth, image.naturalHeight, edge, edge);
     return {
         ...node,
-        position: { x: node.position.x + node.width / 2 - size.width / 2, y: node.position.y + node.height / 2 - size.height / 2 },
-        ...size,
+        ...resizeMediaFrame(node, size),
         metadata: {
             ...node.metadata,
             content: image.content,
@@ -55,15 +54,16 @@ export function getCanvasImageNode(node: CanvasNodeData, imageId?: string, expan
 }
 
 export function createCanvasImageCopy(node: CanvasNodeData): CanvasNodeData {
-    const edge = Math.max(node.width, node.height);
-    const size = fitNodeSize(node.metadata?.naturalWidth || node.width, node.metadata?.naturalHeight || node.height, edge, edge);
     return {
         id: nanoid(),
         type: CanvasNodeType.Image,
         title: node.title,
-        position: { x: node.position.x + node.width * 2 + 96, y: node.position.y + node.height / 2 - size.height / 2 },
-        ...size,
+        position: { x: node.position.x + node.width * 2 + 96, y: node.position.y },
+        width: node.width,
+        height: node.height,
         metadata: {
+            keepMediaFrame: node.metadata?.keepMediaFrame,
+            freeResize: node.metadata?.freeResize,
             content: node.metadata?.content,
             storageKey: node.metadata?.storageKey,
             naturalWidth: node.metadata?.naturalWidth,

@@ -8,7 +8,7 @@ import { retainWorkflowMedia } from "@/services/workflow-drafts";
 import { fetchLibraryItem, uploadPublicFile } from "./admin";
 import type { CanvasConnection, CanvasNodeData, Position } from "@/types/canvas";
 
-const metadataKeys = ["content", "composerContent", "prompt", "fontSize", "generationMode", "generationType", "reasoningEffort", "size", "quality", "background", "count", "textCount", "primaryTextId", "seconds", "vquality", "generateAudio", "watermark", "videoMode", "audioVoice", "audioFormat", "audioSpeed", "audioInstructions", "naturalWidth", "naturalHeight", "freeResize", "primaryImageId", "mimeType", "bytes", "durationMs", "groupId"] as const;
+const metadataKeys = ["content", "composerContent", "prompt", "fontSize", "generationMode", "generationType", "reasoningEffort", "size", "quality", "background", "count", "textCount", "primaryTextId", "seconds", "vquality", "generateAudio", "watermark", "videoMode", "audioVoice", "audioFormat", "audioSpeed", "audioInstructions", "naturalWidth", "naturalHeight", "freeResize", "keepMediaFrame", "primaryImageId", "mimeType", "bytes", "durationMs", "groupId"] as const;
 const digest = async (blob: Blob) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer())), value => value.toString(16).padStart(2, "0")).join("");
 
 export function resolveWorkflowModel(config: AiConfig, binding: WorkflowDocument["models"][string]) {

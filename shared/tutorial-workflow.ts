@@ -10,7 +10,7 @@ export type WorkflowMetadata = {
     texts?: { id: string; status: "idle" | "success"; content: string }[]; primaryTextId?: string;
     seconds?: string; vquality?: string; generateAudio?: string; watermark?: string; videoMode?: string;
     audioVoice?: string; audioFormat?: string; audioSpeed?: string; audioInstructions?: string;
-    references?: string[]; naturalWidth?: number; naturalHeight?: number; freeResize?: boolean;
+    references?: string[]; naturalWidth?: number; naturalHeight?: number; freeResize?: boolean; keepMediaFrame?: boolean;
     images?: { id: string; status: "idle" | "success"; content: string; storageKey?: string; naturalWidth: number; naturalHeight: number; bytes: number; mimeType: string }[];
     primaryImageId?: string; storageKey?: string; mimeType?: string; bytes?: number; durationMs?: number; groupId?: string;
 };

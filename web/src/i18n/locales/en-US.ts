@@ -435,7 +435,7 @@ export default {
             alwaysShowPanels: "Always show panels",
             alwaysShowPanelsDescription: "Keep generation panels visible by default. Each pin can override this setting; manually pinned panels stay visible when this is off.",
             matchNodePanelWidth: "Match node width to panel width",
-            matchNodePanelWidthDescription: "New image, text, video, and generation config nodes start with the same width as their panels.",
+            matchNodePanelWidthDescription: "New text, image, video, audio, and generation config nodes start at 400 × 282 canvas pixels, matching their panel width.",
             hideImageBackground: "Hide image node backgrounds",
             hideImageBackgroundDescription: "Hide the card fill without changing the original image or generation parameters.",
             showAgent: "Agent",
