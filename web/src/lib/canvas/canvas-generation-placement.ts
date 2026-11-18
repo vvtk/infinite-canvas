@@ -40,7 +40,8 @@ export function readGenerationPanelSizes(container: HTMLElement | null, scale: n
 }
 
 export function reservedGenerationPanel(nodeType: CanvasNodeData["type"]): PanelSize {
-    return { width: generationPanelWidth(nodeType), height: PANEL_HEIGHT_RESERVE };
+    const hasGrowingPrompt = nodeType === CanvasNodeType.Text || nodeType === CanvasNodeType.Image || nodeType === CanvasNodeType.Video;
+    return { width: generationPanelWidth(nodeType), height: hasGrowingPrompt ? 416 : PANEL_HEIGHT_RESERVE };
 }
 
 function occupiedRects(node: CanvasNodeData, placement: GenerationPlacement): Rect[] {
