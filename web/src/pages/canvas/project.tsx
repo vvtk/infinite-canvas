@@ -23,7 +23,7 @@ import { useAssetStore } from "@/stores/use-asset-store";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { cropDataUrl, splitDataUrl, upscaleDataUrl } from "@/lib/canvas/canvas-image-data";
 import { fitNodeSize, nodeSizeFromRatio } from "@/lib/canvas/canvas-node-size";
-import { placeGeneratedNode, readGenerationPanelSizes, RESERVED_GENERATION_PANEL, settleGeneratedNode, showsGenerationPanel, type GenerationPlacement } from "@/lib/canvas/canvas-generation-placement";
+import { placeGeneratedNode, readGenerationPanelSizes, reservedGenerationPanel, settleGeneratedNode, showsGenerationPanel, type GenerationPlacement } from "@/lib/canvas/canvas-generation-placement";
 import { captureVideoFrame, type VideoFramePosition } from "@/lib/canvas/canvas-video-frame";
 import { App, Button, Modal } from "antd";
 import { NODE_DEFAULT_SIZE, getNodeSpec } from "@/constant/canvas";
@@ -319,7 +319,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
             panelSize: (node) => {
                 const definition = getNodeDefinition(node.type);
                 if (!showsGenerationPanel(node, alwaysShow, openNodeId, definition?.hidePanel)) return undefined;
-                return sizes.get(node.id) ?? (definition?.Panel ? undefined : RESERVED_GENERATION_PANEL);
+                return sizes.get(node.id) ?? (definition?.Panel ? undefined : reservedGenerationPanel(node.type));
             },
         };
     }, []);
@@ -3343,7 +3343,6 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                     inputs={configInputsById.get(panelNode.id) || []}
                     connectedNodes={connectedNodesByNodeId.get(panelNode.id) || []}
                     onChange={(composerContent) => handleConfigNodeChange(panelNode.id, { composerContent })}
-                    onClose={() => setDialogNodeId(null)}
                     onDisconnectReference={disconnectNodeReference}
                     onStartReferenceSelection={startNodeReferenceSelection}
                 />

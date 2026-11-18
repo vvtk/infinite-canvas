@@ -1,6 +1,11 @@
 import { CanvasNodeType, type CanvasNodeData, type Position } from "@/types/canvas";
 
 export const GENERATION_PANEL_WIDTH = 600;
+export const CONFIG_COMPOSER_WIDTH = 400;
+
+export function generationPanelWidth(nodeType: CanvasNodeData["type"]) {
+    return nodeType === CanvasNodeType.Config ? CONFIG_COMPOSER_WIDTH : GENERATION_PANEL_WIDTH;
+}
 // Includes the top padding and enough room for the built-in prompt panel or config composer.
 const PANEL_HEIGHT_RESERVE = 384;
 const GAP = 24;
@@ -25,7 +30,9 @@ export function readGenerationPanelSizes(container: HTMLElement | null, scale: n
     return sizes;
 }
 
-export const RESERVED_GENERATION_PANEL = { width: GENERATION_PANEL_WIDTH, height: PANEL_HEIGHT_RESERVE };
+export function reservedGenerationPanel(nodeType: CanvasNodeData["type"]): PanelSize {
+    return { width: generationPanelWidth(nodeType), height: PANEL_HEIGHT_RESERVE };
+}
 
 function occupiedRects(node: CanvasNodeData, placement: GenerationPlacement): Rect[] {
     const { x, y } = node.position;
