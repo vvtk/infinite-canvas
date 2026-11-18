@@ -102,10 +102,16 @@ function WorkflowSession({ id, accountId }: { id?: string; accountId?: string })
                         next.project = { ...next.project, nodes: prepared.nodes, connections: prepared.connections };
                     }
                     const incoming = location.state as { workflowData?: Partial<LibraryData>; workflowPublished?: boolean; workflowPosition?: number } | null;
-                    const { workflow: _flow, workflowSummary: _summary, ...data } = item?.data || next.data;
-                    next = { ...next, tutorialId, revision: item?.revision, data: { ...next.data, ...data, ...incoming?.workflowData, format: "workflow" }, published: incoming?.workflowPublished ?? item?.published ?? false, position: incoming?.workflowPosition ?? item?.position ?? 0, dirty: Boolean(incoming?.workflowData) };
-                    delete (next.data as LibraryData).workflow;
-                    delete (next.data as LibraryData).workflowSummary;
+                    const { workflow: _flow, workflowSummary: _summary, ...data } = { ...next.data, ...item?.data, ...incoming?.workflowData };
+                    next = {
+                        ...next,
+                        tutorialId,
+                        revision: item?.revision,
+                        data: { ...data, format: "workflow" },
+                        published: incoming?.workflowPublished ?? item?.published ?? false,
+                        position: incoming?.workflowPosition ?? item?.position ?? 0,
+                        dirty: Boolean(incoming?.workflowData),
+                    };
                 }
                 controller.signal.throwIfAborted();
                 keep.current.project = next.project;
