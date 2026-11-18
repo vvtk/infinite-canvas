@@ -732,27 +732,23 @@ function ImageNodeContent(props: NodeContentRendererProps) {
     );
 }
 
-function EmptyImageContent({ node, theme }: NodeContentRendererProps) {
-    const { t } = useTranslation();
+function EmptyMediaContent({ node, theme, icon, label }: Pick<NodeContentRendererProps, "node" | "theme"> & { icon: ReactNode; label: string }) {
     return (
         <div className="flex h-full w-full flex-col items-center justify-center gap-3" style={{ color: theme.node.placeholder, zoom: nodeContentScale(node.width, node.height) }}>
-            <div className="flex size-14 items-center justify-center rounded-2xl" style={{ background: theme.toolbar.activeBg }}>
-                <ImageIcon className="size-6 opacity-30" />
-            </div>
-            <span className="text-[10px] tracking-[0.18em] opacity-50">{t("canvas.node.emptyImage")}</span>
+            {icon}
+            <span className="text-sm">{label}</span>
         </div>
     );
 }
 
+function EmptyImageContent({ node, theme }: NodeContentRendererProps) {
+    const { t } = useTranslation();
+    return <EmptyMediaContent node={node} theme={theme} icon={<ImageIcon className="size-7 opacity-35" />} label={t("canvas.node.emptyImage")} />;
+}
+
 function VideoNodeContent({ node, theme }: NodeContentRendererProps) {
     const { t } = useTranslation();
-    if (!node.metadata?.content)
-        return (
-            <div className="flex h-full w-full flex-col items-center justify-center gap-3" style={{ color: theme.node.placeholder, zoom: nodeContentScale(node.width, node.height) }}>
-                <Video className="size-7 opacity-35" />
-                <span className="text-sm">{t("canvas.node.emptyVideo")}</span>
-            </div>
-        );
+    if (!node.metadata?.content) return <EmptyMediaContent node={node} theme={theme} icon={<Video className="size-7 opacity-35" />} label={t("canvas.node.emptyVideo")} />;
     return <video src={node.metadata.content} controls className="h-full w-full rounded-[18px] bg-black object-contain" data-canvas-video={node.id} data-canvas-no-zoom />;
 }
 
