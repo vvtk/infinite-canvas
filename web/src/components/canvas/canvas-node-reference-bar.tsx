@@ -7,6 +7,7 @@ import { canvasThemes } from "@/lib/canvas-theme";
 import { getNodeDefinition } from "@/lib/canvas/node-registry";
 import { getGroupResourceNodes } from "@/lib/canvas/canvas-resource-references";
 import { getImagePreviewRevision, previewUrlFor, subscribeImagePreviews } from "@/services/image-storage";
+import { useConfigStore } from "@/stores/use-config-store";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 
@@ -31,6 +32,7 @@ interface CanvasNodeReferenceBarProps {
 export function CanvasNodeReferenceBar({ nodeId, nodes, connectedNodes, onDisconnect, onStartSelection, onUpload }: CanvasNodeReferenceBarProps) {
     const { t } = useTranslation();
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const showCanvasReferencePicker = useConfigStore((state) => state.canvasPreferences.showCanvasReferencePicker);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const actionClassName = "grid size-12 shrink-0 place-items-center rounded-xl border bg-transparent transition hover:opacity-70";
     const actionStyle = { borderColor: theme.toolbar.border, color: theme.node.muted };
@@ -59,7 +61,7 @@ export function CanvasNodeReferenceBar({ nodeId, nodes, connectedNodes, onDiscon
                         </button>
                     </>
                 )}
-                {onStartSelection && (
+                {showCanvasReferencePicker && onStartSelection && (
                     <button type="button" className={actionClassName} style={actionStyle} title={t("canvas.references.select")} aria-label={t("canvas.references.select")} onClick={() => onStartSelection(nodeId)}>
                         {onUpload ? <ScanLine className="size-4" /> : <Plus className="size-4" />}
                     </button>

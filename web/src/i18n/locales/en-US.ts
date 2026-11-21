@@ -434,6 +434,8 @@ export default {
             title: "Canvas settings",
             alwaysShowPanels: "Always show panels",
             alwaysShowPanelsDescription: "Keep generation panels visible by default. Each pin can override this setting; manually pinned panels stay visible when this is off.",
+            showCanvasReferencePicker: "Show canvas reference picker",
+            showCanvasReferencePickerDescription: "Show a button in the reference bar to add existing canvas nodes as references.",
             matchNodePanelWidth: "Match node width to panel width",
             matchNodePanelWidthDescription: "New text, image, video, audio, and generation config nodes start at 400 × 282 canvas pixels, matching their panel width.",
             hideImageBackground: "Hide image node backgrounds",

@@ -434,6 +434,8 @@ export default {
             title: "画布配置",
             alwaysShowPanels: "面板一直显示",
             alwaysShowPanelsDescription: "默认保持生成面板显示，可用各面板图钉单独固定或取消固定；关闭后，手动固定的面板仍保持显示。",
+            showCanvasReferencePicker: "显示从画布选择参考节点",
+            showCanvasReferencePickerDescription: "在参考栏显示入口，可将画布上已有的节点添加为参考。",
             matchNodePanelWidth: "节点和面板大小保持一致",
             matchNodePanelWidthDescription: "新建文字、图片、视频、音频和生成配置节点时，统一使用 400 × 282 的画布尺寸，与面板等宽。",
             hideImageBackground: "隐藏图片节点背景",
