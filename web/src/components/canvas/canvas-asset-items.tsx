@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import type { CanvasTheme } from "@/lib/canvas-theme";
 import type { AssetKind } from "@/stores/use-asset-store";
 
-export const IMAGE_ASSET_DRAG_TYPE = "application/x-infinite-canvas-image-asset";
+import { CANVAS_ASSET_DRAG_TYPE, type CanvasAssetDrag } from "@/lib/canvas/canvas-asset-transfer";
 
 export const ASSET_GROUPS = [
     { kind: "image", icon: ImageIcon },
@@ -36,7 +36,7 @@ export function CanvasAssetGroup({ kind, count, children }: { kind: AssetKind; c
     </div>;
 }
 
-export function CanvasAssetCard({ asset, theme, onInsert, onRemove, disabled, loading, insertLabel, dragAssetId }: {
+export function CanvasAssetCard({ asset, theme, onInsert, onRemove, disabled, loading, insertLabel, dragAsset }: {
     asset: AssetPreview;
     theme: CanvasTheme;
     onInsert: () => void;
@@ -44,17 +44,17 @@ export function CanvasAssetCard({ asset, theme, onInsert, onRemove, disabled, lo
     disabled?: boolean;
     loading?: boolean;
     insertLabel?: string;
-    dragAssetId?: string;
+    dragAsset?: CanvasAssetDrag;
 }) {
     const { t } = useTranslation();
     const label = insertLabel || t("canvas.sidePanel.inserted");
     const mediaClass = "size-full object-cover transition duration-300 group-hover:scale-[1.04]";
-    const draggable = Boolean(dragAssetId && !disabled);
+    const draggable = Boolean(dragAsset && !disabled);
     return <div
         title={asset.title}
         draggable={draggable}
-        onDragStart={draggable && dragAssetId ? (event) => {
-            event.dataTransfer.setData(IMAGE_ASSET_DRAG_TYPE, dragAssetId);
+        onDragStart={draggable && dragAsset ? (event) => {
+            event.dataTransfer.setData(CANVAS_ASSET_DRAG_TYPE, JSON.stringify(dragAsset));
             event.dataTransfer.effectAllowed = "copy";
         } : undefined}
         className={cn("group relative aspect-square overflow-hidden rounded-xl border transition duration-200 hover:-translate-y-0.5 hover:shadow-lg", draggable && "cursor-grab active:cursor-grabbing")}

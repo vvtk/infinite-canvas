@@ -7,6 +7,7 @@ import { motion } from "motion/react";
 import { useTranslation } from "react-i18next";
 
 import { canvasThemes, type CanvasTheme } from "@/lib/canvas-theme";
+import { buildAssetInsertPayload } from "@/lib/canvas/canvas-asset-transfer";
 import { exportCanvasNodes } from "@/lib/canvas/canvas-export";
 import { getNodeDefinition } from "@/lib/canvas/node-registry";
 import { cn } from "@/lib/utils";
@@ -14,7 +15,7 @@ import { PromptDetailDialog } from "@/pages/prompts/components/prompt-detail-dia
 import { fetchSourcePrompts, fetchPublicPromptSources, type Prompt } from "@/services/api/prompts";
 import { uploadMediaFile } from "@/services/file-storage";
 import { previewUrlFor, subscribeImagePreviews, getImagePreviewRevision, uploadImage } from "@/services/image-storage";
-import { useAssetStore, type Asset } from "@/stores/use-asset-store";
+import { useAssetStore } from "@/stores/use-asset-store";
 import { fetchAdminWorkflows, fetchLibrary, type LibraryItem } from "@/services/api/admin";
 import { Streamdown } from "streamdown";
 import { CANVAS_SIDE_PANEL_MAX_WIDTH, CANVAS_SIDE_PANEL_MIN_WIDTH, CANVAS_SIDE_PANEL_MOTION_MS, CANVAS_SIDE_PANEL_NAV_WIDTH as NAV_WIDTH, useCanvasSidePanelStore, type CanvasSidePanelTab as PanelTab } from "@/stores/use-canvas-side-panel-store";
@@ -40,6 +41,8 @@ type Props = {
     onPreviewNode: (nodeId: string) => void;
     onHoverNode: (nodeId: string | null) => void;
     onInsertAsset: (payload: InsertAssetPayload) => void;
+    onInsertPublicAsset: (id: string) => void;
+    insertingPublicAsset: string | null;
     onInsertWorkflow: (id: string) => Promise<void>;
     onSave: () => Promise<void>;
 };
@@ -60,7 +63,7 @@ const STATUS_COLOR: Record<string, string> = {
     idle: "transparent",
 };
 
-export function CanvasSidePanel({ projectId, workflow, nodes, selectedNodeIds, onFocusNode, onPreviewNode, onHoverNode, onInsertAsset, onInsertWorkflow, onSave }: Props) {
+export function CanvasSidePanel({ projectId, workflow, nodes, selectedNodeIds, onFocusNode, onPreviewNode, onHoverNode, onInsertAsset, onInsertPublicAsset, insertingPublicAsset, onInsertWorkflow, onSave }: Props) {
     const { t } = useTranslation();
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const tab = useCanvasSidePanelStore(state => state.tab);
@@ -147,7 +150,7 @@ export function CanvasSidePanel({ projectId, workflow, nodes, selectedNodeIds, o
                     <div className={cn("min-h-0 flex-1 overflow-hidden", tab === "canvas" ? "" : "hidden")}><CanvasNodesTab nodes={nodes} selectedNodeIds={selectedNodeIds} onFocusNode={onFocusNode} onPreviewNode={onPreviewNode} onHoverNode={onHoverNode} theme={theme} /></div>
                     <div className={cn("min-h-0 flex-1 overflow-hidden", tab === "projects" ? "" : "hidden")}>{workflow ? <CanvasWorkflowsTab tutorialId={workflow.id} busy={workflow.busy} enabled={tab === "projects"} theme={theme} /> : <CanvasProjectsTab projectId={projectId} theme={theme} />}</div>
                     <div className={cn("min-h-0 flex-1 overflow-hidden", tab === "tutorials" ? "" : "hidden")}><CanvasTutorialsTab theme={theme} onInsert={onInsertWorkflow} /></div>
-                    <div className={cn("min-h-0 flex-1 overflow-hidden", tab === "assets" ? "" : "hidden")}><CanvasAssetsTab onInsert={onInsertAsset} theme={theme} /></div>
+                    <div className={cn("min-h-0 flex-1 overflow-hidden", tab === "assets" ? "" : "hidden")}><CanvasAssetsTab onInsert={onInsertAsset} onInsertPublic={onInsertPublicAsset} insertingPublicAsset={insertingPublicAsset} theme={theme} /></div>
                     <div className={cn("min-h-0 flex-1 overflow-hidden", tab === "prompts" ? "" : "hidden")}><CanvasPromptsTab onInsert={onInsertAsset} theme={theme} /></div>
                     <button type="button" className="absolute inset-y-0 right-0 z-40 w-4 translate-x-1/2 cursor-col-resize" onPointerDown={startResize} aria-label={t("canvas.sidePanel.resize")} />
                 </div>
@@ -519,13 +522,12 @@ function CheckMark({ checked, theme }: { checked: boolean; theme: CanvasTheme })
 // Assets tab: collapsible type groups, tag filtering, and click-to-insert.
 // ---------------------------------------------------------------------------
 
-function buildInsertPayload(asset: Asset): InsertAssetPayload {
-    if (asset.kind === "text") return { kind: "text", content: asset.data.content, title: asset.title };
-    if (asset.kind === "video") return { kind: "video", url: asset.data.url, storageKey: asset.data.storageKey, title: asset.title, width: asset.data.width, height: asset.data.height };
-    return { kind: "image", dataUrl: asset.data.dataUrl, storageKey: asset.data.storageKey, title: asset.title };
-}
-
-const CanvasAssetsTab = memo(function CanvasAssetsTab({ onInsert, theme }: { onInsert: (payload: InsertAssetPayload) => void; theme: CanvasTheme }) {
+const CanvasAssetsTab = memo(function CanvasAssetsTab({ onInsert, onInsertPublic, insertingPublicAsset, theme }: {
+    onInsert: (payload: InsertAssetPayload) => void;
+    onInsertPublic: (id: string) => void;
+    insertingPublicAsset: string | null;
+    theme: CanvasTheme;
+}) {
     const { message } = App.useApp();
     const { t } = useTranslation();
     const assets = useAssetStore((state) => state.assets);
@@ -610,7 +612,7 @@ const CanvasAssetsTab = memo(function CanvasAssetsTab({ onInsert, theme }: { onI
                     {groups.length ? (
                         <div className="space-y-1">
                             {groups.map(group => <CanvasAssetGroup key={group.kind} kind={group.kind} count={group.items.length}>
-                                {group.items.map(asset => <CanvasAssetCard key={asset.id} asset={asset} theme={theme} dragAssetId={asset.kind === "image" ? asset.id : undefined} onInsert={() => onInsert(buildInsertPayload(asset))} onRemove={() => (removeAsset(asset.id), message.success(t("canvas.sidePanel.assetRemoved")))} />)}
+                                {group.items.map(asset => <CanvasAssetCard key={asset.id} asset={asset} theme={theme} dragAsset={{ source: "mine", id: asset.id }} onInsert={() => onInsert(buildAssetInsertPayload(asset))} onRemove={() => (removeAsset(asset.id), message.success(t("canvas.sidePanel.assetRemoved")))} />)}
                             </CanvasAssetGroup>)}
                         </div>
                     ) : (
@@ -618,7 +620,7 @@ const CanvasAssetsTab = memo(function CanvasAssetsTab({ onInsert, theme }: { onI
                     )}
                 </div>
             </div>
-            <CanvasPublicAssets active={scope === "public"} keyword={keyword} onInsert={onInsert} />
+            <CanvasPublicAssets active={scope === "public"} keyword={keyword} inserting={insertingPublicAsset} onInsert={onInsertPublic} />
         </div>
     );
 });
