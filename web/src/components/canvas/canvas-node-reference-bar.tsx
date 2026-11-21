@@ -1,6 +1,6 @@
-import { FileText, Image as ImageIcon, Music2, Plus, Puzzle, Video, X } from "lucide-react";
+import { FileText, Image as ImageIcon, Music2, Plus, Puzzle, ScanLine, Video, X } from "lucide-react";
 import { Popover } from "antd";
-import { useSyncExternalStore } from "react";
+import { useRef, useSyncExternalStore, type DragEvent } from "react";
 import { useTranslation } from "react-i18next";
 
 import { canvasThemes } from "@/lib/canvas-theme";
@@ -10,18 +10,60 @@ import { getImagePreviewRevision, previewUrlFor, subscribeImagePreviews } from "
 import { useThemeStore } from "@/stores/use-theme-store";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 
-export function CanvasNodeReferenceBar({ nodeId, nodes, connectedNodes, onDisconnect, onStartSelection }: { nodeId: string; nodes: CanvasNodeData[]; connectedNodes: CanvasNodeData[]; onDisconnect?: (fromNodeId: string, toNodeId: string) => void; onStartSelection?: (nodeId: string) => void }) {
+const referenceFileTypes = "image/*,video/*,audio/mpeg,audio/wav,audio/x-wav,audio/wave,audio/vnd.wave,.mp3,.wav";
+
+function preventFileDrop(event: DragEvent<HTMLDivElement>) {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = "none";
+}
+
+interface CanvasNodeReferenceBarProps {
+    nodeId: string;
+    nodes: CanvasNodeData[];
+    connectedNodes: CanvasNodeData[];
+    onDisconnect?: (fromNodeId: string, toNodeId: string) => void;
+    onStartSelection?: (nodeId: string) => void;
+    onUpload?: (nodeId: string, files: File[]) => void;
+}
+
+export function CanvasNodeReferenceBar({ nodeId, nodes, connectedNodes, onDisconnect, onStartSelection, onUpload }: CanvasNodeReferenceBarProps) {
     const { t } = useTranslation();
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const fileInputRef = useRef<HTMLInputElement>(null);
+    const actionClassName = "grid size-12 shrink-0 place-items-center rounded-xl border bg-transparent transition hover:opacity-70";
+    const actionStyle = { borderColor: theme.toolbar.border, color: theme.node.muted };
     const references = connectedNodes.flatMap((sourceNode) => (sourceNode.type === CanvasNodeType.Group ? getGroupResourceNodes(sourceNode.id, nodes) : [sourceNode]).map((node) => ({ node, sourceNodeId: sourceNode.id })));
     return (
-        <div className="mb-2">
+        <div className="mb-2" onDragOver={onUpload ? preventFileDrop : undefined} onDrop={onUpload ? preventFileDrop : undefined}>
             <div data-canvas-panel-heading className="mb-1.5 text-[11px] font-medium" style={{ color: theme.node.muted }}>{t("canvas.references.title")}</div>
             <div className="thin-scrollbar flex min-h-12 gap-2 overflow-x-auto pb-1">
                 {references.map(({ node, sourceNodeId }) => <ReferenceItem key={`${sourceNodeId}:${node.id}`} node={node} onRemove={() => onDisconnect?.(sourceNodeId, nodeId)} />)}
-                <button type="button" className="grid size-12 shrink-0 place-items-center rounded-xl border bg-transparent transition hover:opacity-70" style={{ borderColor: theme.toolbar.border, color: theme.node.muted }} title={t("canvas.references.select")} onClick={() => onStartSelection?.(nodeId)}>
-                    <Plus className="size-4" />
-                </button>
+                {onUpload && (
+                    <>
+                        <input
+                            ref={fileInputRef}
+                            type="file"
+                            hidden
+                            multiple
+                            accept={referenceFileTypes}
+                            onChange={(event) => {
+                                const files = Array.from(event.currentTarget.files ?? []);
+                                event.currentTarget.value = "";
+                                if (files.length) onUpload(nodeId, files);
+                            }}
+                        />
+                        <button type="button" className={actionClassName} style={actionStyle} title={t("canvas.references.upload")} aria-label={t("canvas.references.upload")} onClick={() => fileInputRef.current?.click()}>
+                            <Plus className="size-4" />
+                        </button>
+                    </>
+                )}
+                {onStartSelection && (
+                    <button type="button" className={actionClassName} style={actionStyle} title={t("canvas.references.select")} aria-label={t("canvas.references.select")} onClick={() => onStartSelection(nodeId)}>
+                        {onUpload ? <ScanLine className="size-4" /> : <Plus className="size-4" />}
+                    </button>
+                )}
             </div>
         </div>
     );

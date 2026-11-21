@@ -9,8 +9,8 @@ import { requestEdit, requestGeneration, requestImageQuestion } from "@/services
 import { requestAudioGeneration, storeGeneratedAudio } from "@/services/api/audio";
 import { createVideoGenerationTask, isVideoTaskFailed, storeGeneratedVideo, waitForVideoGenerationTask } from "@/services/api/video";
 import { decodeChannelModel, defaultConfig, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
-import { ensureImagePreview, uploadImage } from "@/services/image-storage";
-import { uploadMediaFile, type UploadedFile } from "@/services/file-storage";
+import { deleteStoredImages, ensureImagePreview, uploadImage } from "@/services/image-storage";
+import { deleteStoredMedia, uploadMediaFile, type UploadedFile } from "@/services/file-storage";
 import { nanoid } from "nanoid";
 import { getDataUrlByteSize, readImageMeta } from "@/lib/image-utils";
 import { imageReferenceLabel } from "@/lib/image-reference-prompt";
@@ -149,6 +149,37 @@ const NODE_STATUS_LOADING = "loading" as const;
 const NODE_STATUS_SUCCESS = "success" as const;
 const NODE_STATUS_ERROR = "error" as const;
 
+type LocalMediaKind = "image" | "video" | "audio";
+
+function getReferenceFileKind(file: File): LocalMediaKind | undefined {
+    if (file.type.startsWith("image/")) return "image";
+    if (file.type.startsWith("video/")) return "video";
+    if (/^audio\/(mpeg|wav|x-wav|wave|vnd\.wave)$/i.test(file.type) || isAudioFile(file) && /\.(mp3|wav)$/i.test(file.name)) return "audio";
+}
+
+async function createLocalMediaNode(file: File, kind: LocalMediaKind, position: Position, signal?: AbortSignal): Promise<CanvasNodeData> {
+    if (kind === "image") {
+        const image = await uploadImage(file, { signal });
+        return { ...createCanvasNode(CanvasNodeType.Image, position, imageMetadata(image)), title: file.name };
+    }
+    const media = await uploadMediaFile(file, kind);
+    if (kind === "audio") {
+        return { ...createCanvasNode(CanvasNodeType.Audio, position, audioMetadata(media)), title: file.name };
+    }
+    const size = fitNodeSize(media.width || 1280, media.height || 720, VIDEO_NODE_MAX_WIDTH, VIDEO_NODE_MAX_HEIGHT);
+    return { ...createCanvasNode(CanvasNodeType.Video, position, videoMetadata(media), size), title: file.name };
+}
+
+async function discardReferenceMedia(nodes: CanvasNodeData[]) {
+    const images: string[] = [];
+    const media: string[] = [];
+    for (const node of nodes) {
+        const key = node.metadata?.storageKey;
+        if (key) (node.type === CanvasNodeType.Image ? images : media).push(key);
+    }
+    await Promise.allSettled([deleteStoredImages(images), deleteStoredMedia(media)]);
+}
+
 function applyGeneratedVideo(item: CanvasNodeData, video: UploadedFile, extra: CanvasNodeData["metadata"] = {}): CanvasNodeData {
     const videoSize = fitNodeSize(video.width || item.width, video.height || item.height, VIDEO_NODE_MAX_WIDTH, VIDEO_NODE_MAX_HEIGHT);
     return {
@@ -204,6 +235,12 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
     const insertionContext = useRef({ projectId, accountId });
     insertionContext.current = { projectId, accountId };
     const workflowInsertion = useRef<AbortController | null>(null);
+    const referenceUploadScope = useRef<AbortController | null>(null);
+    useLayoutEffect(() => {
+        const controller = new AbortController();
+        referenceUploadScope.current = controller;
+        return () => controller.abort();
+    }, [projectId, accountId]);
     const documentRef = useRef(document);
     documentRef.current = document;
     useEffect(() => () => { workflowInsertion.current?.abort(); }, [projectId, accountId]);
@@ -1619,8 +1656,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
     }, [finishNodeDrag, handleGlobalMouseMove, handleGlobalMouseUp, handleGlobalPointerMove]);
 
     const importImageFile = useCallback(async (file: File, position: Position, nodeId?: string) => {
-        const image = await uploadImage(file);
-        const newNode = { ...createCanvasNode(CanvasNodeType.Image, position, imageMetadata(image)), title: file.name };
+        const newNode = await createLocalMediaNode(file, "image", position);
         const id = nodeId || newNode.id;
 
         setNodes((prev) => nodeId ? prev.map((node) => node.id === nodeId ? {
@@ -1649,9 +1685,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
     }, []);
 
     const createVideoFileNode = useCallback(async (file: File, position: Position) => {
-        const video = await uploadMediaFile(file, "video");
-        const legacySize = fitNodeSize(video.width || 1280, video.height || 720, VIDEO_NODE_MAX_WIDTH, VIDEO_NODE_MAX_HEIGHT);
-        const node = { ...createCanvasNode(CanvasNodeType.Video, position, videoMetadata(video), legacySize), title: file.name };
+        const node = await createLocalMediaNode(file, "video", position);
         setNodes((prev) => [...prev, node]);
         setSelectedNodeIds(new Set([node.id]));
         setSelectedConnectionId(null);
@@ -1659,12 +1693,53 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
     }, []);
 
     const createAudioFileNode = useCallback(async (file: File, position: Position) => {
-        const audio = await uploadMediaFile(file, "audio");
-        const node = { ...createCanvasNode(CanvasNodeType.Audio, position, audioMetadata(audio)), title: file.name };
+        const node = await createLocalMediaNode(file, "audio", position);
         setNodes((prev) => [...prev, node]);
         setSelectedNodeIds(new Set([node.id]));
         setSelectedConnectionId(null);
     }, []);
+
+    const uploadNodeReferences = useCallback(async (nodeId: string, files: File[]) => {
+        const signal = referenceUploadScope.current?.signal;
+        if (!signal) return;
+        const hasTarget = () => !signal.aborted && nodesRef.current.some((node) => node.id === nodeId);
+        const imported: CanvasNodeData[] = [];
+        let failed = 0;
+        for (const file of files) {
+            if (!hasTarget()) break;
+            const kind = getReferenceFileKind(file);
+            if (!kind || !file.size) {
+                failed += 1;
+                continue;
+            }
+            try {
+                imported.push(await createLocalMediaNode(file, kind, { x: 0, y: 0 }, signal));
+            } catch {
+                failed += 1;
+            }
+        }
+
+        if (!hasTarget()) {
+            await discardReferenceMedia(imported);
+            return;
+        }
+        if (imported.length) {
+            const placement = readGenerationPlacement();
+            const newConnections = imported.map((node) => ({ id: nanoid(), fromNodeId: node.id, toNodeId: nodeId }));
+            setNodes((prev) => {
+                const target = prev.find((node) => node.id === nodeId);
+                if (!target) return prev;
+                const next = [...prev];
+                for (const node of imported) {
+                    const position = { x: target.position.x - node.width - 64, y: target.position.y };
+                    next.push(placeGeneratedNode({ ...node, position }, next, placement, "down"));
+                }
+                return next;
+            });
+            setConnections((prev) => [...prev, ...newConnections]);
+        }
+        if (failed) message.warning(t("canvas.references.uploadFailed", { count: failed }));
+    }, [message, readGenerationPlacement, t]);
 
     const createTextNodeFromClipboard = useCallback(
         (text: string) => {
@@ -3318,6 +3393,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                     onStop={confirmStopGeneration}
                     onDisconnectReference={disconnectNodeReference}
                     onStartReferenceSelection={startNodeReferenceSelection}
+                    onUploadReferences={uploadNodeReferences}
                     modeOverride={getNodeDefinition(panelNode.type)?.useBuiltinPanel?.mode}
                     onImageSettingsOpenChange={(open) => {
                         setNodeImageSettingsOpen(open);
@@ -3325,7 +3401,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                     }}
                 />
             ),
-        [configInputsById, confirmStopGeneration, connectedNodesByNodeId, disconnectNodeReference, handleConfigNodeChange, handleGenerateNode, handleNodePromptChange, mentionReferencesByNodeId, nodes, renderPluginPanel, runningNodeId, startNodeReferenceSelection],
+        [configInputsById, confirmStopGeneration, connectedNodesByNodeId, disconnectNodeReference, handleConfigNodeChange, handleGenerateNode, handleNodePromptChange, mentionReferencesByNodeId, nodes, renderPluginPanel, runningNodeId, startNodeReferenceSelection, uploadNodeReferences],
     );
 
     const renderNodeContentPanel = useCallback(
