@@ -6,6 +6,8 @@ import { cn } from "@/lib/utils";
 import type { CanvasTheme } from "@/lib/canvas-theme";
 import type { AssetKind } from "@/stores/use-asset-store";
 
+export const IMAGE_ASSET_DRAG_TYPE = "application/x-infinite-canvas-image-asset";
+
 export const ASSET_GROUPS = [
     { kind: "image", icon: ImageIcon },
     { kind: "video", icon: Video },
@@ -34,7 +36,7 @@ export function CanvasAssetGroup({ kind, count, children }: { kind: AssetKind; c
     </div>;
 }
 
-export function CanvasAssetCard({ asset, theme, onInsert, onRemove, disabled, loading, insertLabel }: {
+export function CanvasAssetCard({ asset, theme, onInsert, onRemove, disabled, loading, insertLabel, dragAssetId }: {
     asset: AssetPreview;
     theme: CanvasTheme;
     onInsert: () => void;
@@ -42,12 +44,23 @@ export function CanvasAssetCard({ asset, theme, onInsert, onRemove, disabled, lo
     disabled?: boolean;
     loading?: boolean;
     insertLabel?: string;
+    dragAssetId?: string;
 }) {
     const { t } = useTranslation();
     const label = insertLabel || t("canvas.sidePanel.inserted");
     const mediaClass = "size-full object-cover transition duration-300 group-hover:scale-[1.04]";
-    return <div title={asset.title} className="group relative aspect-square overflow-hidden rounded-xl border transition duration-200 hover:-translate-y-0.5 hover:shadow-lg" style={{ borderColor: theme.node.stroke, background: theme.node.panel }}>
-        {asset.kind === "text" ? <div className="size-full overflow-hidden whitespace-pre-wrap break-words p-2.5 text-[11px] leading-snug opacity-80">{asset.data.content}</div> : asset.kind === "video" && !asset.coverUrl ? <video src={`${asset.data.url}#t=0.1`} muted playsInline preload="metadata" className={mediaClass} /> : <img src={asset.coverUrl || asset.data.dataUrl} alt={asset.title} className={mediaClass} />}
+    const draggable = Boolean(dragAssetId && !disabled);
+    return <div
+        title={asset.title}
+        draggable={draggable}
+        onDragStart={draggable && dragAssetId ? (event) => {
+            event.dataTransfer.setData(IMAGE_ASSET_DRAG_TYPE, dragAssetId);
+            event.dataTransfer.effectAllowed = "copy";
+        } : undefined}
+        className={cn("group relative aspect-square overflow-hidden rounded-xl border transition duration-200 hover:-translate-y-0.5 hover:shadow-lg", draggable && "cursor-grab active:cursor-grabbing")}
+        style={{ borderColor: theme.node.stroke, background: theme.node.panel }}
+    >
+        {asset.kind === "text" ? <div className="size-full overflow-hidden whitespace-pre-wrap break-words p-2.5 text-[11px] leading-snug opacity-80">{asset.data.content}</div> : asset.kind === "video" && !asset.coverUrl ? <video src={`${asset.data.url}#t=0.1`} muted playsInline preload="metadata" className={mediaClass} /> : <img draggable={false} src={asset.coverUrl || asset.data.dataUrl} alt={asset.title} className={mediaClass} />}
         <div className={cn("absolute inset-0 flex items-center justify-center gap-2.5 opacity-0 transition duration-200 group-hover:opacity-100 group-focus-within:opacity-100", loading && "opacity-100")}>
             <button type="button" onClick={onInsert} disabled={disabled} title={label} aria-label={label} className="grid size-8 place-items-center rounded-full bg-white/90 text-stone-700 shadow-sm backdrop-blur transition hover:bg-white hover:text-stone-900 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-black/60 dark:text-stone-100 dark:hover:bg-black/80">
                 {loading ? <Spin size="small" /> : <Plus className="size-4" />}

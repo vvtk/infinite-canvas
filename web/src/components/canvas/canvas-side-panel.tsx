@@ -610,7 +610,7 @@ const CanvasAssetsTab = memo(function CanvasAssetsTab({ onInsert, theme }: { onI
                     {groups.length ? (
                         <div className="space-y-1">
                             {groups.map(group => <CanvasAssetGroup key={group.kind} kind={group.kind} count={group.items.length}>
-                                {group.items.map(asset => <CanvasAssetCard key={asset.id} asset={asset} theme={theme} onInsert={() => onInsert(buildInsertPayload(asset))} onRemove={() => (removeAsset(asset.id), message.success(t("canvas.sidePanel.assetRemoved")))} />)}
+                                {group.items.map(asset => <CanvasAssetCard key={asset.id} asset={asset} theme={theme} dragAssetId={asset.kind === "image" ? asset.id : undefined} onInsert={() => onInsert(buildInsertPayload(asset))} onRemove={() => (removeAsset(asset.id), message.success(t("canvas.sidePanel.assetRemoved")))} />)}
                             </CanvasAssetGroup>)}
                         </div>
                     ) : (

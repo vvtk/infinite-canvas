@@ -46,6 +46,7 @@ import { CanvasImageNavigation } from "@/components/canvas/canvas-image-navigati
 import { CanvasNodePromptPanel, type CanvasNodeGenerationMode } from "@/components/canvas/canvas-node-prompt-panel";
 import { CanvasToolbar } from "@/components/canvas/canvas-toolbar";
 import { AssetPickerModal, type InsertAssetPayload } from "@/components/canvas/asset-picker-modal";
+import { IMAGE_ASSET_DRAG_TYPE } from "@/components/canvas/canvas-asset-items";
 import { CanvasSidePanel } from "@/components/canvas/canvas-side-panel";
 import { CanvasZoomControls } from "@/components/canvas/canvas-zoom-controls";
 import { useAgentStore } from "@/stores/use-agent-store";
@@ -88,7 +89,6 @@ import { CanvasTopBar } from "@/components/canvas/canvas-top-bar";
 import { ConnectionCreateMenu, NodeCreateMenu, type PendingConnectionCreate } from "@/components/canvas/canvas-create-menus";
 import {
     CanvasNodeType,
-    type CanvasAssistantImage,
     type CanvasAssistantSession,
     type CanvasConnection,
     type CanvasImageGenerationSnapshot,
@@ -2574,11 +2574,47 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
         }
     }, [Boolean(document), projectLoaded, message, effectiveConfig, getCanvasCenter, projectId, accountId, updateProject]);
 
+    const insertAssetImage = useCallback(async (image: Extract<InsertAssetPayload, { kind: "image" }>, position = getCanvasCenter()) => {
+        if (!projectLoaded || documentRef.current?.busy) return;
+        const isCurrentCanvas = () => insertionContext.current.projectId === projectId && insertionContext.current.accountId === accountId && useUserStore.getState().user?.id === accountId;
+        try {
+            const storedImage = image.storageKey
+                ? { url: image.dataUrl, storageKey: image.storageKey, ...(await readImageMeta(image.dataUrl)), bytes: 0 }
+                : await uploadImage(image.dataUrl);
+            await ensureImagePreview(storedImage.storageKey);
+            if (!isCurrentCanvas() || documentRef.current?.busy) return;
+            const node = {
+                ...createCanvasNode(CanvasNodeType.Image, position, {
+                    ...imageMetadata(storedImage),
+                    prompt: image.title,
+                }, fitNodeSize(storedImage.width, storedImage.height)),
+                title: image.title.slice(0, 32) || "Generated Image",
+            };
+            setNodes((prev) => [...prev, node]);
+            setSelectedNodeIds(new Set([node.id]));
+            setSelectedConnectionId(null);
+            setDialogNodeId(node.id);
+        } catch {
+            if (isCurrentCanvas()) message.error(t("common.imageReadFailed"));
+        }
+    }, [accountId, getCanvasCenter, message, projectId, projectLoaded, t]);
+
     const handleDrop = useCallback(
         (event: ReactDragEvent<HTMLDivElement>) => {
             event.preventDefault();
             const workflowId = event.dataTransfer.getData(WORKFLOW_DRAG_TYPE);
             if (workflowId) { void insertWorkflow(workflowId, screenToCanvas(event.clientX, event.clientY)); return; }
+            if (event.dataTransfer.types.includes(IMAGE_ASSET_DRAG_TYPE)) {
+                const assetId = event.dataTransfer.getData(IMAGE_ASSET_DRAG_TYPE);
+                const asset = useAssetStore.getState().assets.find(({ id }) => id === assetId);
+                if (asset?.kind === "image") {
+                    void insertAssetImage(
+                        { kind: "image", title: asset.title, dataUrl: asset.data.dataUrl, storageKey: asset.data.storageKey },
+                        screenToCanvas(event.clientX, event.clientY),
+                    );
+                }
+                return;
+            }
             const files = Array.from(event.dataTransfer.files).filter(
                 (item) => item.type.startsWith("image/") || item.type.startsWith("video/") || isAudioFile(item),
             );
@@ -2600,7 +2636,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                 }
             }
         },
-        [createAudioFileNode, importImageFile, createVideoFileNode, screenToCanvas, insertWorkflow],
+        [createAudioFileNode, importImageFile, createVideoFileNode, screenToCanvas, insertWorkflow, insertAssetImage],
     );
 
     const startTitleEditing = useCallback(() => {
@@ -3346,28 +3382,6 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
         [effectiveConfig.canvasImageCount, effectiveConfig.count, effectiveConfig.imageModel, effectiveConfig.model, effectiveConfig.size, message, t],
     );
 
-    const insertAssistantImage = useCallback(
-        async (image: CanvasAssistantImage) => {
-            const storedImage = image.storageKey ? { url: image.dataUrl, storageKey: image.storageKey, width: 1, height: 1, bytes: 0, mimeType: "image/png" } : await uploadImage(image.dataUrl);
-            await ensureImagePreview(storedImage.storageKey);
-            const meta = storedImage.width === 1 && storedImage.height === 1 ? await readImageMeta(storedImage.url) : storedImage;
-            const center = screenToCanvas((containerRef.current?.getBoundingClientRect().left || 0) + size.width / 2, (containerRef.current?.getBoundingClientRect().top || 0) + size.height / 2);
-            const node = {
-                ...createCanvasNode(CanvasNodeType.Image, center, {
-                    ...imageMetadata({ ...storedImage, width: meta.width, height: meta.height }),
-                    prompt: image.prompt,
-                }, fitNodeSize(meta.width, meta.height)),
-                title: image.prompt.slice(0, 32) || "Generated Image",
-            };
-
-            setNodes((prev) => [...prev, node]);
-            setSelectedNodeIds(new Set([node.id]));
-            setSelectedConnectionId(null);
-            setDialogNodeId(node.id);
-        },
-        [screenToCanvas, size.height, size.width],
-    );
-
     const insertAssistantText = useCallback(
         (text: string, title?: string) => {
             const center = screenToCanvas((containerRef.current?.getBoundingClientRect().left || 0) + size.width / 2, (containerRef.current?.getBoundingClientRect().top || 0) + size.height / 2);
@@ -3401,11 +3415,11 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                 setNodes((prev) => [...prev, node]);
                 setSelectedNodeIds(new Set([node.id]));
             } else {
-                insertAssistantImage({ id: `asset-${Date.now()}`, prompt: payload.title, dataUrl: payload.dataUrl, storageKey: payload.storageKey });
+                void insertAssetImage(payload);
             }
             setAssetPickerOpen(false);
         },
-        [insertAssistantImage, insertAssistantText, screenToCanvas, size.height, size.width],
+        [insertAssetImage, insertAssistantText, screenToCanvas, size.height, size.width],
     );
 
     // Memoize every callback and render function passed to CanvasNode.
