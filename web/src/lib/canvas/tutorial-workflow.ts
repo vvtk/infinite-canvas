@@ -51,7 +51,12 @@ export function instantiateWorkflow(flow: WorkflowDocument, media: Map<string, W
         if (flow.models[source.id]) node.metadata = { ...value, model: model(flow.models[source.id]) };
         return node;
     });
-    return { nodes, connections: flow.connections.map(edge => ({ id: newId(), fromNodeId: ids.get(edge.fromNodeId)!, toNodeId: ids.get(edge.toNodeId)! })) };
+    return { nodes, connections: flow.connections.map(edge => ({
+        id: newId(),
+        fromNodeId: ids.get(edge.fromNodeId)!,
+        toNodeId: ids.get(edge.toNodeId)!,
+        ...(edge.uploadedReference === true ? { uploadedReference: true } : {}),
+    })) };
 }
 
 export function workflowMediaMap(flow: WorkflowDocument, values: WorkflowLocalMedia[]) {

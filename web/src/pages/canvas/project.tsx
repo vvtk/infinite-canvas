@@ -1730,7 +1730,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
         }
         if (imported.length) {
             const placement = readGenerationPlacement();
-            const newConnections = imported.map((node) => ({ id: nanoid(), fromNodeId: node.id, toNodeId: nodeId }));
+            const newConnections: CanvasConnection[] = imported.map((node) => ({ id: nanoid(), fromNodeId: node.id, toNodeId: nodeId, uploadedReference: true }));
             setNodes((prev) => {
                 const target = prev.find((node) => node.id === nodeId);
                 if (!target) return prev;
@@ -3455,6 +3455,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                     onChange={(composerContent) => handleConfigNodeChange(panelNode.id, { composerContent })}
                     onDisconnectReference={disconnectNodeReference}
                     onStartReferenceSelection={startNodeReferenceSelection}
+                    onUploadReferences={uploadNodeReferences}
                 />
             ) : (
                 <CanvasNodePromptPanel

@@ -21,7 +21,7 @@ export type WorkflowNode = {
 export type WorkflowDocument = {
     version: 1;
     nodes: WorkflowNode[];
-    connections: { id: string; fromNodeId: string; toNodeId: string }[];
+    connections: { id: string; fromNodeId: string; toNodeId: string; uploadedReference?: boolean }[];
     models: Record<string, { name: string; capability: WorkflowCapability }>;
     media: WorkflowMedia[];
 };

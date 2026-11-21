@@ -118,6 +118,7 @@ export type CanvasConnection = {
     id: string;
     fromNodeId: string;
     toNodeId: string;
+    uploadedReference?: boolean;
 };
 
 export type CanvasAssistantReference = {

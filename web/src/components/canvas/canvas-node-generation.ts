@@ -41,7 +41,10 @@ export function buildNodeGenerationContext(nodeId: string, nodes: CanvasNodeData
     const inputs = buildNodeGenerationInputs(nodeId, nodes, connections);
     const sourceNode = nodes.find((node) => node.id === nodeId);
     if (sourceNode?.type === CanvasNodeType.Config && Boolean(sourceNode.metadata?.composerContent?.trim())) {
-        return buildComposerGenerationContext(inputs, prompt, mode === "image");
+        const uploadedReferenceIds = new Set(connections
+            .filter((connection) => connection.toNodeId === nodeId && connection.uploadedReference)
+            .map((connection) => connection.fromNodeId));
+        return buildComposerGenerationContext(inputs, prompt, mode === "image", uploadedReferenceIds);
     }
 
     const resourceInputs = flattenGenerationInputs(inputs);
@@ -63,7 +66,7 @@ export function buildNodeGenerationContext(nodeId: string, nodes: CanvasNodeData
     };
 }
 
-function buildComposerGenerationContext(inputs: NodeGenerationInput[], prompt: string, useConnectedImages: boolean): NodeGenerationContext {
+function buildComposerGenerationContext(inputs: NodeGenerationInput[], prompt: string, useConnectedImages: boolean, uploadedReferenceIds: ReadonlySet<string>): NodeGenerationContext {
     const inputByNodeId = new Map(inputs.map((input) => [input.nodeId, input]));
     const selectedInputs: NodeGenerationResourceInput[] = [];
     const labelByNodeId = new Map<string, string>();
@@ -94,10 +97,15 @@ function buildComposerGenerationContext(inputs: NodeGenerationInput[], prompt: s
 
     nextPrompt += prompt.slice(lastIndex);
     if (textBlocks.length) nextPrompt = `${nextPrompt.trim()}\n\n${textBlocks.join("\n\n")}`;
-    const imageInputs = useConnectedImages && counts.image === 0 ? flattenGenerationInputs(inputs) : selectedInputs;
+    const resourceInputs = flattenGenerationInputs(inputs);
+    // Keep explicitly referenced media first so the prompt's numbered labels match the request.
+    const mediaInputs = [...selectedInputs, ...resourceInputs.filter((input) =>
+        uploadedReferenceIds.has(input.nodeId) && !labelByNodeId.has(input.nodeId) && input.type !== "text",
+    )];
+    const imageInputs = useConnectedImages && counts.image === 0 ? resourceInputs : mediaInputs;
     const referenceImages = imageInputs.map((input) => input.image).filter((image): image is ReferenceImage => Boolean(image));
-    const referenceVideos = selectedInputs.map((input) => input.video).filter((video): video is ReferenceVideo => Boolean(video));
-    const referenceAudios = selectedInputs.map((input) => input.audio).filter((audio): audio is ReferenceAudio => Boolean(audio));
+    const referenceVideos = mediaInputs.map((input) => input.video).filter((video): video is ReferenceVideo => Boolean(video));
+    const referenceAudios = mediaInputs.map((input) => input.audio).filter((audio): audio is ReferenceAudio => Boolean(audio));
 
     return {
         prompt: nextPrompt,
