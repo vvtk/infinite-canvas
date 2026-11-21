@@ -8,7 +8,7 @@ import { useTranslation } from "react-i18next";
 import { requestEdit, requestGeneration, requestImageQuestion } from "@/services/api/image";
 import { requestAudioGeneration, storeGeneratedAudio } from "@/services/api/audio";
 import { createVideoGenerationTask, isVideoTaskFailed, storeGeneratedVideo, waitForVideoGenerationTask } from "@/services/api/video";
-import { decodeChannelModel, defaultConfig, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
+import { decodeChannelModel, defaultConfig, getEffectiveConfig, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { deleteStoredImages, ensureImagePreview, uploadImage } from "@/services/image-storage";
 import { deleteStoredMedia, uploadMediaFile, type UploadedFile } from "@/services/file-storage";
 import { nanoid } from "nanoid";
@@ -67,6 +67,7 @@ import {
     buildGenerationConfig,
     findRetrySourceNode,
     generationReferenceUrls,
+    getConfigImageOutputs,
     getGenerationCount,
     getInputSummary,
     hasResumableVideoTask,
@@ -90,6 +91,7 @@ import {
     type CanvasAssistantImage,
     type CanvasAssistantSession,
     type CanvasConnection,
+    type CanvasImageGenerationSnapshot,
     type CanvasNodeData,
     type CanvasNodeImage,
     type CanvasNodeText,
@@ -495,22 +497,24 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
         });
         setRunningNodeId((current) => (current === runningId ? null : current));
         if (!affectedNodeIds.size) return;
-        setNodes((prev) =>
-            prev.map((node) =>
-                affectedNodeIds.has(node.id) && node.metadata?.status === NODE_STATUS_LOADING
-                    ? {
-                          ...node,
-                          metadata: {
-                              ...node.metadata,
-                              status: NODE_STATUS_IDLE,
-                              errorDetails: undefined,
-                              images: node.metadata.images?.map((image) => (image.status === NODE_STATUS_LOADING ? { ...image, status: NODE_STATUS_ERROR, errorDetails: t("common.requestCanceled") } : image)),
-                              texts: node.metadata.texts?.map((text) => (text.status === NODE_STATUS_LOADING ? { ...text, status: NODE_STATUS_ERROR, errorDetails: t("common.requestCanceled") } : text)),
-                          },
-                      }
-                    : node,
-            ),
-        );
+        const errorDetails = t("common.requestCanceled");
+        setNodes((prev) => prev.map((node) => {
+            const metadata = node.metadata;
+            if (!affectedNodeIds.has(node.id) || !metadata || (metadata.status !== NODE_STATUS_LOADING && !metadata.images?.some((image) => image.status === NODE_STATUS_LOADING))) return node;
+            const isImage = node.type === CanvasNodeType.Image;
+            const hasImage = isImage && Boolean(metadata.content);
+            const canceledImage = isImage && !hasImage && Boolean(metadata.images?.length);
+            return {
+                ...node,
+                metadata: {
+                    ...metadata,
+                    status: hasImage ? NODE_STATUS_SUCCESS : canceledImage ? NODE_STATUS_ERROR : NODE_STATUS_IDLE,
+                    errorDetails: canceledImage ? errorDetails : undefined,
+                    images: metadata.images?.map((image) => image.status === NODE_STATUS_LOADING ? { ...image, status: NODE_STATUS_ERROR, errorDetails } : image),
+                    texts: metadata.texts?.map((text) => text.status === NODE_STATUS_LOADING ? { ...text, status: NODE_STATUS_ERROR, errorDetails } : text),
+                },
+            };
+        }));
     }, [t]);
 
     const confirmStopGeneration = useCallback(
@@ -851,6 +855,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
     );
 
     const nodeById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
+    const configImageOutputs = useMemo(() => getConfigImageOutputs(nodeById, connections), [nodeById, connections]);
 
     // Connections are culled like nodes; a cubic curve stays inside its control-point hull, so endpoint bounds widened by the curvature is a safe test.
     const visibleConnections = useMemo(
@@ -2620,6 +2625,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
 
     const handleGenerateNode = useCallback(
         async (nodeId: string, mode: CanvasNodeGenerationMode, prompt: string) => {
+            if (generationRequestsRef.current.has(nodeId)) return;
             const sourceNode = nodesRef.current.find((node) => node.id === nodeId);
             const generationConfig = buildGenerationConfig(effectiveConfig, sourceNode, mode);
             if (generationConfig.model.startsWith("workflow-unresolved::")) {
@@ -2665,6 +2671,11 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                 return;
             }
 
+            const getAppendTarget = () => mode === "image" && sourceNode?.type === CanvasNodeType.Config
+                ? getConfigImageOutputs(new Map(nodesRef.current.map((node) => [node.id, node])), connectionsRef.current).get(nodeId)
+                : undefined;
+            const initialTarget = getAppendTarget();
+            if (initialTarget && generationRequestsRef.current.has(initialTarget.id)) return;
             setRunningNodeId(nodeId);
             const overwriteExisting = generationConfig.nodeRegenerateBehavior === "overwrite";
             const runController = startGenerationRequest(nodeId, nodeId, nodeId);
@@ -2680,7 +2691,9 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                     saveReferences: mode === "image",
                 });
                 const effectivePrompt = generationContext.prompt.trim();
-                if (runController.signal.aborted || (!effectivePrompt && (mode === "text" || mode === "audio"))) return;
+                if (runController.signal.aborted || !nodesRef.current.some((node) => node.id === nodeId) || (!effectivePrompt && (mode === "text" || mode === "audio"))) return;
+                const appendTarget = getAppendTarget();
+                if (appendTarget && generationRequestsRef.current.has(appendTarget.id)) return;
                 if (markSourceStatus) setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, ...(node.type === CanvasNodeType.Config ? {} : { prompt }), status: NODE_STATUS_LOADING, errorDetails: undefined } } : node)));
 
                 if (mode === "image") {
@@ -2699,8 +2712,27 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                     const parentConfig = NODE_DEFAULT_SIZE[isConfigNode ? CanvasNodeType.Config : isImageNode ? CanvasNodeType.Image : CanvasNodeType.Text];
                     const imageConfig = getNewCanvasNodeSpec(CanvasNodeType.Image);
                     const parentPosition = sourceNode?.position || { x: 0, y: 0 };
-                    const rootId = reuseImageNode ? nodeId : nanoid();
-                    const imageIds = Array.from({ length: count }, () => nanoid());
+                    const rootId = appendTarget?.id ?? (reuseImageNode ? nodeId : nanoid());
+                    const generation: CanvasImageGenerationSnapshot = {
+                        generationType,
+                        prompt: effectivePrompt,
+                        model: generationConfig.model,
+                        size: generationConfig.size,
+                        quality: generationConfig.quality,
+                        background: generationConfig.background,
+                        systemPrompt: generationConfig.systemPrompt,
+                        references: generationMetadata.references || [],
+                    };
+                    const slots: CanvasNodeImage[] = Array.from({ length: count }, () => ({
+                        id: nanoid(),
+                        status: NODE_STATUS_LOADING,
+                        content: "",
+                        naturalWidth: 0,
+                        naturalHeight: 0,
+                        bytes: 0,
+                        mimeType: "",
+                        generation,
+                    }));
                     pendingChildIds = [rootId];
                     const rootNode: CanvasNodeData = {
                         id: rootId,
@@ -2716,18 +2748,41 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                             prompt: effectivePrompt,
                             status: NODE_STATUS_LOADING,
                             keepMediaFrame: imageConfig.metadata?.keepMediaFrame,
-                            images: imageIds.map((id) => ({ id, status: NODE_STATUS_LOADING, content: "", naturalWidth: 0, naturalHeight: 0, bytes: 0, mimeType: "" })),
+                            images: slots,
                             primaryImageId: undefined,
                             ...generationMetadata,
                         },
                     };
 
-                    const placementToken = reuseImageNode ? undefined : {};
+                    const createsOutput = !reuseImageNode && !appendTarget;
+                    const placementToken = createsOutput ? {} : undefined;
                     const placement = readGenerationPlacement(nodeId);
                     setNodes((prev) => [
-                        ...prev.map((node) =>
-                            node.id === nodeId
-                                ? isConfigNode
+                        ...prev.map((node) => {
+                            if (node.id === appendTarget?.id) {
+                                const metadata = node.metadata;
+                                const images = [...(metadata?.images || [])];
+                                let primaryImageId = images.find((image) => image.content && image.id === metadata?.primaryImageId)?.id
+                                    ?? images.find((image) => image.content && image.content === metadata?.content)?.id;
+                                if (metadata?.content && !primaryImageId) {
+                                    primaryImageId = nanoid();
+                                    images.unshift({
+                                        id: primaryImageId,
+                                        status: NODE_STATUS_SUCCESS,
+                                        content: metadata.content,
+                                        storageKey: metadata.storageKey,
+                                        naturalWidth: metadata.naturalWidth || 0,
+                                        naturalHeight: metadata.naturalHeight || 0,
+                                        bytes: metadata.bytes || 0,
+                                        mimeType: metadata.mimeType || "",
+                                    });
+                                }
+                                primaryImageId ??= images.find((image) => image.content)?.id;
+                                images.push(...slots);
+                                return { ...node, metadata: { ...metadata, images, primaryImageId, count: images.length, status: NODE_STATUS_LOADING, errorDetails: undefined } };
+                            }
+                            if (node.id !== nodeId) return node;
+                            return isConfigNode
                                     ? {
                                           ...node,
                                           metadata: { ...node.metadata, status: NODE_STATUS_LOADING, errorDetails: undefined },
@@ -2750,12 +2805,11 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                                               width: parentConfig.width,
                                               height: parentConfig.height,
                                               metadata: { ...node.metadata, content: prompt, prompt, status: NODE_STATUS_SUCCESS, fontSize: 14, errorDetails: undefined },
-                                          }
-                                : node,
-                        ),
-                        ...(reuseImageNode ? [] : [placeGeneratedNode(rootNode, prev, placement, "right", placementToken)]),
+                                          };
+                        }),
+                        ...(createsOutput ? [placeGeneratedNode(rootNode, prev, placement, "right", placementToken)] : []),
                     ]);
-                    if (!reuseImageNode) setConnections((prev) => [...prev, { id: nanoid(), fromNodeId: nodeId, toNodeId: rootId }]);
+                    if (createsOutput) setConnections((prev) => [...prev, { id: nanoid(), fromNodeId: nodeId, toNodeId: rootId }]);
                     setSelectedNodeIds(new Set([nodeId]));
                     setSelectedConnectionId(null);
                     setDialogNodeId(nodeId);
@@ -2765,24 +2819,26 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                     let hasFailure = false;
                     let firstError = "";
                     await Promise.all(
-                        imageIds.map(async (imageId) => {
+                        slots.map(async (slot) => {
+                            const imageId = slot.id;
                             try {
                                 const image = referenceImages.length
                                     ? await requestEdit({ ...generationConfig, count: "1" }, effectivePrompt, referenceImages, { signal: controller.signal }).then((items) => items[0])
                                     : await requestGeneration({ ...generationConfig, count: "1" }, effectivePrompt, { signal: controller.signal }).then((items) => items[0]);
                                 const uploaded = await uploadImage(image.dataUrl, { signal: controller.signal });
+                                if (controller.signal.aborted) return false;
                                 const legacySize = NODE_DEFAULT_SIZE[CanvasNodeType.Image];
                                 const imageSize = fitNodeSize(uploaded.width, uploaded.height, legacySize.width, legacySize.height);
-                                const item: CanvasNodeImage = { id: imageId, status: NODE_STATUS_SUCCESS, content: uploaded.url, storageKey: uploaded.storageKey, naturalWidth: uploaded.width, naturalHeight: uploaded.height, bytes: uploaded.bytes, mimeType: uploaded.mimeType };
+                                const item: CanvasNodeImage = { ...slot, status: NODE_STATUS_SUCCESS, content: uploaded.url, storageKey: uploaded.storageKey, naturalWidth: uploaded.width, naturalHeight: uploaded.height, bytes: uploaded.bytes, mimeType: uploaded.mimeType };
                                 const resultPlacement = placementToken ? readGenerationPlacement() : placement;
                                 setNodes((prev) =>
                                     prev.map((node) => {
-                                        if (node.id !== rootId) return node;
-                                        const images = node.metadata?.images?.map((image) => (image.id === imageId ? item : image)) || [];
+                                        if (node.id !== rootId || !node.metadata?.images?.some((image) => image.id === imageId)) return node;
+                                        const images = node.metadata.images.map((image) => (image.id === imageId ? item : image));
                                         if (node.metadata?.primaryImageId) return { ...node, metadata: { ...node.metadata, images } };
                                         return settleGeneratedNode(node, {
                                             ...node,
-                                            ...resizeMediaFrame(node, imageSize),
+                                            ...(!appendTarget ? resizeMediaFrame(node, imageSize) : {}),
                                             metadata: {
                                                 ...node.metadata,
                                                 content: item.content,
@@ -2801,7 +2857,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                                 if (isConfigNode) setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, status: NODE_STATUS_SUCCESS, errorDetails: undefined } } : node)));
                                 return true;
                             } catch (error) {
-                                if (isGenerationCanceled(error)) return false;
+                                if (controller.signal.aborted || isGenerationCanceled(error)) return false;
                                 const errorDetails = error instanceof Error ? error.message : t("canvas.projectPage.generationFailed");
                                 if (!firstError) firstError = errorDetails;
                                 hasFailure = true;
@@ -2823,7 +2879,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                             node.id === nodeId && isConfigNode
                                 ? { ...node, metadata: { ...node.metadata, status: hasSuccess ? NODE_STATUS_SUCCESS : NODE_STATUS_ERROR, errorDetails: hasSuccess ? undefined : t("canvas.projectPage.generationFailed") } }
                                 : node.id === rootId
-                                  ? { ...node, metadata: { ...node.metadata, status: hasSuccess ? NODE_STATUS_SUCCESS : NODE_STATUS_ERROR, errorDetails: hasSuccess ? undefined : t("canvas.projectPage.allFailed") } }
+                                  ? { ...node, metadata: { ...node.metadata, status: hasSuccess || node.metadata?.content ? NODE_STATUS_SUCCESS : NODE_STATUS_ERROR, errorDetails: hasSuccess || node.metadata?.content ? undefined : t("canvas.projectPage.allFailed") } }
                                     : node,
                         ),
                     );
@@ -3056,7 +3112,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                 );
             } finally {
                 finishGenerationRequest(nodeId, runController);
-                setRunningNodeId(null);
+                if (!generationRequestsRef.current.has(nodeId)) setRunningNodeId((current) => current === nodeId ? null : current);
             }
         },
         [completeVideoNodeTask, effectiveConfig, finishGenerationRequest, isAiConfigReady, message, openConfigDialog, readGenerationPlacement, startGenerationRequest, t],
@@ -3071,20 +3127,37 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                 await pollVideoNodeTask(node);
                 return;
             }
+            if (generationRequestsRef.current.has(node.id)) return;
             const sourceNode = findRetrySourceNode(node.id, nodesRef.current, connectionsRef.current) || node;
-            const savedImageMetadata = node.type === CanvasNodeType.Image ? node.metadata : undefined;
+            const images = node.type === CanvasNodeType.Image ? node.metadata?.images : undefined;
+            const targetImage = imageId
+                ? images?.find((image) => image.id === imageId)
+                : images?.find((image) => image.id === node.metadata?.primaryImageId) || images?.find((image) => image.status === NODE_STATUS_ERROR) || images?.[0];
+            if (imageId && !targetImage) return;
+            const targetImageId = targetImage?.id;
+            const savedImageMetadata = node.type === CanvasNodeType.Image ? targetImage?.generation ?? node.metadata : undefined;
             const hasSavedImageMetadata = Boolean(savedImageMetadata?.generationType);
-            const generationConfig =
-                hasSavedImageMetadata && savedImageMetadata
-                    ? {
-                          ...effectiveConfig,
-                          model: savedImageMetadata.model || effectiveConfig.imageModel || effectiveConfig.model,
-                          quality: savedImageMetadata.quality || effectiveConfig.quality,
-                          size: savedImageMetadata.size || effectiveConfig.size,
-                          background: savedImageMetadata.background ?? effectiveConfig.background,
-                          count: "1",
-                      }
-                    : { ...buildGenerationConfig(effectiveConfig, sourceNode, node.type === CanvasNodeType.Text ? "text" : node.type === CanvasNodeType.Video ? "video" : node.type === CanvasNodeType.Audio ? "audio" : "image"), count: "1" };
+            const savedGeneration = targetImage?.generation;
+            const generationConfig = savedGeneration
+                ? {
+                      ...getEffectiveConfig(useConfigStore.getState().config, "image", savedGeneration.model),
+                      model: savedGeneration.model,
+                      quality: savedGeneration.quality,
+                      size: savedGeneration.size,
+                      background: savedGeneration.background,
+                      systemPrompt: savedGeneration.systemPrompt,
+                      count: "1",
+                  }
+                : hasSavedImageMetadata && savedImageMetadata
+                  ? {
+                        ...effectiveConfig,
+                        model: savedImageMetadata.model || effectiveConfig.imageModel || effectiveConfig.model,
+                        quality: savedImageMetadata.quality || effectiveConfig.quality,
+                        size: savedImageMetadata.size || effectiveConfig.size,
+                        background: savedImageMetadata.background ?? effectiveConfig.background,
+                        count: "1",
+                    }
+                  : { ...buildGenerationConfig(effectiveConfig, sourceNode, node.type === CanvasNodeType.Text ? "text" : node.type === CanvasNodeType.Video ? "video" : node.type === CanvasNodeType.Audio ? "audio" : "image"), count: "1" };
             if (!isAiConfigReady(generationConfig, generationConfig.model)) {
                 openConfigDialog(true);
                 return;
@@ -3100,15 +3173,17 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
             const useReferenceImages = generationType ? generationType === "edit" : Boolean(context?.referenceImages.length);
             const retryReferenceImages =
                 hasSavedImageMetadata && savedImageMetadata ? await resolveMetadataReferences(savedImageMetadata) : useReferenceImages ? (context?.referenceImages.length ? context.referenceImages : sourceNodeReferenceImages(sourceNode)) : [];
+            const currentNode = nodesRef.current.find((item) => item.id === node.id);
+            if (!currentNode || generationRequestsRef.current.has(node.id) || (targetImageId && !currentNode.metadata?.images?.some((image) => image.id === targetImageId))) return;
             if (useReferenceImages && !retryReferenceImages) {
                 message.error(t("canvas.projectPage.referenceMissing"));
-                setNodes((prev) => prev.map((item) => (item.id === node.id ? { ...item, metadata: { ...item.metadata, status: item.metadata?.content ? NODE_STATUS_SUCCESS : NODE_STATUS_ERROR, errorDetails: item.metadata?.content ? undefined : t("canvas.projectPage.referenceMissing"), images: item.metadata?.images?.map((image) => (image.id === imageId ? { ...image, status: NODE_STATUS_ERROR, errorDetails: t("canvas.projectPage.referenceMissing") } : image)) } } : item)));
+                setNodes((prev) => prev.map((item) => (item.id === node.id ? { ...item, metadata: { ...item.metadata, status: item.metadata?.content ? NODE_STATUS_SUCCESS : NODE_STATUS_ERROR, errorDetails: item.metadata?.content ? undefined : t("canvas.projectPage.referenceMissing"), images: item.metadata?.images?.map((image) => (image.id === targetImageId ? { ...image, status: NODE_STATUS_ERROR, errorDetails: t("canvas.projectPage.referenceMissing") } : image)) } } : item)));
                 return;
             }
             const retryImages = retryReferenceImages || [];
 
             setRunningNodeId(node.id);
-            setNodes((prev) => prev.map((item) => (item.id === node.id ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_LOADING, errorDetails: undefined, images: item.metadata?.images?.map((image) => (image.id === imageId ? { ...image, status: NODE_STATUS_LOADING, errorDetails: undefined } : image)) } } : item)));
+            setNodes((prev) => prev.map((item) => (item.id === node.id ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_LOADING, errorDetails: undefined, images: item.metadata?.images?.map((image) => (image.id === targetImageId ? { ...image, status: NODE_STATUS_LOADING, errorDetails: undefined } : image)) } } : item)));
             const controller = startGenerationRequest(node.id, sourceNode.id, node.id);
 
             try {
@@ -3148,9 +3223,11 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                     ? await requestEdit(generationConfig, prompt, retryImages, { signal: controller.signal }).then((items) => items[0])
                     : await requestGeneration(generationConfig, prompt, { signal: controller.signal }).then((items) => items[0]);
                 const uploadedImage = await uploadImage(image.dataUrl, { signal: controller.signal });
+                if (controller.signal.aborted) return;
                 const imageConfig = NODE_DEFAULT_SIZE[CanvasNodeType.Image];
                 const retryImage: CanvasNodeImage = {
-                    id: imageId || node.metadata?.primaryImageId || nanoid(),
+                    id: targetImageId || nanoid(),
+                    generation: targetImage?.generation,
                     status: NODE_STATUS_SUCCESS,
                     content: uploadedImage.url,
                     storageKey: uploadedImage.storageKey,
@@ -3166,33 +3243,32 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                           size: generationConfig.size,
                           quality: generationConfig.quality,
                           ...(generationConfig.background ? { background: generationConfig.background } : {}),
-                          count: savedImageMetadata.count || 1,
+                          count: node.metadata?.count || 1,
                           references: savedImageMetadata.references,
                       }
                     : buildImageGenerationMetadata(useReferenceImages ? "edit" : "generation", generationConfig, 1, retryImages);
                 setNodes((prev) =>
                     prev.map((item) => {
-                        if (item.id !== node.id) return item;
-                        const makePrimary = !imageId || !item.metadata?.content;
-                        const edge = imageId ? Math.max(item.width, item.height) : 0;
-                        const imageSize = imageId && item.metadata?.freeResize ? { width: item.width, height: item.height } : imageId ? fitNodeSize(uploadedImage.width, uploadedImage.height, edge, edge) : fitNodeSize(uploadedImage.width, uploadedImage.height, imageConfig.width, imageConfig.height);
+                        if (item.id !== node.id || (targetImageId && !item.metadata?.images?.some((image) => image.id === targetImageId))) return item;
+                        const makePrimary = !targetImageId || !item.metadata?.content || item.metadata.primaryImageId === targetImageId;
+                        const imageSize = fitNodeSize(uploadedImage.width, uploadedImage.height, imageConfig.width, imageConfig.height);
                         return {
                             ...item,
                             type: CanvasNodeType.Image,
-                            ...(makePrimary ? resizeMediaFrame(item, imageSize, imageId ? "center" : "top-left") : {}),
+                            ...(!targetImageId && makePrimary ? resizeMediaFrame(item, imageSize) : {}),
                             metadata: {
                                 ...item.metadata,
                                 ...(makePrimary ? imageMetadata(uploadedImage) : { status: NODE_STATUS_SUCCESS }),
+                                errorDetails: undefined,
                                 images: item.metadata?.images?.map((current) => (current.id === retryImage.id ? retryImage : current)),
                                 primaryImageId: makePrimary ? retryImage.id : item.metadata?.primaryImageId,
-                                prompt,
-                                ...generationMetadata,
+                                ...(!targetImageId ? { prompt, ...generationMetadata } : {}),
                             },
                         };
                     }),
                 );
             } catch (error) {
-                if (isGenerationCanceled(error)) return;
+                if (controller.signal.aborted || isGenerationCanceled(error)) return;
                 const errorDetails = error instanceof Error ? error.message : t("canvas.projectPage.generationFailed");
                 message.error(errorDetails);
                 setNodes((prev) =>
@@ -3204,7 +3280,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                                       ...item.metadata,
                                       status: item.metadata?.content ? NODE_STATUS_SUCCESS : NODE_STATUS_ERROR,
                                       errorDetails: item.metadata?.content ? undefined : errorDetails,
-                                      images: item.metadata?.images?.map((image) => (image.id === imageId ? { ...image, status: NODE_STATUS_ERROR, errorDetails } : image)),
+                                      images: item.metadata?.images?.map((image) => (image.id === targetImageId ? { ...image, status: NODE_STATUS_ERROR, errorDetails } : image)),
                                       ...(isVideoTaskFailed(error) && item.type === CanvasNodeType.Video ? { videoTaskId: undefined } : {}),
                                   },
                               }
@@ -3213,7 +3289,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                 );
             } finally {
                 finishGenerationRequest(node.id, controller);
-                setRunningNodeId(null);
+                if (!generationRequestsRef.current.has(node.id)) setRunningNodeId((current) => current === node.id ? null : current);
             }
         },
         [completeVideoNodeTask, effectiveConfig, finishGenerationRequest, isAiConfigReady, message, openConfigDialog, pollVideoNodeTask, startGenerationRequest, t],
@@ -3409,6 +3485,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
             <CanvasConfigNodePanel
                 node={contentNode}
                 isRunning={runningNodeId === contentNode.id}
+                hasImageOutput={configImageOutputs.has(contentNode.id)}
                 inputSummary={getInputSummary(configInputsById.get(contentNode.id) || [])}
                 onConfigChange={handleConfigNodeChange}
                 onComposerToggle={() => setDialogNodeId((current) => (current === contentNode.id ? null : contentNode.id))}
@@ -3419,7 +3496,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                 }}
             />
         ),
-        [configInputsById, confirmStopGeneration, handleConfigNodeChange, handleGenerateNode, runningNodeId],
+        [configImageOutputs, configInputsById, confirmStopGeneration, handleConfigNodeChange, handleGenerateNode, runningNodeId],
     );
 
     const hoverPreviewNode = hoverPreviewNodeId ? nodeById.get(hoverPreviewNodeId) || null : null;

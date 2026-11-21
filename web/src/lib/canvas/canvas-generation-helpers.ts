@@ -133,15 +133,15 @@ export function hasResumableVideoTask(node: CanvasNodeData) {
 
 export function resetInterruptedGeneration(nodes: CanvasNodeData[]) {
     return nodes.map((node) =>
-        node.metadata?.status === "loading"
+        node.metadata && (node.metadata.status === "loading" || node.metadata.images?.some((image) => image.status === "loading"))
             ? hasResumableVideoTask(node)
                 ? node
                 : {
                       ...node,
                       metadata: {
                           ...node.metadata,
-                          status: "error" as const,
-                          errorDetails: i18n.t("canvas.generation.interrupted"),
+                          status: node.type === CanvasNodeType.Image && node.metadata.content ? "success" as const : "error" as const,
+                          errorDetails: node.type === CanvasNodeType.Image && node.metadata.content ? undefined : i18n.t("canvas.generation.interrupted"),
                           images: node.metadata.images?.map((image) => (image.status === "loading" ? { ...image, status: "error" as const, errorDetails: i18n.t("canvas.generation.interrupted") } : image)),
                           texts: node.metadata.texts?.map((text) => (text.status === "loading" ? { ...text, status: "error" as const, errorDetails: i18n.t("canvas.generation.interrupted") } : text)),
                       },
@@ -152,6 +152,17 @@ export function resetInterruptedGeneration(nodes: CanvasNodeData[]) {
 
 export function isGenerationCanceled(error: unknown) {
     return error instanceof Error && (error.message === i18n.t("common.requestCanceled") || error.name === "AbortError");
+}
+
+// The saved edge order gives older canvases with multiple outputs a stable append target.
+export function getConfigImageOutputs(nodes: ReadonlyMap<string, CanvasNodeData>, connections: readonly CanvasConnection[]) {
+    const outputs = new Map<string, CanvasNodeData>();
+    for (const { fromNodeId, toNodeId } of connections) {
+        if (outputs.has(fromNodeId) || nodes.get(fromNodeId)?.type !== CanvasNodeType.Config) continue;
+        const target = nodes.get(toNodeId);
+        if (target?.type === CanvasNodeType.Image && target.metadata?.generationType) outputs.set(fromNodeId, target);
+    }
+    return outputs;
 }
 
 export function findRetrySourceNode(nodeId: string, nodes: CanvasNodeData[], connections: CanvasConnection[]) {

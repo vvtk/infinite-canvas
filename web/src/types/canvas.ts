@@ -25,8 +25,20 @@ export type CanvasNodeStatus = "idle" | "success" | "loading" | "error";
 export type CanvasGenerationMode = "text" | "image" | "video" | "audio";
 export type CanvasImageGenerationType = "generation" | "edit";
 
+export type CanvasImageGenerationSnapshot = {
+    generationType: CanvasImageGenerationType;
+    prompt: string;
+    model: string;
+    size: string;
+    quality: string;
+    background: string;
+    systemPrompt: string;
+    references: string[];
+};
+
 export type CanvasNodeImage = {
     id: string;
+    generation?: CanvasImageGenerationSnapshot;
     status: CanvasNodeStatus;
     errorDetails?: string;
     content: string;
