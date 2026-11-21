@@ -71,6 +71,11 @@ export default {
         loading: "Loading...",
         loadMore: "Scroll down to load more",
         end: "You've reached the end",
+        gallery: "Prompt images",
+        galleryThumbnails: "Image thumbnails",
+        galleryImage: "{{title}}, image {{number}}",
+        galleryZoom: "Enlarge current image",
+        gallerySelect: "View image {{number}} of {{total}}",
     },
     assets: {
         title: "My Assets",

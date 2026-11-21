@@ -71,6 +71,11 @@ export default {
         loading: "加载中...",
         loadMore: "继续向下滚动加载更多",
         end: "已经到底了",
+        gallery: "提示词图片",
+        galleryThumbnails: "图片缩略图",
+        galleryImage: "{{title}}，第 {{number}} 张图",
+        galleryZoom: "放大当前图片",
+        gallerySelect: "查看第 {{number}} 张图片，共 {{total}} 张",
     },
     assets: {
         title: "我的资产",
