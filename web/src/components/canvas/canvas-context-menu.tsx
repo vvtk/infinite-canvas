@@ -8,7 +8,7 @@ import { useThemeStore } from "@/stores/use-theme-store";
 import type { ContextMenuState } from "@/types/canvas";
 import type { VideoFramePosition } from "@/lib/canvas/canvas-video-frame";
 
-export function CanvasNodeContextMenu({ menu, canCaptureVideoFrame, canGroup, canUngroup, onClose, onCaptureVideoFrame, onDuplicate, onGroup, onUngroup, onDelete }: { menu: ContextMenuState; canCaptureVideoFrame: boolean; canGroup?: boolean; canUngroup?: boolean; onClose: () => void; onCaptureVideoFrame: (position: VideoFramePosition) => void; onDuplicate: () => void; onGroup?: () => void; onUngroup?: () => void; onDelete: () => void }) {
+export function CanvasNodeContextMenu({ menu, canCaptureVideoFrame, canGroup, canUngroup, canDuplicateSecondaryImage, onClose, onCaptureVideoFrame, onDuplicate, onGroup, onUngroup, onDelete }: { menu: ContextMenuState; canCaptureVideoFrame: boolean; canGroup?: boolean; canUngroup?: boolean; canDuplicateSecondaryImage?: boolean; onClose: () => void; onCaptureVideoFrame: (position: VideoFramePosition) => void; onDuplicate: () => void; onGroup?: () => void; onUngroup?: () => void; onDelete: () => void }) {
     const { t } = useTranslation();
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
 
@@ -21,6 +21,8 @@ export function CanvasNodeContextMenu({ menu, canCaptureVideoFrame, canGroup, ca
         window.addEventListener("pointerdown", close);
         return () => window.removeEventListener("pointerdown", close);
     }, [onClose]);
+
+    const isSecondaryImage = menu.type === "node" && Boolean(menu.imageId);
 
     return (
         <div
@@ -38,8 +40,10 @@ export function CanvasNodeContextMenu({ menu, canCaptureVideoFrame, canGroup, ca
             ) : null}
             {menu.type === "node" && canGroup ? <MenuButton icon={<Group className="size-4" />} label={t("canvas.nodeToolbar.group")} onClick={onGroup} /> : null}
             {menu.type === "node" && canUngroup ? <MenuButton icon={<Ungroup className="size-4" />} label={t("canvas.nodeToolbar.ungroup")} onClick={onUngroup} /> : null}
-            {menu.type === "node" ? <MenuButton icon={<Plus className="size-4" />} label={t("canvas.controls.duplicate")} onClick={onDuplicate} /> : null}
-            <MenuButton icon={<Trash2 className="size-4" />} label={t("canvas.controls.delete")} onClick={onDelete} danger />
+            {menu.type === "node" && (!isSecondaryImage || canDuplicateSecondaryImage) ? (
+                <MenuButton icon={<Plus className="size-4" />} label={t(isSecondaryImage ? "canvas.node.duplicateSecondaryImage" : "canvas.controls.duplicate")} onClick={onDuplicate} />
+            ) : null}
+            <MenuButton icon={<Trash2 className="size-4" />} label={t(isSecondaryImage ? "canvas.node.deleteSecondaryImage" : "canvas.controls.delete")} onClick={onDelete} danger />
         </div>
     );
 }

@@ -958,6 +958,8 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
         if (source) setImageToolSource({ tool, node: source, imageId: toolbarImageId || node.metadata?.primaryImageId || node.metadata?.images?.[0]?.id, secondary: Boolean(toolbarImageId) });
     };
     const contextMenuNode = contextMenu?.type === "node" ? nodeById.get(contextMenu.nodeId) || null : null;
+    const contextMenuImageId = contextMenu?.type === "node" ? contextMenu.imageId : undefined;
+    const contextMenuImage = contextMenuImageId && contextMenuNode?.metadata?.images?.find((image) => image.id === contextMenuImageId);
     const previewNode = previewNodeId ? nodeById.get(previewNodeId) || null : null;
     const previewImages = previewNode?.metadata?.images?.filter((image) => image.content) || [];
     const previewImage = previewImages.find((image) => image.id === (previewImageId || previewNode?.metadata?.primaryImageId)) || previewImages[0];
@@ -3504,7 +3506,17 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
         event.stopPropagation();
         setSelectedNodeIds((current) => (current.has(nodeId) ? current : new Set([nodeId])));
         setSelectedConnectionId(null);
-        setContextMenu({ type: "node", x: event.clientX, y: event.clientY, nodeId });
+        const node = nodesRef.current.find((item) => item.id === nodeId);
+        const images = node?.metadata?.images;
+        const primaryImageId = node?.metadata?.primaryImageId || images?.[0]?.id;
+        const clickedImageId = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-canvas-image-id]")?.dataset.canvasImageId : undefined;
+        const secondaryImage = clickedImageId && clickedImageId !== primaryImageId ? images?.find((image) => image.id === clickedImageId) : undefined;
+        setSelectedImageTarget(secondaryImage ? { nodeId, imageId: secondaryImage.id } : null);
+        if (secondaryImage?.status === NODE_STATUS_LOADING) {
+            setContextMenu(null);
+            return;
+        }
+        setContextMenu({ type: "node", x: event.clientX, y: event.clientY, nodeId, imageId: secondaryImage?.id });
     }, []);
 
     const renderNodePanel = useCallback(
@@ -3827,12 +3839,13 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
 
                 <CanvasZoomControls scale={viewport.k} onScaleChange={setZoomScale} onReset={resetViewport} isMiniMapOpen={isMiniMapOpen} onToggleMiniMap={() => setIsMiniMapOpen((value) => !value)} />
 
-                {contextMenu ? (
+                {contextMenu && (!contextMenuImageId || contextMenuImage) ? (
                     <CanvasNodeContextMenu
                         menu={contextMenu}
                         canCaptureVideoFrame={contextMenuNode?.type === CanvasNodeType.Video && Boolean(contextMenuNode.metadata?.content)}
-                        canGroup={contextMenu.type === "node" && canGroupSelection}
-                        canUngroup={contextMenu.type === "node" && canUngroupSelection}
+                        canGroup={contextMenu.type === "node" && !contextMenuImageId && canGroupSelection}
+                        canUngroup={contextMenu.type === "node" && !contextMenuImageId && canUngroupSelection}
+                        canDuplicateSecondaryImage={Boolean(contextMenuImage && contextMenuImage.content)}
                         onClose={() => setContextMenu(null)}
                         onCaptureVideoFrame={(position) => {
                             if (contextMenu.type !== "node") return;
@@ -3840,14 +3853,19 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                         }}
                         onDuplicate={() => {
                             if (contextMenu.type !== "node") return;
-                            duplicateNode(contextMenu.nodeId);
+                            if (contextMenu.imageId) {
+                                if (contextMenuNode) duplicateBatchImage(contextMenuNode, contextMenu.imageId);
+                            } else {
+                                duplicateNode(contextMenu.nodeId);
+                            }
                             setContextMenu(null);
                         }}
                         onGroup={groupSelection}
                         onUngroup={ungroupSelection}
                         onDelete={() => {
                             if (contextMenu.type === "node") {
-                                deleteNodes(new Set([contextMenu.nodeId]));
+                                if (contextMenu.imageId) deleteBatchImage(contextMenu.nodeId, contextMenu.imageId, true);
+                                else deleteNodes(new Set([contextMenu.nodeId]));
                             } else {
                                 deleteConnection(contextMenu.connectionId);
                             }

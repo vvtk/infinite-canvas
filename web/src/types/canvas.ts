@@ -175,6 +175,7 @@ export type ContextMenuState =
           x: number;
           y: number;
           nodeId: string;
+          imageId?: string;
       }
     | {
           type: "connection";
