@@ -41,7 +41,7 @@ export const IMAGE_QUICK_TOOLS_STORAGE_KEY = "canvas-image-quick-tools-v7";
 
 const defaultBaseToolIds: ImageQuickToolId[] = ["info", "delete", "saveAsset", "download", "duplicate"];
 
-export const secondaryImageToolIds = new Set<ImageQuickToolId>(["saveAsset", "download", "duplicate", "copyPrompt", "view", "maskEdit", "crop", "split", "upscale", "angle"]);
+export const secondaryImageToolIds = new Set<ImageQuickToolId>(["delete", "saveAsset", "download", "duplicate", "copyPrompt", "view", "maskEdit", "crop", "split", "upscale", "angle"]);
 
 export const imageToolDefinitions: ImageToolDefinition[] = [
     {

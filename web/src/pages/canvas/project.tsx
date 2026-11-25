@@ -3411,12 +3411,19 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
         [completeVideoNodeTask, effectiveConfig, finishGenerationRequest, isAiConfigReady, message, openConfigDialog, pollVideoNodeTask, startGenerationRequest, t],
     );
 
-    const deleteBatchImage = useCallback((nodeId: string, imageId: string) => {
+    const deleteBatchImage = useCallback((nodeId: string, imageId: string, secondaryOnly = false) => {
+        const canDelete = (node?: CanvasNodeData) => {
+            const images = node?.metadata?.images;
+            const image = images?.find((item) => item.id === imageId);
+            const primaryId = node?.metadata?.primaryImageId || images?.[0]?.id;
+            return Boolean(image && (!secondaryOnly || (imageId !== primaryId && image.status !== NODE_STATUS_LOADING)));
+        };
         const node = nodesRef.current.find((item) => item.id === nodeId);
+        if (!canDelete(node)) return;
         if ((node?.metadata?.images?.length || 0) <= 2) setExpandedBatchNodeIds((current) => new Set([...current].filter((id) => id !== nodeId)));
         setNodes((prev) =>
             prev.map((item) => {
-                if (item.id !== nodeId) return item;
+                if (item.id !== nodeId || !canDelete(item)) return item;
                 const images = item.metadata?.images?.filter((image) => image.id !== imageId) || [];
                 return { ...item, metadata: { ...item.metadata, images, count: images.length, primaryImageId: item.metadata?.primaryImageId === imageId ? images[0]?.id : item.metadata?.primaryImageId } };
             }),
@@ -3771,7 +3778,10 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                     onReversePrompt={createImageReversePromptNodes}
                     onRetry={(node) => void handleRetryNode(node)}
                     onToggleFreeResize={(node) => toggleNodeFreeResize(node.id)}
-                    onDelete={(node) => deleteNodes(new Set([node.id]))}
+                    onDelete={(node) => {
+                        if (toolbarImageId) deleteBatchImage(node.id, toolbarImageId, true);
+                        else deleteNodes(new Set([node.id]));
+                    }}
                     onUngroup={(node) => ungroupSelection(new Set([node.id]))}
                 />
 
