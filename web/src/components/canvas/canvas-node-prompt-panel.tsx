@@ -1,4 +1,4 @@
-import { buildGenerationConfig } from "@/lib/canvas/canvas-generation-helpers";
+import { buildGenerationConfig, isAppendableImageResult } from "@/lib/canvas/canvas-generation-helpers";
 import { useEffect, useState } from "react";
 import { ArrowUp, LoaderCircle, Maximize2, Play, Square } from "lucide-react";
 import { Button, Modal, Tooltip } from "antd";
@@ -46,6 +46,9 @@ export function CanvasNodePromptPanel({ node, nodes, isRunning, onPromptChange, 
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const mode = modeOverride ?? defaultMode(node.type);
     const compact = usesCompactPromptPanel(node.type);
+    const generationLabel = mode === "image" && isAppendableImageResult(node)
+        ? "canvas.configNode.appendImages"
+        : compact ? "canvas.configNode.generate" : "canvas.promptPanel.generate";
     const settingsButtonClass = compact ? "!h-8 !w-full !min-w-0 !justify-start !rounded-full !px-2.5" : undefined;
     const config = buildGenerationConfig(globalConfig, node, mode);
     const hasTextContent = node.type === CanvasNodeType.Text && Boolean(node.metadata?.content?.trim());
@@ -134,7 +137,7 @@ export function CanvasNodePromptPanel({ node, nodes, isRunning, onPromptChange, 
                     danger={isRunning}
                     disabled={!isRunning && !prompt.trim()}
                     onClick={() => (isRunning ? onStop(node.id) : submit())}
-                    aria-label={t(isRunning ? "canvas.promptPanel.stopGeneration" : compact ? "canvas.configNode.generate" : "canvas.promptPanel.generate")}
+                    aria-label={t(isRunning ? "canvas.promptPanel.stopGeneration" : generationLabel)}
                 >
                     <span className="flex items-center gap-1.5">
                         {isRunning ? (
@@ -146,7 +149,7 @@ export function CanvasNodePromptPanel({ node, nodes, isRunning, onPromptChange, 
                         ) : compact ? (
                             <>
                                 <Play className="size-4" />
-                                <span>{t("canvas.configNode.generate")}</span>
+                                <span>{t(generationLabel)}</span>
                             </>
                         ) : (
                             <ArrowUp className="size-4" />

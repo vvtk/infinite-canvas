@@ -76,6 +76,7 @@ import {
     hydrateAssistantImages,
     hydrateCanvasImages,
     imageExtension,
+    isAppendableImageResult,
     isAudioFile,
     isGenerationCanceled,
     resetInterruptedGeneration,
@@ -2789,11 +2790,17 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                 return;
             }
 
-            const getAppendTarget = () => mode === "image" && sourceNode?.type === CanvasNodeType.Config
-                ? getConfigImageOutputs(new Map(nodesRef.current.map((node) => [node.id, node])), connectionsRef.current).get(nodeId)
-                : undefined;
-            const initialTarget = getAppendTarget();
-            if (initialTarget && generationRequestsRef.current.has(initialTarget.id)) return;
+            const getAppendTarget = () => {
+                if (mode !== "image") return undefined;
+                const currentSource = nodesRef.current.find((node) => node.id === nodeId);
+                if (isAppendableImageResult(currentSource)) return currentSource;
+                if (currentSource?.type === CanvasNodeType.Config) {
+                    const currentNodes = new Map(nodesRef.current.map((node) => [node.id, node]));
+                    return getConfigImageOutputs(currentNodes, connectionsRef.current).get(nodeId);
+                }
+            };
+            const hasBusyAppendOutput = (target?: CanvasNodeData) => Boolean(target && target.id !== nodeId && generationRequestsRef.current.has(target.id));
+            if (hasBusyAppendOutput(getAppendTarget())) return;
             setRunningNodeId(nodeId);
             const overwriteExisting = generationConfig.nodeRegenerateBehavior === "overwrite";
             const runController = startGenerationRequest(nodeId, nodeId, nodeId);
@@ -2811,7 +2818,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                 const effectivePrompt = generationContext.prompt.trim();
                 if (runController.signal.aborted || !nodesRef.current.some((node) => node.id === nodeId) || (!effectivePrompt && (mode === "text" || mode === "audio"))) return;
                 const appendTarget = getAppendTarget();
-                if (appendTarget && generationRequestsRef.current.has(appendTarget.id)) return;
+                if (hasBusyAppendOutput(appendTarget)) return;
                 if (markSourceStatus) setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, ...(node.type === CanvasNodeType.Config ? {} : { prompt }), status: NODE_STATUS_LOADING, errorDetails: undefined } } : node)));
 
                 if (mode === "image") {
@@ -2819,7 +2826,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                     const isConfigNode = sourceNode?.type === CanvasNodeType.Config;
                     const isImageNode = sourceNode?.type === CanvasNodeType.Image;
                     const isEmptyImageNode = isImageNode && !sourceNode?.metadata?.content;
-                    const reuseImageNode = isImageNode && (overwriteExisting || isEmptyImageNode);
+                    const reuseImageNode = isImageNode && !appendTarget && (overwriteExisting || isEmptyImageNode);
                     const sourceReference =
                         isImageNode && sourceNode?.metadata?.content && !overwriteExisting
                             ? [{ id: sourceNode.id, name: `${sourceNode.title || sourceNode.id}.png`, type: sourceNode.metadata.mimeType || "image/png", dataUrl: sourceNode.metadata.content, storageKey: sourceNode.metadata.storageKey }]

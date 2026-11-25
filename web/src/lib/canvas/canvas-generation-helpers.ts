@@ -154,6 +154,12 @@ export function isGenerationCanceled(error: unknown) {
     return error instanceof Error && (error.message === i18n.t("common.requestCanceled") || error.name === "AbortError");
 }
 
+export function isAppendableImageResult(node?: CanvasNodeData) {
+    return node?.type === CanvasNodeType.Image
+        && Boolean(node.metadata?.content)
+        && Boolean(node.metadata?.generationType || node.metadata?.images?.length);
+}
+
 // The saved edge order gives older canvases with multiple outputs a stable append target.
 export function getConfigImageOutputs(nodes: ReadonlyMap<string, CanvasNodeData>, connections: readonly CanvasConnection[]) {
     const outputs = new Map<string, CanvasNodeData>();
