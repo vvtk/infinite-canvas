@@ -23,11 +23,11 @@ export function useCloudQuery<T>(path:string,admin=true) {
 }
 export function useAction(refresh:()=>void) {
     const [busy,setBusy]=useState(false);const active=useRef(false);
-    const run=async(action:()=>Promise<unknown>)=>{
+    const run=async(action:()=>Promise<unknown>,refreshAfter=true)=>{
         if(active.current)return false;
         active.current=true;setBusy(true);
-        try {await action();refresh();toast.success("操作已完成");return true;}
-        catch(error){toast.error(error instanceof Error?error.message:"操作失败");refresh();return false;}
+        try {await action();if(refreshAfter)refresh();toast.success("操作已完成");return true;}
+        catch(error){toast.error(error instanceof Error?error.message:"操作失败");if(refreshAfter)refresh();return false;}
         finally{active.current=false;setBusy(false);}
     };
     return {busy,run};
