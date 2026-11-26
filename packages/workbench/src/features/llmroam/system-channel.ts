@@ -64,6 +64,10 @@ function persistOverrides() {
     saved = write;
     return write;
 }
+export function flushSystemPreferences() {
+    // Retry the latest in-memory record on logout, but never overwrite an unloaded account.
+    return useSystemChannelStore.getState().preferencesReady ? persistOverrides() : saved;
+}
 export function loadSystemPreferences() {
     const session = getSession();
     if (!session.userId || useSystemChannelStore.getState().preferencesReady) return Promise.resolve();
@@ -178,24 +182,26 @@ export async function resetSystemPreferences() {
     applySystemPreferences();
     await saved;
 }
-export function refreshSystemChannel() {
+export function refreshSystemChannel(force = false) {
     const session = getSession();
     if (!session.userId) return Promise.resolve();
-    if (pending?.key === session.key) return pending.promise;
+    if (!force && pending?.key === session.key) return pending.promise;
     useSystemChannelStore.setState({ loading: true, error: "" });
     const promise = Promise.all([
         cloudRequest<SystemChannelSnapshot>("/system-channel"),
         loadSystemPreferences(),
     ]).then(([snapshot]) => {
-        if (getSession().key !== session.key) return;
+        if (getSession().key !== session.key || pending?.promise !== promise) return;
         useSystemChannelStore.setState({ snapshot });
         applySystemPreferences();
     }).catch(error => {
-        if (getSession().key === session.key) preferenceError(error);
+        if (getSession().key === session.key && pending?.promise === promise) preferenceError(error);
         throw error;
     }).finally(() => {
-        if (pending?.promise === promise) pending = undefined;
-        if (getSession().key === session.key) useSystemChannelStore.setState({ loading: false });
+        if (pending?.promise === promise) {
+            pending = undefined;
+            if (getSession().key === session.key) useSystemChannelStore.setState({ loading: false });
+        }
     });
     pending = { key: session.key, promise };
     return promise;

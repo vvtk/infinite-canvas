@@ -9,7 +9,7 @@
 5. 关闭时先停止云同步/订阅，再等待返回的清理函数（或 `cleanupAccount()`）。清理取消会话请求并移除账号渠道，保留私人渠道。
 
 `cloud-bridge.ts` 导出 `initializeAccountSession`、`accountCloudAdapter`、`bootstrapAccount`、`cleanupAccount`、`logoutAccount`。
-`accountCloudAdapter` 提供 `request<T>(path, body?, method?, signal?)`、`getSession()` 和 `subscribe(listener)`。快照为 `{ key, userId, admin }`；身份、授权或清理改变代次，普通资料/权限刷新保留代次并通知订阅者。默认请求绑定当前会话；退出接口使用独立请求完成服务端 cookie 清除。
+`accountCloudAdapter` 提供 `request<T>(path, body?, method?, signal?)`、`getSession()`、`subscribe(listener)` 和 `systemChannelChanged(): Promise<void>`。管理员写入系统渠道成功后可直接调用 `accountCloudAdapter.systemChannelChanged()`，强制发起新的快照读取（不会复用写入前的在途请求），丢弃被替代读取的迟到结果，并自动应用未覆盖默认值，保留个人覆盖和私人渠道。快照为 `{ key, userId, admin }`；身份、授权或清理改变代次，普通资料/权限刷新保留代次并通知订阅者。默认请求绑定当前会话；退出接口使用独立请求完成服务端 cookie 清除。
 
 `ui.tsx` 导出 `AccountActions`、`AccountPage`、`AccountChannels`。主任务需添加 workbench package exports，接入 `/account` 路由和导航。管理员入口使用 `/admin`，权限以会话返回的 `isAdmin` / `role` 为依据；后端仍需执行鉴权。
 
@@ -36,3 +36,7 @@
 - `models[].script`：旧脚本源码不能等同于 v1 的 `scriptId`，不自动执行旧源码；继续使用现有调用脚本选择。
 
 根 CHANGELOG 和进度文档由主任务统一更新；本模块记录本次实际变更及上述待验收范围。
+
+退出顺序：`logoutAccount()` 先中止当前会话信号，保留身份快照，随后等待服务端 `/api/auth/logout` 成功响应、本地渠道凭据移除和个人偏好保存。全部完成后才 `clearSession()` 广播 guest，主入口此时立即隐藏旧 UI、停止同步并 reload 是安全的。失败不广播 guest，错误写入 `useUserStore.error` 并由账号动作提示；可再次调用退出。失败期间旧会话信号保持 aborted，新旧云请求均不能回填；独立的退出 POST 仍可重试。`initializeAccountSession()` 忽略这类主动取消，不把它当作离线会话。普通过期 401 仍按既有规则失效；已取消请求的迟到 401 不触发身份广播。
+
+会话重检：主入口 focus / visibility 可直接调用 `initializeAccountSession()`，并发检查共用请求。已认证账号遇网络/服务错误时保留 user、authenticated 状态与 key，只更新可重试错误；只有确认会话失效才切换 guest。guest 的 `clearSession()` 是幂等操作，不轮换 guest key；guest 401 也不重复派发过期事件，避免命名空间 reload 循环。

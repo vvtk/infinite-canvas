@@ -5,6 +5,13 @@ let session: CloudSession = { key: `guest:${epoch}`, userId: null, admin: false 
 const listeners = new Set<() => void>();
 export const getSession = () => session;
 export const getSessionSignal = () => controller.signal;
+/** Quiesce requests without publishing guest before the logout cookie is cleared. */
+export function cancelSessionRequests() {
+    controller.abort();
+}
+export function restoreGuestRequests() {
+    if (session.userId === null && controller.signal.aborted) controller = new AbortController();
+}
 export function subscribe(listener: () => void) {
     listeners.add(listener);
     return () => { listeners.delete(listener); };

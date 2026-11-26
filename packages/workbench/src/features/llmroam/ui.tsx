@@ -32,7 +32,7 @@ export function AccountActions({ style }: { style?: CSSProperties }) {
             {(user.isAdmin || (user.role ?? 0) >= 10) && <Link to="/admin" aria-label="管理后台"><ShieldCheck className="size-4" /></Link>}
             <Button variant="ghost" size="sm" disabled={busy} onClick={() => void logout()}><LogOut className="size-4" />退出</Button>
         </> : <Button variant="ghost" size="sm" disabled={status === "loading"} onClick={() => loginAccount()}><LogIn className="size-4" />{status === "loading" ? "检查登录中" : "登录 LLMRoam"}</Button>}
-        {error && <span role="status" className="text-destructive">{error}</span>}
+        {error && <><span role="status" className="text-destructive">{error}</span><Button variant="ghost" size="sm" disabled={busy} onClick={() => void initializeAccountSession()}>重试连接</Button></>}
     </div>;
 }
 
