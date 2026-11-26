@@ -24,6 +24,7 @@ import { usePluginStore } from "../src/stores/use-plugin-store";
 import { pluginRegistry, workspaceBinding } from "../src/lib/plugins/registry";
 import React from "react";
 import { renderToString } from "react-dom/server";
+import { version as workbenchVersion } from "../package.json";
 
 initializeStorage(createMemoryStorage());
 const { CanvasSession } = await import("../src/lib/canvas/canvas-session");
@@ -838,6 +839,11 @@ test("下载不阻塞配置和停用，提交保留最新意愿，卸载取消�
     requested = deferred();
     finish = deferred();
     await refreshPlugins();
+    const install = adapter.install.bind(adapter);
+    t.mock.method(adapter, "install", (request, signal) => {
+        assert.equal(request.host, workbenchVersion);
+        return install(request, signal);
+    });
     const pending = installPlugin(request);
     const cancelled = assert.rejects(pending, { code: "PLUGIN_INACTIVE" });
     await requested.promise;
