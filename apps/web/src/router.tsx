@@ -1,5 +1,5 @@
 import { PluginPageView } from "@infinite-canvas/workbench/components/plugins/plugin-contributions";
-import { createBrowserRouter, Outlet } from "react-router-dom";
+import { createBrowserRouter, Link, Outlet } from "react-router-dom";
 
 import { AnalyticsTracker } from "@/components/layout/analytics-tracker";
 import UserLayout from "@infinite-canvas/workbench/layouts/user-layout";
@@ -13,6 +13,7 @@ import NotFound from "@infinite-canvas/workbench/pages/not-found";
 import PromptsPage from "@infinite-canvas/workbench/pages/prompts";
 
 import { AccountPage } from "@infinite-canvas/workbench/llmroam/ui";
+import { AccountDataPage } from "./cloud-data";
 import { CANVAS_CLOUD_ENABLED } from "./constant/runtime-config";
 
 export const router = createBrowserRouter([
@@ -32,7 +33,10 @@ export const router = createBrowserRouter([
             { path: "/prompts", element: <PromptsPage /> },
             { path: "/canvas", element: <CanvasPage /> },
             { path: "/canvas/:id", element: <CanvasProjectPage /> },
-            ...(CANVAS_CLOUD_ENABLED ? [{ path: "/account", element: <AccountPage /> }] : []),
+            ...(CANVAS_CLOUD_ENABLED ? [
+                { path: "/account", element: <><Link className="absolute bottom-4 right-4 z-10 rounded-md border bg-background px-4 py-2 text-sm" to="/account/data">数据管理</Link><AccountPage /></> },
+                { path: "/account/data", element: <AccountDataPage /> },
+            ] : []),
             { path: "*", element: <NotFound /> },
         ],
     },
