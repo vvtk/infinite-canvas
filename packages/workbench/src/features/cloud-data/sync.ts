@@ -31,9 +31,11 @@ export function createCloudData(options: {
     /** 账号 request 若只解 JSON，由入口提供鉴权的二进制读取；不得缓存凭据或签名 URL。 */
     downloadMedia?: (id: string, signal: AbortSignal) => Promise<Blob>;
     /** 持久化成功后由入口刷新已 hydration 的业务 store。 */
-    onApplied?: () => void | Promise<void>;
+    onApplied?: (record?: CloudRecord) => void | Promise<void>;
     /** 有延迟保存的宿主须在比较/应用远端前冲刷当前编辑。 */
     flushLocal?: () => Promise<void>;
+    /** 工作台在此处暂停相应编辑并冲刷已接受写入，再调用 apply 完成最后比较与落盘。 */
+    withApply?: (record: CloudRecord, apply: () => Promise<boolean>) => Promise<boolean>;
 }) {
     const { account, namespace } = options;
     const storage = namespace.storage;
@@ -141,18 +143,20 @@ export function createCloudData(options: {
             } else {
                 // 下载期间编辑也不能被覆盖。
                 await ensureMedia(remote);
-                const latest = (await current(state)).get(key) ?? null;
-                if ((latest ? recordHash(latest) : null) !== (local ? recordHash(local) : null)) {
-                    state.conflicts[key] = { local: latest, remote };
-                } else {
+                const apply = async () => {
+                    const latest = (await current(state)).get(key) ?? null;
+                    if ((latest ? recordHash(latest) : null) !== (local ? recordHash(local) : null)) return false;
                     checkpoint();
                     await applyCloudRecord(storage, remote);
                     delete state.deletions[key];
                     if (deletion) await acknowledgeCloudDeletion(storage.preferences, key, deletion.operationId);
                     checkpoint();
-                    await options.onApplied?.();
-                    receipt.pulled++;
-                }
+                    await options.onApplied?.(remote);
+                    return true;
+                };
+                const applied = options.withApply ? await options.withApply(remote, apply) : await apply();
+                if (applied) receipt.pulled++;
+                else state.conflicts[key] = { local: (await current(state)).get(key) ?? null, remote };
             }
             state.baselines[key] = { revision: remote.revision, hash };
             await save(state);
@@ -205,7 +209,7 @@ export function createCloudData(options: {
                 checkpoint();
                 await applyCloudRecord(storage, record);
                 checkpoint();
-                await options.onApplied?.();
+                await options.onApplied?.(record);
             });
         },
         getConflicts: () => serialize(async () => structuredClone((await load()).conflicts)),
@@ -219,14 +223,19 @@ export function createCloudData(options: {
                     const before = (await current(state)).get(key) ?? null;
                     if ((before ? recordHash(before) : null) !== (conflict.local ? recordHash(conflict.local) : null)) throw new Error("本地内容已编辑，请重新同步后确认冲突");
                     await ensureMedia(conflict.remote);
-                    const latest = (await current(state)).get(key) ?? null;
-                    if ((latest ? recordHash(latest) : null) !== (before ? recordHash(before) : null)) throw new Error("下载期间本地内容已编辑，请重新同步后确认冲突");
-                    checkpoint();
-                    await applyCloudRecord(storage, conflict.remote);
-                    checkpoint();
-                    await options.onApplied?.();
-                    delete state.deletions[key];
-                    if (deletion) await acknowledgeCloudDeletion(storage.preferences, key, deletion.operationId);
+                    const apply = async () => {
+                        const latest = (await current(state)).get(key) ?? null;
+                        if ((latest ? recordHash(latest) : null) !== (before ? recordHash(before) : null)) return false;
+                        checkpoint();
+                        await applyCloudRecord(storage, conflict.remote);
+                        checkpoint();
+                        await options.onApplied?.(conflict.remote);
+                        delete state.deletions[key];
+                        if (deletion) await acknowledgeCloudDeletion(storage.preferences, key, deletion.operationId);
+                        return true;
+                    };
+                    const applied = options.withApply ? await options.withApply(conflict.remote, apply) : await apply();
+                    if (!applied) throw new Error("本地仍在编辑或生成，请重新同步后确认冲突");
                 } else if (!(await current(state)).has(key)) {
                     throw new Error("本地缺项不能代表删除，请明确调用 deleteRecord");
                 }

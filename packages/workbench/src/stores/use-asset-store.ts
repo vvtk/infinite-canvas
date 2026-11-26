@@ -6,6 +6,7 @@ import { serializeAsset } from "@workbench/lib/asset-utils";
 import { appStateStorage } from "@workbench/services/storage/persist";
 import { storage } from "@workbench/services/storage/runtime";
 import { recordExplicitCloudDeletion } from "@workbench/features/cloud-data/deletions";
+import { assertCloudRecordEditable } from "@workbench/features/cloud-data/apply-lifecycle";
 import { reportStorageError } from "@workbench/services/storage/status";
 import { StorageError } from "@infinite-canvas/shared/storage-data";
 import { PluginError } from "@infinite-canvas/shared/plugins";
@@ -44,6 +45,7 @@ let lastLocalAssets: Asset[] = [];
 let lastLocalFolders: AssetFolder[] = [];
 let fullReplacement: { assets: Asset[]; folders: AssetFolder[] } | undefined;
 let reloadSyncAssets = false;
+let acceptingStoredAssets = false;
 const pendingWrites: Array<() => Promise<unknown>> = [];
 let assetWrite: Promise<void> | undefined;
 const registeringMedia = new Map<string, Promise<string | null>>();
@@ -126,6 +128,7 @@ async function registerMediaAssetOnce(input: MediaAssetInput): Promise<string | 
 }
 
 function assertAssetsLoaded() {
+    assertCloudRecordEditable("assets");
     if (!useAssetStore.getState().hydrated) throw new StorageError("STORAGE_UNAVAILABLE");
 }
 
@@ -149,6 +152,19 @@ function savePendingAssetWrites() {
 export async function flushAssetWrites() {
     try { await assetWrite; } catch { /* 显式保存可重试尚未收到回执的编辑。 */ }
     if (pendingWrites.length) await savePendingAssetWrites();
+}
+
+/** 远端已落盘后接收完整库，并同步 persist 的差量基线；不把旧内存快照写回。 */
+export async function reloadAssetsFromStorage() {
+    const raw = await storage.state.getItem(assetLibraryKey);
+    const library = raw === null ? { state: { assets: [] as Asset[], folders: [] as AssetFolder[] } } : assetLibrarySchema.parse(typeof raw === "string" ? JSON.parse(raw) : raw);
+    if (pendingWrites.length || assetWrite) throw new Error("素材仍有未保存编辑，请先保存后刷新");
+    const assets = library.state.assets, folders = library.state.folders ?? [];
+    acceptingStoredAssets = true;
+    try {
+        lastLocalAssets = assets; lastLocalFolders = folders; reloadSyncAssets = false;
+        useAssetStore.setState({ assets, folders, hydrated: true, loadError: "" });
+    } finally { acceptingStoredAssets = false; }
 }
 
 async function readStoredAssets() {
@@ -270,6 +286,7 @@ export const useAssetStore = create<AssetStore>()(
             storage: {
                 ...createJSONStorage<Pick<AssetStore, "assets" | "folders">>(() => appStateStorage)!,
                 setItem(key, { state: { assets, folders }, version }) {
+                    if (acceptingStoredAssets) return;
                     if (!useAssetStore.getState().hydrated) return;
                     if (fullReplacement?.assets === assets) {
                         fullReplacement = undefined;

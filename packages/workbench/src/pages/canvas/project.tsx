@@ -1,4 +1,5 @@
 import { models } from "@workbench/services/api/models/runtime";
+import { registerCloudCanvasSession } from "@workbench/features/cloud-data/apply-lifecycle";
 import { PluginPanels } from "@workbench/components/plugins/plugin-contributions";
 import { getPluginErrorMessage, PluginError } from "@infinite-canvas/shared/plugins";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type SetStateAction } from "react";
@@ -110,11 +111,12 @@ export default function CanvasPage() {
         const restored = { ...project, nodes };
         if (nodes.some((node, i) => node !== project.nodes[i])) useCanvasStore.getState().updateProject(projectId, { nodes });
         const session = new CanvasSession({ project: restored, store: useCanvasStore.getState() });
+        const unregisterCloudSession = registerCloudCanvasSession(session);
         const unsubscribe = useCanvasStore.subscribe((state) => {
             if (state.projectDeletions[projectId]) void session.close().catch((error) => console.error("画布退出保存失败", error));
         });
         setOpened({ project: restored, session, reloadVersion });
-        return () => { unsubscribe(); void session.close().catch((error) => console.error("画布退出保存失败", error)); };
+        return () => { unregisterCloudSession(); unsubscribe(); void session.close().catch((error) => console.error("画布退出保存失败", error)); };
     }, [deletionStatus, exists, hydrated, navigate, projectId, reloadVersion]);
     if (deletionStatus) return (
         <main className="flex h-full flex-col items-center justify-center gap-4 bg-background text-foreground">

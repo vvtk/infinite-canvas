@@ -1,8 +1,8 @@
 import { storage } from "@workbench/services/storage/runtime";
-import { GenerationRecordDeletion } from "@workbench/services/generation-records";
+import { GenerationRecordDeletion, renameGenerationRecord } from "@workbench/services/generation-records";
 import { notifyCreateSessionsChanged } from "@workbench/lib/create-sessions-events";
 import { deleteAgentThread, saveAgentThread, type CreateAgentThread } from "@workbench/services/create/agent-logs";
-import { serializeLog, type CreateLog } from "@workbench/services/create/logs";
+import { type CreateLog } from "@workbench/services/create/logs";
 
 type SessionKind = "image" | "video" | "audio";
 
@@ -31,7 +31,7 @@ export async function renameCreateSession(id: string, title: string) {
     if (thread) await saveAgentThread({ ...thread, title: next });
     for (const { kind, record } of await readRecords(id)) {
         if (record.title === next) continue;
-        await collection(kind).setItem(record.id, serializeLog({ ...record, title: next }));
+        await renameGenerationRecord(kind, record.id, next);
     }
     notifyCreateSessionsChanged();
 }
