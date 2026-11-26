@@ -2,40 +2,44 @@ import { channels } from "@workbench/services/channels/runtime";
 import { useConfigStore, createModelChannel, createModelGroup, updateChannels } from "@workbench/stores/use-config-store";
 import { guessCapability } from "@workbench/lib/model-utils";
 import { cloudRequest } from "./api";
-import { useUserStore } from "./session";
+import { getSession, getSessionSignal } from "./session-context";
 
-const prefix = "llmroam-account:";
+export const accountChannelPrefix = "llmroam-account:";
 let generation = 0;
-let pending: Promise<void> | undefined;
+let pending: { key: string; promise: Promise<void> } | undefined;
 export function setupAccountChannel() {
-    if (pending) return pending;
-    const user = useUserStore.getState().user;
-    if (!user) return Promise.resolve();
+    const session = getSession();
+    if (!session.userId) return Promise.resolve();
+    if (pending?.key === session.key) return pending.promise;
     const epoch = generation;
-    pending = (async () => {
+    const signal = getSessionSignal();
+    const current = () => epoch === generation && getSession().key === session.key;
+    const promise = (async () => {
         const credentials = await cloudRequest<{ apiKey: string; baseUrl: string }>("/auth/credentials", {});
-        if (epoch !== generation || useUserStore.getState().user?.id !== user.id) return;
-        const id = `${prefix}${user.id}`;
-        const existing = useConfigStore.getState().config.channels.find((channel) => channel.id === id);
+        if (!current()) return;
+        const id = `${accountChannelPrefix}${session.userId}`;
+        const existing = useConfigStore.getState().config.channels.find(channel => channel.id === id);
         const group = createModelGroup({ id: `${id}:models`, name: "账号授权", apiKey: credentials.apiKey, models: existing?.groups[0]?.models || [] });
         const channel = createModelChannel({ id, name: "LLMRoam", baseUrl: credentials.baseUrl, groups: [group] });
-        // 先保存新凭据；模型列表失败时仍允许再次刷新，绝不回写过期密钥。
-        await updateChannels([...useConfigStore.getState().config.channels.filter((item) => !item.id.startsWith(prefix)), channel]);
-        const models = await channels.listModels(channel, group, "openai");
-        if (epoch !== generation || useUserStore.getState().user?.id !== user.id) return;
-        group.models = models.map((name) => group.models.find((model) => model.name === name) || { name, capability: guessCapability(name) });
-        const current = useConfigStore.getState().config.channels;
-        if (current.some((item) => item.id === id)) await updateChannels(current.map((item) => item.id === id ? { ...channel, groups: [group] } : item));
-    })().finally(() => { pending = undefined; });
-    return pending;
+        await updateChannels([...useConfigStore.getState().config.channels.filter(item => !item.id.startsWith(accountChannelPrefix)), channel]);
+        if (!current()) return;
+        const models = await channels.listModels(channel, group, "openai", signal);
+        if (!current()) return;
+        group.models = models.map(name => group.models.find(model => model.name === name) || { name, capability: guessCapability(name) });
+        const latest = useConfigStore.getState().config.channels;
+        if (latest.some(item => item.id === id)) await updateChannels(latest.map(item => item.id === id ? { ...channel, groups: [group] } : item));
+    })().finally(() => { if (pending?.promise === promise) pending = undefined; });
+    pending = { key: session.key, promise };
+    return promise;
 }
 export async function clearAccountCredential() {
     generation++;
-    await pending?.catch(() => undefined);
+    pending = undefined;
     const config = useConfigStore.getState().config;
-    if (config.channels.some((item) => item.id.startsWith(prefix))) await updateChannels(config.channels.filter((item) => !item.id.startsWith(prefix)));
+    if (config.channels.some(item => item.id.startsWith(accountChannelPrefix))) await updateChannels(config.channels.filter(item => !item.id.startsWith(accountChannelPrefix)));
 }
 export async function revokeAccountCredentials() {
+    generation++;
     await cloudRequest("/auth/revoke-credentials", {});
     await clearAccountCredential();
 }

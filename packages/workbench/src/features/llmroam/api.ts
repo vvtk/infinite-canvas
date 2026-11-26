@@ -1,26 +1,32 @@
+import { useUserStore } from "./session";
+import { getSession, getSessionSignal } from "./session-context";
+
 export class CloudError extends Error {
     constructor(public status: number, message: string, public body?: unknown) { super(message); }
 }
-
 export async function cloudRequest<T>(path: string, body?: unknown, method = body === undefined ? "GET" : "POST", signal?: AbortSignal | null): Promise<T> {
-    if (!path.startsWith("/") || path.startsWith("//")) throw new Error("无效的云服务路径");
+    if (!path.startsWith("/") || path.startsWith("//") || path.includes("\\") || path.split(/[?#]/)[0].split("/").some(part => part === "." || part === ".." || part.includes("%"))) throw new Error("无效的云服务路径");
+    const key = getSession().key;
+    const requestSignal = signal === null ? undefined : signal ? AbortSignal.any([getSessionSignal(), signal]) : getSessionSignal();
     const response = await fetch(`/api${path}`, {
-        method, signal, credentials: "same-origin", cache: "no-store",
+        method, signal: requestSignal, credentials: "same-origin", cache: "no-store",
         headers: body === undefined ? {} : { "Content-Type": "application/json" },
         body: body === undefined ? undefined : JSON.stringify(body),
     });
-    if (response.status === 401 && /^\/(auth\/(session|credentials|revoke-credentials)|account|admin|sync|media|system-channel|ai-events)(\/|\?|$)/.test(path)) {
+    if (response.status === 401 && key === getSession().key && path !== "/auth/logout") {
+        useUserStore.getState().clearSession();
         window.dispatchEvent(new Event("canvas-session-expired"));
     }
-    if (!response.headers.get("content-type")?.includes("application/json")) throw new CloudError(503, "云服务尚未配置");
+    if (!response.headers.get("content-type")?.includes("application/json")) throw new CloudError(response.status === 401 ? 401 : 503, "云服务尚未配置");
     const data = await response.json();
     if (!response.ok) throw new CloudError(response.status, data.message || "云请求失败，本地数据已保留", data);
+    requestSignal?.throwIfAborted();
     return data as T;
 }
-
 export type AccountOverview = {
     user: { id: string; displayId: string; username: string; displayName: string; avatarUrl: string; points: number; role: number; isAdmin: boolean };
     storage: { usedBytes: number; quotaBytes: number };
     links: { rechargeUrl: string };
 };
-export const fetchAccountOverview = () => cloudRequest<AccountOverview>("/account/overview");
+export const fetchAccountOverview = (signal?: AbortSignal) => cloudRequest<AccountOverview>("/account/overview", undefined, "GET", signal);
+
