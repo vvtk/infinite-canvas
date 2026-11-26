@@ -3,6 +3,7 @@ import workerAsset from "video-edit:worker";
 import coreAsset from "video-edit:core";
 import wasmAsset from "video-edit:wasm";
 import { encoder, mergeArgs, probe, trimArgs, type VideoEdit } from "./plan";
+import { createVideoEncoderAssets } from "./encoder-assets";
 
 // One worker per export: terminating it also releases the mounted inputs and WASM filesystem.
 export async function editCanvasVideo(edit: VideoEdit, signal: AbortSignal, onPhase: (phase: "loading" | "encoding") => void): Promise<Blob> {
@@ -10,13 +11,16 @@ export async function editCanvasVideo(edit: VideoEdit, signal: AbortSignal, onPh
     if (!sources.length || sources.some((source) => !source.size) || (edit.kind === "merge" && sources.length < 2)) throw new Error("Video inputs are missing");
     signal.throwIfAborted();
     const ffmpeg = new FFmpeg();
+    let assets: Awaited<ReturnType<typeof createVideoEncoderAssets>> | undefined;
     let lastLog = "";
     ffmpeg.on("log", ({ message }) => { lastLog = message; });
     const cancel = () => ffmpeg.terminate();
     signal.addEventListener("abort", cancel, { once: true });
     try {
         onPhase("loading");
-        await ffmpeg.load({ classWorkerURL: workerAsset, coreURL: coreAsset, wasmURL: wasmAsset });
+        assets = await createVideoEncoderAssets({ classWorkerURL: workerAsset, coreURL: coreAsset, wasmURL: wasmAsset }, signal);
+        signal.throwIfAborted();
+        await ffmpeg.load(assets.config, { signal });
         signal.throwIfAborted();
         const blobs = sources.map((data, i) => ({ name: `clip-${i}`, data }));
         await ffmpeg.createDir("/inputs");
@@ -41,5 +45,6 @@ export async function editCanvasVideo(edit: VideoEdit, signal: AbortSignal, onPh
     } finally {
         signal.removeEventListener("abort", cancel);
         ffmpeg.terminate();
+        assets?.dispose();
     }
 }

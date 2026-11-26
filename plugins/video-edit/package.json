@@ -11,7 +11,7 @@
   "scripts": {
     "build": "node build.mjs",
     "dev": "node build.mjs --watch",
-    "test": "node --experimental-strip-types --test src/lib/plan.test.ts"
+    "test": "node --experimental-strip-types --test src/lib/*.test.ts"
   },
   "dependencies": {
     "@ffmpeg/core": "0.12.10",
