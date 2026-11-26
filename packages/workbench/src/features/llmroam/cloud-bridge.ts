@@ -8,7 +8,7 @@ export const accountCloudAdapter = { request: cloudRequest, getSession, subscrib
 let stop: (() => void) | undefined;
 /** Entry calls after channel adapter initialization and loadChannelConfig(). */
 export async function bootstrapAccount() {
-    if (stop) return stop;
+    if (stop) return cleanupAccount;
     let previous = "";
     let work = Promise.resolve();
     const reconcile = () => {
@@ -30,7 +30,7 @@ export async function bootstrapAccount() {
     await initializeAccountSession();
     reconcile();
     await work;
-    return stop;
+    return cleanupAccount;
 }
 export async function cleanupAccount() {
     stop?.();
@@ -51,4 +51,3 @@ export function logoutAccount() {
     })().finally(() => { signingOut = undefined; });
     return signingOut;
 }
-

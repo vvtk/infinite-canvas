@@ -20,7 +20,7 @@ export const useUserStore = create<{
         const next = previous?.id === user.id ? { ...previous, ...user } : user;
         set({ user: next, status: "authenticated", error: "" });
         const admin = next.isAdmin === true || (next.role ?? 0) >= 10;
-        if (previous?.id !== user.id || previous?.authorizationId !== user.authorizationId) rotateSession(user.id, admin);
+        if (previous?.id !== user.id || previous?.authorizationId !== next.authorizationId) rotateSession(user.id, admin);
         else updateSessionRole(admin);
     },
     clearSession() {

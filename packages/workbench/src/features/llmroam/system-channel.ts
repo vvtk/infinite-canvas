@@ -68,4 +68,3 @@ export async function activateSystemChannel() {
     }
     useConfigStore.setState(state => ({ config: { ...state.config, ...patch } }));
 }
-

@@ -48,4 +48,3 @@ export async function revokeAccountCredentials() {
     await cloudRequest("/auth/revoke-credentials", {});
     await clearAccountCredential();
 }
-

@@ -29,4 +29,3 @@ export type AccountOverview = {
     links: { rechargeUrl: string };
 };
 export const fetchAccountOverview = (signal?: AbortSignal) => cloudRequest<AccountOverview>("/account/overview", undefined, "GET", signal);
-

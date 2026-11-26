@@ -109,7 +109,10 @@ export function AccountChannels() {
         const channel = createModelChannel({ name: name.trim() || url.hostname, baseUrl: url.href.replace(/\/$/, ""), groups: [group] });
         await updateChannels([...useConfigStore.getState().config.channels, channel]);
         setApiKey("");
+        privateRequest.current?.abort();
         const controller = new AbortController();
+        privateRequest.current = controller;
+        const signal = AbortSignal.any([controller.signal, getSessionSignal()]);
         // The saved channel must exist before the server adapter can list its models.
         const models = await channels.listModels(channel, group, "openai", signal);
         signal.throwIfAborted();
@@ -135,4 +138,3 @@ export function AccountChannels() {
         </form>
     </section>;
 }
-
