@@ -15,11 +15,13 @@ async function start() {
     const session = accountCloudAdapter.getSession();
     selectBrowserDataNamespace(session);
 
+    const lifetime = new AbortController();
     let switching = false;
     let disposeCloud: (() => Promise<void>) | undefined;
     accountCloudAdapter.subscribe(() => {
         if (switching || session.key === accountCloudAdapter.getSession().key) return;
         switching = true;
+        lifetime.abort();
         document.getElementById("root")!.hidden = true;
         void Promise.resolve(disposeCloud?.()).finally(() => location.reload());
     });
@@ -27,7 +29,17 @@ async function start() {
     if (switching) return;
     await bootstrapAccount();
     if (switching) return;
-    const { configureCloudData } = await import("./cloud-data");
+    const [{ configureCloudData }, { initializeCloudWeb }, { cloudLibraryActions }, { router }] = await Promise.all([
+        import("./cloud-data"), import("@infinite-canvas/workbench/pages/cloud"),
+        import("@infinite-canvas/workbench/services/cloud-library-actions"), import("./router"),
+    ]);
+    if (switching) return;
+    const stopLibrary = initializeCloudWeb({
+        mode: "cloud-web",
+        ...accountCloudAdapter,
+        ...cloudLibraryActions((path) => { void router.navigate(path); }, lifetime.signal),
+    });
+    lifetime.signal.addEventListener("abort", stopLibrary, { once: true });
     disposeCloud = configureCloudData(accountCloudAdapter, session);
     window.addEventListener("focus", () => { if (!switching) void initializeAccountSession(); });
     await import("./bootstrap");

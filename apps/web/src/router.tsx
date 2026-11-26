@@ -12,6 +12,7 @@ import HomePage from "@infinite-canvas/workbench/pages/home";
 import NotFound from "@infinite-canvas/workbench/pages/not-found";
 import PromptsPage from "@infinite-canvas/workbench/pages/prompts";
 
+import { CloudAdminFeature, CloudPublicFeature } from "@infinite-canvas/workbench/pages/cloud";
 import { AccountPage } from "@infinite-canvas/workbench/llmroam/ui";
 import { AccountDataPage } from "./cloud-data";
 import { CANVAS_CLOUD_ENABLED } from "./constant/runtime-config";
@@ -36,6 +37,8 @@ export const router = createBrowserRouter([
             ...(CANVAS_CLOUD_ENABLED ? [
                 { path: "/account", element: <><Link className="absolute bottom-4 right-4 z-10 rounded-md border bg-background px-4 py-2 text-sm" to="/account/data">数据管理</Link><AccountPage /></> },
                 { path: "/account/data", element: <AccountDataPage /> },
+                { path: "/admin/*", element: <CloudAdminFeature /> },
+                { path: "/library/*", element: <CloudPublicFeature /> },
             ] : []),
             { path: "*", element: <NotFound /> },
         ],

@@ -1,4 +1,5 @@
-import { FileText, Images, Maximize2, MessageSquare } from "lucide-react";
+import { FileText, Images, LibraryBig, Maximize2, MessageSquare } from "lucide-react";
+import { CANVAS_CLOUD_ENABLED } from "./constant/runtime-config";
 
 export const navigationTools = [
     {
@@ -21,4 +22,5 @@ export const navigationTools = [
         label: "素材",
         icon: FileText,
     },
+    ...(CANVAS_CLOUD_ENABLED ? [{ slug: "library", label: "公共库", icon: LibraryBig }] : []),
 ] as const;
