@@ -59,7 +59,7 @@ export function LegacyImportPanel({ account, namespace, onImported, flushLocal }
 
     return <section aria-label="旧版数据导入" className="space-y-4 text-foreground">
         <h2 className="text-lg font-medium">旧版数据导入</h2>
-        <p className="text-sm text-muted-foreground">仅导入当前{namespace.userId === null ? "访客" : "账号"}的画布和素材。旧库只读，保留原 ID 与时间；已存在或已导入的记录跳过。旧聊天、执行任务和凭据不导入。</p>
+        <p className="text-sm text-muted-foreground">仅导入当前{namespace.userId === null ? "访客" : "账号"}的画布、素材和图片/视频生成历史。旧库只读，保留原 ID 与时间；已存在或已导入的记录跳过。旧聊天、执行任务和凭据不导入。</p>
         <p className="break-all text-sm">来源：{source} → 当前 v1 空间</p>
         <Button disabled={busy || stale} onClick={() => void run(false)}>扫描并预览</Button>
         {plan && <div className="space-y-3">

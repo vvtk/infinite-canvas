@@ -169,6 +169,8 @@ export function createCloudData(options: {
             if (state.conflicts[key]) continue;
             const base = state.baselines[key], hash = recordHash(record);
             const deletion = (await readCloudDeletions(storage.preferences)).get(key);
+            // 删除意图可能已落盘而本地删除失败；不能确认云删除后又上传残留旧记录。
+            if (record.deleted && (await readCloudRecords(storage)).some((local) => recordKey(local) === key)) throw new Error("本地删除尚未完成，请重试该记录的删除后同步");
             if (base?.hash === hash) {
                 if (record.deleted && deletion) await acknowledgeCloudDeletion(storage.preferences, key, deletion.operationId);
                 continue;
@@ -203,13 +205,19 @@ export function createCloudData(options: {
         /** 仅在用户明确删除该记录时调用；普通本地缺项永远不会进入此队列。 */
         deleteRecord(domain: CloudDomain, id: string) {
             return serialize(async () => {
-                const state = await load();
+                await load();
+                await options.flushLocal?.();
                 const record = portableRecord({ domain, id, revision: 0, deleted: true, data: null, media: [] });
-                await stageCloudDeletion(storage.preferences, domain, id);
-                checkpoint();
-                await applyCloudRecord(storage, record);
-                checkpoint();
-                await options.onApplied?.(record);
+                const apply = async () => {
+                    checkpoint();
+                    await stageCloudDeletion(storage.preferences, domain, id);
+                    await applyCloudRecord(storage, record);
+                    checkpoint();
+                    await options.onApplied?.(record);
+                    return true;
+                };
+                const applied = options.withApply ? await options.withApply(record, apply) : await apply();
+                if (!applied) throw new Error("记录仍在编辑或生成，请完成后删除");
             });
         },
         getConflicts: () => serialize(async () => structuredClone((await load()).conflicts)),
