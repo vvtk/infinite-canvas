@@ -79,3 +79,12 @@ const dispose = initializeCloudWeb({
 检查过全局 todo 与 pending-test，目前没有直接对应此迁移的既有条目。为遵守本任务仅拥有 cloud 服务与独立页面的范围，未编辑共享文档；由主任务合并时把以上验收项归纳进 pending-test，并在 CHANGELOG Unreleased 记录：[新增] 恢复云 Web 管理后台与公共内容库，账号及媒体/画布桥接独立接入。
 
 按仓库要求未运行语法检查、构建或新增非插件/模型测试；仅对照旧服务端契约、检查变更范围和 git diff --check。尚未完成浏览器与真实云服务验收，不声称已部署或已联调通过。
+
+
+## 教程管理文档编辑单元
+
+管理 `/admin/tutorials` 的「新增节点流程」和 workflow「编辑」直接使用独立 `WorkflowDocumentEditor`，无需 createWorkflow/openWorkflow 编辑桥接。编辑前 GET `/admin/tutorials/:id` 读取完整 workflow 与 revision；保存通过 `saveTutorial` POST/PATCH，列表发布/下架也读取完整文档后提交，不会用 workflowSummary 覆盖流程。修订冲突保留编辑草稿，只有真实保存成功才关闭编辑器。
+
+可直接编辑或导入旧教程 WorkflowDocument JSON；严格按旧服务端 schema 校验（包括节点、连线、模型、公共媒体清单与 SHA256），不静默忽略未知字段。导出 JSON 供继续编辑。也可导入 v1 画布 ZIP：复用 shared 的 decodeWorkArchive 及其资源校验，选择一个画布，明确确认后只上传该画布引用的媒体并转换为旧流程。聊天、私人渠道、任务运行状态不发布；插件节点/插件域/附件槽位无法无损表达时拒绝转换，未完成/失败生成应先整理；外部媒体应保存本地后再导出。转换和教程保存是分开的，上传完成仍需点「保存草稿」或「保存并发布」。如果上传或后续保存中断，已经上传的公共媒体不会自动回滚删除，以免误删服务端去重或已有引用的对象。
+
+待验收：无画布 bridge 时新建纯文本流程并保存；从完整详情编辑保持媒体与模型；修改 JSON 出错阻止保存；同 revision 冲突保留草稿；导入单/多画布 ZIP（仅选择的画布媒体上传）；含插件或运行中任务的导出包拒绝转换；草稿发布、下架；workflow 切换 Markdown/外链后不携带旧 workflow 字段。
