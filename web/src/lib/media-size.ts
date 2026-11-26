@@ -99,9 +99,21 @@ export function readMediaDimensions(size: string, scale: string, ratio: string) 
     return parsePixelSize(computed) || { width: 0, height: 0 };
 }
 
-export function clampVideoSeconds(value: string) {
+export function readVideoScriptMaxSeconds(script: string) {
+    const firstLine = script.trimStart().split(/\r?\n/, 1)[0].trimEnd();
+    const match = /^\/\/[ \t]+@videoMaxSeconds[ \t]+(\d+)$/.exec(firstLine);
+    if (!match) return undefined;
+    const max = Number(match[1]);
+    return max >= VIDEO_SECONDS_MIN && max <= VIDEO_SECONDS_MAX ? max : undefined;
+}
+
+export function clampVideoSeconds(value: string, max = VIDEO_SECONDS_MAX) {
     const seconds = Math.floor(Number(value) || 6);
-    return String(Math.max(VIDEO_SECONDS_MIN, Math.min(VIDEO_SECONDS_MAX, seconds)));
+    return String(Math.max(VIDEO_SECONDS_MIN, Math.min(max, seconds)));
+}
+
+export function limitModelVideoSeconds(seconds: string, max: number | undefined) {
+    return max === undefined ? seconds : clampVideoSeconds(seconds, max);
 }
 
 export function parseVideoResolution(value: string | undefined) {

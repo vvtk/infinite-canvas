@@ -6,6 +6,7 @@ import { nanoid } from "nanoid";
 
 import i18n from "@/i18n";
 import { normalizeAudioVoiceValue } from "@/lib/audio-generation";
+import { readVideoScriptMaxSeconds } from "@/lib/media-size";
 import { defaultSystemPreferences, sanitizeSystemOverrides, systemModelKeys, type SystemChannelSnapshot, type SystemPreferences } from "../../../shared/system-channel";
 const configOrigin = Symbol("system-channel-config");
 
@@ -245,6 +246,11 @@ export function selectableModelsByCapability(config: AiConfig, capability?: Mode
 /** The user script (if any) attached to a model; empty string means use the system default call. */
 export function resolveModelScript(config: AiConfig, value: string) {
     return findChannelModel(config, value)?.model.script?.trim() || "";
+}
+
+export function resolveModelVideoMaxSeconds(config: AiConfig, value: string) {
+    const model = findChannelModel(config, value)?.model;
+    return model?.capability === "video" && model.script ? readVideoScriptMaxSeconds(model.script) : undefined;
 }
 
 function isAiConfigReady(config: AiConfig, model: string) {

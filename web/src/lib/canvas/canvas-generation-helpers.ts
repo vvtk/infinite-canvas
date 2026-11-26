@@ -1,5 +1,6 @@
-import { defaultConfig, getEffectiveConfig, resolveModelForCapability, type AiConfig } from "@/stores/use-config-store";
+import { defaultConfig, getEffectiveConfig, resolveModelForCapability, resolveModelVideoMaxSeconds, type AiConfig } from "@/stores/use-config-store";
 import i18n from "@/i18n";
+import { limitModelVideoSeconds } from "@/lib/media-size";
 import { ensureImagePreview, resolveImageUrl, uploadImage } from "@/services/image-storage";
 import { resolveMediaUrl } from "@/services/file-storage";
 import { imageMetadata, referenceUrl } from "@/lib/canvas/canvas-node-factory";
@@ -107,6 +108,8 @@ export function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | u
     config = getEffectiveConfig(config, mode);
     const model = resolveModelForCapability(config, node?.metadata?.model, mode);
     config = getEffectiveConfig(config, mode, model);
+    const seconds = node?.metadata?.seconds || config.videoSeconds || defaultConfig.videoSeconds;
+    const maxSeconds = mode === "video" ? resolveModelVideoMaxSeconds(config, model) : undefined;
     return {
         ...config,
         model,
@@ -114,7 +117,7 @@ export function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | u
         quality: node?.metadata?.quality || config.quality || defaultConfig.quality,
         size: node?.metadata?.size || config.size || defaultConfig.size,
         background: node?.metadata?.background ?? config.background ?? defaultConfig.background,
-        videoSeconds: node?.metadata?.seconds || config.videoSeconds || defaultConfig.videoSeconds,
+        videoSeconds: limitModelVideoSeconds(seconds, maxSeconds),
         vquality: node?.metadata?.vquality || config.vquality || defaultConfig.vquality,
         videoGenerateAudio: node?.metadata?.generateAudio || config.videoGenerateAudio || defaultConfig.videoGenerateAudio,
         videoWatermark: node?.metadata?.watermark || config.videoWatermark || defaultConfig.videoWatermark,
