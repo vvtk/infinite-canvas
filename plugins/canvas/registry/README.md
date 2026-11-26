@@ -35,5 +35,6 @@ https://cdn.jsdelivr.net/gh/basketikun/infinite-canvas@plugins-dist/official-plu
 
 ```bash
 cd plugins/canvas/registry && npm install && npm run build   # 产出 dist/
-# 用任意静态服务器伺服 dist/,把 VITE_PLUGIN_REGISTRY_URL 指向其 official-plugins.json
+# Vite 开发服务器会自动读取 dist/ 下的本地官方清单。
+# 可用 VITE_PLUGIN_REGISTRY_URL 指向其他注册表。
 ```

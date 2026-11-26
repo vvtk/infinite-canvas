@@ -14,8 +14,14 @@ type RawEntry = { id?: string; name?: string; version?: string; description?: st
 type RawManifest = { plugins?: RawEntry[] };
 
 // Fetch the official registry and resolve relative entries against its URL for the existing URL installation flow.
-export async function fetchOfficialPlugins(registryUrl: string = PLUGIN_REGISTRY_URL): Promise<OfficialPluginEntry[]> {
-    const response = await fetch(registryUrl, { headers: { accept: "application/json" } });
+export async function fetchOfficialPlugins(registryUrl?: string): Promise<OfficialPluginEntry[]> {
+    const headers = { accept: "application/json" };
+    const localUrl = import.meta.env.DEV && !registryUrl && !import.meta.env.VITE_PLUGIN_REGISTRY_URL
+        ? new URL("/__official-plugins/official-plugins.json", window.location.origin).href
+        : undefined;
+    const localResponse = localUrl ? await fetch(localUrl, { headers }).catch(() => undefined) : undefined;
+    const url = localResponse?.ok && localUrl ? localUrl : registryUrl || PLUGIN_REGISTRY_URL;
+    const response = localResponse?.ok ? localResponse : await fetch(url, { headers });
     if (!response.ok) throw new Error(i18n.t("canvas.pluginErrors.registryFailed", { status: response.status }));
     const data = (await response.json()) as RawManifest;
     const list = Array.isArray(data?.plugins) ? data.plugins : [];
@@ -27,7 +33,7 @@ export async function fetchOfficialPlugins(registryUrl: string = PLUGIN_REGISTRY
             version: item.version || "0.0.0",
             description: item.description,
             icon: item.icon,
-            url: item.url ? item.url : new URL(item.entry as string, registryUrl).toString(),
+            url: item.url ? item.url : new URL(item.entry as string, response.url || url).toString(),
         }));
 }
 
