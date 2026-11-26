@@ -65,6 +65,8 @@
   "description": "Web 与本地工作台复用的画布、业务页面和客户端 adapter",
   "exports": {
     "./env": "./src/vite-env.d.ts",
+    "./llmroam": "./src/features/llmroam/cloud-bridge.ts",
+    "./llmroam/ui": "./src/features/llmroam/ui.tsx",
     "./styles/*": "./src/styles/*",
     "./components/*": "./src/components/*.tsx",
     "./layouts/*": "./src/layouts/*.tsx",

@@ -12,6 +12,9 @@ import HomePage from "@infinite-canvas/workbench/pages/home";
 import NotFound from "@infinite-canvas/workbench/pages/not-found";
 import PromptsPage from "@infinite-canvas/workbench/pages/prompts";
 
+import { AccountPage } from "@infinite-canvas/workbench/llmroam/ui";
+import { CANVAS_CLOUD_ENABLED } from "./constant/runtime-config";
+
 export const router = createBrowserRouter([
     {
         element: (
@@ -29,6 +32,7 @@ export const router = createBrowserRouter([
             { path: "/prompts", element: <PromptsPage /> },
             { path: "/canvas", element: <CanvasPage /> },
             { path: "/canvas/:id", element: <CanvasProjectPage /> },
+            ...(CANVAS_CLOUD_ENABLED ? [{ path: "/account", element: <AccountPage /> }] : []),
             { path: "*", element: <NotFound /> },
         ],
     },
