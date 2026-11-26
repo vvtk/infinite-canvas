@@ -18,7 +18,7 @@ export function useProjectExport() {
         const signal = current.current?.signal;
         if (!signal || signal.aborted) return;
         try {
-            await exportCanvasProjects(projects, fileName, signal);
+            await exportCanvasProjects(projects as Parameters<typeof exportCanvasProjects>[0], fileName, signal);
         } catch (error) {
             console.error("[canvas] project export", error);
             if (!signal.aborted) toast.error("导出失败，请重试。", workbenchMessageOptions.error);
