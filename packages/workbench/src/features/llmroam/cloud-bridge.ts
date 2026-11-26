@@ -27,7 +27,8 @@ export async function bootstrapAccount() {
     const unsubscribe = subscribe(reconcile);
     stop = () => { unsubscribe(); stop = undefined; };
     await clearAccountCredential();
-    await initializeAccountSession();
+    // Namespace startup may already have resolved the cookie session.
+    if (useUserStore.getState().status === "loading") await initializeAccountSession();
     reconcile();
     await work;
     return cleanupAccount;
