@@ -23,3 +23,59 @@ initializeCloudWeb({
 管理员页面保持 ca8c885 的 API：`/admin/users`、`/admin/{prompts,tutorials,skills,assets}`、`/admin/prompt-sources`、`/admin/settings`、`/admin/audit`、`/admin/{ai-logs,compute-logs}`、`/admin/storage/*`、`/admin/system-channel`。公共列表走 `/library/*`，系统快照走 `/system-channel`。父任务复制旧云 API 后才能联调；此分支不改服务器、不连接生产、不加载 .env。
 
 旧版类型暂放本功能私有目录，避免与父任务复制的 shared 类型冲突；父任务可在集成时统一到服务端共有契约。
+
+
+## 可直接集成的功能入口
+
+复用 `fcf90c6` 的 CloudWebAdapter，并对照 `ca8c885` 的管理/公共接口；不是 cherry-pick 旧版 Ant Design 页面。所有新页面位于 `packages/workbench/src/pages/cloud/`，未修改宿主 shell、根入口或路由文件。
+
+```tsx
+import {
+  initializeCloudWeb,
+  CloudAdminFeature,
+  CloudPublicFeature,
+  type CloudWebAdapter,
+} from "@infinite-canvas/workbench/pages/cloud";
+
+// 主启动入口：账号模块必须先初始化，初始化函数返回解绑回调。
+const dispose = initializeCloudWeb({
+  mode: "cloud-web",
+  request: account.request,
+  getSession: account.getSession,
+  subscribe: account.subscribe,
+  // 按实际接入情况注入，未注入时相关消费按钮禁用。
+  openWorkflow: canvas.openWorkflow,
+  createWorkflow: canvas.createWorkflow,
+  saveAsset: data.saveAsset,
+  saveSkill: data.saveSkill,
+  usePrompt: canvas.usePrompt,
+  systemChannelChanged: account.refreshSystemChannel,
+} satisfies CloudWebAdapter);
+
+// 放在主任务已有的 Router / Routes 内；不要新增 BrowserRouter。
+<Route path="/admin/*" element={<CloudAdminFeature />} />
+<Route path="/library/*" element={<CloudPublicFeature />} />
+```
+
+示例中的 account/data/canvas 是由对应任务提供的真实对象，不能照抄成假对象或假成功回执。结构化账号 adapter 只需 request/getSession/subscribe 三项；mode 由主入口固定为 cloud-web，桥接都是可选项。如果对象方法依赖 this，主入口应绑定方法或使用箭头包装。
+
+管理子路由：`users`、`compute-logs`、`ai-logs`、`prompts`、`tutorials`、`skills`、`assets`、`sources`、`settings`、`storage`、`system-channel`、`system-channel-models`；索引跳转 users。公共子路由：`prompts`、`tutorials`、`skills`、`assets`；索引跳转 prompts。
+
+账号结构只有 admin 布尔值，页面不从中推断 super-admin。所有管理员可见管理导航；settings/storage/system-channel 的真实超级管理员权限由服务端判断，403 原样显示。用户角色仅展示，不提供旧服务端不存在的角色修改接口。
+
+独立功能没有新的存储实现，不导入旧版 localforage/账号 store。媒体上传走已有公共上传契约；私人副本、Skill、提示词使用与流程转换由 data/canvas 桥接接入当前 v1 StorageAdapter，必须等待实际写入回执，不能以公共媒体 URL 代替私人副本。没有桥接时仍可浏览、复制提示词文本和管理公共内容。
+
+## 待主任务集成与验收
+
+- 主入口初始化 adapter、挂载上面的两条路由；确认旧云 API 已真实迁移到服务端。
+- data/canvas 补齐可选桥接；验证媒体独立副本和旧 WorkflowDocument 到 v1 画布的转换，不自动兼容旧存储。
+- 真实管理员/普通用户/访客分别访问；账号切换时旧列表、编辑草稿、日志详情、存储凭据输入均清除，迟到请求不能回填。
+- 公共库新增、编辑、发布、下架、批量删除；提示词来源 CRUD、启停、同步失败保留内容；拖动和键盘排序；冲突后刷新服务端顺序。
+- 系统渠道手动新增模型、能力切换、脚本编辑、开放模型和默认参数保存；更改能力后无效默认项清空。
+- 用户开关、存储额度、会话撤销；日志筛选和详情；站点 Logo、公告、公共开关与审计。
+- 存储池新增/编辑/测试/默认策略；备份迁移任务、失败续跑、明细、源副本清理；恢复预览只默认选择缺失业务记录，Logo/冲突项显式选择；冲突覆盖二次确认。
+- 深浅主题、窄屏、键盘焦点和错误提示的浏览器验收。
+
+检查过全局 todo 与 pending-test，目前没有直接对应此迁移的既有条目。为遵守本任务仅拥有 cloud 服务与独立页面的范围，未编辑共享文档；由主任务合并时把以上验收项归纳进 pending-test，并在 CHANGELOG Unreleased 记录：[新增] 恢复云 Web 管理后台与公共内容库，账号及媒体/画布桥接独立接入。
+
+按仓库要求未运行语法检查、构建或新增非插件/模型测试；仅对照旧服务端契约、检查变更范围和 git diff --check。尚未完成浏览器与真实云服务验收，不声称已部署或已联调通过。
