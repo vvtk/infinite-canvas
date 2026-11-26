@@ -22,9 +22,9 @@ export function configureCloudData(account: DataAccountAdapter, session: DataSes
     return async () => { active = undefined; await sync?.dispose(); };
 }
 
-export function AccountDataPage() {
+export function AccountDataPage({ syncDisabled }: { syncDisabled?: boolean }) {
     const context = active;
-    const sync = context?.sync;
+    const sync = syncDisabled ? undefined : context?.sync;
     const [busy, setBusy] = useState(false);
     const [receipt, setReceipt] = useState<CloudSyncReceipt>();
     const [conflicts, setConflicts] = useState<Record<string, CloudConflict>>({});
@@ -79,7 +79,7 @@ export function AccountDataPage() {
                             if (file) void run(async () => { await sync.restoreMedia(missing.resource, file); setMissing(undefined); });
                         }} />
                     </label>}
-                </> : <p className="text-sm text-muted-foreground">登录后可同步当前账号空间的数据。</p>}
+                </> : <p className="text-sm text-muted-foreground">{syncDisabled ? "站点已暂停云端存储。" : "登录后可同步当前账号空间的数据。"}</p>}
                 {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
             </section>
         </div>

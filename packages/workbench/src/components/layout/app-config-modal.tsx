@@ -37,7 +37,7 @@ const allTabs: SettingsTab[] = [
     { id: "builtin:local-storage", title: "本地存储", icon: <HardDrive className="size-[18px]" />, Content: ConfigLocalStorage },
 ].filter((tab) => !tab.hidden);
 
-function AppConfigPanel() {
+function AppConfigPanel({ hidePrivateChannels }: { hidePrivateChannels?: boolean }) {
     const configInputRef = useRef<HTMLInputElement>(null);
     const [view, setView] = useState<{ tabId: string; scope: PluginScope } | null>(null);
     const open = useConfigStore((state) => state.isConfigOpen);
@@ -46,7 +46,7 @@ function AppConfigPanel() {
     const configModel = useConfigStore((state) => state.configModel);
     usePluginStore((state) => state.revision);
     const appearanceEmpty = !pluginRegistry.query(themes, applicationBinding).length && !pluginRegistry.query(layouts, applicationBinding).length;
-    const appTabs = allTabs.filter((tab) => tab.id !== "builtin:appearance" || !appearanceEmpty);
+    const appTabs = allTabs.filter((tab) => (tab.id !== "builtin:appearance" || !appearanceEmpty) && (tab.id !== "builtin:channels" || !hidePrivateChannels));
     const current = appTabs.find((tab) => tab.id === selection.tab) ?? appTabs[0];
     const activeId = current.id;
     useLayoutEffect(() => {
@@ -87,7 +87,7 @@ function AppConfigPanel() {
                     </div>
                     <p className="m-0 mt-1 text-sm leading-6 [overflow-wrap:anywhere]">{configIssue.message}</p>
                 </div>
-                {configIssue.channelId ? <Button type="button" variant="ghost" size="xs" className="shrink-0 self-start sm:self-center" onClick={() => useConfigStore.setState({ configSelection: { tab: "builtin:channels", channelId: configIssue.channelId!, groupId: configIssue.groupId } })}><Pencil aria-hidden className="size-3.5" />编辑此分组</Button> : null}
+                {configIssue.channelId && !hidePrivateChannels ? <Button type="button" variant="ghost" size="xs" className="shrink-0 self-start sm:self-center" onClick={() => useConfigStore.setState({ configSelection: { tab: "builtin:channels", channelId: configIssue.channelId!, groupId: configIssue.groupId } })}><Pencil aria-hidden className="size-3.5" />编辑此分组</Button> : null}
             </div>
         </div>
     ) : null;
@@ -130,7 +130,7 @@ function AppConfigPanel() {
     </Tabs.Root>;
 }
 
-export function AppConfigModal({ noticeOpen }: { noticeOpen: boolean }) {
+export function AppConfigModal({ noticeOpen, hidePrivateChannels }: { noticeOpen: boolean; hidePrivateChannels?: boolean }) {
     const isConfigOpen = useConfigStore((state) => state.isConfigOpen);
     const returnFocus = useRef<HTMLElement | null>(null);
     const dialog = useRef<HTMLDivElement>(null);
@@ -166,7 +166,7 @@ export function AppConfigModal({ noticeOpen }: { noticeOpen: boolean }) {
                         <Dialog.Title className="m-0 text-base leading-6 font-semibold">设置</Dialog.Title>
                         <Dialog.Close aria-label="关闭" className="absolute top-3.5 right-3.5 grid size-8 cursor-pointer place-items-center rounded text-(--channel-tertiary) hover:bg-muted hover:text-foreground"><X aria-hidden className="size-4" /></Dialog.Close>
                     </header>
-                    {isConfigOpen && <AppConfigPanel />}
+                    {isConfigOpen && <AppConfigPanel hidePrivateChannels={hidePrivateChannels} />}
                 </Dialog.Content>
             </Dialog.Overlay>
         </Dialog.Portal>

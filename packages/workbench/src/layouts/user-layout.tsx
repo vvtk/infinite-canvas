@@ -23,7 +23,7 @@ import { workspaceBinding } from "@workbench/lib/plugins/registry";
 import { usePluginStore } from "@workbench/stores/use-plugin-store";
 import { usePluginViewScope } from "@workbench/hooks/use-plugin-view-scope";
 
-const brand = <Link to="/" className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-base font-medium tracking-tight">
+const defaultBrand = <Link to="/" className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-base font-medium tracking-tight">
     <span className="size-5 bg-current" style={{ mask: "url(/logo.svg) center / contain no-repeat" }} />无限画布
 </Link>;
 
@@ -32,7 +32,7 @@ type NavigationEntry = Omit<PluginLayoutProps["items"][number], "label"> & {
     icon: ReactNode;
 };
 
-function LayoutFrame({ entry, parentSignal, fallback, ...props }: Pick<PluginLayoutProps, "items" | "actions" | "navigation" | "children"> & { entry: RegisteredContribution<PluginLayout>; parentSignal: AbortSignal; fallback: ReactNode }) {
+function LayoutFrame({ entry, parentSignal, fallback, ...props }: Pick<PluginLayoutProps, "items" | "actions" | "navigation" | "children" | "brand"> & { entry: RegisteredContribution<PluginLayout>; parentSignal: AbortSignal; fallback: ReactNode }) {
     const viewId = useId();
     const [view, setView] = useState<{ entry: RegisteredContribution<PluginLayout>; scope: PluginScope; binding: ScopeBinding }>();
     useLayoutEffect(() => {
@@ -48,10 +48,10 @@ function LayoutFrame({ entry, parentSignal, fallback, ...props }: Pick<PluginLay
     const contribution = current ? getPluginContributions(layouts, current.binding, current.scope).find((item) => item.entry.id === entry.id) : undefined;
     if (!contribution) return fallback;
     const Frame = contribution.item.Frame;
-    return <Frame {...props} ctx={contribution.ctx} Link={Link} brand={brand} />;
+    return <Frame {...props} ctx={contribution.ctx} Link={Link} />;
 }
 
-export default function UserLayout({ children }: { children: ReactNode }) {
+export default function UserLayout({ children, brand = defaultBrand, notice, hidePrivateChannels }: { children: ReactNode; brand?: ReactNode; notice?: string; hidePrivateChannels?: boolean }) {
     const tools = useContext(NavigationContext);
     const { pathname } = useLocation();
     const canvas = useMatch("/canvas/:id");
@@ -102,7 +102,7 @@ export default function UserLayout({ children }: { children: ReactNode }) {
     const standard = <div className="flex h-full min-h-0 min-w-0">
         {sidebar && isDesktop ? <AppSidebar items={items} brand={brand} collapsed={sidebarCollapsed} onToggle={toggleSidebar} /> : null}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-            {sidebar && isDesktop ? <AppTopBar actions={actions} /> : sidebar && !isDesktop ? <div>{navigation}</div> : null}
+            {sidebar && isDesktop ? <AppTopBar actions={actions} notice={notice} /> : sidebar && !isDesktop ? <div>{navigation}{notice && <p role="status" className="px-4 py-1 text-xs text-muted-foreground">{notice}</p>}</div> : null}
             {page}
         </div>
     </div>;
@@ -110,11 +110,11 @@ export default function UserLayout({ children }: { children: ReactNode }) {
         <div className="flex h-dvh overflow-hidden bg-background text-foreground">
             <div className="h-full min-w-0 flex-1 overflow-hidden">
                 {!canvas && layout && binding ? <PluginBoundary resetKey={layout} pluginId={layout.pluginId} contributionId={`${layout.point}/${layout.id}`} callbackName="Frame" fallback={standard}>
-                    <LayoutFrame entry={layout} parentSignal={binding.signal} fallback={standard} items={items} actions={actions} navigation={navigation}>{page}</LayoutFrame>
+                    <LayoutFrame entry={layout} parentSignal={binding.signal} fallback={standard} items={items} actions={actions} navigation={navigation} brand={brand}>{page}</LayoutFrame>
                 </PluginBoundary> : standard}
             </div>
             {createPortal(children, pageRoot)}
-            <StorageNotice>{(noticeOpen) => <AppConfigModal noticeOpen={noticeOpen} />}</StorageNotice>
+            <StorageNotice>{(noticeOpen) => <AppConfigModal noticeOpen={noticeOpen} hidePrivateChannels={hidePrivateChannels} />}</StorageNotice>
             <CanvasMcpBridge />
             <AgentPanel />
         </div>
