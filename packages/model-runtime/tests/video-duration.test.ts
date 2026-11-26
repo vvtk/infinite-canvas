@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { limitModelVideoSeconds, readVideoScriptMaxSeconds } from "./video-duration.ts";
+import { limitModelVideoSeconds, readVideoScriptMaxSeconds } from "../src/video-duration.ts";
 
 test("首行时长声明保持旧版规则，拒绝越界和非首行声明", () => {
     assert.equal(readVideoScriptMaxSeconds("\n // @videoMaxSeconds 10\r\nasync function main() {}"), 10);
