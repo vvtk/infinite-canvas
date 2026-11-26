@@ -1,5 +1,6 @@
 import { toast } from "sonner";
-import { registerPublicCanvasAssetReader, resolveCanvasAssetDrag } from "@workbench/lib/canvas/canvas-asset-transfer";
+import { resolveCanvasAssetDrag } from "@workbench/lib/canvas/canvas-asset-transfer";
+import { registerPublicCanvasAssetLibrary } from "@workbench/lib/canvas/public-asset-library";
 import { registerCanvasTutorialLibrary } from "@workbench/lib/canvas/tutorial-library";
 import { prepareTutorialWorkflow, workflowMediaUrl, type TutorialWorkflow, type WorkflowModelResolver } from "@workbench/lib/canvas/tutorial-workflow";
 import { encodeGroupModel, resolveModelForCapability, useConfigStore } from "@workbench/stores/use-config-store";
@@ -37,14 +38,25 @@ export function cloudLibraryActions(navigate: (path: string) => void, signal: Ab
         readMedia: readTutorialMedia,
         resolveModel: resolveTutorialModel,
     });
-    const release = registerPublicCanvasAssetReader(async (id, taskSignal) => {
-        const { data } = await fetchLibraryItem("assets", id, AbortSignal.any([signal, taskSignal]));
-        if (data.assetKind === "text") return { kind: "text", title: data.title, content: data.content ?? "" };
-        if ((data.assetKind !== "image" && data.assetKind !== "video") || !data.mediaId) throw new Error("公共素材缺少原件");
-        return { kind: data.assetKind, title: data.title, url: workflowMediaUrl(data.mediaId), width: data.width ?? 0,
-            height: data.height ?? 0, bytes: data.bytes ?? 0, mimeType: data.mimeType ?? "" };
+    if (signedIn) registerPublicCanvasAssetLibrary({
+        signal,
+        async list(keyword, page, requestSignal) {
+            const pageSize = 15;
+            const params = new URLSearchParams({ keyword, page: String(page), pageSize: String(pageSize) });
+            const result = await cloudRequest<LibraryList>(`/library/assets?${params}`, undefined, "GET", requestSignal);
+            return { items: result.items.flatMap(({ id, data }) => data.assetKind ? [{
+                id, kind: data.assetKind, title: data.title, description: data.description,
+                coverUrl: /^\/api\/library\/media\/[\w-]+$/.test(data.coverUrl) ? data.coverUrl : undefined,
+            }] : []), hasMore: page * pageSize < result.total };
+        },
+        async read(id, requestSignal) {
+            const { data } = await fetchLibraryItem("assets", id, requestSignal);
+            if (data.assetKind === "text") return { kind: "text", title: data.title, content: data.content ?? "" };
+            if ((data.assetKind !== "image" && data.assetKind !== "video") || !data.mediaId) throw new Error("公共素材缺少原件");
+            return { kind: data.assetKind, title: data.title, url: workflowMediaUrl(data.mediaId), width: data.width ?? 0,
+                height: data.height ?? 0, bytes: data.bytes ?? 0, mimeType: data.mimeType ?? "" };
+        },
     });
-    signal.addEventListener("abort", release, { once: true });
 
     return {
         async saveAsset(item) {
