@@ -130,7 +130,7 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
                     checkNodes();
                     signal.throwIfAborted();
                     const imageSize = fitNodeSize(uploaded.width, uploaded.height, size.width, size.height);
-                    return nodes.map((item) => item.id === childId && item.type === CanvasNodeType.Image ? { ...item, ...imageSize, metadata: { ...item.metadata, ...imageMetadata(uploaded), prompt, ...generationMetadata, primaryImageId: imageId, images: item.metadata?.images?.map((slot) => slot.id === imageId ? { ...slot, ...imageMetadata(uploaded), content: uploaded.url || "", status: "success" as const } : slot) } } : item);
+                    return nodes.map((item) => item.id === childId && item.type === CanvasNodeType.Image ? { ...item, ...imageSize, metadata: { ...item.metadata, ...imageMetadata(uploaded), prompt, ...generationMetadata, primaryImageId: imageId, images: item.metadata?.images?.map((slot) => slot.id === imageId ? { ...slot, content: uploaded.url || "", storageKey: uploaded.storageKey, naturalWidth: uploaded.width, naturalHeight: uploaded.height, bytes: uploaded.bytes, mimeType: uploaded.mimeType, status: "success" as const } : slot) } } : item);
                 }, () => { resultAccepted = true; });
                 if (!applied) throw new PluginError("PLUGIN_NOT_FOUND");
                 signal.throwIfAborted();
@@ -153,7 +153,7 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
                 generation.setRunningNodeId((value) => value === childId ? null : value);
                 if (canceled && !targetLost && !session.signal.aborted) {
                     const pending = session.getSnapshot().nodes.find((item) => item.id === childId);
-                    if (pending?.metadata?.status === "loading" && !pending.metadata.tasks?.length) session.updateDocument((document) => ({ ...document, nodes: document.nodes.map((item) => item.id === childId ? { ...item, metadata: { ...item.metadata, status: "idle", errorDetails: undefined } } : item) }), { source: { kind: "system", id: "generation" }, history: false });
+                    if (pending?.metadata?.status === "loading" && !pending.metadata.tasks?.length) session.updateDocument((document) => ({ ...document, nodes: document.nodes.map((item) => item.id === childId ? { ...item, metadata: { ...item.metadata, status: "idle", errorDetails: undefined, images: item.metadata?.images?.map((slot) => slot.id === imageId && slot.status === "loading" ? { ...slot, status: "error", errorDetails: "生成已中断，请重试。" } : slot) } } : item) }), { source: { kind: "system", id: "generation" }, history: false });
                 }
             }
         }
