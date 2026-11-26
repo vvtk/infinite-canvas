@@ -436,6 +436,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                 controller.signal.throwIfAborted();
             };
             let resultAccepted = false;
+            let pendingImageIds: string[] = [];
             try {
                 if (!effectivePrompt && (mode === "audio" || mode === "text" && !generationContext.referenceImages.length)) throw new PluginError("PLUGIN_OPERATION_FAILED");
                 if (mode === "image") {
@@ -447,6 +448,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                     const generationMetadata = buildImageGenerationMetadata(generationType, generationConfig, count, referenceImages);
                     const imageConfig = NODE_DEFAULT_SIZE[CanvasNodeType.Image];
                     const imageIds = Array.from({ length: count }, () => nanoid());
+                    pendingImageIds = imageIds;
                     const generation = {
                         generationType, prompt: effectivePrompt, model: generationConfig.model,
                         size: generationConfig.size, quality: generationConfig.quality, background: generationConfig.background,
@@ -661,6 +663,14 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                 setGenerationNodes((prev) => prev.map((node) => node.id === rootId ? { ...node, metadata: { ...node.metadata, status: mode === "image" && (node.metadata?.storageKey || node.metadata?.content) ? NODE_STATUS_SUCCESS : NODE_STATUS_ERROR, errorDetails } } : node));
                 throw error;
             } finally {
+                if (pendingImageIds.length && controller.signal.aborted && !session.signal.aborted && controller.signal.reason?.message !== "task-stop" && generationRequestsRef.current.get(rootId)?.controller === controller) {
+                    setGenerationNodes((nodes) => nodes.map((node) => node.id === rootId && !node.metadata?.tasks?.length ? { ...node, metadata: {
+                        ...node.metadata,
+                        status: node.metadata?.storageKey || node.metadata?.content ? NODE_STATUS_SUCCESS : NODE_STATUS_ERROR,
+                        errorDetails: node.metadata?.storageKey || node.metadata?.content ? undefined : "生成已中断，请重试。",
+                        images: node.metadata?.images?.map((image) => pendingImageIds.includes(image.id) && image.status === NODE_STATUS_LOADING ? { ...image, status: NODE_STATUS_ERROR, errorDetails: "生成已中断，请重试。" } : image),
+                    } } : node));
+                }
                 if (rootId !== nodeId) finishGenerationRequest(rootId, controller);
                 if (finishGenerationRequest(nodeId, controller)) setRunningNodeId((current) => current === nodeId ? null : current);
             }

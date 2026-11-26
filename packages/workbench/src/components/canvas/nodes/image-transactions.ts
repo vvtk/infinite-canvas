@@ -13,19 +13,19 @@ export function buildImageSlotSelection(node: ReadonlyCanvasNode, slotId: string
     return { type: "update_node", id: node.id, patch: {
         ...size,
         position: { x: node.position.x + (node.width - size.width) / 2, y: node.position.y + (node.height - size.height) / 2 },
-    }, metadata: canvasImagePrimaryMetadata(image) };
+    }, metadata: { ...canvasImagePrimaryMetadata(image), composerContent: node.metadata?.composerContent ?? node.metadata?.prompt ?? "" } };
 }
 
 export function buildImageSlotRemoval(node: ReadonlyCanvasNode, slotId: string): CanvasDocumentOp {
     const current = node.metadata?.images;
     if (!current?.some((image) => image.id === slotId)) throw new PluginError("PLUGIN_NOT_FOUND");
-    const images = current.filter((image) => image.id !== slotId).map((image) => ({ ...image }));
+    const images = current.filter((image) => image.id !== slotId).map((image) => ({ ...image, generation: image.generation ? { ...image.generation, references: image.generation.references.map((ref) => ({ ...ref })) } : undefined }));
     const removedPrimary = (node.metadata?.primaryImageId || current[0]?.id) === slotId;
     return { type: "update_node", id: node.id, metadata: {
         images,
         tasks: node.metadata?.tasks?.filter((binding) => binding.slotId !== slotId),
         count: images.length,
-        ...(removedPrimary ? canvasImagePrimaryMetadata(images.find((image) => image.status === "success" && (image.storageKey || image.content)) ?? images[0]) : {}),
+        ...(removedPrimary ? { ...canvasImagePrimaryMetadata(images.find((image) => image.status === "success" && (image.storageKey || image.content)) ?? images[0]), composerContent: node.metadata?.composerContent ?? node.metadata?.prompt ?? "" } : {}),
     } };
 }
 

@@ -11,6 +11,7 @@ import { TextContent } from "./text";
 import { ImageContent } from "./image";
 import { MediaContent } from "./media";
 import { GroupContent } from "./group";
+import { registerBuiltinVideoShortcuts } from "./video-shortcuts";
 import { registerBuiltinImageTools } from "./builtin-image-tools";
 import { registerBuiltinMediaTools } from "./builtin-media-tools";
 import { registerBuiltinNodeTools } from "./builtin-node-tools";
@@ -36,6 +37,7 @@ export function registerBuiltinNodes() {
     registerNodeDefinitions(BUILTIN_DEFINITIONS);
     registerBuiltinImageTools();
     registerBuiltinMediaTools();
+    registerBuiltinVideoShortcuts();
     registerBuiltinNodeTools();
     for (const kind of ["text", "image", "video", "audio"] as const) builtinPlugin.extensions.contribute(nodeResources, {
         id: `builtin:${kind}-resource`,
