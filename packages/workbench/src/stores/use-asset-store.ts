@@ -5,6 +5,7 @@ import { nanoid } from "nanoid";
 import { serializeAsset } from "@workbench/lib/asset-utils";
 import { appStateStorage } from "@workbench/services/storage/persist";
 import { storage } from "@workbench/services/storage/runtime";
+import { recordExplicitCloudDeletion } from "@workbench/features/cloud-data/deletions";
 import { reportStorageError } from "@workbench/services/storage/status";
 import { StorageError } from "@infinite-canvas/shared/storage-data";
 import { PluginError } from "@infinite-canvas/shared/plugins";
@@ -219,6 +220,8 @@ export const useAssetStore = create<AssetStore>()(
             },
             removeAsset: (id) => {
                 assertAssetsLoaded();
+                if (!useAssetStore.getState().assets.some((asset) => asset.id === id)) return;
+                pendingWrites.push(() => recordExplicitCloudDeletion(storage.preferences, "assets", id));
                 set((state) => ({ assets: state.assets.filter((asset) => asset.id !== id) }));
             },
             addFolder: (name, parentId) => {

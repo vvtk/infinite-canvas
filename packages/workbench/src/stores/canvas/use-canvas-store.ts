@@ -7,6 +7,7 @@ import { PluginError } from "@infinite-canvas/shared/plugins";
 import { readonlySnapshot } from "@infinite-canvas/plugin-sdk/readonly-snapshot";
 import type { CanvasChangeSource } from "@infinite-canvas/plugin-sdk";
 import { storage } from "@workbench/services/storage/runtime";
+import { recordExplicitCloudDeletion } from "@workbench/features/cloud-data/deletions";
 import { cloneNodeForCopy } from "@workbench/lib/canvas/node-copy";
 import type { CanvasBackgroundMode } from "@workbench/lib/canvas-theme";
 import type { ViewportTransform } from "@workbench/types/canvas";
@@ -422,6 +423,7 @@ export function createCanvasStore(projects: StorageAdapter["projects"], preferen
                     while (pending.has(id) || pendingPreferences.has(id)) {
                         await Promise.allSettled([pending.get(id)?.promise, pendingPreferences.get(id)?.promise]);
                     }
+                    await recordExplicitCloudDeletion(preferences, "canvas", id);
                     dirty.delete(id);
                     failed.delete(id);
                     dirtyPreferences.delete(id);

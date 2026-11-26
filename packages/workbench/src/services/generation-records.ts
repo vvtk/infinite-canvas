@@ -1,6 +1,7 @@
 import { ModelExecutionError, videoChannelFingerprintSchema, type ModelTask } from "@infinite-canvas/shared/model-http";
 import { models } from "./api/models/runtime";
 import { storage } from "./storage/runtime";
+import { recordExplicitCloudDeletion } from "@workbench/features/cloud-data/deletions";
 import { notifyCreateSessionsChanged } from "@workbench/lib/create-sessions-events";
 
 // 仅用于区分本页仍在提交的请求与已中断的浏览器请求，查询编号始终使用保存的记录。
@@ -36,8 +37,16 @@ export class GenerationRecordDeletion {
         signal.throwIfAborted();
         const store = recordStore(this.kind);
         const results = await Promise.allSettled(Array.from(this.remaining, async (id) => {
-            await store.removeItem(id);
-            this.remaining.delete(id);
+            const key = `${this.kind}:${id}`;
+            const removal = (recordWrites.get(key) ?? Promise.resolve()).catch(() => {}).then(async () => {
+                signal.throwIfAborted();
+                if (this.kind !== "audio") await recordExplicitCloudDeletion(storage.preferences, this.kind === "image" ? "image-workbench" : "video-workbench", id);
+                await store.removeItem(id);
+                this.remaining.delete(id);
+            });
+            recordWrites.set(key, removal);
+            try { await removal; }
+            finally { if (recordWrites.get(key) === removal) recordWrites.delete(key); }
         }));
         notifyCreateSessionsChanged();
         signal.throwIfAborted();
