@@ -5,6 +5,7 @@ import type { ModelExecutionConfig } from "@infinite-canvas/shared/model-executi
 import { builtinCallScripts } from "./call-scripts/builtin.js";
 import { normalizePluginImages, runScript, type ScriptArgs, type ScriptHost } from "./script.js";
 import { audioPluginBlob, videoPluginResult, type VideoScriptResult } from "./media.js";
+import { limitModelVideoSeconds } from "./video-duration.js";
 
 export type ModelAction = "image" | "audio" | "text" | "video" | "video-query";
 export type SavedCallScripts = { scripts: CallScript[]; removedBuiltinIds: string[]; pluginScripts: CallScript[] };
@@ -86,7 +87,9 @@ export async function executeModel<A extends ModelAction>(run: ModelRun & { acti
             script: run.call.script,
             config: run.config,
             prompt: run.prompt,
-            options: run.options,
+            options: action === "video"
+                ? { ...run.options, seconds: limitModelVideoSeconds(String(run.options?.seconds ?? "6"), run.call.script) }
+                : run.options,
             signal,
             onDelta,
             onUpstream: run.onUpstream,
