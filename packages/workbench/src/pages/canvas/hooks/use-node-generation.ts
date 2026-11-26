@@ -1,3 +1,4 @@
+import { uploadCanvasReferences } from "@workbench/lib/canvas/manual-references";
 import { computeMediaSize, inferMediaScale } from "@workbench/lib/media-size";
 import { commitHostTransaction } from "@workbench/lib/canvas/host-transaction";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
@@ -951,6 +952,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
             ...createImageEditCommands({ session, getConfig: () => handlers.current.effectiveConfig, startGenerationRequest, finishGenerationRequest, task, applyImageResult, setRunningNodeId }),
             nodeCreateImageFromText: ({ nodeId }, context) => handlers.current.generateImageFromTextNode(getNode(nodeId, context), context),
             nodeSaveAsset: ({ nodeId }, context) => handlers.current.saveNodeAsset(getNode(nodeId, context), context),
+            nodeUploadReferences: ({ nodeId, files }, context) => uploadCanvasReferences(nodeId, files, context),
             nodeSelectReferences: ({ nodeId }, context) => {
                 getNode(nodeId, context);
                 context.canvas!.setSelection({ nodeIds: [nodeId], connectionId: null });
