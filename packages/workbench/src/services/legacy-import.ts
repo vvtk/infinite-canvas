@@ -123,6 +123,7 @@ export async function scanLegacyBrowserImport(database: string, options: LegacyS
                     metadata.references = await Promise.all(list(raw.references).map(async (ref) => {
                         if (typeof ref !== "string") throw new Error("旧参考格式不支持");
                         if (/^(image|video|audio|video-reference|audio-reference|file):/.test(ref)) {
+                            if (ref.startsWith("file:")) throw new Error("旧附件类型无法确认，请在旧版导出恢复");
                             const refKind = ref.startsWith("image:") ? "image" : /^(audio|audio-reference):/.test(ref) ? "audio" : "video";
                             return { kind: refKind, storageKey: await media(refKind === "image" ? "images" : "media", ref) };
                         }

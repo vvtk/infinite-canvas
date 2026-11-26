@@ -1,4 +1,5 @@
 import type { StorageAdapter } from "@infinite-canvas/shared/storage";
+import { getBrowserDataNamespace } from "@workbench/utils/indexed-db";
 
 export type DataSession = { key: string; userId: string | null; admin: boolean };
 /** 由账号入口提供，request 的 path 不包含 /api；不读取或持久化任何凭据。 */
@@ -13,6 +14,10 @@ export function assertDataOwner(account: DataAccountAdapter, namespace: DataName
     signal?.throwIfAborted();
     const session = account.getSession();
     if (session.key !== namespace.key || session.userId !== namespace.userId) throw new Error("账号已切换，请重新打开数据管理");
+    if (namespace.storage.kind === "browser") {
+        const selected = getBrowserDataNamespace();
+        if (!selected || selected.key !== namespace.key || selected.userId !== namespace.userId) throw new Error("请在启动浏览器存储前选择当前账号空间");
+    }
 }
 
 /** 不清洗后静默发送：含凭据或临时地址的记录要求调用方先恢复为可移植数据。 */
