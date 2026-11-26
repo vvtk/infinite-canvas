@@ -4,7 +4,7 @@ import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { toast } from "sonner";
 import { LogIn, LogOut, RefreshCw, ShieldCheck, UserRound } from "lucide-react";
-import { useConfigStore, createModelChannel, createModelGroup, updateChannels } from "@workbench/stores/use-config-store";
+import { useConfigStore, createModelChannel, createModelGroup, updateChannels, defaultConfig } from "@workbench/stores/use-config-store";
 import { channels } from "@workbench/services/channels/runtime";
 import { guessCapability } from "@workbench/lib/model-utils";
 import { fetchAccountOverview, type AccountOverview } from "./api";
@@ -12,7 +12,7 @@ import { loginAccount, initializeAccountSession, useUserStore } from "./session"
 import { logoutAccount } from "./cloud-bridge";
 import { accountChannelPrefix, revokeAccountCredentials } from "./credentials";
 import { getSession, getSessionSignal } from "./session-context";
-import { activateSystemChannel, refreshSystemChannel, useSystemChannelStore } from "./system-channel";
+import { activateSystemChannel, refreshSystemChannel, useSystemChannelStore, systemSelectionKeys, systemPreferenceKeys, updateSystemPreference, resetSystemPreferences, type SystemPreferenceKey } from "./system-channel";
 
 function report(error: unknown) {
     if (error instanceof Error && error.name === "AbortError") return;
@@ -125,8 +125,9 @@ export function AccountChannels() {
         <h2 className="font-medium">系统渠道</h2>
         <p className="text-sm text-muted-foreground">{user ? `账号专用渠道，系统配置版本 ${system.snapshot?.revision ?? "未加载"}` : "登录后获取系统模型与默认配置。"}</p>
         {system.error && <p role="alert" className="text-sm text-destructive">{system.error}</p>}
-        <Button disabled={busy || system.loading} onClick={() => user ? void run(activateSystemChannel) : loginAccount()}>{user ? "刷新并使用系统默认配置" : "登录使用系统渠道"}</Button>
+        <Button disabled={busy || system.loading} onClick={() => user ? void run(activateSystemChannel) : loginAccount()}>{user ? "使用系统渠道（保留个人设置）" : "登录使用系统渠道"}</Button>
         {system.snapshot && <p className="text-sm text-muted-foreground">已启用：{system.snapshot.data.models.filter(model => system.snapshot!.data.enabledModels.includes(model.name)).map(model => model.name).join("、") || "无"}</p>}
+        {user && system.snapshot && <SystemPreferencesForm />}
         <h2 className="border-t border-border pt-4 font-medium">私人渠道</h2>
         <p className="text-sm text-muted-foreground">私人渠道通过当前运行环境的渠道接口保存，可在渠道设置中编辑分组、模型和调用脚本。</p>
         {configured.filter(channel => !channel.id.startsWith(accountChannelPrefix)).map(channel => <div key={channel.id} className="flex items-center justify-between gap-2 text-sm"><span>{channel.name} · {channel.groups.reduce((count, group) => count + group.models.length, 0)} 个模型</span><Button variant="ghost" onClick={() => { useConfigStore.setState({ configSelection: { tab: "builtin:channels", channelId: channel.id }, isConfigOpen: true }); }}>配置</Button></div>)}
@@ -137,4 +138,45 @@ export function AccountChannels() {
             <Button type="submit" disabled={busy}>保存私人渠道并拉取模型</Button>
         </form>
     </section>;
+}
+
+
+const preferenceLabels: Record<SystemPreferenceKey, string> = {
+    imageModel: "图片模型", videoModel: "视频模型", textModel: "文本模型", audioModel: "音频模型",
+    quality: "图片质量", size: "图片比例", background: "图片背景", count: "图片数量", canvasImageCount: "画布图片数量",
+    videoSize: "视频尺寸", videoSeconds: "视频时长", vquality: "视频质量", videoGenerateAudio: "视频生成音频", videoWatermark: "视频水印", videoMode: "视频模式",
+    audioVoice: "音色", audioFormat: "音频格式", audioSpeed: "语速", audioInstructions: "音频指令", reasoningEffort: "推理强度",
+};
+function SystemPreferencesForm() {
+    const { snapshot, overrides, preferencesReady } = useSystemChannelStore();
+    if (!snapshot) return null;
+    return <div className="space-y-3 border-t border-border pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-medium">账号个人设置</h3>
+            <Button variant="ghost" disabled={!preferencesReady} onClick={() => void resetSystemPreferences().catch(report)}>全部恢复系统默认</Button>
+        </div>
+        <p className="text-xs text-muted-foreground">仅在本机按账号保存，不含渠道密钥。未覆盖项自动跟随系统默认值；自动应用跳过私人渠道。点击使用系统渠道才主动切换模型。</p>
+        <div className="grid gap-3 sm:grid-cols-2">
+            {[...systemSelectionKeys, ...systemPreferenceKeys].map(field => {
+                const value = overrides[field] ?? snapshot.data.defaults[field] ?? defaultConfig[field];
+                const modelField = systemSelectionKeys.some(key => key === field);
+                const options = modelField ? snapshot.data.models.filter(model => `${model.capability}Model` === field && snapshot.data.enabledModels.includes(model.name)) : [];
+                const enumerated = field === "reasoningEffort" ? ["auto", "low", "medium", "high", "xhigh"] : field === "videoGenerateAudio" || field === "videoWatermark" ? ["true", "false"] : null;
+                const overridden = Object.hasOwn(overrides, field);
+                return <div key={field} className="space-y-1 text-sm">
+                    <label className="grid gap-1">
+                        <span>{preferenceLabels[field]} <span className="text-xs text-muted-foreground">{overridden ? "个人覆盖" : "跟随系统"}</span></span>
+                        {modelField ? <select className="h-9 rounded-md border border-input bg-background px-2 text-foreground" disabled={!preferencesReady} value={String(value)} onChange={event => void updateSystemPreference(field, event.target.value).catch(report)}>
+                            <option value="">不选择模型</option>
+                            {value && !options.some(model => model.name === value) && <option value={String(value)}>{String(value)}（当前不可用）</option>}
+                            {options.map(model => <option key={model.name} value={model.name}>{model.name}</option>)}
+                        </select> : enumerated ? <select className="h-9 rounded-md border border-input bg-background px-2 text-foreground" disabled={!preferencesReady} value={String(value)} onChange={event => void updateSystemPreference(field, event.target.value).catch(report)}>
+                            {enumerated.map(option => <option key={option} value={option}>{option}</option>)}
+                        </select> : <Input disabled={!preferencesReady} value={String(value)} onChange={event => void updateSystemPreference(field, event.target.value).catch(report)} />}
+                    </label>
+                    {overridden && <Button variant="ghost" size="sm" onClick={() => void updateSystemPreference(field, undefined).catch(report)}>恢复系统默认</Button>}
+                </div>;
+            })}
+        </div>
+    </div>;
 }

@@ -1,7 +1,8 @@
 import { cloudRequest } from "./api";
 import { initializeAccountSession, useUserStore } from "./session";
 import { getSession, subscribe } from "./session-context";
-import { clearAccountCredential, setupAccountChannel } from "./credentials";
+import { clearAccountCredential } from "./credentials";
+import { initializeSystemChannel, observeSystemPreferences } from "./system-channel";
 export { initializeAccountSession } from "./session";
 export const accountCloudAdapter = { request: cloudRequest, getSession, subscribe };
 
@@ -18,14 +19,15 @@ export async function bootstrapAccount() {
         work = work.catch(() => undefined).then(async () => {
             await clearAccountCredential();
             if (getSession().key !== session.key || !session.userId) return;
-            try { await setupAccountChannel(); }
+            try { await initializeSystemChannel(); }
             catch (error) {
                 if (getSession().key === session.key) useUserStore.setState({ error: error instanceof Error ? error.message : "账号渠道加载失败" });
             }
         });
     };
     const unsubscribe = subscribe(reconcile);
-    stop = () => { unsubscribe(); stop = undefined; };
+    const stopPreferences = observeSystemPreferences();
+    stop = () => { unsubscribe(); stopPreferences(); stop = undefined; };
     await clearAccountCredential();
     // Namespace startup may already have resolved the cookie session.
     if (useUserStore.getState().status === "loading") await initializeAccountSession();
