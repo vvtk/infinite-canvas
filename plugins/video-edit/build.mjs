@@ -1,15 +1,16 @@
 import { buildPlugin } from "@infinite-canvas/plugin-sdk/build";
 import { readFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
-const require = createRequire(import.meta.url);
 // 插件随包携带单线程 WASM 与 worker，路径始终相对插件模块。
+// 必须按 import 条件解析 ESM；require 条件会选到无法在模块 worker 中加载的 UMD。
+const core = fileURLToPath(import.meta.resolve("@ffmpeg/core"));
 const assets = {
-    worker: join(dirname(require.resolve("@ffmpeg/ffmpeg")), "worker.js"),
-    core: require.resolve("@ffmpeg/core"),
-    wasm: require.resolve("@ffmpeg/core/wasm"),
+    worker: join(dirname(fileURLToPath(import.meta.resolve("@ffmpeg/ffmpeg"))), "worker.js"),
+    core,
+    wasm: join(dirname(core), "ffmpeg-core.wasm"),
 };
 await buildPlugin(import.meta.url, {
     clientPlugins: [{

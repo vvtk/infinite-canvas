@@ -77,4 +77,3 @@ export function mergeArgs(clips: Clip[]): string[] {
         "-map", "[video]", ...(hasAudio ? ["-map", "[audio]"] : []),
     ];
 }
-
