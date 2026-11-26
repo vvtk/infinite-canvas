@@ -1,3 +1,13 @@
+# 构建随 Web 镜像发布的官方插件清单与插件包。
+FROM node:22-alpine AS official-plugins-build
+
+WORKDIR /app/plugins/canvas/registry
+COPY plugins/canvas/registry/package*.json ./
+COPY plugins/canvas/sdk /app/plugins/canvas/sdk
+RUN npm ci
+COPY plugins/canvas /app/plugins/canvas
+RUN npm run build
+
 # 构建 Vite 前端产物。
 FROM oven/bun:1.3.13 AS web-build
 
@@ -8,6 +18,8 @@ COPY VERSION /app/VERSION
 COPY CHANGELOG.md /app/CHANGELOG.md
 COPY shared /app/shared
 COPY web ./
+COPY --from=official-plugins-build /app/plugins/canvas/registry/dist ./public/__official-plugins
+ARG VITE_PLUGIN_REGISTRY_URL=/__official-plugins/official-plugins.json
 RUN bun run build
 
 # 运行镜像：只启动静态前端，AI 请求由浏览器前台直连用户自己的接口。

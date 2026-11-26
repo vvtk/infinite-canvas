@@ -8,6 +8,8 @@ docs/node_modules
 docs/out
 web/.next
 web/node_modules
+plugins/**/node_modules
+plugins/**/dist
 web/out
 *.log
 .env*

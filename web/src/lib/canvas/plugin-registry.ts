@@ -1,4 +1,5 @@
 import { PLUGIN_REGISTRY_URL } from "@/constant/env";
+import i18n from "@/i18n";
 
 // An official registry item whose entry has been resolved to an absolute URL.
 export type OfficialPluginEntry = {
@@ -20,7 +21,7 @@ export async function fetchOfficialPlugins(registryUrl?: string): Promise<Offici
         ? new URL("/__official-plugins/official-plugins.json", window.location.origin).href
         : undefined;
     const localResponse = localUrl ? await fetch(localUrl, { headers }).catch(() => undefined) : undefined;
-    const url = localResponse?.ok && localUrl ? localUrl : registryUrl || PLUGIN_REGISTRY_URL;
+    const url = localResponse?.ok && localUrl ? localUrl : new URL(registryUrl || PLUGIN_REGISTRY_URL, window.location.href).href;
     const response = localResponse?.ok ? localResponse : await fetch(url, { headers });
     if (!response.ok) throw new Error(i18n.t("canvas.pluginErrors.registryFailed", { status: response.status }));
     const data = (await response.json()) as RawManifest;
@@ -53,4 +54,3 @@ function compareSemver(a: string, b: string): number {
 export function hasUpgrade(installedVersion: string, remoteVersion: string): boolean {
     return compareSemver(remoteVersion, installedVersion) > 0;
 }
-import i18n from "@/i18n";
