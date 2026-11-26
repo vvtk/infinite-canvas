@@ -1,9 +1,10 @@
 import {useEffect,useState} from "react";
 import {Streamdown} from "streamdown";
-import {adminRequest,fetchLibraryItem,queryPath,type LibraryItem,type LibraryList,type ResourceKind,type PublicSettings} from "../../services/cloud/admin";
+import {adminRequest,fetchLibraryItem,queryPath,type LibraryItem,type LibraryData,type LibraryList,type ResourceKind,type PublicSettings} from "../../services/cloud/admin";
 import {assertCloudSession,getCloudWeb} from "../../services/cloud/runtime";
 import {workflowGraphError} from "../../services/cloud/tutorial-workflow-types";
 import {LibraryEditor} from "./library-editor";
+import {saveTutorial} from "../../services/cloud/tutorial-workflow-editor";
 import {Button,Field,Input,Status,fieldClass,useAction,useCloudQuery} from "./ui";
 export const libraryNames:Record<ResourceKind,string>={prompts:"提示词",tutorials:"教程",skills:"技能",assets:"素材"};
 function safeHref(value?:string){if(!value)return undefined;try{const url=new URL(value,location.origin);return ["http:","https:"].includes(url.protocol)?url.href:undefined;}catch{return undefined;}}
@@ -21,7 +22,7 @@ export function LibraryDetail({item}:{item:LibraryItem}){
 }
 export function LibraryPage({kind,admin=false}:{kind:ResourceKind;admin?:boolean}){
     const [keyword,setKeyword]=useState(""),[category,setCategory]=useState(""),[tag,setTag]=useState(""),[search,setSearch]=useState(""),[page,setPage]=useState(1),[pageSize,setPageSize]=useState(20),[sourceId,setSourceId]=useState("");
-    const [editor,setEditor]=useState<{item:LibraryItem|null}|null>(null),[detail,setDetail]=useState<LibraryItem|null>(null),[selected,setSelected]=useState<string[]>([]);
+    const [editor,setEditor]=useState<{item:LibraryItem|null;format?:LibraryData["format"]}|null>(null),[detail,setDetail]=useState<LibraryItem|null>(null),[selected,setSelected]=useState<string[]>([]);
     const query=useCloudQuery<LibraryList>(queryPath(admin?`/admin/${kind}`:`/library/${kind}`,{keyword:search,category,tag,sourceId,page,pageSize}),admin);
     const sources=useCloudQuery<{items:{id:string;name:string;homepage:string}[]}>("/library/prompt-sources",false);
     const settings=useCloudQuery<PublicSettings>("/library/settings",false);
@@ -48,8 +49,8 @@ export function LibraryPage({kind,admin=false}:{kind:ResourceKind;admin?:boolean
     return <section className="space-y-4"><h1 className="text-lg font-semibold">{admin?"管理":"公共"}{libraryNames[kind]}</h1>
         <form className="flex flex-wrap items-end gap-3" onSubmit={e=>{e.preventDefault();setSearch(keyword);setPage(1);}}><Field label="关键词"><Input value={keyword} onChange={e=>setKeyword(e.target.value)}/></Field><Field label="分类"><select className={fieldClass} value={category} onChange={e=>{setCategory(e.target.value);setPage(1);}}><option value="">全部</option>{query.data?.categories.map(value=><option key={value}>{value}</option>)}</select></Field><Field label="标签"><select className={fieldClass} value={tag} onChange={e=>{setTag(e.target.value);setPage(1);}}><option value="">全部</option>{query.data?.tags.map(value=><option key={value}>{value}</option>)}</select></Field><Field label="来源"><select className={fieldClass} disabled={kind!=="prompts"} value={sourceId} onChange={e=>{setSourceId(e.target.value);setPage(1);}}><option value="">全部</option>{sources.data?.items.map(source=><option key={source.id} value={source.id}>{source.name}</option>)}</select></Field><Button>查询</Button><Button type="button" variant="outline" onClick={query.refresh}>刷新</Button></form>
         <Status {...query}/>{kind==="prompts"&&sources.error?<p role="alert" className="text-destructive">{sources.error}</p>:null}{!admin?<Status loading={settings.loading} error={settings.error}/>:null}
-        {admin?<div className="flex flex-wrap gap-2"><Button disabled={busy} onClick={()=>setEditor({item:null})}>新增</Button><Button disabled={busy||!selected.length} variant="destructive" onClick={()=>remove(selected)}>批量删除</Button>{kind==="tutorials"?<Button disabled={!bridge?.createWorkflow||busy} onClick={()=>void run(()=>bridge!.createWorkflow!())}>新增节点流程</Button>:null}</div>:null}
-        {editor?<LibraryEditor kind={kind} item={editor.item} onClose={()=>setEditor(null)} onSaved={query.refresh}/>:null}
+        {admin?<div className="flex flex-wrap gap-2"><Button disabled={busy} onClick={()=>setEditor({item:null})}>新增</Button><Button disabled={busy||!selected.length} variant="destructive" onClick={()=>remove(selected)}>批量删除</Button>{kind==="tutorials"?<Button disabled={busy} onClick={()=>setEditor({item:null,format:"workflow"})}>新增节点流程</Button>:null}</div>:null}
+        {editor?<LibraryEditor key={editor.item?.id||editor.format||"new"} kind={kind} item={editor.item} initialFormat={editor.format} onClose={()=>setEditor(null)} onSaved={query.refresh}/>:null}
         {detail?<div><Button variant="outline" onClick={()=>setDetail(null)}>关闭详情</Button><LibraryDetail item={detail}/></div>:null}
         {!query.loading&&!query.error&&items.length===0?<p>暂无内容</p>:null}
         <div className="grid gap-3 md:grid-cols-2">{items.map(item=><article key={item.id} className="space-y-3 rounded-xl border border-border bg-card p-4">
@@ -57,7 +58,10 @@ export function LibraryPage({kind,admin=false}:{kind:ResourceKind;admin?:boolean
             {safeHref(item.data.coverUrl)?<img src={safeHref(item.data.coverUrl)} alt="" loading="lazy" className="h-36 w-full rounded-lg object-cover"/>:null}
             <h2 className="font-medium">{item.data.title}</h2><p className="text-sm text-muted-foreground">{item.data.description}</p><p className="text-xs">{item.data.category} · {item.data.tags.join("、")}</p>{item.sourceId&&!item.remotePresent?<p>远程条目已移除</p>:null}
             <div className="flex flex-wrap gap-2"><Button disabled={busy||(item.data.format==="workflow"&&!bridge?.openWorkflow)} variant="outline" onClick={()=>void run(()=>open(item,item.data.format==="workflow"?"preview":undefined))}>查看</Button>
-            {admin?<><Button disabled={busy||(item.data.format==="workflow"&&!bridge?.openWorkflow)} onClick={()=>item.data.format==="workflow"?void run(()=>open(item,"edit")):void run(async()=>{setEditor({item});})}>编辑</Button><Button disabled={busy} variant="outline" onClick={()=>void run(async()=>{const full=kind==="tutorials"?await adminRequest<LibraryItem>(`/tutorials/${encodeURIComponent(item.id)}`):item;await adminRequest(`/${kind}/${encodeURIComponent(item.id)}`,{data:full.data,published:!full.published,position:full.position,revision:full.revision},"PATCH");})}>{item.published?"下架":"发布"}</Button><Button disabled={busy} variant="destructive" onClick={()=>remove([item.id])}>删除</Button></>:<>
+            {admin?<><Button disabled={busy} onClick={()=>void run(async()=>{
+                const full=kind==="tutorials"?await adminRequest<LibraryItem>(`/tutorials/${encodeURIComponent(item.id)}`):item;
+                setEditor({item:full});
+            },false)}>编辑</Button><Button disabled={busy} variant="outline" onClick={()=>void run(async()=>{const full=kind==="tutorials"?await adminRequest<LibraryItem>(`/tutorials/${encodeURIComponent(item.id)}`):item;if(kind==="tutorials")await saveTutorial(full.data,!full.published,full.position,full);else await adminRequest(`/${kind}/${encodeURIComponent(item.id)}`,{data:full.data,published:!full.published,position:full.position,revision:full.revision},"PATCH");})}>{item.published?"下架":"发布"}</Button><Button disabled={busy} variant="destructive" onClick={()=>remove([item.id])}>删除</Button></>:<>
                 {kind==="prompts"?<Button variant="outline" disabled={busy} onClick={()=>void run(()=>navigator.clipboard.writeText(item.data.prompt||""))}>复制提示词</Button>:null}
                 <Button disabled={busy||!query.session?.userId||!(item.data.format==="workflow"?bridge?.openWorkflow:kind==="skills"?bridge?.saveSkill:kind==="assets"?bridge?.saveAsset:bridge?.usePrompt)} onClick={()=>void run(()=>open(item,"copy"))}>{item.data.format==="workflow"?"复制到画布":kind==="prompts"?"使用提示词":"保存私人副本"}</Button>
             </>}</div>
