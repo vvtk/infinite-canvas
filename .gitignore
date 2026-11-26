@@ -22,3 +22,8 @@ AGENTS.md
 plugins/canvas/*/dist
 plugins/canvas/*/node_modules
 web/public/plugins
+
+# Local Playwright artifacts
+/.playwright-cli/
+/output/.playwright-cli/
+/output/playwright/
