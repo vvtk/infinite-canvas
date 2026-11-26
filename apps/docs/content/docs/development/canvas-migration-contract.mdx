@@ -1,0 +1,44 @@
+---
+title: 画布迁移接入契约
+description: 公共教程、视频剪辑与资源写入的 host 边界
+---
+
+## 公共教程入口
+
+画布侧栏通过稳定 SDK `canvasSideTabs` 提供 `builtin:tutorials` 公共教程页签，支持搜索、分页、重试、拖入及点击插入。此入口只向当前画布追加节点，与主入口的独立跳转、复制并行。
+
+云端 host 在真实登录会话建立后，从 `@workbench/lib/canvas/tutorial-library` 调用 `registerCanvasTutorialLibrary(adapter)`，保存并在卸载时调用返回的清理函数。CLI/Desktop 不需要初始化云库。adapter 必须提供：
+
+- `signal`：真实账号会话的中断信号，换号、退出或权限失效时 abort。
+- `list(query, page, signal)`：页码从 1 开始，返回 `{ items: [{ id, title, description? }], hasMore }`。公共接口返回的总数由云端适配器换算为 hasMore。
+- `load(id, signal)`：读取教程详情，返回 `item.data.workflow`，不返回整个 LibraryItem。
+- `readMedia(file, signal)`：按 `file.mediaId` 取得原始 Blob；不能返回缩略图或把公共存储键当私人键。
+- `resolveModel({ name, capability })`：解析为当前用户可用的本地模型 ID；未配置时抛错，不伪造映射。
+
+此分支不修改 root/shell/routes。主入口负责人仍需绑定上述 adapter，未绑定时面板明确显示“公共教程库尚未连接”。不要将仅完成 host 入口视为云端端到端验收通过。
+
+拖放格式为 `WORKFLOW_DRAG_TYPE = application/x-infinite-canvas-workflow`，内容为教程 ID。项目 drop handler 已消费此格式。其他公共教程卡片也可直接写入相同格式。
+
+`prepareTutorialWorkflow(input, readMedia, resolveModel, center, signal)` 完成清单 SHA256/字节数/MIME 校验及私人原件保存，返回重映射 ID 的 CanvasGraph。已有私人资源映射时使用 `instantiateWorkflow(input, mediaMap, resolveModel, center)`。`prepareCanvasTutorialInsert(id, center, signal)` 返回 `{ transaction, signal }`；调用 `canvasApply` 时同时传入返回的 signal，以避免会话失效后入图。画布侧栏及 drop handler 均已接好该事务。
+
+**编辑／发布所需的 CanvasGraph → 教程媒体清单逆向转换尚未实现。** 正向实例化不是可直接用于发布的序列化器；编辑发布负责人需单独实现公共原件上传、媒体清单与模型绑定导出。
+
+## 原生视频到剪辑插件
+
+host 提交 `9a3b8a8` 使用稳定 SDK `nodeTools`。只有 `video-edit:editor` 已注册且视频存在可读资源时才显示裁剪入口；多选至少两个有效视频时显示合并。合并按画布节点顺序处理。
+
+host 创建 `video-edit:editor` 节点，写入 `metadata.videoEditRecipe = { kind: "trim" | "merge", ids: string[] }`，并添加输入视频指向编辑节点的连线。等待 `canvasApply` 后通过 `nodeOpenPanel` 打开插件。插件负责范围编辑、素材读取、编码及输出持久化。已核对视频工作树 `plugins/video-edit/src/lib/recipe.ts` 与该字段一致。
+
+## 节点与资源写入
+
+所有入图经当前项目 scope 的 `canvasApply` 原子事务，禁止替换画布来实现追加。公共资源先保存私人原件，成功后写私人 storageKey。生成结果追加同时验证源的 `imageOutputNodeId`、结果的 `imageGenerationSourceId` 与有向连线，目标忙碌时拒绝复用。
+
+图片组保留 `primaryImageId`；每张图片的 `generation` 保存独立参数与参考资源，重试读取对应图片快照。切换主图通过 `@infinite-canvas/shared/canvas/ops/images` 的 `canvasImagePrimaryMetadata` 同步主资源字段，并显式保留 composerContent。
+
+数据／归档侧复用 `@infinite-canvas/shared/canvas/ops/archive-resources` 的 `visitNodeMedia`、`canvasNodeMedia`、`mapCanvasResources`；遍历包括 `images[].generation.references`，不能只收集节点顶层 storageKey。
+
+手动参考上传调用 `uploadCanvasReferences`，持久化成功后创建资源节点与 `uploadedReference: true` 连线。资产卡片使用 `writeCanvasAssetDrag(transfer, { source: "mine" | "public", id })`；公共资产读取由 `registerPublicCanvasAssetReader` 绑定，私有化流程由 `resolveCanvasAssetDrag` 执行。
+
+## 待主入口及插件负责人验收
+
+未执行构建、语法检查或浏览器验收。需要确认真实云会话绑定、教程原件下载、账号切换中断、拖放落点、节点 ID 重映射、单次撤销，以及剪辑面板输入与实际输出。CHANGELOG 与 pending-test 由主代理维护，原有未提交编辑保留。
