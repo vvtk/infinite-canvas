@@ -40,7 +40,8 @@ export function resolvePluginMenu(target: PluginMenuTarget, defaults: readonly P
         if (!item.locations.includes(target.location)) continue;
         try {
             const canvas = ctx.canvas();
-            const props = { ctx, canvas, target: readonlySnapshot(target) };
+            // SDK 的菜单目标尚未声明深只读；保留运行时冻结，只在契约边界适配类型。
+            const props = { ctx, canvas, target: readonlySnapshot(target) as PluginMenuTarget };
             const label = `${entry.point}/${entry.id}`;
             const output = runPluginCallback(ctx, label, "transform", () => pluginRegistry.track(entry, () => item.transform({ ...props, items: Object.freeze(items.map((value) => Object.freeze({ ...value }))) })));
             if (output && typeof (output as unknown as Promise<unknown>).then === "function") {
