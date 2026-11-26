@@ -5,9 +5,9 @@ description: 使用 Docker Compose 部署无限画布
 
 # Docker 部署
 
-Docker 镜像只包含纯 Web 版：nginx 托管静态页面，数据保存在访问者的浏览器，不支持外部 Agent 连接。需要完整功能请在自己电脑上使用 [CLI 本地版](/docs/overview/quick-start)；CLI 本地版仅供个人在本机使用，请不要部署到服务器。
+默认 Docker Compose 配置运行纯 Web 版，由 nginx 托管静态页面，数据保存在访问者的浏览器。纯 Web 版不支持外部 Agent 连接。需要完整功能请在自己电脑上使用 [CLI 本地版](/docs/overview/quick-start)；CLI 本地版仅供个人在本机使用，请不要部署到服务器。
 
-> 从 v0.20.0 及更早版本升级：1.0 不兼容旧版浏览器数据，升级后原有作品不会出现在新工作台。需要继续使用旧数据时，把 `docker-compose.yml` 中的镜像改为 `ghcr.io/basketikun/infinite-canvas:v0.20.0`。
+> v1 使用新的浏览器存储。云 Web 用户可以登录后打开「个人中心 → 数据管理」，预览并确认导入同源的旧工作区。更换域名或端口前请先备份旧版数据，浏览器会隔离不同源的存储。
 
 ## 使用发布镜像
 
@@ -41,7 +41,7 @@ docker compose -f docker-compose.local.yml up -d --build
 docker compose -p canvas-v1-cloud -f docker-compose.cloud.yml up -d --build
 ```
 
-Web 和对象存储仅映射到回环地址。用 `CANVAS_WEB_PORT` 或 `CANVAS_S3_PORT` 调整宿主机端口。对外访问由反向代理提供 HTTPS，浏览器发起的媒体上传需要对象存储配置可达的公开地址。升级前先备份 PostgreSQL、媒体和旧浏览器数据，并为演练使用独立卷。
+Web 和对象存储仅映射到回环地址。用 `CANVAS_WEB_PORT` 或 `CANVAS_S3_PORT` 调整宿主机端口。对外访问由反向代理提供 HTTPS，把 `S3_PUBLIC_ENDPOINT` 设为浏览器可访问的对象存储地址。首次部署需要创建 `S3_BUCKET`，并为 `PUBLIC_URL` 对应的站点源配置 `GET`、`POST` 和 `HEAD` 的跨域访问。升级前先备份 PostgreSQL、媒体和旧浏览器数据，并为演练使用独立卷。
 
 本地前端开发可设置 `VITE_CANVAS_CLOUD_ENABLED=1`，并通过 `CANVAS_CLOUD_DEV_API` 指向本机云 API。`PUBLIC_URL` 应与 Vite 页面的访问地址相同。
 
@@ -65,7 +65,7 @@ docker compose -f docker-compose.local.yml up -d --build
 
 ## 数据说明
 
-主应用镜像只托管静态页面。画布、素材、生成记录和 API Key 保存在访问者的浏览器；提示词库由浏览器直连拉取，不需要挂载数据目录。
+纯 Web 模式的画布、素材、生成记录和用户渠道配置保存在浏览器。启用云 Web 后，云同步记录和公共库由云 API 管理，PostgreSQL 和对象存储需要分别备份。
 
 ## 统计分析（可选）
 
