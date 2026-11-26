@@ -185,10 +185,11 @@ export async function importLegacyBrowserData(plan: LegacyImportPlan, storage: S
         checkpoint();
         try {
             if (install.target.kind !== "canvas") throw new Error("导入计划无效");
-            const itemKey = `project:${install.target.document.id}`;
+            const document = install.target.document;
+            const itemKey = `project:${document.id}`;
             const deleted = await storage.preferences.getItem<{ id: string }[]>("deletedProjects");
-            if (completed.has(itemKey) || deleted?.some((item) => item.id === install.target.document.id)) { receipt.skipped++; continue; }
-            const existing = await storage.projects.getItem(install.target.document.id);
+            if (completed.has(itemKey) || deleted?.some((item) => item.id === document.id)) { receipt.skipped++; continue; }
+            const existing = await storage.projects.getItem(document.id);
             if (existing !== null) { await mark(itemKey); receipt.skipped++; continue; }
             assertArchiveInstall(install, preferences);
             await checkFiles(install.files, storage);

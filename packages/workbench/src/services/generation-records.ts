@@ -2,6 +2,7 @@ import { ModelExecutionError, videoChannelFingerprintSchema, type ModelTask } fr
 import { models } from "./api/models/runtime";
 import { storage } from "./storage/runtime";
 import { recordExplicitCloudDeletion } from "@workbench/features/cloud-data/deletions";
+import { assertCloudRecordEditable, isCloudRecordApplying } from "@workbench/features/cloud-data/apply-lifecycle";
 import { notifyCreateSessionsChanged } from "@workbench/lib/create-sessions-events";
 
 // 仅用于区分本页仍在提交的请求与已中断的浏览器请求，查询编号始终使用保存的记录。
@@ -9,10 +10,26 @@ export const submittingRecords = new Set<string>();
 
 const recordWrites = new Map<string, Promise<unknown>>();
 
+export async function flushGenerationRecordWrites() {
+    while (recordWrites.size) await Promise.all([...recordWrites.values()]);
+}
+
+export function renameGenerationRecord(kind: "image" | "video" | "audio", id: string, title: string) {
+    const key = `${kind}:${id}`;
+    const write = (recordWrites.get(key) ?? Promise.resolve()).catch(() => {}).then(async () => {
+        if (kind !== "audio") assertCloudRecordEditable(kind === "image" ? "image-workbench" : "video-workbench", id);
+        const store = recordStore(kind), row = await store.getItem<Record<string, unknown>>(id);
+        if (row) await store.setItem(id, { ...row, title });
+    });
+    recordWrites.set(key, write);
+    return write.finally(() => { if (recordWrites.get(key) === write) recordWrites.delete(key); });
+}
+
 /** 同一条记录的更新按顺序读取、修改、写回；记录已被删除或不属于这次生成时返回 false。 */
 export function updateGenerationRecord<T extends { generationId: string }>(kind: "image" | "video" | "audio", id: string, generationId: string, update: (row: T) => T) {
     const key = `${kind}:${id}`;
     const write = (recordWrites.get(key) ?? Promise.resolve()).catch(() => {}).then(async () => {
+        if (kind !== "audio" && isCloudRecordApplying(kind === "image" ? "image-workbench" : "video-workbench", id)) return false;
         const store = recordStore(kind);
         const row = await store.getItem<T>(id);
         if (!row || row.generationId !== generationId) return false;
@@ -35,6 +52,7 @@ export class GenerationRecordDeletion {
 
     async remove(signal: AbortSignal) {
         signal.throwIfAborted();
+        if (this.kind !== "audio") for (const id of this.remaining) assertCloudRecordEditable(this.kind === "image" ? "image-workbench" : "video-workbench", id);
         const store = recordStore(this.kind);
         const results = await Promise.allSettled(Array.from(this.remaining, async (id) => {
             const key = `${this.kind}:${id}`;

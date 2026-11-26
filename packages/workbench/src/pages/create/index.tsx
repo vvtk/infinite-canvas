@@ -1,3 +1,4 @@
+import { subscribeCreateSessionsChanged } from "@workbench/lib/create-sessions-events";
 import { History, Plus } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { saveAs } from "file-saver";
@@ -18,7 +19,7 @@ import { useReferenceImages } from "@workbench/hooks/use-reference-images";
 import { useReferencePaste } from "@workbench/hooks/use-reference-paste";
 import { useCreateGeneration } from "./use-create-generation";
 import { isRuntimeOptionKey, type RuntimeOptions } from "./create-runtime-config";
-import { GenerationRecordDeletion, readGenerationRecords } from "@workbench/services/generation-records";
+import { GenerationRecordDeletion, readGenerationRecords, submittingRecords } from "@workbench/services/generation-records";
 import { storage } from "@workbench/services/storage/runtime";
 import { readImageBlob } from "@workbench/services/image-storage";
 import { readMediaBlob } from "@workbench/services/file-storage";
@@ -126,13 +127,17 @@ export default function CreatePage() {
     }, [entries.length, agentThread?.updatedAt]);
 
     useEffect(() => {
-        const controller = new AbortController();
+        let controller = new AbortController();
+        const refresh = () => {
+        controller.abort();
+        controller = new AbortController();
+        const active = controller;
         void Promise.all([
             readGenerationRecords<ImageLog>("image", controller.signal),
             readGenerationRecords<VideoLog>("video", controller.signal),
             readGenerationRecords<AudioLog>("audio", controller.signal),
         ]).then(([images, videos, audios]) => {
-            if (controller.signal.aborted) return;
+            if (active.signal.aborted) return;
             const merged: CreateLog[] = [
                 ...images.map((log) => ({ ...log, kind: "image" as const })),
                 ...videos.map((log) => ({ ...log, kind: "video" as const })),
@@ -141,17 +146,20 @@ export default function CreatePage() {
             setLogs((current) => {
                 const next = new Map<string, CreateLog>();
                 for (const log of merged) next.set(log.id, log);
-                for (const log of current) if (!next.has(log.id)) next.set(log.id, log);
+                for (const log of current) if (submittingRecords.has(log.id)) next.set(log.id, log);
                 return [...next.values()];
             });
             setLoaded(true);
         }).catch((error) => {
-            if (controller.signal.aborted) return;
+            if (active.signal.aborted) return;
             console.error("[create] read records", error);
             toast.error("暂时无法读取创作记录。", workbenchMessageOptions.error);
             setLoaded(true);
         });
-        return () => controller.abort();
+        };
+        refresh();
+        const unsubscribe = subscribeCreateSessionsChanged(refresh);
+        return () => { unsubscribe(); controller.abort(); };
     }, []);
 
     useEffect(() => {

@@ -42,3 +42,5 @@
 ## 待入口验收
 
 遵循 AGENTS.md，本次未运行语法检查、构建或新增非插件自动化测试。已做契约对照、源码与 diff 审阅。主分支仍需接线并实际验收：guest/A/B 账号数据和频道/工作区凭据隔离、切换中取消、旧库只读、重复/删除后重复导入、原件补选、部分失败重试、v1 插件 dataVersion 往返、先拉后推、冲突双方选择、显式删除与本地缺项、离线/409/权限/额度及缺失远端媒体。根 CHANGELOG、todo/pending-test 由主分支统一登记，本分支遵守文件所有权未修改。
+
+入口必须完整传递 `const bindings = createWorkbenchCloudDataBindings()` 的 `flushLocal/onApplied/withApply` 给 createCloudData；LegacyImportPanel 传 `flushLocal={bindings.flushLocal} onImported={bindings.onImported}`。withApply 关闭对应实时画布并排空保存，锁住编辑，应用后解锁重建；运行中生成保留为冲突。回调延迟加载 store，可先选择 namespace 再 startBrowser。项目、素材和 image/video 历史的公共删除动作已经写入持久删除队列，入口不要重复删除。

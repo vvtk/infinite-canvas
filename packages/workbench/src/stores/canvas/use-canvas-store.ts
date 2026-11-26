@@ -8,6 +8,7 @@ import { readonlySnapshot } from "@infinite-canvas/plugin-sdk/readonly-snapshot"
 import type { CanvasChangeSource } from "@infinite-canvas/plugin-sdk";
 import { storage } from "@workbench/services/storage/runtime";
 import { recordExplicitCloudDeletion } from "@workbench/features/cloud-data/deletions";
+import { assertCloudRecordEditable } from "@workbench/features/cloud-data/apply-lifecycle";
 import { cloneNodeForCopy } from "@workbench/lib/canvas/node-copy";
 import type { CanvasBackgroundMode } from "@workbench/lib/canvas-theme";
 import type { ViewportTransform } from "@workbench/types/canvas";
@@ -381,6 +382,7 @@ export function createCanvasStore(projects: StorageAdapter["projects"], preferen
         },
         createProject(title = "未命名画布") { return get().importProject({ title }); },
         importProject(source) {
+            assertCloudRecordEditable("canvas");
             const now = new Date().toISOString();
             const project: CanvasProject = { ...initialPreferences, connections: [], title: "导入画布", createdAt: now, ...source, nodes: (source.nodes ?? []).map(cloneNodeForCopy), schemaVersion: 1, id: nanoid(), updatedAt: now };
             set((state) => ({ projects: [project, ...state.projects] }));
@@ -395,6 +397,7 @@ export function createCanvasStore(projects: StorageAdapter["projects"], preferen
         },
         renameProject(id, title) { get().updateProject(id, { title }); },
         beginProjectDeletion(ids) {
+            for (const id of ids) assertCloudRecordEditable("canvas", id);
             const state = get();
             if (ids.some((id) => !state.projects.some((project) => project.id === id) && !state.deletedProjects.some((project) => project.id === id))) throw new StorageError("STORAGE_INVALID");
             const targets = ids.filter((id) => state.projects.some((project) => project.id === id));
@@ -478,6 +481,7 @@ export function createCanvasStore(projects: StorageAdapter["projects"], preferen
             }
         },
         replaceProjects(next, deletedProjects = []) {
+            assertCloudRecordEditable("canvas");
             if (Object.keys(get().projectDeletions).length) throw new StorageError("STORAGE_UNAVAILABLE");
             const { projects: current, deletedProjects: previous } = get();
             const keeping = new Set(next.map((item) => item.id));
@@ -496,6 +500,7 @@ export function createCanvasStore(projects: StorageAdapter["projects"], preferen
             });
         },
         updateProject(id, patch, commit) {
+            assertCloudRecordEditable("canvas", id);
             const current = get().openProject(id);
             if (!current) return;
             const project = { ...current, ...patch };

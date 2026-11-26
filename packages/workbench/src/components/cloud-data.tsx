@@ -4,10 +4,11 @@ import { assertDataOwner, type DataAccountAdapter, type DataNamespace } from "@w
 import { importLegacyBrowserData, scanLegacyBrowserImport, type LegacyImportPlan, type LegacyImportReceipt } from "@workbench/services/legacy-import";
 
 /** 独立入口；宿主在账号空间就绪后挂载，不在启动时自动扫描或导入。 */
-export function LegacyImportPanel({ account, namespace, onImported }: {
+export function LegacyImportPanel({ account, namespace, onImported, flushLocal }: {
     account: DataAccountAdapter;
     namespace: DataNamespace;
-    onImported?: (receipt: LegacyImportReceipt) => void;
+    onImported?: (receipt: LegacyImportReceipt) => void | Promise<void>;
+    flushLocal?: () => Promise<void>;
 }) {
     const [plan, setPlan] = useState<LegacyImportPlan>();
     const [receipt, setReceipt] = useState<LegacyImportReceipt>();
@@ -36,11 +37,13 @@ export function LegacyImportPanel({ account, namespace, onImported }: {
         try {
             assertDataOwner(account, namespace, signal);
             if (confirm && plan) {
+                await flushLocal?.();
+                assertDataOwner(account, namespace, signal);
                 const result = await importLegacyBrowserData(plan, namespace.storage, {
                     userId: namespace.userId, assertOwner: () => assertDataOwner(account, namespace, signal),
                 }, signal);
                 assertDataOwner(account, namespace, signal);
-                setReceipt(result); onImported?.(result);
+                setReceipt(result); await onImported?.(result);
             } else {
                 const result = await scanLegacyBrowserImport(source, {
                     userId: namespace.userId,
