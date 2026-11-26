@@ -40,3 +40,5 @@
 退出顺序：`logoutAccount()` 先中止当前会话信号，保留身份快照，随后等待服务端 `/api/auth/logout` 成功响应、本地渠道凭据移除和个人偏好保存。全部完成后才 `clearSession()` 广播 guest，主入口此时立即隐藏旧 UI、停止同步并 reload 是安全的。失败不广播 guest，错误写入 `useUserStore.error` 并由账号动作提示；可再次调用退出。失败期间旧会话信号保持 aborted，新旧云请求均不能回填；独立的退出 POST 仍可重试。`initializeAccountSession()` 忽略这类主动取消，不把它当作离线会话。普通过期 401 仍按既有规则失效；已取消请求的迟到 401 不触发身份广播。
 
 会话重检：主入口 focus / visibility 可直接调用 `initializeAccountSession()`，并发检查共用请求。已认证账号遇网络/服务错误时保留 user、authenticated 状态与 key，只更新可重试错误；只有确认会话失效才切换 guest。guest 的 `clearSession()` 是幂等操作，不轮换 guest key；guest 401 也不重复派发过期事件，避免命名空间 reload 循环。
+
+`AccountPage` 接受可选 `hidePrivateChannels?: boolean`（默认 false）和 `dataManagementLink?: ReactNode`。Web 可用公共站点设置隐藏整个私人渠道列表、新建与配置入口；系统渠道和账号个人设置仍展示。数据管理入口直接渲染在个人中心标题旁，未传入时无额外入口。独立使用的 `AccountChannels` 也支持相同的隐藏开关，默认行为不变。

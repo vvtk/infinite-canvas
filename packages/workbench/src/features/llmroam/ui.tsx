@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
@@ -36,7 +36,10 @@ export function AccountActions({ style }: { style?: CSSProperties }) {
     </div>;
 }
 
-export function AccountPage() {
+export function AccountPage({ hidePrivateChannels = false, dataManagementLink }: {
+    hidePrivateChannels?: boolean;
+    dataManagementLink?: ReactNode;
+} = {}) {
     const { user, status, error } = useUserStore();
     const [overview, setOverview] = useState<AccountOverview | null>(null);
     const [overviewError, setOverviewError] = useState("");
@@ -65,7 +68,10 @@ export function AccountPage() {
         finally { setBusy(false); }
     };
     return <main className="h-full overflow-auto p-6 text-foreground"><div className="mx-auto max-w-3xl space-y-6">
-        <h1 className="text-2xl font-semibold">个人中心</h1>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+            <h1 className="text-2xl font-semibold">个人中心</h1>
+            {dataManagementLink}
+        </div>
         <AccountActions />
         <p role="status" className="text-sm text-muted-foreground">{({ loading: "正在检查账号会话", authenticated: "账号已连接", guest: "尚未登录", offline: "账号服务暂时不可用" })[status]}</p>
         {!user ? <><p className="text-sm text-muted-foreground">{error || "登录后查看个人资料和账号模型渠道。"}</p><Button onClick={() => void initializeAccountSession()}>重试连接</Button></> : <>
@@ -80,11 +86,11 @@ export function AccountPage() {
                 {confirmRevoke ? <div className="flex items-center gap-2"><span>确认撤销账号模型凭据？</span><Button disabled={busy} variant="destructive" onClick={() => void revoke()}>确认撤销</Button><Button variant="ghost" disabled={busy} onClick={() => setConfirmRevoke(false)}>取消</Button></div> : <Button variant="outline" onClick={() => setConfirmRevoke(true)}>撤销模型凭据</Button>}
             </section>
         </>}
-        <AccountChannels />
+        <AccountChannels hidePrivateChannels={hidePrivateChannels} />
     </div></main>;
 }
 
-export function AccountChannels() {
+export function AccountChannels({ hidePrivateChannels = false }: { hidePrivateChannels?: boolean } = {}) {
     const user = useUserStore(state => state.user);
     const configured = useConfigStore(state => state.config.channels);
     const system = useSystemChannelStore();
@@ -128,6 +134,7 @@ export function AccountChannels() {
         <Button disabled={busy || system.loading} onClick={() => user ? void run(activateSystemChannel) : loginAccount()}>{user ? "使用系统渠道（保留个人设置）" : "登录使用系统渠道"}</Button>
         {system.snapshot && <p className="text-sm text-muted-foreground">已启用：{system.snapshot.data.models.filter(model => system.snapshot!.data.enabledModels.includes(model.name)).map(model => model.name).join("、") || "无"}</p>}
         {user && system.snapshot && <SystemPreferencesForm />}
+        {!hidePrivateChannels && <>
         <h2 className="border-t border-border pt-4 font-medium">私人渠道</h2>
         <p className="text-sm text-muted-foreground">私人渠道通过当前运行环境的渠道接口保存，可在渠道设置中编辑分组、模型和调用脚本。</p>
         {configured.filter(channel => !channel.id.startsWith(accountChannelPrefix)).map(channel => <div key={channel.id} className="flex items-center justify-between gap-2 text-sm"><span>{channel.name} · {channel.groups.reduce((count, group) => count + group.models.length, 0)} 个模型</span><Button variant="ghost" onClick={() => { useConfigStore.setState({ configSelection: { tab: "builtin:channels", channelId: channel.id }, isConfigOpen: true }); }}>配置</Button></div>)}
@@ -137,6 +144,7 @@ export function AccountChannels() {
             <label className="grid gap-1 text-sm">API Key<Input required type="password" autoComplete="off" value={apiKey} onChange={event => setApiKey(event.target.value)} /></label>
             <Button type="submit" disabled={busy}>保存私人渠道并拉取模型</Button>
         </form>
+        </>}
     </section>;
 }
 
