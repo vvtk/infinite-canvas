@@ -12,6 +12,7 @@
   "devDependencies": {
     "@basketikun/infinite-canvas": "workspace:*",
     "@electron/packager": "20.3.0",
-    "electron": "45.2.1"
+    "electron": "45.2.1",
+    "pnpm": "12.6.0"
   }
 }
