@@ -1,3 +1,4 @@
+import { CanvasPublicAssetsTab } from "./side-panel/public-assets";
 import { CanvasTutorialsTab } from "./side-panel/tutorials";
 import { canvasSideTabs } from "@infinite-canvas/plugin-sdk/builtin";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
@@ -13,5 +14,6 @@ export function registerBuiltinSideTabs() {
     builtinPlugin.extensions.contribute(canvasSideTabs, { id: "builtin:tutorials", value: { title: "公共教程", Content: CanvasTutorialsTab } });
     builtinPlugin.extensions.contribute(canvasSideTabs, { id: "builtin:canvas", value: { title: "画布", Content: CanvasNodesTab } });
     builtinPlugin.extensions.contribute(canvasSideTabs, { id: "builtin:assets", value: { title: "资产", Content: CanvasAssetsTab } });
+    builtinPlugin.extensions.contribute(canvasSideTabs, { id: "builtin:public-assets", value: { title: "公共素材", Content: CanvasPublicAssetsTab } });
     builtinPlugin.extensions.contribute(canvasSideTabs, { id: "builtin:prompts", value: { title: "提示词库", Content: CanvasPromptsTab } });
 }

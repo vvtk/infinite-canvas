@@ -23,6 +23,29 @@ description: 公共教程、视频剪辑与资源写入的 host 边界
 
 **编辑／发布所需的 CanvasGraph → 教程媒体清单逆向转换尚未实现。** 正向实例化不是可直接用于发布的序列化器；编辑发布负责人需单独实现公共原件上传、媒体清单与模型绑定导出。
 
+## 同页公共素材入口
+
+画布侧栏的 `builtin:public-assets`（公共素材）提供搜索、分页、重试、点击插入和卡片拖放，支持文本、图片、视频、音频。独立公共库路由无需参与拖放。
+
+主入口从 `@workbench/lib/canvas/public-asset-library` 导入 `registerPublicCanvasAssetLibrary`，注入以下 adapter，并保存返回的清理函数：
+
+```ts
+const dispose = registerPublicCanvasAssetLibrary({
+    signal: accountSessionSignal,
+    list: async (query, page, signal) => ({
+        items: await readPublicAssetPage(query, page, signal),
+        hasMore: false, // 按真实列表总数或分页游标计算
+    }),
+    read: (id, signal) => readPublicAssetOriginal(id, signal),
+});
+```
+
+示例中的列表／原件读取函数由主入口实现。`list` 页码从 1 开始，返回 `{ items, hasMore }`，每项为 `{ id, title, kind, description?, coverUrl? }`，kind 为 text/image/video/audio。`read` 返回 SDK `CanvasAssetInput`：文本提供 content；其他素材提供原件 url 及媒体描述字段，不能只提供公共 storageKey 或缩略图。列表封面只供展示，不用于生成私人原件。
+
+注册接口会同时调用既有 `registerPublicCanvasAssetReader`，不要再独立注册另一个读取器覆盖它。退出／换号／权限失效时中断 adapter.signal；卸载时调用 dispose。替换注册会中断旧列表和旧原件读取。
+
+点击插入通过 `resolveCanvasAssetDrag({ source: "public", id }, signal)` 保存私人原件及私人资产，并等待保存回执，再执行 `canvasInsertAsset`。拖放卡片通过 `writeCanvasAssetDrag` 写入同样的 source/id，由现有项目 drop handler 执行同一路径。关闭侧栏后项目 drop 仍由项目 scope 接收，不依赖已关闭的列表 scope。
+
 ## 原生视频到剪辑插件
 
 host 提交 `9a3b8a8` 使用稳定 SDK `nodeTools`。只有 `video-edit:editor` 已注册且视频存在可读资源时才显示裁剪入口；多选至少两个有效视频时显示合并。合并按画布节点顺序处理。
@@ -41,4 +64,4 @@ host 创建 `video-edit:editor` 节点，写入 `metadata.videoEditRecipe = { ki
 
 ## 待主入口及插件负责人验收
 
-未执行构建、语法检查或浏览器验收。需要确认真实云会话绑定、教程原件下载、账号切换中断、拖放落点、节点 ID 重映射、单次撤销，以及剪辑面板输入与实际输出。CHANGELOG 与 pending-test 由主代理维护，原有未提交编辑保留。
+公共素材入口已执行 Web typecheck，新增文件无诊断；该画布分支仍有其他代理范围内的 9 项插件／脚本诊断。未执行构建或浏览器验收。需要确认真实云会话绑定、教程原件下载、账号切换中断、拖放落点、节点 ID 重映射、单次撤销，以及剪辑面板输入与实际输出。CHANGELOG 与 pending-test 由主代理维护，原有未提交编辑保留。
