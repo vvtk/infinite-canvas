@@ -63,10 +63,11 @@ export function LegacyImportPanel({ account, namespace, onImported, flushLocal }
         <p className="break-all text-sm">来源：{source} → 当前 v1 空间</p>
         <Button disabled={busy || stale} onClick={() => void run(false)}>扫描并预览</Button>
         {plan && <div className="space-y-3">
-            <p>可导入画布 {plan.projects.length} 项，素材 {plan.assets.length} 项，问题 {plan.issues.length} 项。</p>
+            <p>可导入画布 {plan.projects.length} 项，素材 {plan.assets.length} 项，生成历史 {plan.histories.length} 项，问题 {plan.issues.length} 项。</p>
             <ul className="max-h-64 overflow-auto text-sm">
                 {plan.projects.map(({ install }) => install.target.kind === "canvas" && <li key={`p:${install.target.document.id}`}>画布：{install.target.document.title}（{install.target.document.id}）</li>)}
                 {plan.assets.map(({ asset }) => <li key={`a:${asset.id}`}>素材：{asset.title}（{asset.id}）</li>)}
+                {plan.histories.map(({ record }) => <li key={`${record.domain}:${record.id}`}>{record.domain === "image-workbench" ? "图片" : "视频"}历史：{String(record.data?.title ?? "")}（{record.id}，{String(record.data?.status ?? "")}）</li>)}
                 {plan.issues.map((issue, i) => <li key={`i:${i}`}>{issue}</li>)}
             </ul>
             {plan.missingMedia.length > 0 && <div className="space-y-2">
@@ -79,7 +80,7 @@ export function LegacyImportPanel({ account, namespace, onImported, flushLocal }
                     }} />
                 </label>)}
             </div>}
-            <Button disabled={busy || stale || !!receipt || plan.projects.length + plan.assets.length === 0} onClick={() => void run(true)}>确认导入以上可用记录</Button>
+            <Button disabled={busy || stale || !!receipt || plan.projects.length + plan.assets.length + plan.histories.length === 0} onClick={() => void run(true)}>确认导入以上可用记录</Button>
         </div>}
         {busy && <p role="status">正在处理… <button type="button" onClick={() => operation.current?.abort()}>取消</button></p>}
         {error && <p role="alert">{error}</p>}

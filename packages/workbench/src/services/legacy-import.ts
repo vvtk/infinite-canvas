@@ -4,6 +4,8 @@ import { mapCanvasResources } from "@infinite-canvas/shared/canvas/ops/archive-r
 import { assetSchema, assetLibraryKey, assetLibrarySchema, type StoredAsset } from "@infinite-canvas/shared/sync-records";
 import type { StorageAdapter } from "@infinite-canvas/shared/storage";
 import { archivePreferencesSchema, archiveResources, assertArchiveInstall, type ArchiveInstall, type ArchivePreferences } from "@infinite-canvas/shared/work-archive";
+import { portableRecord, recordResources, applyCloudRecord, type CloudRecord } from "@workbench/features/cloud-data/records";
+import { readCloudDeletions } from "@workbench/features/cloud-data/deletions";
 import { assertPortableData } from "@workbench/features/cloud-data/contracts";
 import { openDatabase, readIDBRequest } from "@workbench/utils/indexed-db";
 
@@ -15,6 +17,7 @@ export type LegacyImportPlan = {
     missingMedia: MissingLegacyMedia[];
     projects: PreparedProject[];
     assets: { asset: StoredAsset; files: ArchiveInstall["files"] }[];
+    histories: { record: CloudRecord; files: ArchiveInstall["files"] }[];
     issues: string[];
 };
 
@@ -88,7 +91,7 @@ export async function scanLegacyBrowserImport(database: string, options: LegacyS
             return next;
         };
         const fileList = (keys: Set<string>) => [...new Map([...files.values()].filter((file) => keys.has(`${file.resource.collection}:${file.resource.key}`)).map((file) => [`${file.resource.collection}:${file.resource.key}`, file])).values()];
-        const plan: LegacyImportPlan = { source: { database, userId: owner, version: 0 }, missingMedia, projects: [], assets: [], issues: [] };
+        const plan: LegacyImportPlan = { source: { database, userId: owner, version: 0 }, missingMedia, projects: [], assets: [], histories: [], issues: [] };
         const getState = async (key: string) => {
             const value = await read("app_state", key);
             // 旧版 guest 的明确 localStorage 回退；账号绝不读取 guest 数据。
@@ -164,6 +167,44 @@ export async function scanLegacyBrowserImport(database: string, options: LegacyS
                 plan.assets.push({ asset, files: fileList(keys) });
             } catch (error) { signal?.throwIfAborted(); plan.issues.push(`素材 ${index + 1}：${error instanceof Error ? error.message : "格式不支持"}，整项跳过`); }
         }
+        // ca8c885 的两个工作台按 ID 独立保存；不打开任务、频道和配置 store。
+        for (const kind of ["image", "video"] as const) {
+            const storeName = `${kind}_generation_logs`;
+            if (!db?.objectStoreNames.contains(storeName)) continue;
+            const sourceStore = db.transaction(storeName, "readonly").objectStore(storeName);
+            const [keys, values] = await Promise.all([readIDBRequest(sourceStore.getAllKeys()), readIDBRequest(sourceStore.getAll())]);
+            for (const [index, input] of values.entries()) {
+                signal?.throwIfAborted();
+                try {
+                    const source = record(input);
+                    const recordId = id(kind, source.id);
+                    if (keys[index] !== recordId) throw new Error("记录 ID 与旧存储键不一致");
+                    const prepareMedia = async (input: unknown, collection: "images" | "media") => {
+                        const value = record(input);
+                        if (typeof value.storageKey === "string" && value.storageKey) {
+                            await media(collection, value.storageKey);
+                            const blob = files.get(`${collection}:${value.storageKey}`)!.blob;
+                            return { ...value, mimeType: typeof value.mimeType === "string" && value.mimeType ? value.mimeType : blob.type || "application/octet-stream" };
+                        }
+                        return value;
+                    };
+                    const references = await Promise.all(list(source.references).map((value) => prepareMedia(value, "images")));
+                    const data = { ...source, references,
+                        ...(kind === "image" ? { images: await Promise.all(list(source.images).map((value) => prepareMedia(value, "images"))) }
+                            : source.video ? { video: await prepareMedia(source.video, "media") } : {}),
+                    };
+                    // converter 白名单移除 task/error/执行凭据，并把 pending 降级为 interrupted。
+                    const history = portableRecord({ domain: kind === "image" ? "image-workbench" : "video-workbench", id: recordId, revision: 0, deleted: false, data, media: [] });
+                    const resources = recordResources(history);
+                    const needed = new Set(resources.map((ref) => `${ref.collection}:${ref.key}`));
+                    plan.histories.push({ record: history, files: fileList(needed) });
+                    if (source.status === "pending") plan.issues.push(`${kind} 历史 ${recordId}：运行中任务已标记为已中断，不迁移任务凭据或自动恢复执行`);
+                } catch (error) {
+                    signal?.throwIfAborted();
+                    plan.issues.push(`${kind} 历史 ${String(keys[index])}：${error instanceof Error ? error.message : "格式不支持"}，整项跳过`);
+                }
+            }
+        }
         scannedPlans.set(plan, structuredClone(plan));
         return plan;
     } finally { db?.close(); }
@@ -219,6 +260,26 @@ export async function importLegacyBrowserData(plan: LegacyImportPlan, storage: S
             await mark(itemKey);
             receipt.imported++;
         } catch (error) { checkpoint(); receipt.failed.push({ id: asset.id, message: error instanceof Error ? error.message : "保存失败" }); }
+    }
+    for (const { record: history, files } of plan.histories) {
+        checkpoint();
+        try {
+            const itemKey = `${history.domain}:${history.id}`;
+            const store = history.domain === "image-workbench" ? storage.imageRecords : storage.videoRecords;
+            const deleted = await readCloudDeletions(storage.preferences);
+            if (completed.has(itemKey) || deleted.has(JSON.stringify([history.domain, history.id]))) { receipt.skipped++; continue; }
+            if (await store.getItem(history.id) !== null) { await mark(itemKey); receipt.skipped++; continue; }
+            await checkFiles(files, storage);
+            for (const { resource, blob } of files) {
+                checkpoint();
+                if (resource.collection === "plugin-files") throw new Error("导入计划无效");
+                if (await storage[resource.collection].getItem(resource.key) === null) await storage[resource.collection].setItem(resource.key, blob);
+            }
+            checkpoint();
+            await applyCloudRecord(storage, portableRecord(history));
+            await mark(itemKey);
+            receipt.imported++;
+        } catch (error) { checkpoint(); receipt.failed.push({ id: history.id, message: error instanceof Error ? error.message : "保存失败" }); }
     }
     return receipt;
 }
