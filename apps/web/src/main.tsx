@@ -37,7 +37,7 @@ async function start() {
     const stopLibrary = initializeCloudWeb({
         mode: "cloud-web",
         ...accountCloudAdapter,
-        ...cloudLibraryActions((path) => { void router.navigate(path); }, lifetime.signal),
+        ...cloudLibraryActions((path) => { void router.navigate(path); }, lifetime.signal, Boolean(session.userId)),
     });
     lifetime.signal.addEventListener("abort", stopLibrary, { once: true });
     disposeCloud = configureCloudData(accountCloudAdapter, session);

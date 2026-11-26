@@ -1,12 +1,42 @@
 import { toast } from "sonner";
 import { registerPublicCanvasAssetReader, resolveCanvasAssetDrag } from "@workbench/lib/canvas/canvas-asset-transfer";
-import { prepareTutorialWorkflow, workflowMediaUrl } from "@workbench/lib/canvas/tutorial-workflow";
+import { registerCanvasTutorialLibrary } from "@workbench/lib/canvas/tutorial-library";
+import { prepareTutorialWorkflow, workflowMediaUrl, type TutorialWorkflow, type WorkflowModelResolver } from "@workbench/lib/canvas/tutorial-workflow";
 import { encodeGroupModel, resolveModelForCapability, useConfigStore } from "@workbench/stores/use-config-store";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
-import { fetchLibraryItem } from "./cloud/admin";
-import { assertCloudSession, type CloudWebAdapter } from "./cloud/runtime";
+import { fetchLibraryItem, type LibraryList } from "./cloud/admin";
+import { assertCloudSession, cloudRequest, type CloudWebAdapter } from "./cloud/runtime";
 
-export function cloudLibraryActions(navigate: (path: string) => void, signal: AbortSignal) {
+async function readTutorialMedia(file: TutorialWorkflow["media"][number], signal: AbortSignal) {
+    const response = await fetch(workflowMediaUrl(file.mediaId), { credentials: "same-origin", cache: "no-store", signal });
+    if (!response.ok) throw new Error(`教程媒体下载失败（${response.status}）`);
+    return response.blob();
+}
+
+const resolveTutorialModel: WorkflowModelResolver = ({ name, capability }) => {
+    const config = useConfigStore.getState().config;
+    for (const channel of config.channels) {
+        const group = channel.groups.find((group) => group.models.some((model) => model.name === name && model.capability === capability));
+        if (group) return encodeGroupModel(group.id, name);
+    }
+    return resolveModelForCapability(config, undefined, capability);
+};
+
+export function cloudLibraryActions(navigate: (path: string) => void, signal: AbortSignal, signedIn: boolean) {
+    if (signedIn) registerCanvasTutorialLibrary({
+        signal,
+        async list(keyword, page, requestSignal) {
+            const pageSize = 15;
+            const params = new URLSearchParams({ format: "workflow", keyword, page: String(page), pageSize: String(pageSize) });
+            const result = await cloudRequest<LibraryList>(`/library/tutorials?${params}`, undefined, "GET", requestSignal);
+            return { items: result.items.map(({ id, data }) => ({ id, title: data.title, description: data.description })), hasMore: page * pageSize < result.total };
+        },
+        async load(id, requestSignal) {
+            return (await fetchLibraryItem("tutorials", id, requestSignal)).data.workflow;
+        },
+        readMedia: readTutorialMedia,
+        resolveModel: resolveTutorialModel,
+    });
     const release = registerPublicCanvasAssetReader(async (id, taskSignal) => {
         const { data } = await fetchLibraryItem("assets", id, AbortSignal.any([signal, taskSignal]));
         if (data.assetKind === "text") return { kind: "text", title: data.title, content: data.content ?? "" };
@@ -27,17 +57,7 @@ export function cloudLibraryActions(navigate: (path: string) => void, signal: Ab
             const ownership = assertCloudSession();
             const canvas = useCanvasStore.getState();
             if (!canvas.hydrated) throw new Error("画布空间正在加载，请稍后再试");
-            const config = useConfigStore.getState().config;
-            const graph = await prepareTutorialWorkflow(item.data.workflow, async (file, requestSignal) => {
-                const response = await fetch(workflowMediaUrl(file.mediaId), { credentials: "same-origin", cache: "no-store", signal: requestSignal });
-                if (!response.ok) throw new Error(`教程媒体下载失败（${response.status}）`);
-                return response.blob();
-            }, ({ name, capability }) => {
-                for (const channel of config.channels) for (const group of channel.groups) {
-                    if (group.models.some((model) => model.name === name && model.capability === capability)) return encodeGroupModel(group.id, name);
-                }
-                return resolveModelForCapability(config, undefined, capability);
-            }, { x: 0, y: 0 }, signal);
+            const graph = await prepareTutorialWorkflow(item.data.workflow, readTutorialMedia, resolveTutorialModel, { x: 0, y: 0 }, signal);
             assertCloudSession(ownership);
             const id = canvas.importProject({ ...graph, title: item.data.title });
             await canvas.flush(id);
