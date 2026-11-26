@@ -42,7 +42,7 @@ export function convertLegacyCanvasNode(input: unknown) {
         const image = object(input);
         const generation = image.generation === undefined ? undefined : object(image.generation);
         return imageSchema.parse({ ...image, errorDetails: undefined,
-            ...(image.storageKey && { content: "" }), ...(image.status === "loading" && { status: "idle" }),
+            ...(image.storageKey ? { content: "" } : {}), ...(image.status === "loading" && { status: "idle" }),
             ...(generation && { generation: snapshotSchema.parse({ ...generation, references: z.array(z.unknown()).parse(generation.references).map(legacyReference) }) }),
         });
     });
