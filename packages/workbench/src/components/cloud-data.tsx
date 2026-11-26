@@ -28,7 +28,7 @@ export function LegacyImportPanel({ account, namespace, onImported }: {
     }, [account, namespace]);
 
     async function run(confirm: boolean) {
-        if (operation.current && !operation.current.signal.aborted && busy) return;
+        if (operation.current) return;
         const controller = new AbortController();
         operation.current = controller;
         const signal = controller.signal;
@@ -51,7 +51,7 @@ export function LegacyImportPanel({ account, namespace, onImported }: {
             }
         } catch (cause) {
             if (!signal.aborted) setError(cause instanceof Error ? cause.message : "处理失败，请重试");
-        } finally { if (operation.current === controller) setBusy(false); }
+        } finally { if (operation.current === controller) { operation.current = null; setBusy(false); } }
     }
 
     return <section aria-label="旧版数据导入" className="space-y-4 text-foreground">

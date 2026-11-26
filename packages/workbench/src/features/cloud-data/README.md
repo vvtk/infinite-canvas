@@ -1,0 +1,44 @@
+# 数据导入与账号同步接线
+
+本目录由主入口显式装配，不注册路由、不自动扫描旧库、不定时同步。对照 `ca8c885` 的 `server/src/records.ts`、`server/src/media.ts`、`web/src/lib/account-storage.ts` 和旧 `cloud-sync.ts` 实现；未修改服务端或共享画布 schema。
+
+## 启动顺序
+
+1. 等账号适配器完成 session 初始化。
+2. 从 `@infinite-canvas/workbench/services/cloud-data` 导入并调用 `selectBrowserDataNamespace(account.getSession())`。
+3. 调用默认 `startBrowser()`；不需要替换 prepareStorage/createStorage。
+4. 使用启动后选定的 `StorageAdapter` 构造 `namespace = { key: session.key, userId: session.userId, storage }`。
+5. 调用 `createCloudData({ account, namespace, flushLocal, onApplied, downloadMedia })`；入口按业务需要调用返回的 `syncNow()`。
+6. 从 `@infinite-canvas/workbench/components/cloud-data` 挂载 `<LegacyImportPanel account={account} namespace={namespace} onImported={reloadStores} />`。保持 namespace 对象引用稳定；组件提供扫描、预览、确认、原件选择和回执。
+
+`account` 是结构契约，无账号模块依赖：`request<T>(path, body, method, signal): Promise<T>`、`getSession(): { key, userId, admin }`、`subscribe(listener): unsubscribe`。guest 的 userId 使用 null。请求路径不带 `/api`；HTTP 错误需保留数值 `status`。session key 必须是非敏感的会话/空间标识，不得使用认证 token。
+
+`flushLocal` 等待当前所有延迟保存完成；`onApplied` 在持久化成功后重新加载画布、素材和生成历史的内存 store，不能把旧 store 快照反写。导入后的 `onImported` 同样需要刷新 store。入口应在导入前 flush 当前编辑，并在导入期间阻止编辑或卸载编辑视图。
+
+账号 `request` 如果只处理 JSON，提供 `downloadMedia(id, signal): Promise<Blob>`，读取当前账号的 `/api/media/:id/content`。否则 request 必须为 `/media/:id/content` 返回 Blob。二进制下载不能去掉现有账号鉴权；下载中切换账号必须中断。上传使用服务端返回的 POST 表单，跨对象存储请求显式 omit 浏览器凭据，不保存签名 URL 或表单。
+
+## 空间与账号切换
+
+业务、频道凭据、workspace_config、设备偏好均在 `infinite-canvas-v1:account:<encoded-userId>`；插件业务和文件分别在 `infinite-canvas-v1-plugins:account:<encoded-userId>` 与 `infinite-canvas-v1-plugin-files:account:<encoded-userId>`。guest 保留既有无后缀 v1 库；绝不把它自动归给登录账号。admin 身份不改变所有权。
+
+选择器先于任何浏览器 adapter、私有配置读取或工作台挂载。prepare/create 后锁定 namespace，页面内不能再次切换库名。账号 subscribe 一旦改变 key/userId 同步即中断；入口须阻止旧编辑继续保存，等待 `dispose()`，然后完整重载并重新初始化账号。不要在原有 store 上热切换账号。公共提示词缓存可能在模块导入时创建，且非账号私有数据；本次不重构它。localStorage 中纯设备/界面偏好不宣称账号隔离。
+
+## 同步和冲突
+
+只同步旧服务端支持的 `canvas`、`assets`、`image-workbench`、`video-workbench` 四域。画布使用 schemaVersion 1 和共享 ArchiveResource 引用；pluginDomains 的 owner、packageName、domain、dataVersion、资源槽与原 ID 原样保存。不把插件独立作品、聊天、音频历史映射到不支持的服务端域。
+
+`syncNow()` 串行执行，先拉取全部增量并持久化冲突及 cursor，再上传已变化记录。用服务端 revision/baseRevision 比较更新，不改原记录 ID 生成副本。冲突保留双方，调用 `getConflicts()` 展示后用 `resolveConflict(key, "local" | "remote")` 明确选择；本地在确认期间变化会拒绝覆盖，重新 sync 后再确认。选择 local 后再次 sync 才上传。409 保留本地并要求再次拉取。
+
+只有用户明确删除时调用 `deleteRecord(domain, id)`，该调用持久化删除意图并删除本地记录。入口现有删除动作要接到此方法，不能仅从 collection 缺项或基线差集生成删除。远端删除不写入本地待上传删除队列。
+
+媒体通过共享资源引用枚举，不扫描 JSON 任意字符串。v1 服务端 storageKey 为 `v1:${archiveResourceId(ref)}`，区分 collection/插件 owner；旧媒体仍按原 storageKey 读取。原件先落盘再应用业务记录；同键不同内容报冲突。缺少本地原件时抛 `MissingCloudMediaError`，入口让用户选择原文件后调用 `restoreMedia(resource, blob)` 再重试。远端原件丢失或账号无权读取会中止拉取，需要恢复服务端原件/权限后重试，不能生成空媒体假装成功。
+
+## 旧浏览器导入
+
+扫描仅当前账号旧库 `infinite-canvas:account:<userId>`，访客仅 `infinite-canvas`；账号不读取 guest localStorage。来源只读，不读频道、workspace config、认证、执行任务。旧持久包装只接受 version 0，未知格式整项跳过并给出问题。不支持的节点/旧聊天/无法确认类型的附件不会悄悄转换。
+
+预览快照与真正导入绑定，修改外部 plan 不改变确认内容。保留项目/素材/节点/连接 ID、媒体键、创建及更新时间；导入账本放在当前 namespace preferences。重复导入、已存在的目标、已导入后删除的目标均跳过。缺原件整项跳过并显示精确 collection/key；选择文件后重新扫描，再明确确认。不会回写来源或用新 ID 复制冲突记录。没有旧校验值的补选文件需用户自己核对。
+
+## 待入口验收
+
+遵循 AGENTS.md，本次未运行语法检查、构建或新增非插件自动化测试。已做契约对照、源码与 diff 审阅。主分支仍需接线并实际验收：guest/A/B 账号数据和频道/工作区凭据隔离、切换中取消、旧库只读、重复/删除后重复导入、原件补选、部分失败重试、v1 插件 dataVersion 往返、先拉后推、冲突双方选择、显式删除与本地缺项、离线/409/权限/额度及缺失远端媒体。根 CHANGELOG、todo/pending-test 由主分支统一登记，本分支遵守文件所有权未修改。
