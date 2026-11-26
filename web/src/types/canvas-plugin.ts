@@ -62,6 +62,8 @@ export type CanvasNodeContext = {
     ai: CanvasPluginAi;
     // Opens the host video editor when the node supports the capability.
     openVideoEditor?: (kind?: CanvasVideoEditRecipe["kind"]) => void;
+    /** Current connected video sources with playable content. */
+    videoEditorSources?: readonly CanvasNodeData[];
     // Opens or closes the custom panel below this node; the definition must provide a Panel.
     openPanel: () => void;
     closePanel: () => void;

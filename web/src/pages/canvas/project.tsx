@@ -149,6 +149,7 @@ const VIDEO_NODE_MAX_WIDTH = 420;
 const VIDEO_NODE_MAX_HEIGHT = 420;
 // Stable empty reference array prevents `... || []` from invalidating CanvasNode's React.memo on every render.
 const EMPTY_REFERENCES: CanvasResourceReference[] = [];
+const EMPTY_VIDEO_EDITOR_SOURCES: readonly CanvasNodeData[] = [];
 const CONNECTION_HANDLE_HIT_RADIUS = 40;
 const CONNECTION_NODE_HIT_PADDING = 32;
 const NODE_STATUS_IDLE = "idle" as const;
@@ -995,6 +996,20 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
     const hasMultipleSelectedNodes = selectedNodeIds.size > 1;
     const selectedNodes = useMemo(() => nodes.filter((node) => selectedNodeIds.has(node.id)), [nodes, selectedNodeIds]);
     const videoSources = useMemo(() => nodes.filter(isCanvasVideoSource), [nodes]);
+    const videoEditorSourcesById = useMemo(() => {
+        const inputs = new Map<string, Map<string, CanvasNodeData>>();
+        if (videoEditorPluginNode) {
+            for (const { fromNodeId, toNodeId } of connections) {
+                if (nodeById.get(toNodeId)?.type !== VIDEO_EDITOR_NODE_TYPE) continue;
+                const source = nodeById.get(fromNodeId);
+                if (!source || !isCanvasVideoSource(source)) continue;
+                const list = inputs.get(toNodeId) ?? new Map<string, CanvasNodeData>();
+                list.set(source.id, source);
+                inputs.set(toNodeId, list);
+            }
+        }
+        return new Map(Array.from(inputs, ([id, list]) => [id, [...list.values()]]));
+    }, [connections, nodeById, videoEditorPluginNode]);
     const selectedVideoSources = videoSources.filter((node) => selectedNodeIds.has(node.id));
     const editorNodeId = videoEdit?.editorNodeId;
     const videoEditOpen = Boolean(videoEdit && videoEdit.pluginNode === videoEditorPluginNode && (!editorNodeId || nodeById.get(editorNodeId)?.type === VIDEO_EDITOR_NODE_TYPE));
@@ -3791,6 +3806,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                             mentionReferences={mentionReferencesByNodeId.get(node.id) || EMPTY_REFERENCES}
                             pluginHost={pluginHost}
                             registryVersion={nodeRegistryVersion}
+                            videoEditorSources={node.type === VIDEO_EDITOR_NODE_TYPE ? videoEditorSourcesById.get(node.id) ?? EMPTY_VIDEO_EDITOR_SOURCES : undefined}
                             renderPanel={renderNodePanel}
                             renderNodeContent={renderNodeContentPanel}
                             onMouseDown={handleNodeMouseDown}
@@ -3994,7 +4010,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                     <CanvasVideoEditDialog
                         key={videoEdit.id}
                         edit={videoEdit.recipe}
-                        nodes={editorNodeId ? upstreamVideos(editorNodeId, nodes, connections) : videoSources}
+                        nodes={editorNodeId ? videoEditorSourcesById.get(editorNodeId) ?? EMPTY_VIDEO_EDITOR_SOURCES : videoSources}
                         upstreamOnly={Boolean(editorNodeId)}
                         onClose={() => setVideoEdit(null)}
                         onSave={(file, sources, signal, recipe) => saveEditedVideo(videoEdit, file, sources, signal, recipe)}

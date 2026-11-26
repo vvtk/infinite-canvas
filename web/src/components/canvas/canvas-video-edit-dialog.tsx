@@ -27,7 +27,7 @@ async function readVideo(node: CanvasNodeData, signal: AbortSignal) {
 
 export function CanvasVideoEditDialog({ edit, nodes, upstreamOnly = false, onClose, onSave }: {
     edit: CanvasVideoEditRecipe;
-    nodes: CanvasNodeData[];
+    nodes: readonly CanvasNodeData[];
     upstreamOnly?: boolean;
     onClose: () => void;
     onSave: (file: File, sources: CanvasNodeData[], signal: AbortSignal, recipe: CanvasVideoEditRecipe) => Promise<void>;

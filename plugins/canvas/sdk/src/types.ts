@@ -235,6 +235,8 @@ export type CanvasNodeContext = {
     ai: CanvasPluginAi;
     // 打开宿主的本地视频剪辑器，省略模式时恢复上次成功执行的设置。
     openVideoEditor?: (kind?: CanvasVideoEditRecipe["kind"]) => void;
+    /** Current connected video sources with playable content. */
+    videoEditorSources?: readonly CanvasNodeData[];
     // 打开/关闭本节点下方的自定义 Panel(需在节点定义里提供 Panel)
     openPanel: () => void;
     closePanel: () => void;
