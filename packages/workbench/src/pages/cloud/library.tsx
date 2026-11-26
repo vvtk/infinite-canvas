@@ -35,7 +35,8 @@ export function LibraryPage({kind,admin=false}:{kind:ResourceKind;admin?:boolean
         assertCloudSession(expected,admin);
         if(full.data.format==="workflow"&&intent){
             if(!bridge?.openWorkflow)throw new Error("尚未接入画布流程桥接");
-            if(full.data.workflow){const error=workflowGraphError(full.data.workflow);if(error)throw new Error(error);}
+            if(!full.data.workflow)throw new Error("流程详情缺少流程文档");
+            const error=workflowGraphError(full.data.workflow);if(error)throw new Error(error);
             await bridge.openWorkflow(full,intent);
         }else if(intent==="copy"){
             const consume=kind==="skills"?bridge?.saveSkill:kind==="assets"?bridge?.saveAsset:bridge?.usePrompt;
@@ -55,7 +56,7 @@ export function LibraryPage({kind,admin=false}:{kind:ResourceKind;admin?:boolean
             {admin?<label><input type="checkbox" checked={selected.includes(item.id)} onChange={e=>setSelected(ids=>e.target.checked?[...ids,item.id]:ids.filter(id=>id!==item.id))}/> 选择 · {item.published?"已发布":"草稿 / 下架"} · 排序 {item.position}</label>:null}
             {safeHref(item.data.coverUrl)?<img src={safeHref(item.data.coverUrl)} alt="" loading="lazy" className="h-36 w-full rounded-lg object-cover"/>:null}
             <h2 className="font-medium">{item.data.title}</h2><p className="text-sm text-muted-foreground">{item.data.description}</p><p className="text-xs">{item.data.category} · {item.data.tags.join("、")}</p>{item.sourceId&&!item.remotePresent?<p>远程条目已移除</p>:null}
-            <div className="flex flex-wrap gap-2"><Button disabled={busy} variant="outline" onClick={()=>void run(()=>open(item,item.data.format==="workflow"?"preview":undefined))}>查看</Button>
+            <div className="flex flex-wrap gap-2"><Button disabled={busy||(item.data.format==="workflow"&&!bridge?.openWorkflow)} variant="outline" onClick={()=>void run(()=>open(item,item.data.format==="workflow"?"preview":undefined))}>查看</Button>
             {admin?<><Button disabled={busy||(item.data.format==="workflow"&&!bridge?.openWorkflow)} onClick={()=>item.data.format==="workflow"?void run(()=>open(item,"edit")):void run(async()=>{setEditor({item});})}>编辑</Button><Button disabled={busy} variant="outline" onClick={()=>void run(async()=>{const full=kind==="tutorials"?await adminRequest<LibraryItem>(`/tutorials/${encodeURIComponent(item.id)}`):item;await adminRequest(`/${kind}/${encodeURIComponent(item.id)}`,{data:full.data,published:!full.published,position:full.position,revision:full.revision},"PATCH");})}>{item.published?"下架":"发布"}</Button><Button disabled={busy} variant="destructive" onClick={()=>remove([item.id])}>删除</Button></>:<>
                 {kind==="prompts"?<Button variant="outline" disabled={busy} onClick={()=>void run(()=>navigator.clipboard.writeText(item.data.prompt||""))}>复制提示词</Button>:null}
                 <Button disabled={busy||!query.session?.userId||!(item.data.format==="workflow"?bridge?.openWorkflow:kind==="skills"?bridge?.saveSkill:kind==="assets"?bridge?.saveAsset:bridge?.usePrompt)} onClick={()=>void run(()=>open(item,"copy"))}>{item.data.format==="workflow"?"复制到画布":kind==="prompts"?"使用提示词":"保存私人副本"}</Button>
