@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { getMediaBlob } from "@/services/file-storage";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 
-export type CanvasVideoEdit = { kind: "trim" | "merge"; ids: string[] };
+export type CanvasVideoEdit = { kind: "trim" | "merge"; ids: string[]; range?: { start: number; end: number } };
 
 export function isCanvasVideoSource(node: CanvasNodeData) {
     return node.type === CanvasNodeType.Video && Boolean(node.metadata?.content);
@@ -27,11 +27,12 @@ async function readVideo(node: CanvasNodeData, signal: AbortSignal) {
     return blob;
 }
 
-export function CanvasVideoEditDialog({ edit, nodes, onClose, onSave }: {
+export function CanvasVideoEditDialog({ edit, nodes, selectTrimSource = false, onClose, onSave }: {
     edit: CanvasVideoEdit;
     nodes: CanvasNodeData[];
+    selectTrimSource?: boolean;
     onClose: () => void;
-    onSave: (file: File, sources: CanvasNodeData[], signal: AbortSignal) => Promise<void>;
+    onSave: (file: File, sources: CanvasNodeData[], signal: AbortSignal, recipe: CanvasVideoEdit) => Promise<void>;
 }) {
     const { t } = useTranslation();
     const [ids, setIds] = useState(edit.ids);
@@ -42,9 +43,10 @@ export function CanvasVideoEditDialog({ edit, nodes, onClose, onSave }: {
     const [duration, setDuration] = useState(0);
     const [start, setStart] = useState<number | null>(0);
     const [end, setEnd] = useState<number | null>(null);
+    const savedRange = useRef(edit.range);
     const player = useRef<HTMLVideoElement>(null);
     const job = useRef<AbortController | null>(null);
-    const source = nodes.find((node) => node.id === edit.ids[0]);
+    const source = nodes.find((node) => node.id === ids[0]);
     const trim = edit.kind === "trim";
     const label = (node?: CanvasNodeData) => node?.title || t("assets.kinds.video");
     const rangeValid = start !== null && end !== null && start >= 0 && end > start && end <= duration;
@@ -71,6 +73,16 @@ export function CanvasVideoEditDialog({ edit, nodes, onClose, onSave }: {
         if (!video?.duration || !Number.isFinite(time)) return;
         video.pause();
         video.currentTime = Math.min(video.duration, Math.max(0, time));
+    }
+
+    function chooseTrimSource(id: string) {
+        savedRange.current = undefined;
+        setIds([id]);
+        setPlaying(false);
+        setPreviewFailed(false);
+        setDuration(0);
+        setStart(0);
+        setEnd(null);
     }
 
     function move(index: number, offset: number) {
@@ -105,7 +117,9 @@ export function CanvasVideoEditDialog({ edit, nodes, onClose, onSave }: {
             signal.throwIfAborted();
             setPhase("saving");
             const title = trim ? t("canvas.videoEdit.trimmedTitle", { name: label(source).replace(/\.[a-z0-9]+$/i, "") }) : t("canvas.videoEdit.mergedTitle");
-            await onSave(new File([blob], `${title}.mp4`, { type: "video/mp4" }), selected, signal);
+            const recipe: CanvasVideoEdit = { kind: edit.kind, ids: selected.map((node) => node.id) };
+            if (operation.kind === "trim") recipe.range = { start: operation.start, end: operation.end };
+            await onSave(new File([blob], `${title}.mp4`, { type: "video/mp4" }), selected, signal, recipe);
             if (!signal.aborted) onClose();
         } catch {
             if (!signal.aborted) setFailed(true);
@@ -130,8 +144,20 @@ export function CanvasVideoEditDialog({ edit, nodes, onClose, onSave }: {
             <div className="space-y-4 py-2" data-canvas-shortcuts-ignore>
                 {trim ? (
                     <>
+                        {selectTrimSource ? (
+                            <Select<string>
+                                aria-label={t("canvas.videoEdit.chooseSource")}
+                                className="w-full"
+                                value={source?.id ?? null}
+                                placeholder={t("canvas.videoEdit.chooseSource")}
+                                options={nodes.map((node) => ({ value: node.id, label: label(node) }))}
+                                disabled={Boolean(phase)}
+                                onChange={chooseTrimSource}
+                            />
+                        ) : null}
                         {source ? (
                             <video
+                                key={source.id}
                                 className="h-56 w-full rounded-lg bg-black object-contain sm:h-64"
                                 src={source.metadata?.content}
                                 preload="metadata"
@@ -144,9 +170,10 @@ export function CanvasVideoEditDialog({ edit, nodes, onClose, onSave }: {
                                     }
                                     const limit = Math.round(seconds * 1000) / 1000 || seconds;
                                     setPreviewFailed(false);
-                                    setStart(0);
+                                    const range = savedRange.current;
+                                    setStart(range?.start ?? 0);
                                     setDuration(limit);
-                                    setEnd(limit);
+                                    setEnd(range?.end ?? limit);
                                 }}
                                 onError={() => setPreviewFailed(true)}
                                 onPlay={() => setPlaying(true)}
@@ -160,7 +187,8 @@ export function CanvasVideoEditDialog({ edit, nodes, onClose, onSave }: {
                                 ref={player}
                             />
                         ) : null}
-                        {previewFailed || !source ? <Alert type="error" showIcon title={t("canvas.videoEdit.previewFailed")} /> : null}
+                        {previewFailed || (!source && !selectTrimSource) ? <Alert type="error" showIcon title={t("canvas.videoEdit.previewFailed")} /> : null}
+                        {selectTrimSource && !source && ids.length > 0 ? <Alert type="warning" showIcon title={t("canvas.videoEdit.missing")} /> : null}
                         <Slider
                             range
                             min={0}
