@@ -12,3 +12,27 @@ Web 与 CLI 均在页面侧编码；素材读取与结果保存使用宿主 SDK�
 开发使用 `pnpm --filter canvas-plugin-video-edit dev`；打包使用 `pnpm --filter canvas-plugin-video-edit build`。插件包必须包含 dist 文件清单中的 worker、core 与 WASM；无需 CDN 或多线程 SharedArrayBuffer。插件发布清单由主发布流程集成。
 
 迁移后的浏览器编码、音画同步、取消与项目切换仍需在 Web/CLI 人工验收。
+
+## 开发与集成
+
+本插件使用 v1 工作台现有 SDK 的全屏节点面板、主题、素材读取与 `canvasImportMedia` 命令。宿主命令刷新画布并等待保存回执后，插件才关闭面板；失败时保留面板供重试。不新增全局快捷键注册机制：复用 SDK/Radix 滑块的方向键、Home/End 和 Tab 焦点行为，面板 Escape 关闭，面板本身聚焦时空格播放/暂停，输入框与按钮保留自身键盘行为。
+
+在仓库根目录运行（需要 Node 支持 `--experimental-strip-types`）：
+
+```powershell
+pnpm install --no-frozen-lockfile
+node --experimental-strip-types --test plugins/video-edit/src/lib/plan.test.ts packages/model-runtime/tests/video-duration.test.ts packages/model-runtime/tests/muse-video.test.ts
+pnpm --dir packages/workbench exec node --import tsx --test --test-skip-pattern="构建后的插件共享宿主" tests/call-scripts.test.ts
+pnpm --filter canvas-plugin-video-edit build
+pnpm lint:plugins
+pnpm build:web
+pnpm build:cli
+```
+
+依赖安装与根锁文件更新由主集成负责人执行；锁文件更新后 CI 使用 `pnpm install --frozen-lockfile --ignore-scripts`。新增 importer 为 `plugins/video-edit`，包含 `@ffmpeg/core@0.12.10`、`@ffmpeg/ffmpeg@0.12.15` 以及 package.json 中的开发依赖。不要提交 node_modules 或 dist。
+
+主集成负责人需要把 `video-edit` 加入根 `build:node-plugins` 的过滤列表，并在 `.github/workflows/publish-plugins.yml` 的插件构建/打包循环与 `publish-plugin-index.mjs` 输入列表各加入一次。本分支不修改根锁文件、根脚本或 CI 清单。
+
+构建后检查 `dist/client.js.files.json`：应列出本次客户端分片、独立打包的模块 worker、ESM core 和 WASM。清单中的文件必须全部进入插件包。安装包与本地重新加载各验收一次，Network 中不能请求 CDN、UMD core 或 worker 旁边缺失的 constants/errors 模块。
+
+本分支相对 `ca8c885` 迁移旧区间裁剪/合并行为，不恢复旧画布对话框或旧脚本全局变量。共享 schema、通用连接点及 `use-node-generation` 由画布负责人维护。本插件通过现有扩展节点菜单创建；原生视频工具栏的额外剪辑入口不在本插件内修改。
