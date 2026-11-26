@@ -16,7 +16,8 @@ try {
         appBundleId: "com.infinitecanvas.desktop", electronVersion: pkg.devDependencies.electron,
         asar: false, prune: false, overwrite: true,
         afterCopy: [async ({ buildPath }) => {
-            execFileSync(pnpm.resolveInstalledBinary(), ["--filter", "@basketikun/infinite-canvas", "deploy", "--legacy", "--prod", "--ignore-scripts", join(buildPath, "cli")], {
+            // The packaged directory moves. Windows junctions from the isolated linker keep absolute targets.
+            execFileSync(pnpm.resolveInstalledBinary(), ["--filter", "@basketikun/infinite-canvas", "deploy", "--legacy", "--prod", "--ignore-scripts", "--config.node-linker=hoisted", join(buildPath, "cli")], {
                 cwd: fileURLToPath(new URL("../../", import.meta.url)), stdio: "inherit",
             });
         }],
