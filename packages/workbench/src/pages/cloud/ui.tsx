@@ -13,7 +13,7 @@ export function useCloudQuery<T>(path:string,admin=true) {
     const identity=JSON.stringify([key,path]);
     useEffect(()=>{
         const controller=new AbortController();
-        setState({identity,loading:true});
+        setState(current=>current.identity===identity?{...current,loading:true,error:undefined}:{identity,loading:true});
         cloudRequest<T>(path,undefined,"GET",controller.signal,admin).then(data=>{
             if(!controller.signal.aborted)setState({identity,data,loading:false});
         }).catch(error=>{if(!controller.signal.aborted)setState({identity,error:error instanceof Error?error.message:"加载失败",loading:false});});

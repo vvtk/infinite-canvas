@@ -20,12 +20,13 @@ export function LibraryDetail({item}:{item:LibraryItem}){
     </article>;
 }
 export function LibraryPage({kind,admin=false}:{kind:ResourceKind;admin?:boolean}){
-    const [keyword,setKeyword]=useState(""),[category,setCategory]=useState(""),[tag,setTag]=useState(""),[search,setSearch]=useState(""),[page,setPage]=useState(1),[pageSize,setPageSize]=useState(20);
+    const [keyword,setKeyword]=useState(""),[category,setCategory]=useState(""),[tag,setTag]=useState(""),[search,setSearch]=useState(""),[page,setPage]=useState(1),[pageSize,setPageSize]=useState(20),[sourceId,setSourceId]=useState("");
     const [editor,setEditor]=useState<{item:LibraryItem|null}|null>(null),[detail,setDetail]=useState<LibraryItem|null>(null),[selected,setSelected]=useState<string[]>([]);
-    const query=useCloudQuery<LibraryList>(queryPath(admin?`/admin/${kind}`:`/library/${kind}`,{keyword:search,category,tag,page,pageSize}),admin);
+    const query=useCloudQuery<LibraryList>(queryPath(admin?`/admin/${kind}`:`/library/${kind}`,{keyword:search,category,tag,sourceId,page,pageSize}),admin);
+    const sources=useCloudQuery<{items:{id:string;name:string;homepage:string}[]}>("/library/prompt-sources",false);
     const settings=useCloudQuery<PublicSettings>("/library/settings",false);
     const {busy,run}=useAction(query.refresh),bridge=getCloudWeb();
-    useEffect(()=>setSelected([]),[kind,page,pageSize,search,category,tag]);
+    useEffect(()=>setSelected([]),[kind,page,pageSize,search,category,tag,sourceId]);
     const items=query.data?.items||[];
     const remove=(ids:string[])=>{if(confirm(`删除 ${ids.length} 条${libraryNames[kind]}？已收藏的独立副本保留。`))void run(async()=>{await adminRequest(`/${kind}/delete`,{ids});setSelected([]);});};
     const open=async(item:LibraryItem,intent?:"preview"|"copy"|"edit")=>{
@@ -44,8 +45,8 @@ export function LibraryPage({kind,admin=false}:{kind:ResourceKind;admin?:boolean
     };
     if(!admin&&settings.data?.publicContent[kind]===false)return <p>本站暂未开放{libraryNames[kind]}。</p>;
     return <section className="space-y-4"><h1 className="text-lg font-semibold">{admin?"管理":"公共"}{libraryNames[kind]}</h1>
-        <form className="flex flex-wrap items-end gap-3" onSubmit={e=>{e.preventDefault();setSearch(keyword);setPage(1);}}><Field label="关键词"><Input value={keyword} onChange={e=>setKeyword(e.target.value)}/></Field><Field label="分类"><select className={fieldClass} value={category} onChange={e=>{setCategory(e.target.value);setPage(1);}}><option value="">全部</option>{query.data?.categories.map(value=><option key={value}>{value}</option>)}</select></Field><Field label="标签"><select className={fieldClass} value={tag} onChange={e=>{setTag(e.target.value);setPage(1);}}><option value="">全部</option>{query.data?.tags.map(value=><option key={value}>{value}</option>)}</select></Field><Button>查询</Button><Button type="button" variant="outline" onClick={query.refresh}>刷新</Button></form>
-        <Status {...query}/>{!admin?<Status loading={settings.loading} error={settings.error}/>:null}
+        <form className="flex flex-wrap items-end gap-3" onSubmit={e=>{e.preventDefault();setSearch(keyword);setPage(1);}}><Field label="关键词"><Input value={keyword} onChange={e=>setKeyword(e.target.value)}/></Field><Field label="分类"><select className={fieldClass} value={category} onChange={e=>{setCategory(e.target.value);setPage(1);}}><option value="">全部</option>{query.data?.categories.map(value=><option key={value}>{value}</option>)}</select></Field><Field label="标签"><select className={fieldClass} value={tag} onChange={e=>{setTag(e.target.value);setPage(1);}}><option value="">全部</option>{query.data?.tags.map(value=><option key={value}>{value}</option>)}</select></Field><Field label="来源"><select className={fieldClass} disabled={kind!=="prompts"} value={sourceId} onChange={e=>{setSourceId(e.target.value);setPage(1);}}><option value="">全部</option>{sources.data?.items.map(source=><option key={source.id} value={source.id}>{source.name}</option>)}</select></Field><Button>查询</Button><Button type="button" variant="outline" onClick={query.refresh}>刷新</Button></form>
+        <Status {...query}/>{kind==="prompts"&&sources.error?<p role="alert" className="text-destructive">{sources.error}</p>:null}{!admin?<Status loading={settings.loading} error={settings.error}/>:null}
         {admin?<div className="flex flex-wrap gap-2"><Button disabled={busy} onClick={()=>setEditor({item:null})}>新增</Button><Button disabled={busy||!selected.length} variant="destructive" onClick={()=>remove(selected)}>批量删除</Button>{kind==="tutorials"?<Button disabled={!bridge?.createWorkflow||busy} onClick={()=>void run(()=>bridge!.createWorkflow!())}>新增节点流程</Button>:null}</div>:null}
         {editor?<LibraryEditor kind={kind} item={editor.item} onClose={()=>setEditor(null)} onSaved={query.refresh}/>:null}
         {detail?<div><Button variant="outline" onClick={()=>setDetail(null)}>关闭详情</Button><LibraryDetail item={detail}/></div>:null}
