@@ -29,7 +29,7 @@
 
 `syncNow()` 串行执行，先拉取全部增量并持久化冲突及 cursor，再上传已变化记录。用服务端 revision/baseRevision 比较更新，不改原记录 ID 生成副本。冲突保留双方，调用 `getConflicts()` 展示后用 `resolveConflict(key, "local" | "remote")` 明确选择；本地在确认期间变化会拒绝覆盖，重新 sync 后再确认。选择 local 后再次 sync 才上传。409 保留本地并要求再次拉取。
 
-只有用户明确删除时调用 `deleteRecord(domain, id)`，该调用持久化删除意图并删除本地记录。入口现有删除动作要接到此方法，不能仅从 collection 缺项或基线差集生成删除。远端删除不写入本地待上传删除队列。
+只有用户明确删除时调用 `deleteRecord(domain, id)`，该调用持久化删除意图并删除本地记录。公共项目/素材/生成历史删除动作已接持久队列；其他明确删除动作可调用此方法，不能仅从 collection 缺项或基线差集生成删除。远端删除不写入本地待上传删除队列。
 
 媒体通过共享资源引用枚举，不扫描 JSON 任意字符串。v1 服务端 storageKey 为 `v1:${archiveResourceId(ref)}`，区分 collection/插件 owner；旧媒体仍按原 storageKey 读取。原件先落盘再应用业务记录；同键不同内容报冲突。缺少本地原件时抛 `MissingCloudMediaError`，入口让用户选择原文件后调用 `restoreMedia(resource, blob)` 再重试。远端原件丢失或账号无权读取会中止拉取，需要恢复服务端原件/权限后重试，不能生成空媒体假装成功。
 
@@ -44,3 +44,7 @@
 遵循 AGENTS.md，本次未运行语法检查、构建或新增非插件自动化测试。已做契约对照、源码与 diff 审阅。主分支仍需接线并实际验收：guest/A/B 账号数据和频道/工作区凭据隔离、切换中取消、旧库只读、重复/删除后重复导入、原件补选、部分失败重试、v1 插件 dataVersion 往返、先拉后推、冲突双方选择、显式删除与本地缺项、离线/409/权限/额度及缺失远端媒体。根 CHANGELOG、todo/pending-test 由主分支统一登记，本分支遵守文件所有权未修改。
 
 入口必须完整传递 `const bindings = createWorkbenchCloudDataBindings()` 的 `flushLocal/onApplied/withApply` 给 createCloudData；LegacyImportPanel 传 `flushLocal={bindings.flushLocal} onImported={bindings.onImported}`。withApply 关闭对应实时画布并排空保存，锁住编辑，应用后解锁重建；运行中生成保留为冲突。回调延迟加载 store，可先选择 namespace 再 startBrowser。项目、素材和 image/video 历史的公共删除动作已经写入持久删除队列，入口不要重复删除。
+
+旧历史迁移扫描当前所属旧库的 `image_generation_logs`、`video_generation_logs`，预览逐项显示域、标题、ID、降级状态。确认后保留 ID/时间/结果/参考资源键，已有记录和导入账本均不覆盖。pending 显式降级 interrupted，不迁移执行任务或凭据，不自动重跑；缺原件整条跳过并复用文件补选与重新扫描。
+
+删除意图已保存但本地删除失败时，同步拒绝上传/确认该墓碑，要求重试本地删除，防止后续把残留旧记录重新上传。facade.deleteRecord 同样经过 withApply 生命周期；画布侧栏素材删除等待持久化后提示成功。

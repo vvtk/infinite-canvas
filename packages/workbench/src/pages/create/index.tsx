@@ -129,33 +129,33 @@ export default function CreatePage() {
     useEffect(() => {
         let controller = new AbortController();
         const refresh = () => {
-        controller.abort();
-        controller = new AbortController();
-        const active = controller;
-        void Promise.all([
-            readGenerationRecords<ImageLog>("image", controller.signal),
-            readGenerationRecords<VideoLog>("video", controller.signal),
-            readGenerationRecords<AudioLog>("audio", controller.signal),
-        ]).then(([images, videos, audios]) => {
-            if (active.signal.aborted) return;
-            const merged: CreateLog[] = [
-                ...images.map((log) => ({ ...log, kind: "image" as const })),
-                ...videos.map((log) => ({ ...log, kind: "video" as const })),
-                ...audios.map((log) => ({ ...log, kind: "audio" as const })),
-            ];
-            setLogs((current) => {
-                const next = new Map<string, CreateLog>();
-                for (const log of merged) next.set(log.id, log);
-                for (const log of current) if (submittingRecords.has(log.id)) next.set(log.id, log);
-                return [...next.values()];
+            controller.abort();
+            controller = new AbortController();
+            const active = controller;
+            void Promise.all([
+                readGenerationRecords<ImageLog>("image", controller.signal),
+                readGenerationRecords<VideoLog>("video", controller.signal),
+                readGenerationRecords<AudioLog>("audio", controller.signal),
+            ]).then(([images, videos, audios]) => {
+                if (active.signal.aborted) return;
+                const merged: CreateLog[] = [
+                    ...images.map((log) => ({ ...log, kind: "image" as const })),
+                    ...videos.map((log) => ({ ...log, kind: "video" as const })),
+                    ...audios.map((log) => ({ ...log, kind: "audio" as const })),
+                ];
+                setLogs((current) => {
+                    const next = new Map<string, CreateLog>();
+                    for (const log of merged) next.set(log.id, log);
+                    for (const log of current) if (submittingRecords.has(log.id)) next.set(log.id, log);
+                    return [...next.values()];
+                });
+                setLoaded(true);
+            }).catch((error) => {
+                if (active.signal.aborted) return;
+                console.error("[create] read records", error);
+                toast.error("暂时无法读取创作记录。", workbenchMessageOptions.error);
+                setLoaded(true);
             });
-            setLoaded(true);
-        }).catch((error) => {
-            if (active.signal.aborted) return;
-            console.error("[create] read records", error);
-            toast.error("暂时无法读取创作记录。", workbenchMessageOptions.error);
-            setLoaded(true);
-        });
         };
         refresh();
         const unsubscribe = subscribeCreateSessionsChanged(refresh);

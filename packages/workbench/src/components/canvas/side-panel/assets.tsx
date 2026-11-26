@@ -16,7 +16,7 @@ import { toCanvasAssetInput } from "@workbench/lib/asset-utils";
 import { runPluginCallback } from "@workbench/lib/plugins/runtime";
 import { saveMediaAsset } from "@workbench/services/asset-upload";
 import { getImagePreviewRevision, loadImagePreview, previewUrlFor, subscribeImagePreviews } from "@workbench/services/image-storage";
-import { useAssetStore, type Asset } from "@workbench/stores/use-asset-store";
+import { useAssetStore, flushAssetWrites, type Asset } from "@workbench/stores/use-asset-store";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import { allAssetsFolderId, assetFolderId, assetFolderTreeCounts, defaultAssetFolder, folderChildren, folderPath } from "@workbench/lib/asset-folders";
 import { defaultAssetFolderId } from "@infinite-canvas/shared/sync-records";
@@ -105,11 +105,16 @@ export function CanvasAssetsTab({ ctx, view }: ComponentProps<PluginCanvasSideTa
             {currentFolders.length ? <div className="grid grid-cols-[repeat(auto-fill,minmax(104px,1fr))] gap-2 px-1 pb-2 pt-1">{currentFolders.map((folder) => <button key={folder.id} type="button" onClick={() => openFolder(folder.id)} className="relative flex min-h-[84px] flex-col items-center justify-center gap-1.5 rounded-xl border p-2 text-center transition hover:-translate-y-0.5 hover:shadow-lg" style={{ borderColor: theme.node.stroke, background: theme.node.panel, color: theme.node.text }}>
                 <span className="absolute right-2 top-1.5 text-[11px] opacity-50">{counts.get(folder.id) ?? 0} 项</span><Folder className="size-5 opacity-60" /><span className="w-full truncate text-xs font-semibold">{folder.name}</span>
             </button>)}</div> : null}
-            {filtered.length ? <div className="grid grid-cols-2 gap-2 px-1 pb-2 pt-1">{filtered.map((asset) => <AssetCard key={asset.id} asset={asset} onInsert={() => void insertAsset(asset)} onRemove={() => {
+            {filtered.length ? <div className="grid grid-cols-2 gap-2 px-1 pb-2 pt-1">{filtered.map((asset) => <AssetCard key={asset.id} asset={asset} onInsert={() => void insertAsset(asset)} onRemove={() => { void (async () => {
                 if (ctx.signal.aborted) return;
-                removeAsset(asset.id);
-                toast.success("资产已移除", workbenchMessageOptions.success);
-            }} />)}</div> : null}
+                try {
+                    removeAsset(asset.id);
+                    await flushAssetWrites();
+                    if (!ctx.signal.aborted) toast.success("资产已移除", workbenchMessageOptions.success);
+                } catch (error) {
+                    if (!ctx.signal.aborted) toast.error(error instanceof Error ? error.message : "移除失败", workbenchMessageOptions.error);
+                }
+            })(); }} />)}</div> : null}
             {!currentFolders.length && !filtered.length ? <ListEmpty text={query ? "没有找到资产" : folderId === allAssetsFolderId ? "暂无资产" : "这个文件夹没有资产"} className="pt-16" /> : null}
         </div>
     </div>;
