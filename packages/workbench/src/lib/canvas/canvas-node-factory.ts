@@ -55,6 +55,7 @@ export function buildImageGenerationMetadata(type: CanvasImageGenerationType, co
         model: config.model,
         size: config.size,
         quality: config.quality,
+        systemPrompt: config.systemPrompt,
         ...(config.background ? { background: config.background } : {}),
         count,
         references: canvasMediaReferences("image", references),

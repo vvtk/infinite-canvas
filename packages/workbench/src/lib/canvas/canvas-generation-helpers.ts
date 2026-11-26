@@ -107,7 +107,7 @@ export function resetInterruptedGeneration(nodes: CanvasNodeData[], projectId: s
         }
     }
     return current.map<CanvasNodeData>((node) => {
-        if (node.metadata?.status !== "loading" || activeNodes.has(node.id)) return node;
+        if (activeNodes.has(node.id) || !(node.metadata?.status === "loading" || node.metadata?.images?.some((image) => image.status === "loading") || node.metadata?.texts?.some((text) => text.status === "loading"))) return node;
         const hasResult = (node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Audio) && hasNodeMedia(node);
         return {
             ...node, metadata: {

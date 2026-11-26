@@ -52,7 +52,7 @@ function updateRecovered(node: CanvasNodeData, binding: Binding, patch: CanvasNo
     const slots = images ?? texts ?? [];
     const primaryId = images ? meta.primaryImageId : meta.primaryTextId;
     const selected = slots.find((item) => item.id === primaryId);
-    const primary = selected && selected.status !== "error" ? selected : slots.find((item) => item.status === "success");
+    const primary = selected && (selected.status !== "error" || selected.content || ("storageKey" in selected && selected.storageKey)) ? selected : slots.find((item) => item.status === "success");
     const success = patch.status === "success" || slots.some((item) => item.status === "success");
     const status = tasks?.length && !keep ? "loading" : success ? "success" : "error";
     const metadata: CanvasNodeMetadata = { ...meta, ...(!binding.slotId ? patch : {}), images, texts, tasks, status, errorDetails: status === "error" ? patch.errorDetails : undefined };
