@@ -36,3 +36,31 @@ pnpm build:cli
 构建后检查 `dist/client.js.files.json`：应列出本次客户端分片、独立打包的模块 worker、ESM core 和 WASM。清单中的文件必须全部进入插件包。安装包与本地重新加载各验收一次，Network 中不能请求 CDN、UMD core 或 worker 旁边缺失的 constants/errors 模块。
 
 本分支相对 `ca8c885` 迁移旧区间裁剪/合并行为，不恢复旧画布对话框或旧脚本全局变量。共享 schema、通用连接点及 `use-node-generation` 由画布负责人维护。本插件通过现有扩展节点菜单创建；原生视频工具栏的额外剪辑入口不在本插件内修改。
+
+## Node QA 回归入口
+
+安装依赖后，在仓库根目录可分别运行既有模型/插件测试；工作台的 `test` 已显式排除需要临时构建的宿主打包用例：
+
+```powershell
+npx.cmd --yes pnpm@12.6.0 --dir packages/workbench test
+npx.cmd --yes pnpm@12.6.0 --dir packages/model-runtime test
+npx.cmd --yes pnpm@12.6.0 --dir plugins/video-edit test
+```
+
+若要复现独立 QA 的全部受 Git 管理的 Node 回归，从仓库根目录运行。仅给 tsx 指定真实工作台路径别名配置，不注入应用版本或浏览器环境变量：
+
+```powershell
+$qaPreviousTsconfig = $env:TSX_TSCONFIG_PATH
+try {
+    $env:TSX_TSCONFIG_PATH = Join-Path (Get-Location) 'packages/workbench/tsconfig.json'
+    $qaTests = git ls-files '*.test.ts'
+    node --import tsx --test --test-skip-pattern='构建后的插件共享宿主' $qaTests
+    if ($LASTEXITCODE -ne 0) { throw 'Node QA 回归失败，请检查 TAP 日志' }
+} finally {
+    $env:TSX_TSCONFIG_PATH = $qaPreviousTsconfig
+}
+```
+
+源码直接在 Node 执行时，版本取工作台 package.json；Vite 构建继续采用从 VERSION 注入的发布版本。安装用例校验实际传给插件安装器的宿主版本，不使用虚假测试版本绕过兼容检查。Node 22 的名称过滤会直接排除临时打包项，TAP 的 skipped 数量可能仍为 0；须确认该用例没有执行，再根据实际 TAP 汇总计数。
+
+独立 QA 的视频 build/pack 报告已确认 6 个客户端清单文件齐全、WASM 头有效、worker 不依赖包外相对模块；这不等于浏览器 FFmpeg 编码已验收。
