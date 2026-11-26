@@ -17,7 +17,7 @@ try {
         asar: false, prune: false, overwrite: true,
         afterCopy: [async ({ buildPath }) => {
             // The packaged directory moves. Windows junctions from the isolated linker keep absolute targets.
-            execFileSync(pnpm.resolveInstalledBinary(), ["--filter", "@basketikun/infinite-canvas", "deploy", "--legacy", "--prod", "--ignore-scripts", "--config.node-linker=hoisted", join(buildPath, "cli")], {
+            execFileSync(pnpm.resolveInstalledBinary(), ["--filter", "@basketikun/infinite-canvas", "deploy", "--prod", "--ignore-scripts", "--node-linker=hoisted", join(buildPath, "cli")], {
                 cwd: fileURLToPath(new URL("../../", import.meta.url)), stdio: "inherit",
             });
         }],
