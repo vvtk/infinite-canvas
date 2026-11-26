@@ -1,6 +1,5 @@
 import { useSyncExternalStore } from "react";
 import type { LibraryItem } from "./admin";
-import type { WorkflowDocument } from "./tutorial-workflow-types";
 
 /** 由云 Web 启动入口绑定真实账号 store；CLI/Desktop 不初始化。 */
 export type CloudSession = { key: string; userId: string | null; admin: boolean };
@@ -13,6 +12,10 @@ export interface CloudWebAdapter {
     openWorkflow?(item: LibraryItem, intent: "preview" | "copy" | "edit"): Promise<void>;
     createWorkflow?(): Promise<void>;
     saveSkill?(item: LibraryItem): Promise<void>;
+    /** 数据任务提供：创建当前账号的独立素材副本并等待持久化。 */
+    saveAsset?(item: LibraryItem): Promise<void>;
+    usePrompt?(item: LibraryItem): Promise<void>;
+    systemChannelChanged?(): Promise<void>;
 }
 let adapter: CloudWebAdapter | undefined;
 let unsubscribe: (() => void) | undefined;
