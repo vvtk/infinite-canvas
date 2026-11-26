@@ -9,7 +9,7 @@ let stop: (() => void) | undefined;
 /** Entry calls after channel adapter initialization and loadChannelConfig(). */
 export async function bootstrapAccount() {
     if (stop) return stop;
-    let previous = getSession().key;
+    let previous = "";
     let work = Promise.resolve();
     const reconcile = () => {
         const session = getSession();
@@ -51,3 +51,4 @@ export function logoutAccount() {
     })().finally(() => { signingOut = undefined; });
     return signingOut;
 }
+

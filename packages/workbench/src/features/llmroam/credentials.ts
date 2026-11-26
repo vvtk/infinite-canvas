@@ -6,16 +6,17 @@ import { getSession, getSessionSignal } from "./session-context";
 
 export const accountChannelPrefix = "llmroam-account:";
 let generation = 0;
+let credentialController = new AbortController();
 let pending: { key: string; promise: Promise<void> } | undefined;
 export function setupAccountChannel() {
     const session = getSession();
     if (!session.userId) return Promise.resolve();
     if (pending?.key === session.key) return pending.promise;
     const epoch = generation;
-    const signal = getSessionSignal();
+    const signal = AbortSignal.any([getSessionSignal(), credentialController.signal]);
     const current = () => epoch === generation && getSession().key === session.key;
     const promise = (async () => {
-        const credentials = await cloudRequest<{ apiKey: string; baseUrl: string }>("/auth/credentials", {});
+        const credentials = await cloudRequest<{ apiKey: string; baseUrl: string }>("/auth/credentials", {}, "POST", signal);
         if (!current()) return;
         const id = `${accountChannelPrefix}${session.userId}`;
         const existing = useConfigStore.getState().config.channels.find(channel => channel.id === id);
@@ -34,12 +35,17 @@ export function setupAccountChannel() {
 }
 export async function clearAccountCredential() {
     generation++;
+    credentialController.abort();
+    credentialController = new AbortController();
     pending = undefined;
     const config = useConfigStore.getState().config;
     if (config.channels.some(item => item.id.startsWith(accountChannelPrefix))) await updateChannels(config.channels.filter(item => !item.id.startsWith(accountChannelPrefix)));
 }
 export async function revokeAccountCredentials() {
     generation++;
+    credentialController.abort();
+    credentialController = new AbortController();
     await cloudRequest("/auth/revoke-credentials", {});
     await clearAccountCredential();
 }
+
