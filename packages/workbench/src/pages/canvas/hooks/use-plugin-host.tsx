@@ -70,11 +70,13 @@ export function usePluginHost({ session, theme, dialogPanel, setDialogNodeId, is
     }, [session]);
     const renderPluginPanel = useCallback((panelNode: CanvasNodeData) => {
         const definition = getNodeDefinition(panelNode.type);
-        if (dialogPanel?.nodeId !== panelNode.id || !definition || (!definition.Panel && !definition.useBuiltinPanel)) return null;
+        const pinned = panelNode.metadata?.panelPinned && definition?.useBuiltinPanel && definition.panelPresentation !== "fullscreen";
+        if ((!pinned && dialogPanel?.nodeId !== panelNode.id) || !definition || (!definition.Panel && !definition.useBuiltinPanel)) return null;
+        const record = pinned ? { nodeId: panelNode.id, signal: session.signal, close: () => setDialogNodeId((current) => current === panelNode.id ? null : current) } : dialogPanel!;
         return <PluginBoundary key={panelNode.id} remountOnReset resetKey={definition} pluginId={getNodePluginId(panelNode.type)} contributionId={panelNode.type} callbackName="Panel">
-            <NodePanel node={panelNode} definition={definition} record={dialogPanel} host={pluginHost} theme={theme} onImageSettingsOpenChange={onImageSettingsOpenChange} />
+            <NodePanel node={panelNode} definition={definition} record={record} host={pluginHost} theme={theme} onImageSettingsOpenChange={onImageSettingsOpenChange} />
         </PluginBoundary>;
-    }, [dialogPanel, pluginHost, theme, onImageSettingsOpenChange]);
+    }, [dialogPanel, pluginHost, theme, onImageSettingsOpenChange, session, setDialogNodeId]);
     const buildNodeToolbarItems = useCallback((node: CanvasNodeData): CanvasNodeToolbarItem[] => {
         const ctx = buildNodeContext(pluginHost, node, theme, session.getSnapshot().viewport.k);
         return resolveNodeTools(ctx);

@@ -58,6 +58,7 @@ export async function resolveCanvasAssetDrag(drag: CanvasAssetDrag, signal: Abor
     }
     await flushAssetWrites();
     signal.throwIfAborted();
+    if (reader !== readPublicAsset) throw new PluginError("PLUGIN_INACTIVE");
     const saved = useAssetStore.getState().assets.find((item) => item.id === id);
     if (!saved) throw new PluginError("PLUGIN_NOT_FOUND");
     return toCanvasAssetInput(saved);

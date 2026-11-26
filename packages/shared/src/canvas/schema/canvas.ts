@@ -91,7 +91,7 @@ export const nodeMetadataSchema = z.object({
     webVideoTask: webVideoTaskSchema.optional(),
     groupId: z.string().optional(),
     interactive: z.boolean().optional(),
-    pinned: z.boolean().optional(),
+    panelPinned: z.boolean().optional(),
     imageOutputNodeId: z.string().optional(),
     imageGenerationSourceId: z.string().optional(),
 }).passthrough();
