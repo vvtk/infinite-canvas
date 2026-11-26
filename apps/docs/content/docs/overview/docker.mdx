@@ -31,6 +31,20 @@ http://localhost:3000
 docker compose -f docker-compose.local.yml up -d --build
 ```
 
+## 云 Web 部署
+
+云 Web 使用同一个域名提供静态页面与 `/api`，另由云 API 连接 PostgreSQL 和对象存储。以 `server/.env.example` 为模板创建 `server/.env`，填入本次部署的公开地址、LLMRoam OAuth 应用配置、加密密钥和对象存储配置。`PUBLIC_URL` 必须与浏览器访问的站点源一致，授权回调使用该站点的 `/api/auth/callback`。
+
+为 Compose 设置 `POSTGRES_PASSWORD`、`S3_ACCESS_KEY` 和 `S3_SECRET_KEY`，然后启动独立项目：
+
+```bash
+docker compose -p canvas-v1-cloud -f docker-compose.cloud.yml up -d --build
+```
+
+Web 和对象存储仅映射到回环地址。用 `CANVAS_WEB_PORT` 或 `CANVAS_S3_PORT` 调整宿主机端口。对外访问由反向代理提供 HTTPS，浏览器发起的媒体上传需要对象存储配置可达的公开地址。升级前先备份 PostgreSQL、媒体和旧浏览器数据，并为演练使用独立卷。
+
+本地前端开发可设置 `VITE_CANVAS_CLOUD_ENABLED=1`，并通过 `CANVAS_CLOUD_DEV_API` 指向本机云 API。`PUBLIC_URL` 应与 Vite 页面的访问地址相同。
+
 ## 文档站镜像
 
 文档站位于 `apps/docs/` 目录，按 Next.js standalone 应用单独构建，不打进主应用镜像。
