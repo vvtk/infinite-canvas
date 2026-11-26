@@ -1,3 +1,5 @@
+import { WORKFLOW_DRAG_TYPE } from "@workbench/lib/canvas/tutorial-workflow";
+import { prepareCanvasTutorialInsert } from "@workbench/lib/canvas/tutorial-library";
 import { CANVAS_ASSET_DRAG_TYPE, parseCanvasAssetDrag, resolveCanvasAssetDrag } from "@workbench/lib/canvas/canvas-asset-transfer";
 import { models } from "@workbench/services/api/models/runtime";
 import { PluginPanels } from "@workbench/components/plugins/plugin-contributions";
@@ -1045,6 +1047,14 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
     const handleDrop = useCallback(
         (event: ReactDragEvent<HTMLDivElement>) => {
             event.preventDefault();
+            const tutorialId = event.dataTransfer.getData(WORKFLOW_DRAG_TYPE).trim();
+            if (tutorialId) {
+                const position = screenToCanvas(event.clientX, event.clientY);
+                void prepareCanvasTutorialInsert(tutorialId, position, commandOptions.scope.signal)
+                    .then((prepared) => executeCommand(canvasApply, prepared.transaction, { ...commandOptions, signal: prepared.signal }))
+                    .catch((error) => { if (!commandOptions.scope.signal.aborted) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); });
+                return;
+            }
             const dragData = event.dataTransfer.getData(CANVAS_ASSET_DRAG_TYPE);
             if (dragData) {
                 const drag = parseCanvasAssetDrag(dragData);
