@@ -1,9 +1,11 @@
 import {useState} from "react";
+import {saveAs} from "file-saver";
 import type {WorkArchive} from "@infinite-canvas/shared/work-archive";
 import {assertCloudSession} from "../../services/cloud/runtime";
 import {parseWorkflowDocument} from "../../services/cloud/tutorial-workflow-schema";
 import {readTutorialArchive, workflowFromArchive} from "../../services/cloud/tutorial-workflow-editor";
 import type {WorkflowDocument} from "../../services/cloud/tutorial-workflow-types";
+import {WorkflowDocumentPreview} from "./workflow-document-preview";
 import {Button,Field,fieldClass} from "./ui";
 
 export function initialWorkflowText() {
@@ -47,10 +49,7 @@ export function WorkflowDocumentEditor({value,onChange,onTitle,onBusyChange}:{va
     };
     const download=()=>{
         if(!workflow)return;
-        const url=URL.createObjectURL(new Blob([JSON.stringify(workflow,null,2)],{type:"application/json"}));
-        const link=document.createElement("a");link.href=url;link.download="tutorial-workflow.json";link.click();
-        // 点击触发后保留到下一轮事件，避免浏览器尚未读取便撤销 URL。
-        setTimeout(()=>URL.revokeObjectURL(url),0);
+        saveAs(new Blob([JSON.stringify(workflow,null,2)],{type:"application/json"}),"tutorial-workflow.json");
     };
     return <section className="space-y-3">
         <h3 className="font-medium">节点流程文档</h3>
@@ -61,5 +60,6 @@ export function WorkflowDocumentEditor({value,onChange,onTitle,onBusyChange}:{va
         {error?<p role="alert" className="text-destructive">{error}</p>:null}
         {validation?<p role="alert" className="text-destructive">{validation}</p>:<p role="status">文档有效：{workflow?.nodes.length} 个节点，{workflow?.connections.length} 条连接，{workflow?.media.length} 个公共媒体。</p>}
         <Button type="button" variant="outline" disabled={!workflow} onClick={download}>导出流程 JSON</Button>
+        {workflow?<details><summary className="cursor-pointer text-sm">预览节点和连接</summary><WorkflowDocumentPreview workflow={workflow}/></details>:null}
     </section>;
 }
