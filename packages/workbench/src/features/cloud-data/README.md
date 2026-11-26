@@ -48,3 +48,11 @@
 旧历史迁移扫描当前所属旧库的 `image_generation_logs`、`video_generation_logs`，预览逐项显示域、标题、ID、降级状态。确认后保留 ID/时间/结果/参考资源键，已有记录和导入账本均不覆盖。pending 显式降级 interrupted，不迁移执行任务或凭据，不自动重跑；缺原件整条跳过并复用文件补选与重新扫描。
 
 删除意图已保存但本地删除失败时，同步拒绝上传/确认该墓碑，要求重试本地删除，防止后续把残留旧记录重新上传。facade.deleteRecord 同样经过 withApply 生命周期；画布侧栏素材删除等待持久化后提示成功。
+
+## ca8c885 明确旧画布格式
+
+浏览器导入和旧云记录共同使用 `legacy-canvas.ts`：`config` 按 `generationMode` 映射为 v1 的 text/image/video/audio，未设置遵循旧版面板的 image 默认值，未知模式拒绝转换。节点/连接 ID 保持不变。明确插件类型 `video-edit:editor` 保留原类型和节点 ID，`videoEditRecipe` 仅接受 trim/merge、非空字符串 ID 数组以及有限且 end > start >= 0 的可选区间，保留原 ID 顺序；不加载或执行插件。
+
+每图 `images[].generation` 的已知参数经 schema 校验保留，旧 `references:string[]` 与节点参考走同一转换：明确前缀映射 images/media 的共享资源引用，其余只接受可移植 HTTP(S)/data:image 地址；临时地址、认证参数和无法确认的 file 引用拒绝。快照引用加入只读原件扫描、缺件补选、导入文件冲突校验及云同步资源枚举，同一 collection/key 去重；不通过抬升为节点参考改变生成输入。
+
+本分支当前 shared 的 nodeImageSchema 尚无 generation 字段，因此 converter 使用局部已知 schema 保留和校验快照，并补充资源枚举。导入仍校验共享已识别的完整 archive 子集；额外快照原件由绑定预览和 checkFiles 校验后一起安装。画布分支 `e8842f6` 已包含快照 schema/资源遍历，整合后宿主读写才能完整保留这些字段；本单元不修改 shared 或宿主。需验收四种 config 模式及默认值、视频配方合法/非法区间、只存在于快照的缺件补选、云端旧快照往返。

@@ -1,4 +1,4 @@
-import { canvasDocumentSchema, canvasNodeSchema, nodeMetadataSchema, type CanvasNodeData } from "@infinite-canvas/shared/canvas/schema/canvas";
+import type { CanvasNodeData } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { applyOps } from "@infinite-canvas/shared/canvas/ops/apply";
 import { mapCanvasResources } from "@infinite-canvas/shared/canvas/ops/archive-resources";
 import { assetSchema, assetLibraryKey, assetLibrarySchema, type StoredAsset } from "@infinite-canvas/shared/sync-records";
@@ -6,6 +6,7 @@ import type { StorageAdapter } from "@infinite-canvas/shared/storage";
 import { archivePreferencesSchema, archiveResources, assertArchiveInstall, type ArchiveInstall, type ArchivePreferences } from "@infinite-canvas/shared/work-archive";
 import { portableRecord, recordResources, applyCloudRecord, type CloudRecord } from "@workbench/features/cloud-data/records";
 import { readCloudDeletions } from "@workbench/features/cloud-data/deletions";
+import { convertLegacyCanvasNode, parsePortableCanvasDocument, portableCanvasResources } from "@workbench/features/cloud-data/legacy-canvas";
 import { assertPortableData } from "@workbench/features/cloud-data/contracts";
 import { openDatabase, readIDBRequest } from "@workbench/utils/indexed-db";
 
@@ -105,48 +106,28 @@ export async function scanLegacyBrowserImport(database: string, options: LegacyS
                 if (deleted.has(source.id)) continue;
                 const nodes: CanvasNodeData[] = [];
                 for (const inputNode of list(source.nodes)) {
-                    const node = record(inputNode);
-                    if (!["image", "text", "video", "audio", "group"].includes(String(node.type))) throw new Error("包含不支持的旧节点");
-                    const raw = node.metadata === undefined ? {} : record(node.metadata);
-                    // 不携带旧版执行任务、调用记录、任意插件字段和渠道配置。
-                    const metadata = Object.fromEntries(Object.keys(nodeMetadataSchema.shape).filter((key) => key in raw && !["references", "tasks", "webVideoTask", "webVideoSubmissionId", "attachments"].includes(key)).map((key) => [key, raw[key]]));
-                    const kind = node.type === "image" ? "images" : "media";
-                    if (typeof raw.storageKey === "string") metadata.storageKey = await media(kind, raw.storageKey);
-                    if (node.type !== "text" && typeof raw.content === "string") {
-                        metadata.content = metadata.storageKey ? "" : safeUrl(raw.content);
-                        if (raw.content && !metadata.content && !metadata.storageKey) throw new Error("媒体地址失效或含敏感参数");
+                    const node = convertLegacyCanvasNode(inputNode);
+                    const metadata = node.metadata;
+                    if (metadata && ["image", "video", "audio"].includes(node.type) && typeof metadata.content === "string" && !metadata.storageKey) {
+                        const content = safeUrl(metadata.content);
+                        if (metadata.content && !content) throw new Error("媒体地址失效或含敏感参数");
+                        metadata.content = content;
                     }
-                    if (Array.isArray(raw.images)) metadata.images = await Promise.all(raw.images.map(async (inputImage) => {
-                        const image = record(inputImage);
-                        const storageKey = typeof image.storageKey === "string" ? await media("images", image.storageKey) : undefined;
-                        const content = storageKey ? "" : safeUrl(image.content);
-                        if (image.content && !storageKey && !content) throw new Error("图片原件不可恢复");
-                        return { id: image.id, content, storageKey, naturalWidth: image.naturalWidth, naturalHeight: image.naturalHeight, mimeType: image.mimeType, bytes: image.bytes, status: image.status === "loading" ? "idle" : image.status };
-                    }));
-                    metadata.references = await Promise.all(list(raw.references).map(async (ref) => {
-                        if (typeof ref !== "string") throw new Error("旧参考格式不支持");
-                        if (/^(image|video|audio|video-reference|audio-reference|file):/.test(ref)) {
-                            if (ref.startsWith("file:")) throw new Error("旧附件类型无法确认，请在旧版导出恢复");
-                            const refKind = ref.startsWith("image:") ? "image" : /^(audio|audio-reference):/.test(ref) ? "audio" : "video";
-                            return { kind: refKind, storageKey: await media(refKind === "image" ? "images" : "media", ref) };
-                        }
-                        const url = safeUrl(ref);
-                        if (!url) throw new Error("参考地址不可恢复");
-                        return { kind: "image", url };
-                    }));
-                    delete metadata.errorDetails;
-                    if (metadata.status === "loading") metadata.status = "idle";
-                    nodes.push(canvasNodeSchema.parse({ ...node, metadata }));
+                    nodes.push(node);
                 }
-                const document = canvasDocumentSchema.parse({ schemaVersion: 1, id: id("project", source.id), title: source.title, createdAt: source.createdAt, updatedAt: source.updatedAt, nodes, connections: list(source.connections).map((item) => { const c = record(item); return { id: c.id, fromNodeId: c.fromNodeId, toNodeId: c.toNodeId }; }) });
+                const document = parsePortableCanvasDocument({ schemaVersion: 1, id: id("project", source.id), title: source.title, createdAt: source.createdAt, updatedAt: source.updatedAt, nodes, connections: list(source.connections).map((item) => { const c = record(item); return { id: c.id, fromNodeId: c.fromNodeId, toNodeId: c.toNodeId }; }) });
                 assertPortableData(document);
                 applyOps({ nodes: [], connections: [] }, [{ type: "replace_graph", graph: document }]);
                 const target = { kind: "canvas" as const, document: mapCanvasResources(document, (resource) => resource.key), threads: [] };
                 const keys = new Set([...archiveResources(target).values()].map((ref) => `${ref.collection}:${ref.key}`));
-                const install = { target, files: fileList(keys) };
+                for (const ref of portableCanvasResources(document)) {
+                    if (ref.collection === "plugin-files") throw new Error("旧媒体格式不支持");
+                    await media(ref.collection, ref.key);
+                }
+                const install = { target, files: fileList(new Set(portableCanvasResources(document).map((ref) => `${ref.collection}:${ref.key}`))) };
                 const parsed = archivePreferencesSchema.safeParse({ viewport: source.viewport, backgroundMode: source.backgroundMode, showImageInfo: source.showImageInfo });
                 const preferences = parsed.success ? parsed.data : undefined;
-                assertArchiveInstall(install, preferences);
+                assertArchiveInstall({ ...install, files: install.files.filter(({ resource }) => keys.has(`${resource.collection}:${resource.key}`)) }, preferences);
                 plan.projects.push({ install, preferences });
                 if (list(source.chatSessions).length) plan.issues.push(`项目 ${index + 1}：旧聊天未导入`);
             } catch (error) { signal?.throwIfAborted(); plan.issues.push(`项目 ${index + 1}：${error instanceof Error ? error.message : "格式不支持"}，整项跳过`); }
@@ -232,7 +213,8 @@ export async function importLegacyBrowserData(plan: LegacyImportPlan, storage: S
             if (completed.has(itemKey) || deleted?.some((item) => item.id === document.id)) { receipt.skipped++; continue; }
             const existing = await storage.projects.getItem(document.id);
             if (existing !== null) { await mark(itemKey); receipt.skipped++; continue; }
-            assertArchiveInstall(install, preferences);
+            const known = archiveResources(install.target);
+            assertArchiveInstall({ ...install, files: install.files.filter(({ resource }) => [...known.values()].some((ref) => ref.collection === resource.collection && ref.key === resource.key)) }, preferences);
             await checkFiles(install.files, storage);
             checkpoint();
             await storage.installArchive(install, preferences);
