@@ -29,7 +29,8 @@ export function registerImageNodeActions(session: CanvasSession, copyText: Retur
     };
     return bindHostActions(session, {
         nodeCopyPrompt: async ({ nodeId }, context) => {
-            const prompt = getNode(nodeId, context).metadata?.prompt;
+            const node = getNode(nodeId, context);
+            const prompt = node.metadata?.images?.find((image) => image.id === node.metadata?.primaryImageId)?.generation?.prompt ?? node.metadata?.prompt;
             if (!prompt) throw new PluginError("PLUGIN_NOT_FOUND");
             if (!await copyText(prompt, "提示词已复制", context.signal)) throw new PluginError("PLUGIN_OPERATION_FAILED");
         },

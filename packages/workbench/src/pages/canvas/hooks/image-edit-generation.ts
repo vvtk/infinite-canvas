@@ -53,8 +53,8 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
         const mask = "maskDataUrl" in input ? input : undefined;
         const generate = mask ? mask.generate : true;
         const { node, resource } = source(nodeId, context);
-        const config = generate ? { ...buildGenerationConfig(generation.getConfig(), node, "image"), count: "1", ...(mask ? { size: node.metadata?.size || "auto" } : {}) } : undefined;
-        if (config && !useConfigStore.getState().isAiConfigReady(config, config.model)) {
+        const config = { ...buildGenerationConfig(generation.getConfig(), node, "image"), count: "1", ...(mask ? { size: node.metadata?.size || "auto" } : {}) };
+        if (generate && !useConfigStore.getState().isAiConfigReady(config, config.model)) {
             const settings = useConfigStore.getState();
             settings.openConfigDialog(true, "builtin:channels", config.model);
             throw new ModelExecutionError("MODEL_CONFIG_MISSING");
@@ -63,6 +63,7 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
         const references = [{ id: node.id, name: `${node.title || node.id}.png`, type: metadata?.mimeType || "image/png", dataUrl: resource.url, storageKey: resource.storageKey }];
         const prompt = mask ? `参考${imageReferenceLabel(0)}为原图，${imageReferenceLabel(1)}是在原图上用蓝色半透明标注出的待修改区域。请只修改蓝色标注覆盖的区域，其余区域与原图保持完全一致，输出与原图相同尺寸的完整图片，并且结果中不要保留任何蓝色标注。修改要求：${mask.prompt}` : buildAnglePrompt((input as AngleInput).params);
         const childId = nanoid();
+        const imageId = nanoid();
         const size = mask ? { width: node.width, height: node.height } : NODE_DEFAULT_SIZE[CanvasNodeType.Image];
         const controller = new AbortController();
         const { signal } = controller;
@@ -103,8 +104,9 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
                     nodes.push({ id: maskId, type: CanvasNodeType.Image, title: "遮罩标注", position: { x: node.position.x, y: node.position.y + node.height + 96 }, width: node.width, height: node.height, metadata: imageMetadata(image) });
                     references.push({ id: maskId, name: "mask.png", type: image.mimeType || "image/png", dataUrl: image.url, storageKey: image.storageKey });
                 }
-                generationMetadata = config ? buildImageGenerationMetadata("edit", config, 1, references) : undefined;
-                nodes.push({ id: childId, type: CanvasNodeType.Image, title: mask ? mask.prompt.slice(0, 32) || "局部编辑结果" : buildAngleLabel((input as AngleInput).params), position: { x: node.position.x + node.width + 96, y: node.position.y }, width: size.width, height: size.height, metadata: generate ? { prompt, status: "loading", ...generationMetadata } : { prompt } });
+                generationMetadata = buildImageGenerationMetadata("edit", config, 1, references);
+                const snapshot = { generationType: "edit" as const, prompt, model: config.model, size: config.size, quality: config.quality, background: config.background, systemPrompt: config.systemPrompt, references: generationMetadata.references || [] };
+                nodes.push({ id: childId, type: CanvasNodeType.Image, title: mask ? mask.prompt.slice(0, 32) || "局部编辑结果" : buildAngleLabel((input as AngleInput).params), position: { x: node.position.x + node.width + 96, y: node.position.y }, width: size.width, height: size.height, metadata: { prompt, composerContent: prompt, status: generate ? "loading" : "idle", ...generationMetadata, images: [{ id: imageId, status: generate ? "loading" : "idle", content: "", naturalWidth: 0, naturalHeight: 0, bytes: 0, mimeType: "", generation: snapshot }] } });
                 signal.throwIfAborted();
                 if (generate) {
                     generation.startGenerationRequest(childId, node.id, childId, controller, context.signal);
@@ -113,22 +115,22 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
                 }
                 commitHostTransaction(context.canvas!, [
                     ...nodes.map((node) => ({ type: "add_node" as const, node })),
-                    ...references.map((reference) => ({ type: "connect_nodes" as const, connection: { id: nanoid(), fromNodeId: reference.id, toNodeId: childId } })),
+                    ...references.map((reference) => ({ type: "connect_nodes" as const, connection: { id: nanoid(), fromNodeId: reference.id, toNodeId: childId, ...(reference.id !== node.id ? { uploadedReference: true } : {}) } })),
                 ], { selection: { nodeIds: [childId], connectionId: null } });
                 created = true;
             }
             checkNodes();
             signal.throwIfAborted();
             await executeCommand(nodeOpenPanel, { nodeId: childId }, { scope: context.scope, signal, session });
-            if (config) {
-                const options = generation.task.options(childId, node.id, signal);
+            if (generate) {
+                const options = generation.task.options(childId, node.id, signal, imageId);
                 const image = (await requestEdit(config, prompt, references, options))[0];
                 signal.throwIfAborted();
                 const applied = await generation.applyImageResult({ nodeId: childId, signal, taskId: options.taskId }, image.dataUrl, (nodes, uploaded) => {
                     checkNodes();
                     signal.throwIfAborted();
                     const imageSize = fitNodeSize(uploaded.width, uploaded.height, size.width, size.height);
-                    return nodes.map((item) => item.id === childId && item.type === CanvasNodeType.Image ? { ...item, ...imageSize, metadata: { ...item.metadata, ...imageMetadata(uploaded), prompt, ...generationMetadata } } : item);
+                    return nodes.map((item) => item.id === childId && item.type === CanvasNodeType.Image ? { ...item, ...imageSize, metadata: { ...item.metadata, ...imageMetadata(uploaded), prompt, ...generationMetadata, primaryImageId: imageId, images: item.metadata?.images?.map((slot) => slot.id === imageId ? { ...slot, ...imageMetadata(uploaded), content: uploaded.url || "", status: "success" as const } : slot) } } : item);
                 }, () => { resultAccepted = true; });
                 if (!applied) throw new PluginError("PLUGIN_NOT_FOUND");
                 signal.throwIfAborted();
@@ -138,7 +140,7 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
             canceled = signal.aborted || isGenerationCanceled(error);
             if (generate && created && !resultAccepted && !canceled && !session.signal.aborted) {
                 const errorDetails = error instanceof ModelExecutionError ? error.message : getPluginErrorMessage(error);
-                session.updateDocument((document) => ({ ...document, nodes: document.nodes.map((item) => item.id === childId ? { ...item, metadata: { ...item.metadata, status: "error", errorDetails } } : item) }), { source: { kind: "system", id: "generation" }, history: false });
+                session.updateDocument((document) => ({ ...document, nodes: document.nodes.map((item) => item.id === childId ? { ...item, metadata: { ...item.metadata, status: "error", errorDetails, images: item.metadata?.images?.map((slot) => slot.id === imageId ? { ...slot, status: "error", errorDetails } : slot) } } : item) }), { source: { kind: "system", id: "generation" }, history: false });
             }
             throw error;
         } finally {
