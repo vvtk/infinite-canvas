@@ -1,9 +1,29 @@
 import { StorageError } from "@infinite-canvas/shared/storage-data";
 
 /** 1.0 起使用独立库名，不读取 0.x 版本留下的浏览器数据。 */
-export const appDatabase = "infinite-canvas-v1";
-export const pluginDataDatabase = "infinite-canvas-v1-plugins";
-export const pluginFilesDatabase = "infinite-canvas-v1-plugin-files";
+export let appDatabase = "infinite-canvas-v1";
+export let pluginDataDatabase = "infinite-canvas-v1-plugins";
+export let pluginFilesDatabase = "infinite-canvas-v1-plugin-files";
+let namespace: { key: string; userId: string | null } | undefined;
+let namespaceLocked = false;
+
+/** 必须在 startBrowser/prepare/create 之前调用；切换账号需要完整重载，禁止复用旧 store。 */
+export function selectBrowserDataNamespace(session: { key: string; userId: string | null; admin?: boolean }) {
+    if (!session.key || session.userId === "") throw new Error("账号空间无效");
+    if (namespace && namespace.key === session.key && namespace.userId === session.userId) return;
+    if (namespaceLocked || namespace) throw new Error("切换账号空间需要重新加载页面");
+    namespace = { key: session.key, userId: session.userId };
+    const suffix = session.userId === null ? "" : `:account:${encodeURIComponent(session.userId)}`;
+    appDatabase = `infinite-canvas-v1${suffix}`;
+    pluginDataDatabase = `infinite-canvas-v1-plugins${suffix}`;
+    pluginFilesDatabase = `infinite-canvas-v1-plugin-files${suffix}`;
+}
+
+export function lockBrowserDataNamespace() { namespaceLocked = true; }
+
+export function getBrowserDataNamespace() {
+    return namespace ? { ...namespace } : null;
+}
 
 /** 只打开已经建立的数据库，避免读取操作创建空库。 */
 export function openDatabase(name: string) {

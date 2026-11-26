@@ -4,7 +4,7 @@ import { canvasDocumentSchema, sameCanvasVideoRun, type CanvasDocument, type Plu
 import { pluginSyncStorageKey } from "@infinite-canvas/shared/sync-data";
 import { applyAssetEdits, assetLibraryEditsSchema, assetLibraryKey } from "@infinite-canvas/shared/sync-records";
 import { canCompareWorkSync, nextRecordUpdatedAt, sameWorkOwner, serializeStandaloneWork, storedWorkSyncRecord, StorageError, workSyncChangeSchema } from "@infinite-canvas/shared/storage-data";
-import { appDatabase, browserStorageTransaction, pluginDataDatabase, pluginFilesDatabase, readIDBRequest } from "@workbench/utils/indexed-db";
+import { appDatabase, browserStorageTransaction, lockBrowserDataNamespace, pluginDataDatabase, pluginFilesDatabase, readIDBRequest } from "@workbench/utils/indexed-db";
 import { createBrowserChats } from "./browser-chats";
 import { browserStores, pluginOwnerStore, pluginVideoTaskStore, prepareBrowserStorage } from "./browser-stores";
 import { readPluginVideoReceipt, savePluginVideoReceipt } from "./browser-plugin-video-tasks";
@@ -20,6 +20,7 @@ function removeCanvasTasks(key?: string) {
 }
 
 export function createBrowserStorage(): StorageAdapter {
+    lockBrowserDataNamespace();
     const instances = new Map<string, LocalForage>();
     function open(name: string, storeName: string) {
         const id = name + "/" + storeName;
