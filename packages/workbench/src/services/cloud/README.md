@@ -10,7 +10,7 @@ initializeCloudWeb({
   request: cloudRequest, // path 不含 /api；同源 cookie、错误、401 处理沿用账号模块
   getSession: () => ({ key: sessionEpoch, userId, admin }),
   subscribe: listener => useAccountStore.subscribe(listener),
-  openWorkflow, createWorkflow, saveSkill,
+  openWorkflow, saveSkill,
 });
 ```
 
@@ -18,7 +18,7 @@ initializeCloudWeb({
 
 `request<T>(path, body?, method?, signal?)` 返回解析后的 JSON。默认 GET / 有 body 时 POST。保持同源 `/api` 路由；不要携带任何生产凭据。账号变化中断请求并拒绝迟到响应，查询缓存按会话 key 隔离。初始化函数返回解绑函数。
 
-流程交接使用原云 API 的 `WorkflowDocument`（`tutorial-workflow-types.ts`），不是新画布文档：`openWorkflow(item, intent)` 的 intent 是 preview/copy/edit；父任务必须显式转换，复制媒体到当前私人 StorageAdapter 后再写画布；不要直接将旧流程塞进新画布。未注入适配器时对应按钮禁用。`saveSkill` 同样必须等待实际保存回执。
+流程交接使用原云 API 的 `WorkflowDocument`（`tutorial-workflow-types.ts`），不是新画布文档。公共 UI 预览直接展示完整详情的节点/连接清单，不调用 bridge；只有复制调用 `openWorkflow(item, "copy")`，主入口必须显式转换并创建独立画布，先复制媒体到私人 StorageAdapter 再写画布。preview intent 可由主入口作为无写入分支保留；管理新建/编辑/保存已由本功能直接负责。`saveSkill` 由主入口显式导出 SKILL.md，UI 标为「下载 Skill」，提示用户在 Agent 中手动导入，不调用旧 Canvas Agent skills API。
 
 管理员页面保持 ca8c885 的 API：`/admin/users`、`/admin/{prompts,tutorials,skills,assets}`、`/admin/prompt-sources`、`/admin/settings`、`/admin/audit`、`/admin/{ai-logs,compute-logs}`、`/admin/storage/*`、`/admin/system-channel`。公共列表走 `/library/*`，系统快照走 `/system-channel`。父任务复制旧云 API 后才能联调；此分支不改服务器、不连接生产、不加载 .env。
 
@@ -45,7 +45,6 @@ const dispose = initializeCloudWeb({
   subscribe: account.subscribe,
   // 按实际接入情况注入，未注入时相关消费按钮禁用。
   openWorkflow: canvas.openWorkflow,
-  createWorkflow: canvas.createWorkflow,
   saveAsset: data.saveAsset,
   saveSkill: data.saveSkill,
   usePrompt: canvas.usePrompt,
@@ -63,7 +62,7 @@ const dispose = initializeCloudWeb({
 
 账号结构只有 admin 布尔值，页面不从中推断 super-admin。所有管理员可见管理导航；settings/storage/system-channel 的真实超级管理员权限由服务端判断，403 原样显示。用户角色仅展示，不提供旧服务端不存在的角色修改接口。
 
-独立功能没有新的存储实现，不导入旧版 localforage/账号 store。媒体上传走已有公共上传契约；私人副本、Skill、提示词使用与流程转换由 data/canvas 桥接接入当前 v1 StorageAdapter，必须等待实际写入回执，不能以公共媒体 URL 代替私人副本。没有桥接时仍可浏览、复制提示词文本和管理公共内容。
+独立功能没有新的存储实现，不导入旧版 localforage/账号 store。媒体上传走已有公共上传契约；私人副本、提示词使用与流程复制由 data/canvas 桥接接入当前 v1 StorageAdapter，必须等待实际写入回执，不能以公共媒体 URL 代替私人副本；Skill 下载由主入口生成 SKILL.md，供用户在 Agent 中手动导入。没有桥接时仍可浏览、复制提示词文本和管理公共内容。
 
 ## 待主任务集成与验收
 
@@ -88,3 +87,8 @@ const dispose = initializeCloudWeb({
 可直接编辑或导入旧教程 WorkflowDocument JSON；严格按旧服务端 schema 校验（包括节点、连线、模型、公共媒体清单与 SHA256），不静默忽略未知字段。导出 JSON 供继续编辑。也可导入 v1 画布 ZIP：复用 shared 的 decodeWorkArchive 及其资源校验，选择一个画布，明确确认后只上传该画布引用的媒体并转换为旧流程。聊天、私人渠道、任务运行状态不发布；插件节点/插件域/附件槽位无法无损表达时拒绝转换，未完成/失败生成应先整理；外部媒体应保存本地后再导出。转换和教程保存是分开的，上传完成仍需点「保存草稿」或「保存并发布」。如果上传或后续保存中断，已经上传的公共媒体不会自动回滚删除，以免误删服务端去重或已有引用的对象。
 
 待验收：无画布 bridge 时新建纯文本流程并保存；从完整详情编辑保持媒体与模型；修改 JSON 出错阻止保存；同 revision 冲突保留草稿；导入单/多画布 ZIP（仅选择的画布媒体上传）；含插件或运行中任务的导出包拒绝转换；草稿发布、下架；workflow 切换 Markdown/外链后不携带旧 workflow 字段。
+
+
+公共教程详情：Workflow 的「预览流程」直接读取 `/library/tutorials/:id`（管理员使用 `/admin/tutorials/:id`）并展示只读节点、连接、模型与节点参数；没有 bridge 也可预览，不调用任何画布写入。「复制到画布」仅 Workflow 展示并调用主入口 copy。Markdown 正文直接展示、外链展示有效链接；两者不显示不适用的私人副本按钮，坏链接显示明确错误。公共 Skill「下载 Skill」调用现有 saveSkill 回调，仅下载文件，不要求伪造已保存/已安装状态；公开内容下载不因访客无 userId 而禁用。
+
+待验收补充：断开 openWorkflow 仍能预览节点/连接，预览不创建画布；只有 copy 创建独立画布；Markdown 与外链无灰色「保存私人副本」；外链非法协议不渲染链接；访客下载公开 SKILL.md 后显示手动导入说明。

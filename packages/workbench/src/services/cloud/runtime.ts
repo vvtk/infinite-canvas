@@ -11,6 +11,7 @@ export interface CloudWebAdapter {
     /** 由画布迁移任务实现，必须创建独立媒体副本并等待保存回执。 */
     openWorkflow?(item: LibraryItem, intent: "preview" | "copy" | "edit"): Promise<void>;
     createWorkflow?(): Promise<void>;
+    /** 主入口显式下载 SKILL.md；用户在 Agent 中手动导入，不调用旧 Agent skills 接口。 */
     saveSkill?(item: LibraryItem): Promise<void>;
     /** 数据任务提供：创建当前账号的独立素材副本并等待持久化。 */
     saveAsset?(item: LibraryItem): Promise<void>;
