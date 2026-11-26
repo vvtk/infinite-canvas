@@ -1,10 +1,10 @@
 import { z } from "zod";
 import type { StorageAdapter } from "@infinite-canvas/shared/storage";
-import { canvasDocumentSchema, canvasNodeSchema, nodeMetadataSchema } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { mapCanvasResources } from "@infinite-canvas/shared/canvas/ops/archive-resources";
 import { applyOps } from "@infinite-canvas/shared/canvas/ops/apply";
-import { archiveResources, type ArchiveResource } from "@infinite-canvas/shared/work-archive";
+import type { ArchiveResource } from "@infinite-canvas/shared/work-archive";
 import { assetLibraryKey, assetLibrarySchema, assetResources, assetSchema, generationResources, portableGenerationRecord } from "@infinite-canvas/shared/sync-records";
+import { convertLegacyCanvasNode, parsePortableCanvasDocument, portableCanvasResources, portableCanvasNodeSchema } from "./legacy-canvas";
 import { assertPortableData } from "./contracts";
 
 export const cloudRecordSchema = z.object({
@@ -26,11 +26,11 @@ function canvasData(data: Record<string, unknown>) {
     const legacy = data.schemaVersion === undefined;
     if (!Array.isArray(data.nodes)) throw new Error("画布节点格式不支持");
     const nodes = data.nodes.map((input) => {
+        if (legacy) return convertLegacyCanvasNode(input);
         if (!input || typeof input !== "object") throw new Error("画布节点格式不支持");
         const node = input as Record<string, unknown>;
         const raw = (node.metadata ?? {}) as Record<string, unknown>;
-        if (legacy && !["text", "image", "video", "audio", "group"].includes(String(node.type))) throw new Error("旧画布包含不支持的节点，请在旧版导出恢复");
-        const metadata = legacy ? Object.fromEntries(Object.keys(nodeMetadataSchema.shape).filter((key) => key in raw).map((key) => [key, raw[key]])) : { ...raw };
+        const metadata = { ...raw };
         for (const key of ["tasks", "webVideoTask", "webVideoSubmissionId", "errorDetails"]) delete metadata[key];
         if (metadata.status === "loading") metadata.status = "idle";
         if (["image", "video", "audio"].includes(String(node.type)) && metadata.storageKey) metadata.content = "";
@@ -38,17 +38,9 @@ function canvasData(data: Record<string, unknown>) {
             if (!image || typeof image !== "object") throw new Error("图片格式不支持");
             return { ...image, ...(image.storageKey && { content: "" }), ...(image.status === "loading" && { status: "idle" }) };
         });
-        if (legacy && Array.isArray(metadata.references)) metadata.references = metadata.references.map((ref) => {
-            if (typeof ref !== "string") throw new Error("旧参考图格式不支持");
-            if (/^(image|video|audio|video-reference|audio-reference|file):/.test(ref)) {
-                if (ref.startsWith("file:")) throw new Error("旧附件类型无法确认，请在旧版导出恢复");
-                return { kind: ref.startsWith("image:") ? "image" : /^(audio|audio-reference):/.test(ref) ? "audio" : "video", storageKey: ref };
-            }
-            return { kind: "image", url: ref };
-        });
-        return canvasNodeSchema.parse({ ...node, metadata });
+        return portableCanvasNodeSchema.parse({ ...node, metadata });
     });
-    const document = canvasDocumentSchema.parse({
+    const document = parsePortableCanvasDocument({
         schemaVersion: 1, id: data.id, title: data.title, createdAt: data.createdAt, updatedAt: data.updatedAt,
         nodes, connections: data.connections, ...(data.pluginDomains !== undefined && { pluginDomains: data.pluginDomains }),
     });
@@ -80,7 +72,7 @@ export function portableRecord(input: unknown): CloudRecord {
 
 export function recordResources(record: CloudRecord): ArchiveResource[] {
     if (record.deleted) return [];
-    if (record.domain === "canvas") return [...archiveResources({ kind: "canvas", document: canvasDocumentSchema.parse(record.data), threads: [] }).values()];
+    if (record.domain === "canvas") return portableCanvasResources(parsePortableCanvasDocument(record.data));
     if (record.domain === "assets") return assetResources(assetSchema.parse(record.data));
     const kind = record.domain === "image-workbench" ? "image" : "video";
     return generationResources(kind, portableGenerationRecord(kind, record.data));
