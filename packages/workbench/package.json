@@ -66,6 +66,7 @@
   "exports": {
     "./env": "./src/vite-env.d.ts",
     "./llmroam": "./src/features/llmroam/cloud-bridge.ts",
+    "./llmroam/session": "./src/features/llmroam/session.ts",
     "./llmroam/ui": "./src/features/llmroam/ui.tsx",
     "./styles/*": "./src/styles/*",
     "./components/*": "./src/components/*.tsx",

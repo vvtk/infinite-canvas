@@ -2,6 +2,8 @@ import { create } from "zustand";
 import { cloudRequest, CloudError } from "./api";
 import { getSession, rotateSession, updateSessionRole, restoreGuestRequests } from "./session-context";
 
+export { getSession, subscribe } from "./session-context";
+
 export type LocalUser = {
     id: string; displayId?: string; username: string; displayName: string; avatarUrl: string;
     role?: number; points?: number; usedPoints?: number; isAdmin?: boolean; authorizationId?: number;

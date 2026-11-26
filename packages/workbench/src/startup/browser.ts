@@ -11,6 +11,8 @@ import { loadWorkspaceConfig } from "../stores/use-workspace-config-store";
 import { initializeStorageInspection } from "../services/storage-inspection/runtime";
 import { createBrowserStorageInspection } from "../services/storage-inspection/browser";
 
+export { selectBrowserDataNamespace } from "../utils/indexed-db";
+
 export async function startBrowser() {
     await prepareBrowserStorage();
     const storage = createBrowserStorage();

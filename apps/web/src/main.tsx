@@ -1,4 +1,4 @@
-import { startBrowser } from "@infinite-canvas/workbench/startup/browser";
+import { selectBrowserDataNamespace, startBrowser } from "@infinite-canvas/workbench/startup/browser";
 
 import { CANVAS_CLOUD_ENABLED } from "./constant/runtime-config";
 
@@ -9,23 +9,24 @@ async function start() {
         return;
     }
 
-    const { accountCloudAdapter, bootstrapAccount, initializeAccountSession } = await import("@infinite-canvas/workbench/llmroam");
-    const { selectBrowserDataNamespace } = await import("@infinite-canvas/workbench/services/cloud-data");
+    const { getSession, initializeAccountSession, subscribe } = await import("@infinite-canvas/workbench/llmroam/session");
     await initializeAccountSession();
-    const session = accountCloudAdapter.getSession();
+    const session = getSession();
     selectBrowserDataNamespace(session);
 
     const lifetime = new AbortController();
     let switching = false;
     let disposeCloud: (() => Promise<void>) | undefined;
-    accountCloudAdapter.subscribe(() => {
-        if (switching || session.key === accountCloudAdapter.getSession().key) return;
+    subscribe(() => {
+        if (switching || session.key === getSession().key) return;
         switching = true;
         lifetime.abort();
         document.getElementById("root")!.hidden = true;
         void Promise.resolve(disposeCloud?.()).finally(() => location.reload());
     });
     await startBrowser();
+    if (switching) return;
+    const { accountCloudAdapter, bootstrapAccount } = await import("@infinite-canvas/workbench/llmroam");
     if (switching) return;
     await bootstrapAccount();
     if (switching) return;

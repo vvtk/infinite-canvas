@@ -5,7 +5,7 @@
 ## 启动顺序
 
 1. 等账号适配器完成 session 初始化。
-2. 从 `@infinite-canvas/workbench/services/cloud-data` 导入并调用 `selectBrowserDataNamespace(account.getSession())`。
+2. 从 `@infinite-canvas/workbench/startup/browser` 导入并调用 `selectBrowserDataNamespace(getSession())`。
 3. 调用默认 `startBrowser()`；不需要替换 prepareStorage/createStorage。
 4. 使用启动后选定的 `StorageAdapter` 构造 `namespace = { key: session.key, userId: session.userId, storage }`。
 5. 调用 `createCloudData({ account, namespace, flushLocal, onApplied, downloadMedia })`；入口按业务需要调用返回的 `syncNow()`。
