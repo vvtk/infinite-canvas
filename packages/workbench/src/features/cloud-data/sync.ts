@@ -2,6 +2,7 @@ import { z } from "zod";
 import { blobSha256 } from "@infinite-canvas/shared/utils/sha256";
 import { archiveResourceId, archiveResourceSchema, type ArchiveResource } from "@infinite-canvas/shared/work-archive";
 import { assertDataOwner, type DataAccountAdapter, type DataNamespace } from "./contracts";
+import { acknowledgeCloudDeletion, readCloudDeletions, stageCloudDeletion } from "./deletions";
 import { applyCloudRecord, cloudRecordSchema, portableRecord, readCloudRecords, recordHash, recordKey, recordResources, resourceStore, type CloudDomain, type CloudRecord } from "./records";
 
 const baselineSchema = z.object({ revision: z.number().int().nonnegative(), hash: z.string() });
@@ -67,6 +68,7 @@ export function createCloudData(options: {
         const records = new Map((await readCloudRecords(storage)).map((record) => [recordKey(record), record]));
         checkpoint();
         for (const [key, deletion] of Object.entries(state.deletions)) records.set(key, deletion);
+        for (const [key, intent] of await readCloudDeletions(storage.preferences)) records.set(key, intent.record);
         return records;
     }
     async function ensureMedia(record: CloudRecord) {
@@ -133,6 +135,7 @@ export function createCloudData(options: {
             const base = state.baselines[key];
             if (base && base.revision >= remote.revision) continue;
             const local = (await current(state)).get(key) ?? null;
+            const deletion = (await readCloudDeletions(storage.preferences)).get(key);
             if (state.conflicts[key] || (local && recordHash(local) !== hash && (!base || recordHash(local) !== base.hash))) {
                 state.conflicts[key] = { local, remote };
             } else {
@@ -145,6 +148,7 @@ export function createCloudData(options: {
                     checkpoint();
                     await applyCloudRecord(storage, remote);
                     delete state.deletions[key];
+                    if (deletion) await acknowledgeCloudDeletion(storage.preferences, key, deletion.operationId);
                     checkpoint();
                     await options.onApplied?.();
                     receipt.pulled++;
@@ -160,7 +164,11 @@ export function createCloudData(options: {
         for (const [key, record] of await current(state)) {
             if (state.conflicts[key]) continue;
             const base = state.baselines[key], hash = recordHash(record);
-            if (base?.hash === hash) continue;
+            const deletion = (await readCloudDeletions(storage.preferences)).get(key);
+            if (base?.hash === hash) {
+                if (record.deleted && deletion) await acknowledgeCloudDeletion(storage.preferences, key, deletion.operationId);
+                continue;
+            }
             const media: string[] = [];
             for (const ref of recordResources(record)) media.push(await uploadMedia(ref));
             // 先重读，避免上传原件时用户已删改的旧快照再次写入云端。
@@ -170,6 +178,7 @@ export function createCloudData(options: {
                 const result = z.object({ revision: z.number().int().positive() }).parse(await request("/sync/records", { ...record, media, baseRevision: base?.revision ?? 0 }, "POST"));
                 state.baselines[key] = { revision: result.revision, hash };
                 if (record.deleted) delete state.deletions[key];
+                if (record.deleted && deletion) await acknowledgeCloudDeletion(storage.preferences, key, deletion.operationId);
                 await save(state);
                 receipt.pushed++;
             } catch (error) {
@@ -192,8 +201,7 @@ export function createCloudData(options: {
             return serialize(async () => {
                 const state = await load();
                 const record = portableRecord({ domain, id, revision: 0, deleted: true, data: null, media: [] });
-                state.deletions[recordKey(record)] = record;
-                await save(state);
+                await stageCloudDeletion(storage.preferences, domain, id);
                 checkpoint();
                 await applyCloudRecord(storage, record);
                 checkpoint();
@@ -206,6 +214,7 @@ export function createCloudData(options: {
                 const state = await load(), conflict = state.conflicts[key];
                 if (!conflict) throw new Error("冲突已处理，请重新加载");
                 if (choice === "remote") {
+                    const deletion = (await readCloudDeletions(storage.preferences)).get(key);
                     // 比较当前值，用户解决冲突期间的新编辑必须重新确认。
                     const before = (await current(state)).get(key) ?? null;
                     if ((before ? recordHash(before) : null) !== (conflict.local ? recordHash(conflict.local) : null)) throw new Error("本地内容已编辑，请重新同步后确认冲突");
@@ -217,6 +226,7 @@ export function createCloudData(options: {
                     checkpoint();
                     await options.onApplied?.();
                     delete state.deletions[key];
+                    if (deletion) await acknowledgeCloudDeletion(storage.preferences, key, deletion.operationId);
                 } else if (!(await current(state)).has(key)) {
                     throw new Error("本地缺项不能代表删除，请明确调用 deleteRecord");
                 }
