@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { cloudRequest, CloudError } from "./api";
-import { getSession, rotateSession, updateSessionRole } from "./session-context";
+import { getSession, rotateSession, updateSessionRole, restoreGuestRequests } from "./session-context";
 
 export type LocalUser = {
     id: string; displayId?: string; username: string; displayName: string; avatarUrl: string;
@@ -25,7 +25,8 @@ export const useUserStore = create<{
     },
     clearSession() {
         set({ user: null, status: "guest", error: "" });
-        rotateSession(null);
+        if (getSession().userId !== null) rotateSession(null);
+        else restoreGuestRequests();
     },
 }));
 export const getAccount = () => useUserStore.getState().user?.id || "guest";
@@ -40,9 +41,12 @@ export function initializeAccountSession() {
             if (session.user) useUserStore.getState().setUser(session.user);
             else useUserStore.getState().clearSession();
         } catch (error) {
-            if (getSession().key !== key) return;
+            if (getSession().key !== key || (error instanceof Error && error.name === "AbortError")) return;
             if (error instanceof CloudError && error.status === 401) useUserStore.getState().clearSession();
-            else useUserStore.setState({ user: null, status: "offline", error: error instanceof Error ? error.message : "暂时无法连接账号服务" });
+            else useUserStore.setState(state => ({
+                status: state.user ? "authenticated" : state.status === "loading" ? "offline" : state.status,
+                error: `${error instanceof Error ? error.message : "暂时无法连接账号服务"}，请重试连接。`,
+            }));
         }
     })().finally(() => { initializing = undefined; });
     return initializing;

@@ -1,6 +1,7 @@
+import localforage from "localforage";
 import { create } from "zustand";
 import type { ModelCapability } from "@infinite-canvas/shared/models";
-import { useConfigStore, encodeGroupModel, type AiConfig } from "@workbench/stores/use-config-store";
+import { useConfigStore, encodeGroupModel, decodeGroupModel, defaultConfig, type AiConfig } from "@workbench/stores/use-config-store";
 import { cloudRequest } from "./api";
 import { accountChannelPrefix, setupAccountChannel } from "./credentials";
 import { getSession, subscribe } from "./session-context";
@@ -13,58 +14,208 @@ export type SystemChannelSnapshot = {
         defaults: Record<string, string | boolean>;
     };
 };
-export const useSystemChannelStore = create<{ snapshot: SystemChannelSnapshot | null; loading: boolean; error: string }>(() => ({ snapshot: null, loading: false, error: "" }));
-let pending: { key: string; promise: Promise<void> } | undefined;
-let sessionKey = getSession().key;
-subscribe(() => {
-    if (sessionKey !== getSession().key) {
-        sessionKey = getSession().key;
-        pending = undefined;
-        useSystemChannelStore.setState({ snapshot: null, loading: false, error: "" });
-    }
-});
-export function refreshSystemChannel() {
-    const session = getSession();
-    if (!session.userId) return Promise.resolve();
-    if (pending?.key === session.key) return pending.promise;
-    useSystemChannelStore.setState({ loading: true, error: "" });
-    const promise = cloudRequest<SystemChannelSnapshot>("/system-channel").then(snapshot => {
-        if (getSession().key === session.key) useSystemChannelStore.setState({ snapshot });
-    }).catch(error => {
-        if (getSession().key === session.key) useSystemChannelStore.setState({ error: error instanceof Error ? error.message : "系统渠道加载失败" });
-        throw error;
-    }).finally(() => {
-        if (pending?.promise === promise) pending = undefined;
-        if (getSession().key === session.key) useSystemChannelStore.setState({ loading: false });
-    });
-    pending = { key: session.key, promise };
-    return promise;
-}
-/** Only fields supported by the current workbench are applied. */
+export const systemSelectionKeys = ["imageModel", "videoModel", "textModel", "audioModel"] as const;
 export const systemPreferenceKeys = [
-    "quality", "size", "background", "count", "canvasImageCount", "videoSeconds", "vquality",
+    "quality", "size", "background", "count", "canvasImageCount", "videoSize", "videoSeconds", "vquality",
     "videoGenerateAudio", "videoWatermark", "videoMode", "audioVoice", "audioFormat", "audioSpeed",
     "audioInstructions", "reasoningEffort",
 ] as const satisfies readonly (keyof AiConfig)[];
-export async function activateSystemChannel() {
-    const key = getSession().key;
-    await Promise.all([setupAccountChannel(), refreshSystemChannel()]);
-    if (getSession().key !== key) return;
-    const snapshot = useSystemChannelStore.getState().snapshot;
-    const channel = useConfigStore.getState().config.channels.find(item => item.id === `${accountChannelPrefix}${getSession().userId}`);
-    if (!snapshot || !channel) return;
-    const group = channel.groups[0];
+const preferenceKeys = [...systemSelectionKeys, ...systemPreferenceKeys];
+export type SystemPreferenceKey = typeof preferenceKeys[number];
+type Overrides = Partial<Record<SystemPreferenceKey, string>>;
+const capabilitySettings = {
+    image: ["quality", "size", "background", "count", "canvasImageCount"],
+    video: ["videoSize", "videoSeconds", "vquality", "videoGenerateAudio", "videoWatermark", "videoMode"],
+    text: ["reasoningEffort"],
+    audio: ["audioVoice", "audioFormat", "audioSpeed", "audioInstructions"],
+} as const satisfies Record<ModelCapability, readonly SystemPreferenceKey[]>;
+// Deliberately independent of the rotating business-data/session namespace.
+const preferences = localforage.createInstance({ name: "infinite-canvas-v1:account-preferences", storeName: "system_overrides" });
+export const useSystemChannelStore = create<{
+    snapshot: SystemChannelSnapshot | null; loading: boolean; error: string;
+    overrides: Overrides; preferencesReady: boolean;
+}>(() => ({ snapshot: null, loading: false, error: "", overrides: {}, preferencesReady: false }));
+let pending: { key: string; promise: Promise<void> } | undefined;
+let loadingPreferences: { key: string; promise: Promise<void> } | undefined;
+let saved = Promise.resolve();
+let applying = false;
+let sessionKey = getSession().key;
+function sanitize(value: unknown): Overrides {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+    return Object.fromEntries(preferenceKeys.flatMap(field => {
+        const entry = (value as Record<string, unknown>)[field];
+        return valid(field, entry) ? [[field, entry]] : [];
+    }));
+}
+function valid(field: SystemPreferenceKey, value: unknown): value is string {
+    return typeof value === "string" && (field !== "reasoningEffort" || ["auto", "low", "medium", "high", "xhigh"].includes(value));
+}
+function preferenceError(error: unknown) {
+    useSystemChannelStore.setState({ error: error instanceof Error ? error.message : "账号模型偏好保存失败" });
+}
+function persistOverrides() {
+    const userId = getSession().userId;
+    if (!userId) return Promise.resolve();
+    const overrides = sanitize(useSystemChannelStore.getState().overrides);
+    // Serialize saves and reads so fast account switches cannot read stale preferences.
+    const write = saved.catch(() => undefined).then(async () => {
+        await preferences.setItem(`v1:${userId}`, overrides);
+    });
+    saved = write;
+    return write;
+}
+export function flushSystemPreferences() {
+    // Retry the latest in-memory record on logout, but never overwrite an unloaded account.
+    return useSystemChannelStore.getState().preferencesReady ? persistOverrides() : saved;
+}
+export function loadSystemPreferences() {
+    const session = getSession();
+    if (!session.userId || useSystemChannelStore.getState().preferencesReady) return Promise.resolve();
+    if (loadingPreferences?.key === session.key) return loadingPreferences.promise;
+    const promise = saved.catch(() => undefined).then(async () => {
+        const stored = await preferences.getItem<unknown>(`v1:${session.userId}`);
+        if (getSession().key === session.key) useSystemChannelStore.setState({ overrides: sanitize(stored), preferencesReady: true });
+    }).finally(() => {
+        if (loadingPreferences?.promise === promise) loadingPreferences = undefined;
+    });
+    loadingPreferences = { key: session.key, promise };
+    return promise;
+}
+subscribe(() => {
+    if (sessionKey === getSession().key) return;
+    sessionKey = getSession().key;
+    pending = undefined;
+    loadingPreferences = undefined;
+    useSystemChannelStore.setState({ snapshot: null, loading: false, error: "", overrides: {}, preferencesReady: false });
+});
+function accountGroupId() {
+    return `${accountChannelPrefix}${getSession().userId}:models`;
+}
+function isAccountSelection(value: string) {
+    return decodeGroupModel(value)?.groupId === accountGroupId();
+}
+/** Automatic application leaves private and unresolved non-account selections untouched. */
+export function applySystemPreferences(force = false) {
+    const { snapshot, overrides, preferencesReady } = useSystemChannelStore.getState();
+    if (!snapshot || !preferencesReady || !getSession().userId) return;
+    const config = useConfigStore.getState().config;
+    const group = config.channels.find(item => item.id === `${accountChannelPrefix}${getSession().userId}`)?.groups[0];
     if (!group) return;
     const patch: Partial<AiConfig> = {};
     for (const capability of ["image", "video", "text", "audio"] as const) {
         const field = `${capability}Model` as const;
-        const name = snapshot.data.defaults[field];
+        const current = config[field];
+        const managed = decodeGroupModel(current)?.groupId.startsWith(accountChannelPrefix);
+        if (!force && current && !managed) continue;
+        const name = overrides[field] ?? snapshot.data.defaults[field];
         const model = snapshot.data.models.find(item => item.name === name && item.capability === capability && snapshot.data.enabledModels.includes(item.name));
-        if (model && group.models.some(item => item.name === model.name)) patch[field] = encodeGroupModel(group.id, model.name);
+        // An unavailable override stays persisted, but cannot silently generate with a different model.
+        const selection = model && group.models.some(item => item.name === model.name) ? encodeGroupModel(group.id, model.name) : "";
+        patch[field] = selection;
+        if (!selection) continue;
+        for (const setting of capabilitySettings[capability]) {
+            const value = overrides[setting] ?? snapshot.data.defaults[setting] ?? defaultConfig[setting];
+            if (valid(setting, value)) Object.assign(patch, { [setting]: value });
+        }
     }
-    for (const field of systemPreferenceKeys) {
-        const value = snapshot.data.defaults[field];
-        if (typeof value === "string" && (field !== "reasoningEffort" || ["auto", "low", "medium", "high", "xhigh"].includes(value))) Object.assign(patch, { [field]: value });
-    }
-    useConfigStore.setState(state => ({ config: { ...state.config, ...patch } }));
+    if (!Object.entries(patch).some(([field, value]) => config[field as keyof AiConfig] !== value)) return;
+    applying = true;
+    try { useConfigStore.setState({ config: { ...config, ...patch } }); }
+    finally { applying = false; }
+}
+/** Tracks workbench edits only while their capability uses the current account channel. */
+export function observeSystemPreferences() {
+    return useConfigStore.subscribe((state, previous) => {
+        if (applying || !getSession().userId || !useSystemChannelStore.getState().preferencesReady) return;
+        const config = state.config;
+        const before = previous.config;
+        if (config === before) return;
+        const overrides = { ...useSystemChannelStore.getState().overrides };
+        let changed = false;
+        for (const capability of ["image", "video", "text", "audio"] as const) {
+            const field = `${capability}Model` as const;
+            if (!config[field] && isAccountSelection(before[field]) && config.channels === before.channels) {
+                overrides[field] = "";
+                changed = true;
+                continue;
+            }
+            if (!isAccountSelection(config[field])) continue;
+            // Channel hydration/model refresh must not become a user override.
+            if (config.channels === before.channels && config[field] !== before[field]) {
+                overrides[field] = decodeGroupModel(config[field])!.model;
+                changed = true;
+            }
+            if (config[field] !== before[field]) continue;
+            for (const setting of capabilitySettings[capability]) {
+                if (config[setting] !== before[setting]) {
+                    overrides[setting] = config[setting];
+                    changed = true;
+                }
+            }
+        }
+        if (changed) {
+            useSystemChannelStore.setState({ overrides });
+            void persistOverrides().catch(preferenceError);
+        }
+        applySystemPreferences();
+    });
+}
+export async function updateSystemPreference(field: SystemPreferenceKey, value: string | undefined) {
+    const key = getSession().key;
+    await loadSystemPreferences();
+    if (!getSession().userId || getSession().key !== key) return;
+    if (value !== undefined && !valid(field, value)) throw new Error("无效的系统渠道偏好");
+    const overrides = { ...useSystemChannelStore.getState().overrides };
+    if (value === undefined) delete overrides[field];
+    else overrides[field] = value;
+    useSystemChannelStore.setState({ overrides });
+    const saved = persistOverrides();
+    applySystemPreferences();
+    await saved;
+}
+export async function resetSystemPreferences() {
+    const key = getSession().key;
+    await loadSystemPreferences();
+    if (!getSession().userId || getSession().key !== key) return;
+    useSystemChannelStore.setState({ overrides: {} });
+    const saved = persistOverrides();
+    applySystemPreferences();
+    await saved;
+}
+export function refreshSystemChannel(force = false) {
+    const session = getSession();
+    if (!session.userId) return Promise.resolve();
+    if (!force && pending?.key === session.key) return pending.promise;
+    useSystemChannelStore.setState({ loading: true, error: "" });
+    const promise = Promise.all([
+        cloudRequest<SystemChannelSnapshot>("/system-channel"),
+        loadSystemPreferences(),
+    ]).then(([snapshot]) => {
+        if (getSession().key !== session.key || pending?.promise !== promise) return;
+        useSystemChannelStore.setState({ snapshot });
+        applySystemPreferences();
+    }).catch(error => {
+        if (getSession().key === session.key && pending?.promise === promise) preferenceError(error);
+        throw error;
+    }).finally(() => {
+        if (pending?.promise === promise) {
+            pending = undefined;
+            if (getSession().key === session.key) useSystemChannelStore.setState({ loading: false });
+        }
+    });
+    pending = { key: session.key, promise };
+    return promise;
+}
+export async function initializeSystemChannel() {
+    const key = getSession().key;
+    await loadSystemPreferences();
+    if (getSession().key !== key) return;
+    await Promise.all([setupAccountChannel(), refreshSystemChannel()]);
+    if (getSession().key === key) applySystemPreferences();
+}
+/** Explicit user action may switch private selections; automatic startup never does. */
+export async function activateSystemChannel() {
+    const key = getSession().key;
+    await initializeSystemChannel();
+    if (getSession().key === key) applySystemPreferences(true);
 }

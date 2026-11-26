@@ -13,9 +13,11 @@ export async function cloudRequest<T>(path: string, body?: unknown, method = bod
         headers: body === undefined ? {} : { "Content-Type": "application/json" },
         body: body === undefined ? undefined : JSON.stringify(body),
     });
+    requestSignal?.throwIfAborted();
     if (response.status === 401 && key === getSession().key && path !== "/auth/logout") {
+        const authenticated = getSession().userId !== null;
         useUserStore.getState().clearSession();
-        window.dispatchEvent(new Event("canvas-session-expired"));
+        if (authenticated) window.dispatchEvent(new Event("canvas-session-expired"));
     }
     if (!response.headers.get("content-type")?.includes("application/json")) throw new CloudError(response.status === 401 ? 401 : 503, "云服务尚未配置");
     const data = await response.json();
