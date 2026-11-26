@@ -2,23 +2,8 @@ import type { ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { CanvasNodeType, type CanvasNodeData } from "@infinite-canvas/shared/canvas/schema/canvas";
 import type { CanvasDocumentOp } from "@infinite-canvas/shared/canvas/ops/apply";
+import { canvasImagePrimaryMetadata } from "@infinite-canvas/shared/canvas/ops/images";
 import { fitNodeSize } from "@workbench/lib/canvas/canvas-node-size";
-
-type ImageSlot = NonNullable<NonNullable<ReadonlyCanvasNode["metadata"]>["images"]>[number];
-
-function primaryImageMetadata(image?: ImageSlot) {
-    return {
-        content: image?.content,
-        storageKey: image?.storageKey,
-        naturalWidth: image?.naturalWidth,
-        naturalHeight: image?.naturalHeight,
-        bytes: image?.bytes,
-        mimeType: image?.mimeType,
-        primaryImageId: image?.id,
-        status: image?.status ?? "idle",
-        errorDetails: image?.errorDetails,
-    };
-}
 
 export function buildImageSlotSelection(node: ReadonlyCanvasNode, slotId: string): CanvasDocumentOp {
     const image = node.metadata?.images?.find((item) => item.id === slotId);
@@ -28,7 +13,7 @@ export function buildImageSlotSelection(node: ReadonlyCanvasNode, slotId: string
     return { type: "update_node", id: node.id, patch: {
         ...size,
         position: { x: node.position.x + (node.width - size.width) / 2, y: node.position.y + (node.height - size.height) / 2 },
-    }, metadata: primaryImageMetadata(image) };
+    }, metadata: canvasImagePrimaryMetadata(image) };
 }
 
 export function buildImageSlotRemoval(node: ReadonlyCanvasNode, slotId: string): CanvasDocumentOp {
@@ -40,7 +25,7 @@ export function buildImageSlotRemoval(node: ReadonlyCanvasNode, slotId: string):
         images,
         tasks: node.metadata?.tasks?.filter((binding) => binding.slotId !== slotId),
         count: images.length,
-        ...(removedPrimary ? primaryImageMetadata(images[0]) : {}),
+        ...(removedPrimary ? canvasImagePrimaryMetadata(images.find((image) => image.status === "success" && (image.storageKey || image.content)) ?? images[0]) : {}),
     } };
 }
 
@@ -63,13 +48,14 @@ export function buildImageSlotCopy(node: ReadonlyCanvasNode, slotId: string, id:
             bytes: image.bytes,
             mimeType: image.mimeType,
             status: "success",
-            prompt: node.metadata?.prompt,
-            generationType: node.metadata?.generationType,
-            model: node.metadata?.model,
-            size: node.metadata?.size,
-            quality: node.metadata?.quality,
-            background: node.metadata?.background,
-            references: node.metadata?.references?.slice(),
+            prompt: image.generation?.prompt ?? node.metadata?.prompt,
+            generationType: image.generation?.generationType ?? node.metadata?.generationType,
+            model: image.generation?.model ?? node.metadata?.model,
+            size: image.generation?.size ?? node.metadata?.size,
+            quality: image.generation?.quality ?? node.metadata?.quality,
+            background: image.generation?.background ?? node.metadata?.background,
+            systemPrompt: image.generation?.systemPrompt,
+            references: (image.generation?.references ?? node.metadata?.references)?.map((ref) => ({ ...ref })),
         },
     };
 }

@@ -12,11 +12,6 @@ export type CanvasNodeStatus = z.infer<typeof nodeStatusSchema>;
 export const generationModeSchema = z.enum(["text", "image", "video", "audio"]);
 export type CanvasGenerationMode = z.infer<typeof generationModeSchema>;
 export type CanvasImageGenerationType = "generation" | "edit";
-export const nodeImageSchema = z.object({
-    id: z.string(), status: nodeStatusSchema, errorDetails: z.string().optional(), content: z.string(),
-    storageKey: z.string().optional(), naturalWidth: z.number(), naturalHeight: z.number(), bytes: z.number(), mimeType: z.string(),
-});
-export type CanvasNodeImage = z.infer<typeof nodeImageSchema>;
 export const nodeTextSchema = z.object({ id: z.string(), status: nodeStatusSchema, errorDetails: z.string().optional(), content: z.string() });
 export type CanvasNodeText = z.infer<typeof nodeTextSchema>;
 const mediaKindSchema = z.enum(["image", "video", "audio"]);
@@ -25,6 +20,18 @@ export const canvasMediaReferenceSchema = z.union([
     z.object({ kind: mediaKindSchema, url: z.string().min(1) }).strict(),
 ]);
 export type CanvasMediaReference = z.infer<typeof canvasMediaReferenceSchema>;
+export const imageGenerationSnapshotSchema = z.object({
+    generationType: z.enum(["generation", "edit"]), prompt: z.string(), model: z.string(),
+    size: z.string(), quality: z.string(), background: z.string(), systemPrompt: z.string().optional(),
+    references: z.array(canvasMediaReferenceSchema),
+});
+export type CanvasImageGenerationSnapshot = z.infer<typeof imageGenerationSnapshotSchema>;
+export const nodeImageSchema = z.object({
+    id: z.string(), status: nodeStatusSchema, errorDetails: z.string().optional(), content: z.string(),
+    generation: imageGenerationSnapshotSchema.optional(),
+    storageKey: z.string().optional(), naturalWidth: z.number(), naturalHeight: z.number(), bytes: z.number(), mimeType: z.string(),
+});
+export type CanvasNodeImage = z.infer<typeof nodeImageSchema>;
 export const webVideoTaskSchema = z.object({
     projectId: z.string().min(1), nodeId: z.string().min(1), sourceId: z.string().min(1), runId: z.string().min(1), id: z.string().min(1),
     model: z.string().refine((value) => {
@@ -84,6 +91,9 @@ export const nodeMetadataSchema = z.object({
     webVideoTask: webVideoTaskSchema.optional(),
     groupId: z.string().optional(),
     interactive: z.boolean().optional(),
+    panelPinned: z.boolean().optional(),
+    imageOutputNodeId: z.string().optional(),
+    imageGenerationSourceId: z.string().optional(),
 }).passthrough();
 export type CanvasNodeMetadata = z.infer<typeof nodeMetadataSchema>;
 export type CanvasTaskBinding = NonNullable<CanvasNodeMetadata["tasks"]>[number];
@@ -97,7 +107,7 @@ export const canvasNodeSchema = z.object({
     width: z.number().finite().positive(), height: z.number().finite().positive(), metadata: nodeMetadataSchema.optional(),
 });
 export type CanvasNodeData = z.infer<typeof canvasNodeSchema>;
-export const connectionSchema = z.object({ id: z.string(), fromNodeId: z.string(), toNodeId: z.string() });
+export const connectionSchema = z.object({ id: z.string(), fromNodeId: z.string(), toNodeId: z.string(), uploadedReference: z.boolean().optional() });
 export type CanvasConnection = z.infer<typeof connectionSchema>;
 export const canvasGraphSchema = z.object({ nodes: z.array(canvasNodeSchema), connections: z.array(connectionSchema) });
 export type CanvasGraph = z.infer<typeof canvasGraphSchema>;

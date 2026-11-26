@@ -1,3 +1,4 @@
+import { CANVAS_ASSET_DRAG_TYPE, parseCanvasAssetDrag, resolveCanvasAssetDrag } from "@workbench/lib/canvas/canvas-asset-transfer";
 import { models } from "@workbench/services/api/models/runtime";
 import { PluginPanels } from "@workbench/components/plugins/plugin-contributions";
 import { getPluginErrorMessage, PluginError } from "@infinite-canvas/shared/plugins";
@@ -974,7 +975,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
 
             if (isModifierShortcut && !event.altKey && key === "v") {
                 event.preventDefault();
-                void pasteClipboard();
+                if (!event.repeat) void pasteClipboard();
                 return;
             }
 
@@ -1044,6 +1045,16 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
     const handleDrop = useCallback(
         (event: ReactDragEvent<HTMLDivElement>) => {
             event.preventDefault();
+            const dragData = event.dataTransfer.getData(CANVAS_ASSET_DRAG_TYPE);
+            if (dragData) {
+                const drag = parseCanvasAssetDrag(dragData);
+                if (!drag) return;
+                const position = screenToCanvas(event.clientX, event.clientY);
+                void resolveCanvasAssetDrag(drag, commandOptions.scope.signal)
+                    .then((asset) => executeCommand(canvasInsertAsset, { asset, position }, commandOptions))
+                    .catch((error) => { if (!commandOptions.scope.signal.aborted) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); });
+                return;
+            }
             const files = Array.from(event.dataTransfer.files).filter(
                 (item) => item.type.startsWith("image/") || item.type.startsWith("video/") || isAudioFile(item),
             );
@@ -1150,11 +1161,11 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                             isConnectionTarget={connectionTargetNodeId === node.id}
                             isConnecting={Boolean(connectingParams)}
                             referenceSelectionState={!referenceConnectedNodeIds ? undefined : node.id === referencePickerNodeId ? "target" : referenceConnectedNodeIds.has(node.id) || !isCanvasReferenceNode(node, nodes) ? "disabled" : "available"}
-                            showPanel={!fullscreenNode && !isNodeResizing && dialogNodeId === node.id && !selectionBox && !getNodeDefinition(node.type)?.hidePanel}
+                            showPanel={!fullscreenNode && !isNodeResizing && (dialogNodeId === node.id || Boolean(node.metadata?.panelPinned && getNodeDefinition(node.type)?.useBuiltinPanel)) && !referencePickerNodeId && !selectionBox && !getNodeDefinition(node.type)?.hidePanel}
                             isGroupDropTarget={dropTargetGroupId === node.id}
                             pluginHost={pluginHost}
                             registryVersion={nodeRegistryVersion}
-                            renderPanel={dialogNodeId === node.id ? renderPluginPanel : undefined}
+                            renderPanel={renderPluginPanel}
                             onMouseDown={handleNodeMouseDown}
                             onSelectCapture={handleNodeSelectCapture}
                             onHoverStart={handleNodeHoverStart}

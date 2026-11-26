@@ -1,9 +1,10 @@
-import { FileText, Image as ImageIcon, Music2, Plus, Puzzle, Video, X } from "lucide-react";
+import { ChevronDown, FileText, Image as ImageIcon, Music2, Plus, Puzzle, Upload, Video, X } from "lucide-react";
 import { HoverCard } from "radix-ui";
 import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
+import { hostActions } from "@workbench/lib/canvas/host-actions";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { MediaPlayer } from "@workbench/components/media-player";
 import { readNodeResource, useNodeRegistryVersion } from "@workbench/lib/canvas/node-registry";
@@ -20,16 +21,32 @@ import type { ScopeBinding } from "@infinite-canvas/plugin-sdk/runtime";
 export function CanvasNodeReferenceBar({ nodeId, scope, nodes, connectedNodes, onDisconnect, onStartSelection }: { nodeId: string; scope: ScopeBinding; nodes: readonly ReadonlyCanvasNode[]; connectedNodes: readonly ReadonlyCanvasNode[]; onDisconnect?: (fromNodeId: string, toNodeId: string) => void; onStartSelection?: (nodeId: string) => void }) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     useNodeRegistryVersion((state) => state.version);
+    const [showCanvasReferences, setShowCanvasReferences] = useState(false);
+    const [uploading, setUploading] = useState(false);
+    const uploadInput = useRef<HTMLInputElement>(null);
     const references = connectedNodes.flatMap((sourceNode) => (sourceNode.type === CanvasNodeType.Group ? getGroupResourceNodes(sourceNode.id, nodes, "render", scope) : [sourceNode]).map((node) => ({ node, sourceNodeId: sourceNode.id })));
     return (
         <div className="mb-2">
-            <div className="mb-1.5 text-[11px] font-medium" style={{ color: theme.node.muted }}>参考内容</div>
-            <div className="thin-scrollbar flex min-h-12 gap-2 overflow-x-auto pb-1">
+            <div className="mb-1.5 flex items-center gap-2 text-[11px] font-medium" style={{ color: theme.node.muted }}>
+                <span>参考内容{references.length ? ` · ${references.length}` : ""}</span>
+                <button type="button" className="rounded px-2 py-1 hover:bg-black/5 dark:hover:bg-white/10" disabled={uploading} onClick={() => uploadInput.current?.click()}><Upload className="mr-1 inline size-3" />{uploading ? "上传中" : "上传参考"}</button>
+                <button type="button" className="rounded px-2 py-1 hover:bg-black/5 dark:hover:bg-white/10" aria-expanded={showCanvasReferences} onClick={() => setShowCanvasReferences((value) => !value)}><ChevronDown className="mr-1 inline size-3" />画布参考</button>
+                <input ref={uploadInput} type="file" multiple accept="image/*,video/*,audio/*" className="hidden" onChange={(event) => {
+                    const files = Array.from(event.target.files || []);
+                    event.target.value = "";
+                    if (!files.length || uploading) return;
+                    setUploading(true);
+                    void hostActions.nodeUploadReferences({ nodeId, files }, scope.signal).catch((error) => {
+                        if (!scope.signal.aborted) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error);
+                    }).finally(() => setUploading(false));
+                }} />
+            </div>
+            {showCanvasReferences && <div className="thin-scrollbar flex min-h-12 gap-2 overflow-x-auto pb-1">
                 {references.map(({ node, sourceNodeId }) => <ReferenceItem key={`${sourceNodeId}:${node.id}`} node={node} scope={scope} onRemove={() => onDisconnect?.(sourceNodeId, nodeId)} />)}
                 <button type="button" className="grid size-12 shrink-0 place-items-center rounded-xl border bg-transparent transition hover:opacity-70" style={{ borderColor: theme.toolbar.border, color: theme.node.muted }} title="从画布选择参考节点" onClick={() => onStartSelection?.(nodeId)}>
                     <Plus className="size-4" />
                 </button>
-            </div>
+            </div>}
         </div>
     );
 }

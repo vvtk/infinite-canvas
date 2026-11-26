@@ -10,6 +10,7 @@ type Media = { nodeId?: string; position?: Position };
 export type HostActionMap = {
     nodeSaveAsset: [Nodes, void];
     nodeSelectReferences: [Nodes, void];
+    nodeUploadReferences: [Nodes & { files: File[] }, CanvasSnapshot];
     nodeTogglePanel: [Nodes, void];
     nodeCreateImageFromText: [Nodes, CanvasSnapshot];
     nodeDownloadResource: [Nodes & { slotId?: string }, void];

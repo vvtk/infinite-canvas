@@ -1,3 +1,4 @@
+import { ContextMenu } from "radix-ui";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { CSSProperties } from "react";
 import { toast } from "sonner";
@@ -155,7 +156,7 @@ function ExpandedImageCard({ node, image, index, scope, onView, onSetPrimary, on
     const source = hasImage ? previewUrlFor(resource.storageKey) : undefined;
 
     return (
-        <div
+        <ContextMenu.Root><ContextMenu.Trigger asChild><div
             className={`absolute z-20 overflow-hidden rounded-3xl ${hasImage ? "" : "border shadow-[0_18px_50px_rgba(28,25,23,.18)]"}`}
             style={{
                     left: x,
@@ -188,6 +189,7 @@ function ExpandedImageCard({ node, image, index, scope, onView, onSetPrimary, on
                         <Copy className="size-3 shrink-0" />
                         <span className="truncate">创建副本</span>
                     </button>
+                    <button type="button" className="grid size-8 shrink-0 place-items-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10" style={{ color: theme.node.text }} title="删除这张图片" aria-label="删除这张图片" onClick={(event) => { event.stopPropagation(); onDelete(); }}><Trash2 className="size-3" /></button>
                     <button type="button" className="flex h-8 min-w-0 flex-1 items-center justify-center gap-1 rounded-lg border px-1.5 text-[10px] font-medium shadow-[0_6px_18px_rgba(15,23,42,.16)] backdrop-blur-md transition hover:scale-[1.02]" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.toolbar.activeText }} title="设为主图" onClick={(event) => (event.stopPropagation(), onSetPrimary())}>
                         <Star className="size-3 shrink-0" style={{ color: selectionColor }} />
                         <span className="truncate">设为主图</span>
@@ -195,7 +197,12 @@ function ExpandedImageCard({ node, image, index, scope, onView, onSetPrimary, on
                 </div>
             ) : null}
             {image.status === "error" ? <BatchImageFailureActions placement="right" onRetry={onRetry} onDelete={onDelete} /> : null}
-        </div>
+        </div></ContextMenu.Trigger>
+            <ContextMenu.Portal><ContextMenu.Content onMouseDown={(event) => event.stopPropagation()} onContextMenu={(event) => event.stopPropagation()} className="z-[1200] min-w-32 rounded-lg border p-1 text-sm shadow-lg" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}>
+                {hasImage && <ContextMenu.Item className="cursor-pointer rounded px-3 py-2 outline-none focus:bg-black/5 dark:focus:bg-white/10" onSelect={onDuplicate}>创建副本</ContextMenu.Item>}
+                <ContextMenu.Item className="cursor-pointer rounded px-3 py-2 outline-none focus:bg-black/5 dark:focus:bg-white/10" onSelect={onDelete}>删除这张图片</ContextMenu.Item>
+            </ContextMenu.Content></ContextMenu.Portal>
+        </ContextMenu.Root>
     );
 }
 
