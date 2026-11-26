@@ -1,4 +1,4 @@
-import { CanvasNodeType, type CanvasConnection, type CanvasNodeData, type ConnectionHandle, type ViewportTransform } from "@/types/canvas";
+import { CanvasNodeType, VIDEO_EDITOR_NODE_TYPE, type CanvasConnection, type CanvasNodeData, type ConnectionHandle, type ViewportTransform } from "@/types/canvas";
 
 export function nodeBounds(nodes: CanvasNodeData[]) {
     return nodes.reduce(
@@ -147,6 +147,9 @@ export function normalizeConnection(firstNodeId: string, secondNodeId: string, n
     if (second.type === CanvasNodeType.Config) return { fromNodeId: first.id, toNodeId: second.id };
     if (first.type === CanvasNodeType.Config && firstHandleType === "target") return { fromNodeId: second.id, toNodeId: first.id };
     if (first.type === CanvasNodeType.Config) return { fromNodeId: first.id, toNodeId: second.id };
+    if (firstHandleType === "target" && (first.type === VIDEO_EDITOR_NODE_TYPE || second.type === VIDEO_EDITOR_NODE_TYPE)) {
+        return { fromNodeId: second.id, toNodeId: first.id };
+    }
     return { fromNodeId: first.id, toNodeId: second.id };
 }
 

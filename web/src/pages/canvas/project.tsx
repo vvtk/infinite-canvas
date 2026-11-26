@@ -38,7 +38,7 @@ import { CanvasNodeSplitDialog, type CanvasImageSplitParams } from "@/components
 import { CanvasNodeUpscaleDialog, type CanvasImageUpscaleParams } from "@/components/canvas/canvas-node-upscale-dialog";
 import { buildNodeGenerationContext, buildNodeGenerationInputs, buildNodeResponseMessages, hydrateNodeGenerationContext, type NodeGenerationInput } from "@/components/canvas/canvas-node-generation";
 import { CanvasNodeHoverToolbar, CanvasNodeInfoModal } from "@/components/canvas/canvas-node-hover-toolbar";
-import { CanvasVideoEditDialog, isCanvasVideoSource, type CanvasVideoEdit } from "@/components/canvas/canvas-video-edit-dialog";
+import { CanvasVideoEditDialog, isCanvasVideoSource } from "@/components/canvas/canvas-video-edit-dialog";
 import { CanvasSelectionToolbar } from "@/components/canvas/canvas-selection-toolbar";
 import { InfiniteCanvas } from "@/components/canvas/infinite-canvas";
 import { Minimap } from "@/components/canvas/canvas-mini-map";
@@ -84,7 +84,7 @@ import {
     resolveMetadataReferences,
     sourceNodeReferenceImages,
 } from "@/lib/canvas/canvas-generation-helpers";
-import { getNodeDefinition, isBuiltinNodeType as isBuiltinType, useNodeRegistryVersion } from "@/lib/canvas/node-registry";
+import { getNodeDefinition, getNodePluginId, isBuiltinNodeType as isBuiltinType, useNodeRegistryVersion } from "@/lib/canvas/node-registry";
 import { registerBuiltinNodes } from "@/components/canvas/nodes/builtin-nodes";
 import { CanvasPluginManagerModal } from "@/components/canvas/canvas-plugin-manager-modal";
 import { CanvasRefreshShell } from "@/components/canvas/canvas-refresh-shell";
@@ -100,6 +100,8 @@ import {
     type CanvasNodeText,
     type CanvasNodeMetadata,
     type CanvasNodeTypeId,
+    type CanvasVideoEditRecipe,
+    VIDEO_EDITOR_NODE_TYPE,
     type ConnectionHandle,
     type ContextMenuState,
     type Position,
@@ -155,6 +157,26 @@ const NODE_STATUS_SUCCESS = "success" as const;
 const NODE_STATUS_ERROR = "error" as const;
 
 type LocalMediaKind = "image" | "video" | "audio";
+
+function getVideoEditorPluginNode() {
+    return getNodePluginId(VIDEO_EDITOR_NODE_TYPE) === "video-edit" ? getNodeDefinition(VIDEO_EDITOR_NODE_TYPE) : undefined;
+}
+
+type VideoEditSession = {
+    id: string;
+    pluginNode: NonNullable<ReturnType<typeof getVideoEditorPluginNode>>;
+    recipe: CanvasVideoEditRecipe;
+    editorNodeId?: string;
+};
+
+function orderVideoSources(nodes: CanvasNodeData[]) {
+    return [...nodes].sort((a, b) => a.position.x - b.position.x || a.position.y - b.position.y);
+}
+
+function upstreamVideos(editorNodeId: string, nodes: CanvasNodeData[], connections: CanvasConnection[]) {
+    const ids = new Set(connections.filter((link) => link.toNodeId === editorNodeId).map((link) => link.fromNodeId));
+    return nodes.filter((node) => ids.has(node.id) && isCanvasVideoSource(node));
+}
 
 function getReferenceFileKind(file: File): LocalMediaKind | undefined {
     if (file.type.startsWith("image/")) return "image";
@@ -374,7 +396,8 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
     const [selectedImageTarget, setSelectedImageTarget] = useState<CanvasImageTarget | null>(null);
     const [nodeImageSettingsOpen, setNodeImageSettingsOpen] = useState(false);
     const [dialogNodeId, setDialogNodeId] = useState<string | null>(null);
-    const [videoEdit, setVideoEdit] = useState<CanvasVideoEdit | null>(null);
+    const [videoEdit, setVideoEdit] = useState<VideoEditSession | null>(null);
+    const videoEditorPluginNode = document ? undefined : getVideoEditorPluginNode();
     useLayoutEffect(() => setVideoEdit(null), [projectId, accountId]);
     const [infoNodeId, setInfoNodeId] = useState<string | null>(null);
     const [pluginManagerOpen, setPluginManagerOpen] = useState(false);
@@ -973,6 +996,11 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
     const selectedNodes = useMemo(() => nodes.filter((node) => selectedNodeIds.has(node.id)), [nodes, selectedNodeIds]);
     const videoSources = useMemo(() => nodes.filter(isCanvasVideoSource), [nodes]);
     const selectedVideoSources = videoSources.filter((node) => selectedNodeIds.has(node.id));
+    const editorNodeId = videoEdit?.editorNodeId;
+    const videoEditOpen = Boolean(videoEdit && videoEdit.pluginNode === videoEditorPluginNode && (!editorNodeId || nodeById.get(editorNodeId)?.type === VIDEO_EDITOR_NODE_TYPE));
+    useLayoutEffect(() => {
+        if (videoEdit && !videoEditOpen) setVideoEdit(null);
+    }, [videoEdit, videoEditOpen]);
     const canGroupSelection = canGroupSelectedNodes(selectedNodeIds, nodes);
     const canUngroupSelection = canUngroupSelectedNodes(selectedNodeIds, nodes);
     const activeNodeId = hasMultipleSelectedNodes ? null : hoveredNodeId || (selectedNodeIds.size === 1 ? Array.from(selectedNodeIds)[0] : null);
@@ -1051,7 +1079,21 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
         setContextMenu,
     });
 
+    const openVideoEditorNode = useCallback((id: string, kind?: CanvasVideoEditRecipe["kind"]) => {
+        const pluginNode = getVideoEditorPluginNode();
+        const editor = nodesRef.current.find((node) => node.id === id && node.type === VIDEO_EDITOR_NODE_TYPE);
+        if (documentRef.current || !pluginNode || !editor) return;
+        const upstream = orderVideoSources(upstreamVideos(id, nodesRef.current, connectionsRef.current));
+        const previous = editor.metadata?.videoEditRecipe;
+        const mode = kind ?? previous?.kind ?? (upstream.length > 1 ? "merge" : "trim");
+        const defaultIds = (mode === "trim" ? upstream.slice(0, 1) : upstream).map((node) => node.id);
+        const recipe = previous?.kind === mode ? previous : { kind: mode, ids: defaultIds };
+        setContextMenu(null);
+        setVideoEdit({ id: nanoid(), pluginNode, editorNodeId: id, recipe });
+    }, []);
+
     const { pluginHost, renderPluginPanel, buildNodeToolbarItems } = usePluginHost({
+        openVideoEditor: openVideoEditorNode,
         enabled: !document,
         effectiveConfig,
         isAiConfigReady,
@@ -1753,34 +1795,58 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
         setDialogNodeId(node.id);
     }, []);
 
-    const saveEditedVideo = useCallback(async (file: File, sources: CanvasNodeData[], signal: AbortSignal) => {
+    const saveEditedVideo = useCallback(async (session: VideoEditSession, file: File, sources: CanvasNodeData[], signal: AbortSignal, recipe: CanvasVideoEditRecipe) => {
         const scope = canvasMediaScope.current?.signal;
-        signal.throwIfAborted();
-        scope?.throwIfAborted();
-        const node = await createLocalMediaNode(file, "video", { x: 0, y: 0 });
-        if (signal.aborted || scope?.aborted) {
-            await discardReferenceMedia([node]);
+        const editorId = session.editorNodeId;
+        const validateSession = () => {
             signal.throwIfAborted();
             scope?.throwIfAborted();
+            if (session.pluginNode !== getVideoEditorPluginNode()) throw new Error("Video editor was deactivated");
+            if (!editorId) return;
+            if (!nodesRef.current.some((node) => node.id === editorId && node.type === VIDEO_EDITOR_NODE_TYPE)) throw new Error("Video editor node was removed");
+            const upstream = upstreamVideos(editorId, nodesRef.current, connectionsRef.current);
+            const allSourcesCurrent = sources.every((source) => upstream.some((node) => {
+                if (node.id !== source.id) return false;
+                const key = source.metadata?.storageKey;
+                return key ? node.metadata?.storageKey === key : node.metadata?.content === source.metadata?.content;
+            }));
+            if (!allSourcesCurrent) throw new Error("Video editor sources changed during processing");
+        };
+        validateSession();
+        const node = await createLocalMediaNode(file, "video", { x: 0, y: 0 });
+        try {
+            validateSession();
+        } catch (error) {
+            await discardReferenceMedia([node]);
+            throw error;
         }
         const current = nodesRef.current;
-        const sourceIds = new Set(sources.map((item) => item.id));
-        const currentSources = current.filter((item) => sourceIds.has(item.id));
-        const bounds = nodeBounds(currentSources.length ? currentSources : sources);
+        const anchorIds = new Set(editorId ? [editorId] : sources.map((item) => item.id));
+        const anchors = current.filter((item) => anchorIds.has(item.id));
+        const bounds = nodeBounds(anchors.length ? anchors : sources);
         const x = bounds.right + 96;
         let y = bounds.top;
         while (current.some((item) => item.position.x < x + node.width && item.position.x + item.width > x && item.position.y < y + node.height && item.position.y + item.height > y)) y += node.height + 24;
-        setNodes((previous) => [...previous, { ...node, position: { x, y } }]);
+        const output = { ...node, position: { x, y } };
+        setNodes((previous) => [
+            ...(editorId ? previous.map((item) => item.id === editorId ? { ...item, metadata: { ...item.metadata, videoEditRecipe: recipe } } : item) : previous),
+            output,
+        ]);
+        if (editorId) {
+            const connection = { id: nanoid(), fromNodeId: editorId, toNodeId: node.id };
+            setConnections((previous) => [...previous, connection]);
+        }
         setSelectedNodeIds(new Set([node.id]));
         setSelectedConnectionId(null);
         setDialogNodeId(null);
         message.success(t("canvas.videoEdit.saved"));
     }, [message, t]);
 
-    const openVideoEdit = useCallback((kind: CanvasVideoEdit["kind"], ids: string[]) => {
-        if (documentRef.current?.busy) return;
+    const openVideoEdit = useCallback((kind: CanvasVideoEditRecipe["kind"], ids: string[]) => {
+        const pluginNode = getVideoEditorPluginNode();
+        if (documentRef.current || !pluginNode) return;
         setContextMenu(null);
-        setVideoEdit({ kind, ids });
+        setVideoEdit({ id: nanoid(), pluginNode, recipe: { kind, ids } });
     }, []);
 
     const createAudioFileNode = useCallback(async (file: File, position: Position) => {
@@ -3814,8 +3880,8 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                     onDecreaseFont={(node) => handleFontSizeChange(node.id, Math.max(10, (node.metadata?.fontSize || 14) - 2))}
                     onIncreaseFont={(node) => handleFontSizeChange(node.id, Math.min(32, (node.metadata?.fontSize || 14) + 2))}
                     onToggleDialog={(node) => setDialogNodeId((current) => (current === node.id ? null : node.id))}
-                    onTrimVideo={(node) => openVideoEdit("trim", [node.id])}
-                    onMergeVideo={(node) => openVideoEdit("merge", [node.id])}
+                    onTrimVideo={videoEditorPluginNode ? (node) => openVideoEdit("trim", [node.id]) : undefined}
+                    onMergeVideo={videoEditorPluginNode ? (node) => openVideoEdit("merge", [node.id]) : undefined}
                     onGenerateImage={generateImageFromTextNode}
                     onUpload={(node) => handleUploadRequest(node.id)}
                     onDownload={downloadNodeImage}
@@ -3850,9 +3916,8 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                         canUngroup={canUngroupSelection}
                         onGroup={groupSelection}
                         onUngroup={ungroupSelection}
-                        onMergeVideo={selectedVideoSources.length >= 2 ? () => {
-                            const ordered = [...selectedVideoSources].sort((a, b) => a.position.x - b.position.x || a.position.y - b.position.y);
-                            openVideoEdit("merge", ordered.map((node) => node.id));
+                        onMergeVideo={videoEditorPluginNode && selectedVideoSources.length >= 2 ? () => {
+                            openVideoEdit("merge", orderVideoSources(selectedVideoSources).map((node) => node.id));
                         } : undefined}
                     />
                 ) : null}
@@ -3891,7 +3956,7 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
                     <CanvasNodeContextMenu
                         menu={contextMenu}
                         canCaptureVideoFrame={contextMenuNode?.type === CanvasNodeType.Video && Boolean(contextMenuNode.metadata?.content)}
-                        onTrimVideo={contextMenuNode && isCanvasVideoSource(contextMenuNode) ? () => openVideoEdit("trim", [contextMenuNode.id]) : undefined}
+                        onTrimVideo={videoEditorPluginNode && contextMenuNode && isCanvasVideoSource(contextMenuNode) ? () => openVideoEdit("trim", [contextMenuNode.id]) : undefined}
                         canGroup={contextMenu.type === "node" && !contextMenuImageId && canGroupSelection}
                         canUngroup={contextMenu.type === "node" && !contextMenuImageId && canUngroupSelection}
                         canDuplicateSecondaryImage={Boolean(contextMenuImage && contextMenuImage.content)}
@@ -3925,7 +3990,16 @@ export function CanvasEditor({ document }: { document?: CanvasEditorDocument }) 
 
                 <input ref={imageInputRef} type="file" multiple accept="image/*,video/*,audio/mpeg,audio/wav,audio/x-wav,.mp3,.wav" className="hidden" onChange={handleImageInputChange} />
 
-                {videoEdit ? <CanvasVideoEditDialog key={JSON.stringify([projectId, accountId, videoEdit])} edit={videoEdit} nodes={videoSources} onClose={() => setVideoEdit(null)} onSave={saveEditedVideo} /> : null}
+                {videoEdit && videoEditOpen ? (
+                    <CanvasVideoEditDialog
+                        key={videoEdit.id}
+                        edit={videoEdit.recipe}
+                        nodes={editorNodeId ? upstreamVideos(editorNodeId, nodes, connections) : videoSources}
+                        upstreamOnly={Boolean(editorNodeId)}
+                        onClose={() => setVideoEdit(null)}
+                        onSave={(file, sources, signal, recipe) => saveEditedVideo(videoEdit, file, sources, signal, recipe)}
+                    />
+                ) : null}
                 <CanvasNodeInfoModal node={infoNode} open={Boolean(infoNode)} onClose={() => setInfoNodeId(null)} />
                 <CanvasPluginManagerModal open={pluginManagerOpen} onClose={() => setPluginManagerOpen(false)} />
 

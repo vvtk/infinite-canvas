@@ -25,7 +25,10 @@ export type CanvasGenerationMode = "text" | "image" | "video" | "audio";
 export type CanvasImageGenerationType = "generation" | "edit";
 
 // 节点 metadata 是扁平可选字段袋;插件自定义字段可直接写入(内容惯例放 content)。
+export type CanvasVideoEditRecipe = { kind: "trim" | "merge"; ids: string[]; range?: { start: number; end: number } };
+
 export type CanvasNodeMetadata = {
+    videoEditRecipe?: CanvasVideoEditRecipe;
     content?: string;
     composerContent?: string;
     prompt?: string;
@@ -230,6 +233,8 @@ export type CanvasNodeContext = {
     on: (event: string, handler: (payload: unknown) => void) => () => void;
     // AI 生成能力(生图/生视频/生文本),复用宿主模型配置
     ai: CanvasPluginAi;
+    // 打开宿主的本地视频剪辑器，省略模式时恢复上次成功执行的设置。
+    openVideoEditor?: (kind?: CanvasVideoEditRecipe["kind"]) => void;
     // 打开/关闭本节点下方的自定义 Panel(需在节点定义里提供 Panel)
     openPanel: () => void;
     closePanel: () => void;

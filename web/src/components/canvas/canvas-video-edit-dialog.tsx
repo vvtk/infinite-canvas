@@ -4,9 +4,7 @@ import { ArrowDown, ArrowUp, Pause, Play, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { getMediaBlob } from "@/services/file-storage";
-import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
-
-export type CanvasVideoEdit = { kind: "trim" | "merge"; ids: string[]; range?: { start: number; end: number } };
+import { CanvasNodeType, type CanvasNodeData, type CanvasVideoEditRecipe } from "@/types/canvas";
 
 export function isCanvasVideoSource(node: CanvasNodeData) {
     return node.type === CanvasNodeType.Video && Boolean(node.metadata?.content);
@@ -27,12 +25,12 @@ async function readVideo(node: CanvasNodeData, signal: AbortSignal) {
     return blob;
 }
 
-export function CanvasVideoEditDialog({ edit, nodes, selectTrimSource = false, onClose, onSave }: {
-    edit: CanvasVideoEdit;
+export function CanvasVideoEditDialog({ edit, nodes, upstreamOnly = false, onClose, onSave }: {
+    edit: CanvasVideoEditRecipe;
     nodes: CanvasNodeData[];
-    selectTrimSource?: boolean;
+    upstreamOnly?: boolean;
     onClose: () => void;
-    onSave: (file: File, sources: CanvasNodeData[], signal: AbortSignal, recipe: CanvasVideoEdit) => Promise<void>;
+    onSave: (file: File, sources: CanvasNodeData[], signal: AbortSignal, recipe: CanvasVideoEditRecipe) => Promise<void>;
 }) {
     const { t } = useTranslation();
     const [ids, setIds] = useState(edit.ids);
@@ -76,6 +74,7 @@ export function CanvasVideoEditDialog({ edit, nodes, selectTrimSource = false, o
     }
 
     function chooseTrimSource(id: string) {
+        if (id === ids[0] && source) return;
         savedRange.current = undefined;
         setIds([id]);
         setPlaying(false);
@@ -117,7 +116,7 @@ export function CanvasVideoEditDialog({ edit, nodes, selectTrimSource = false, o
             signal.throwIfAborted();
             setPhase("saving");
             const title = trim ? t("canvas.videoEdit.trimmedTitle", { name: label(source).replace(/\.[a-z0-9]+$/i, "") }) : t("canvas.videoEdit.mergedTitle");
-            const recipe: CanvasVideoEdit = { kind: edit.kind, ids: selected.map((node) => node.id) };
+            const recipe: CanvasVideoEditRecipe = { kind: edit.kind, ids: selected.map((node) => node.id) };
             if (operation.kind === "trim") recipe.range = { start: operation.start, end: operation.end };
             await onSave(new File([blob], `${title}.mp4`, { type: "video/mp4" }), selected, signal, recipe);
             if (!signal.aborted) onClose();
@@ -142,9 +141,10 @@ export function CanvasVideoEditDialog({ edit, nodes, selectTrimSource = false, o
             mask={{ closable: false }}
         >
             <div className="space-y-4 py-2" data-canvas-shortcuts-ignore>
+                {upstreamOnly && nodes.length === 0 ? <Alert showIcon type="info" title={t("canvas.videoEdit.connectSource")} /> : null}
                 {trim ? (
                     <>
-                        {selectTrimSource ? (
+                        {upstreamOnly ? (
                             <Select<string>
                                 aria-label={t("canvas.videoEdit.chooseSource")}
                                 className="w-full"
@@ -187,8 +187,8 @@ export function CanvasVideoEditDialog({ edit, nodes, selectTrimSource = false, o
                                 ref={player}
                             />
                         ) : null}
-                        {previewFailed || (!source && !selectTrimSource) ? <Alert type="error" showIcon title={t("canvas.videoEdit.previewFailed")} /> : null}
-                        {selectTrimSource && !source && ids.length > 0 ? <Alert type="warning" showIcon title={t("canvas.videoEdit.missing")} /> : null}
+                        {previewFailed || (!source && !upstreamOnly) ? <Alert type="error" showIcon title={t("canvas.videoEdit.previewFailed")} /> : null}
+                        {upstreamOnly && !source && ids.length > 0 ? <Alert type="warning" showIcon title={t("canvas.videoEdit.missing")} /> : null}
                         <Slider
                             range
                             min={0}
@@ -244,8 +244,8 @@ export function CanvasVideoEditDialog({ edit, nodes, selectTrimSource = false, o
                             showSearch={{ optionFilterProp: "label" }}
                             className="w-full"
                             value={null}
-                            placeholder={t("canvas.videoEdit.add")}
-                            aria-label={t("canvas.videoEdit.add")}
+                            placeholder={t(upstreamOnly ? "canvas.videoEdit.addUpstream" : "canvas.videoEdit.add")}
+                            aria-label={t(upstreamOnly ? "canvas.videoEdit.addUpstream" : "canvas.videoEdit.add")}
                             disabled={!available.length || Boolean(phase)}
                             options={available.map((node) => ({ value: node.id, label: label(node) }))}
                             onChange={(id) => setIds((items) => [...items, id])}

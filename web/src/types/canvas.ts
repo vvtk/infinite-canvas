@@ -56,7 +56,12 @@ export type CanvasNodeText = {
     content: string;
 };
 
+export const VIDEO_EDITOR_NODE_TYPE = "video-edit:editor";
+
+export type CanvasVideoEditRecipe = { kind: "trim" | "merge"; ids: string[]; range?: { start: number; end: number } };
+
 export type CanvasNodeMetadata = {
+    videoEditRecipe?: CanvasVideoEditRecipe;
     // 未设置时跟随全局常显，手动固定或取消固定后以节点设置为准。
     panelPinned?: boolean;
     content?: string;

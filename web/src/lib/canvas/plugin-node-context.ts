@@ -6,7 +6,8 @@ import type { CanvasNodeContext, CanvasPluginHost } from "@/types/canvas-plugin"
 
 // Assemble host capabilities, node data, theme, and scale into the context injected into plugin nodes.
 export function buildNodeContext(host: CanvasPluginHost, node: CanvasNodeData, theme: CanvasTheme, scale: number, isSelected = false): CanvasNodeContext {
-    const storage = createPluginStorage(getNodePluginId(node.type));
+    const pluginId = getNodePluginId(node.type);
+    const storage = createPluginStorage(pluginId);
     return {
         node,
         theme,
@@ -23,6 +24,7 @@ export function buildNodeContext(host: CanvasPluginHost, node: CanvasNodeData, t
         emit: (event, payload) => emitCanvasEvent(event, payload),
         on: (event, handler) => onCanvasEvent(event, handler),
         ai: host.ai,
+        openVideoEditor: pluginId === "video-edit" && host.openVideoEditor ? (kind) => host.openVideoEditor?.(node.id, kind) : undefined,
         openPanel: () => host.openPanel(node.id),
         closePanel: () => host.closePanel(),
         storage,

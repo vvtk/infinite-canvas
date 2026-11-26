@@ -24,8 +24,8 @@ type CanvasNodeHoverToolbarProps = {
     onDecreaseFont: (node: CanvasNodeData) => void;
     onIncreaseFont: (node: CanvasNodeData) => void;
     onToggleDialog: (node: CanvasNodeData) => void;
-    onTrimVideo: (node: CanvasNodeData) => void;
-    onMergeVideo: (node: CanvasNodeData) => void;
+    onTrimVideo?: (node: CanvasNodeData) => void;
+    onMergeVideo?: (node: CanvasNodeData) => void;
     onGenerateImage: (node: CanvasNodeData) => void;
     onUpload: (node: CanvasNodeData) => void;
     onDownload: (node: CanvasNodeData) => void;
@@ -162,15 +162,15 @@ export function CanvasNodeHoverToolbar({
     ];
     const videoEditMenu: MenuProps = {
         items: [
-            { key: "trim", label: t("canvas.videoEdit.trim"), icon: <Scissors size={16} /> },
-            { key: "merge", label: t("canvas.videoEdit.merge"), icon: <Combine size={16} /> },
-            { type: "divider" },
+            ...(onTrimVideo ? [{ key: "trim", label: t("canvas.videoEdit.trim"), icon: <Scissors size={16} /> }] : []),
+            ...(onMergeVideo ? [{ key: "merge", label: t("canvas.videoEdit.merge"), icon: <Combine size={16} /> }] : []),
+            ...(onTrimVideo || onMergeVideo ? [{ type: "divider" as const }] : []),
             { key: "settings", label: t("canvas.videoEdit.settings"), icon: <Settings2 size={16} /> },
         ],
         onClick: ({ key, domEvent }) => {
             domEvent.stopPropagation();
-            if (key === "trim") onTrimVideo(node);
-            else if (key === "merge") onMergeVideo(node);
+            if (key === "trim") onTrimVideo?.(node);
+            else if (key === "merge") onMergeVideo?.(node);
             else onToggleDialog(node);
         },
     };

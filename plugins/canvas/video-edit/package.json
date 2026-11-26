@@ -1,0 +1,7 @@
+{
+    "name": "canvas-plugin-video-edit",
+    "version": "1.0.0",
+    "private": true,
+    "type": "module",
+    "description": "Infinite Canvas 视频剪辑节点插件"
+}
