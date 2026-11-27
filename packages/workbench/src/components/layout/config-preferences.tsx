@@ -166,4 +166,3 @@ function OptionCategoryEditor({ label, options, namePlaceholder, valuePlaceholde
         </form> : null}
     </div>;
 }
-
