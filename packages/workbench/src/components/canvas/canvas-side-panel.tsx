@@ -74,7 +74,6 @@ export function CanvasSidePanel({ view, session }: { view: CanvasViewController;
     useLayoutEffect(() => {
         const cancel = () => {
             resizeCleanup.current?.();
-            useCanvasSidePanelStore.setState({ selectedTab: "builtin:canvas" });
         };
         view.scope.signal.addEventListener("abort", cancel, { once: true });
         return () => { view.scope.signal.removeEventListener("abort", cancel); cancel(); };
