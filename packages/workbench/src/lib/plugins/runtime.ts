@@ -46,7 +46,7 @@ export function bindCanvasScope<T extends ScopeBinding>(binding: T, parent: Abor
     return binding;
 }
 
-function resolveCanvasScope(binding: ScopeBinding, caller: ScopeBinding, origin = binding.signal) {
+export function resolveCanvasScope(binding: ScopeBinding, caller: ScopeBinding, origin = binding.signal) {
     if (binding.signal.aborted) throw new PluginError("PLUGIN_SCOPE_CLOSED");
     if (!currentCanvas || currentCanvas.signal.aborted || binding.workspaceId !== workspaceBinding.workspaceId || binding.projectId !== currentCanvas.projectId) throw new PluginError("PLUGIN_PROJECT_CHANGED");
     if (canvasScopeRoots.get(origin) !== currentCanvas.signal || caller.projectId !== undefined && canvasScopeRoots.get(caller.signal) !== currentCanvas.signal) throw new PluginError("PLUGIN_PROJECT_CHANGED");

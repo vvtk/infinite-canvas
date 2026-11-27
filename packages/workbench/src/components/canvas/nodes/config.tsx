@@ -23,7 +23,7 @@ import { CanvasPromptChipInput, type PromptChipReference } from "../canvas-promp
 import { imageReferenceLabel } from "@workbench/lib/image-reference-prompt";
 import { CanvasNodeReferenceBar } from "../canvas-node-reference-bar";
 import { isNodeGenerationStopped } from "@workbench/lib/canvas/confirm-node-stop";
-import { hostActions } from "@workbench/lib/canvas/host-actions";
+import { executeNodeGeneration, hostActions } from "@workbench/lib/canvas/host-actions";
 import { CanvasTextSettingsPopover } from "../canvas-text-settings-popover";
 
 const modes = [["image", "生图", ImageIcon], ["text", "文本", MessageSquare], ["video", "视频", Video], ["audio", "音频", Music2]] as const;
@@ -56,8 +56,8 @@ export function ConfigContent({ ctx }: CanvasNodeContentProps) {
     const patchVideo = (key: string, value: string) => update({ [{ videoSize: "size", videoSeconds: "seconds", videoGenerateAudio: "generateAudio", videoWatermark: "watermark" }[key] ?? key]: value });
     const run = () => {
         const request = isRunning
-            ? ctx.commands.execute(nodeStop, { nodeId: node.id, confirm: true }, { scope: ctx.scope })
-            : ctx.commands.execute(nodeGenerate, { nodeId: node.id, mode, prompt }, { scope: ctx.scope });
+            ? executeNodeGeneration(ctx, nodeStop, { nodeId: node.id, confirm: true })
+            : executeNodeGeneration(ctx, nodeGenerate, { nodeId: node.id, mode, prompt });
         void request.catch(error => { if (!isNodeGenerationStopped(error)) report(error); });
     };
     const settingsClass = "!h-8 !max-w-full !rounded-full !px-2";

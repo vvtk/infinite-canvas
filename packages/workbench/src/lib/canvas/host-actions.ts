@@ -1,7 +1,8 @@
 import type { CanvasNodeContext, CanvasClipboardFragment, Command, CanvasSnapshot, CommandContext, ImageAngleParams, ImageCropRect, ImageSplitParams, ImageUpscaleParams, Position } from "@infinite-canvas/plugin-sdk";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
-import { canvasBinding, canvasFor } from "@workbench/lib/plugins/runtime";
+import { executeCommand } from "@workbench/lib/plugins/commands";
+import { canvasBinding, canvasFor, resolveCanvasScope } from "@workbench/lib/plugins/runtime";
 import { hostTransactions } from "./host-transaction";
 import type { CanvasSession } from "./canvas-session";
 
@@ -74,4 +75,10 @@ export const hostActions = new Proxy({} as { [K in keyof HostActionMap]: (input:
 /** 节点工具点击时执行保留命令。 */
 export function runNodeCommand<I, O>(ctx: CanvasNodeContext, command: Command<I, O>, input: I) {
     return () => ctx.commands.execute(command, input, { scope: ctx.scope });
+}
+
+/** 界面发起的生成随原画布会话存活，关闭面板不停止任务。 */
+export async function executeNodeGeneration<I, O>(ctx: CanvasNodeContext, command: Command<I, O>, input: I) {
+    const session = resolveCanvasScope(ctx.scope, ctx.scope);
+    return executeCommand(command, input, { session, scope: canvasBinding(session) });
 }

@@ -1,3 +1,4 @@
+import { executeNodeGeneration } from "@workbench/lib/canvas/host-actions";
 import { nodeContentScale } from "@workbench/lib/canvas/canvas-node-size";
 import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
@@ -26,7 +27,7 @@ export function MediaContent({ ctx }: CanvasNodeContentProps) {
                 style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}
                 onClick={(event) => {
                     event.stopPropagation();
-                    void ctx.commands.execute(nodeRetry, { nodeId: node.id }, { scope: ctx.scope }).catch((error) => {
+                    void executeNodeGeneration(ctx, nodeRetry, { nodeId: node.id }).catch((error) => {
                         if (!ctx.scope.signal.aborted) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error);
                     });
                 }}

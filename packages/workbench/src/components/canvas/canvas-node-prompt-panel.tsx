@@ -24,7 +24,7 @@ import { CanvasTextSettingsPopover } from "./canvas-text-settings-popover";
 import { type CanvasGenerationMode, type CanvasNodeData } from "@infinite-canvas/shared/canvas/schema/canvas";
 import type { CanvasNodeContext, ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
 import { canvasApply, nodeGenerate, nodeStop } from "@infinite-canvas/plugin-sdk/builtin";
-import { hostActions } from "@workbench/lib/canvas/host-actions";
+import { executeNodeGeneration, hostActions } from "@workbench/lib/canvas/host-actions";
 import { getPluginErrorMessage } from "@infinite-canvas/shared/plugins";
 import { buildNodeMentionReferences } from "@workbench/lib/canvas/canvas-resource-references";
 import { applyNodeConfigPatch } from "@workbench/lib/canvas/canvas-node-factory";
@@ -91,7 +91,7 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
     const submit = () => {
         const text = prompt;
         if ((!text && !canUseReferences) || isRunning) return;
-        void ctx.commands.execute(nodeGenerate, { nodeId: node.id, mode, prompt: text }, { scope: ctx.scope }).catch((error) => {
+        void executeNodeGeneration(ctx, nodeGenerate, { nodeId: node.id, mode, prompt: text }).catch((error) => {
             if (!isNodeGenerationStopped(error)) report(error);
         });
     };
@@ -161,7 +161,7 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
                     className="col-span-full h-9 w-full rounded-lg px-3 disabled:border disabled:opacity-100"
                     style={generationDisabled ? { background: theme.toolbar.activeBg, borderColor: theme.node.stroke, color: theme.node.faint } : undefined}
                     disabled={generationDisabled}
-                    onClick={() => (isRunning ? void ctx.commands.execute(nodeStop, { nodeId: node.id, confirm: true }, { scope: ctx.scope }).catch(report) : submit())}
+                    onClick={() => (isRunning ? void executeNodeGeneration(ctx, nodeStop, { nodeId: node.id, confirm: true }).catch(report) : submit())}
                     aria-label={isRunning ? "停止生成" : generationLabel}
                 >
                     <span className="flex items-center gap-1.5">
