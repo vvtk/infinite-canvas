@@ -1,8 +1,10 @@
+import type { Usage } from "@infinite-canvas/shared/ai-log";
 import type { ModelExecutionConfig } from "@infinite-canvas/shared/model-execution";
 import type { ModelCallFinished, ModelCallKind, ModelCallRequest, ModelCallResponse, ModelCallStarted, ModelCallUpstream, ModelCallUsage } from "@infinite-canvas/shared/model-calls";
 import { ModelExecutionError, modelErrorMessages } from "@infinite-canvas/shared/model-http";
 import { emitPluginEvent } from "@workbench/lib/plugins/runtime";
 import { findModelGroup, useConfigStore } from "@workbench/stores/use-config-store";
+import { startCloudCallReport } from "@workbench/services/cloud/ai-events";
 import type { ModelAdapter } from "./types";
 
 /**
@@ -18,15 +20,22 @@ export function startModelCall(kind: ModelCallKind, config: ModelExecutionConfig
     };
     const clock = performance.now();
     let finished = false;
+    let report: ReturnType<typeof startCloudCallReport>;
+    try {
+        const channels = useConfigStore.getState().config.channels;
+        report = startCloudCallReport(started, [config.apiKey, ...channels.map(channel => channel.apiKey)], config.reasoningEffort);
+    } catch { /* 日志上报不阻断模型调用。 */ }
     emitPluginEvent("model.call.started", started);
     const finish = (status: ModelCallFinished["status"], usage?: ModelCallUsage, errorMessage?: string, errorCode?: string, response?: ModelCallResponse, upstream?: ModelCallUpstream[]) => {
         if (finished) return;
         finished = true;
-        emitPluginEvent("model.call.finished", {
+        const result: ModelCallFinished = {
             ...started, status: signal?.aborted ? "cancelled" : status,
             finishedAt: Date.now(), durationMs: performance.now() - clock, usage, errorMessage, errorCode, response,
             ...(upstream && { upstream }),
-        });
+        };
+        try { report?.(result); } catch { /* 日志上报不影响调用结果。 */ }
+        emitPluginEvent("model.call.finished", result);
     };
     return {
         finish,
@@ -69,15 +78,18 @@ export function observeModels(adapter: ModelAdapter): ModelAdapter {
         signal: AbortSignal | undefined,
         request: ModelCallRequest | undefined,
         describe: (result: T) => ModelCallResponse | undefined,
-        action: (onUpstream?: (entry: ModelCallUpstream) => void) => Promise<T>,
+        action: (onUpstream?: (entry: ModelCallUpstream) => void, onUsage?: (usage: Usage) => void) => Promise<T>,
     ) => {
         const call = startModelCall(kind, config, signal, request);
         // 文本只记录摘要；图片、音频与视频保留实际发给模型服务的请求。
         const upstream: ModelCallUpstream[] = [];
         try {
-            const result = await action(kind === "text" ? undefined : (entry) => upstream.push(entry));
+            const usage: Usage[] = [];
+            const result = await action(kind === "text" ? undefined : (entry) => upstream.push(entry), kind === "text" ? (entry) => usage.push(entry) : undefined);
+            const sum = (key: keyof Usage) => usage.every(entry => entry[key] !== null) ? usage.reduce((total, entry) => total + (entry[key] ?? 0), 0) : undefined;
+            const tokens = usage.length ? { inputTokens: sum("inputTokens"), outputTokens: sum("outputTokens"), totalTokens: sum("totalTokens") } : undefined;
             const failed = kind === "video-query" && (result as { status: string }).status === "failed";
-            call.finish(failed ? "failed" : "success", undefined, failed ? modelErrorMessages.MODEL_TASK_FAILED : undefined, failed ? "MODEL_TASK_FAILED" : undefined, failed ? undefined : describe(result), kind === "text" ? undefined : upstream);
+            call.finish(failed ? "failed" : "success", tokens, failed ? modelErrorMessages.MODEL_TASK_FAILED : undefined, failed ? "MODEL_TASK_FAILED" : undefined, failed ? undefined : describe(result), kind === "text" ? undefined : upstream);
             return result;
         } catch (error) {
             call.fail(error, kind === "text" ? undefined : upstream);
@@ -91,9 +103,9 @@ export function observeModels(adapter: ModelAdapter): ModelAdapter {
             (images) => ({ images: images.length }),
             (onUpstream) => adapter.generateImages(request, { ...options, onUpstream })),
         generateText: (request, options) => run("text", request.call, options.signal,
-            { messages: summarizeMessages(request.messages) },
+            { messages: summarizeMessages(request.messages), images: request.messages.reduce((count, message) => count + (typeof message.content === "string" ? 0 : message.content.filter(part => part.type === "image_url").length), 0) },
             (text) => ({ text }),
-            () => adapter.generateText(request, options)),
+            (_, onUsage) => adapter.generateText(request, { ...options, onUsage })),
         generateAudio: (request, options) => run("audio", request.call, options?.signal,
             { prompt: request.prompt, options: { ...request.options } },
             () => ({ audio: true }),

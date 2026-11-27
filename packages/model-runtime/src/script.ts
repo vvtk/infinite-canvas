@@ -4,8 +4,9 @@ import type { ModelCapability } from "@infinite-canvas/shared/models";
 import type { ModelExecutionConfig } from "@infinite-canvas/shared/model-execution";
 import type { ModelCallUpstream } from "@infinite-canvas/shared/model-calls";
 import { ModelExecutionError } from "@infinite-canvas/shared/model-http";
+import { readUsage, type Usage } from "@infinite-canvas/shared/ai-log";
 
-type RequestOptions = { signal?: AbortSignal; onUpstream?: (entry: ModelCallUpstream) => void };
+type RequestOptions = { signal?: AbortSignal; onUpstream?: (entry: ModelCallUpstream) => void; onUsage?: (usage: Usage) => void };
 
 export type PluginHttpOptions = {
     headers?: Record<string, string>;
@@ -36,6 +37,7 @@ export type ScriptArgs = {
     onDelta?: (text: string) => void;
     /** 记录脚本实际发给模型服务的请求与返回。 */
     onUpstream?: (entry: ModelCallUpstream) => void;
+    onUsage?: RequestOptions["onUsage"];
     taskId?: string;
 };
 
@@ -132,6 +134,7 @@ function createPluginHttp(config: ModelExecutionConfig, host: ScriptHost, option
             signal: options?.signal,
         }, options?.onUpstream);
         if (response.data?.error) throw new axios.AxiosError("Model request failed", undefined, response.config, response.request, response);
+        if (options?.onUsage) options.onUsage(readUsage(response.data) ?? emptyUsage);
         return opts?.responseType === "blob" && !(response.data instanceof Blob) ? new Blob([response.data], { type: response.headers["content-type"] as string }) : response.data;
     };
     return {
@@ -147,13 +150,15 @@ function createPluginRequest(config: ModelExecutionConfig, host: ScriptHost, opt
         const url = /^https?:/i.test(requestConfig.url) ? requestConfig.url : config.baseUrl.replace(/\/+$/, "") + "/" + requestConfig.url.replace(/^\//, "");
         const response = await traceRequest({ ...requestConfig, responseType: requestConfig.responseType === "blob" ? "arraybuffer" : requestConfig.responseType, url: host.mapUrl(url), signal: options?.signal }, options?.onUpstream);
         if (response.data?.error) throw new axios.AxiosError("Model request failed", undefined, response.config, response.request, response);
+        if (options?.onUsage) options.onUsage(readUsage(response.data) ?? emptyUsage);
         return requestConfig.responseType === "blob" && !(response.data instanceof Blob) ? new Blob([response.data], { type: response.headers["content-type"] as string }) : response.data;
     };
 }
 
+const emptyUsage: Usage = { inputTokens: null, outputTokens: null, totalTokens: null };
 type ScriptStreamOptions = { url: string; headers?: Record<string, string>; data: unknown };
 
-async function streamModelEvents(config: ModelExecutionConfig, host: ScriptHost, options: ScriptStreamOptions, onEvent: (event: Record<string, unknown>) => void, { signal, onUpstream }: RequestOptions) {
+async function streamModelEvents(config: ModelExecutionConfig, host: ScriptHost, options: ScriptStreamOptions, onEvent: (event: Record<string, unknown>) => void, { signal, onUpstream, onUsage }: RequestOptions) {
     const url = /^https?:/i.test(options.url) ? options.url : config.baseUrl.replace(/\/+$/, "") + "/" + options.url.replace(/^\//, "");
     const headers = { "Content-Type": "application/json", Accept: "text/event-stream", ...options.headers };
     const entry: ModelCallUpstream = { method: "POST", url: traceUrl(host.mapUrl(url)), headers: traceHeaders(headers), body: traceValue(options.data) };
@@ -170,7 +175,16 @@ async function streamModelEvents(config: ModelExecutionConfig, host: ScriptHost,
         throw new Error("Stream request failed", { cause: { status: response.status, data } });
     }
     onUpstream?.({ ...entry, status: response.status });
+    let usage = emptyUsage;
     const emitEvent = (event: Record<string, unknown>) => {
+        if (onUsage) {
+            const reported = readUsage(event.response) ?? readUsage(event.message) ?? readUsage(event);
+            if (reported) usage = {
+                inputTokens: reported.inputTokens ?? usage.inputTokens,
+                outputTokens: reported.outputTokens ?? usage.outputTokens,
+                totalTokens: reported.totalTokens ?? usage.totalTokens,
+            };
+        }
         const nested = event.response as { error?: unknown } | undefined;
         if (event.error || nested?.error || event.type === "error") {
             throw new Error("Stream request failed", { cause: { data: nested?.error ? nested : event } });
@@ -179,6 +193,7 @@ async function streamModelEvents(config: ModelExecutionConfig, host: ScriptHost,
     };
     if (!response.headers.get("content-type")?.includes("text/event-stream")) {
         emitEvent(await response.json());
+        onUsage?.(usage);
         return;
     }
     const reader = response.body!.getReader();
@@ -192,6 +207,7 @@ async function streamModelEvents(config: ModelExecutionConfig, host: ScriptHost,
         }
         parser.feed(decoder.decode());
         parser.reset({ consume: true });
+        onUsage?.(usage);
     } finally {
         await reader.cancel();
         reader.releaseLock();
@@ -247,9 +263,9 @@ export async function runScript<T = unknown>(args: ScriptArgs, host: ScriptHost)
         taskId: args.taskId,
         signal,
         utils: {
-            http: createPluginHttp(config, host, { signal, onUpstream: args.onUpstream }),
-            request: createPluginRequest(config, host, { signal, onUpstream: args.onUpstream }),
-            stream: (options: ScriptStreamOptions, onEvent: (event: Record<string, unknown>) => void) => streamModelEvents(config, host, options, onEvent, { signal, onUpstream: args.onUpstream }),
+            http: createPluginHttp(config, host, { signal, onUpstream: args.onUpstream, onUsage: args.onUsage }),
+            request: createPluginRequest(config, host, { signal, onUpstream: args.onUpstream, onUsage: args.onUsage }),
+            stream: (options: ScriptStreamOptions, onEvent: (event: Record<string, unknown>) => void) => streamModelEvents(config, host, options, onEvent, { signal, onUpstream: args.onUpstream, onUsage: args.onUsage }),
             onDelta: args.onDelta,
             runTextAgent: host.runTextAgent,
             poll: createPoll(signal),

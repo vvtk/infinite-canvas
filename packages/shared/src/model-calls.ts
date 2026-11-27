@@ -53,6 +53,7 @@ export type ModelCallStarted = {
 export type ModelCallUsage = {
     inputTokens?: number;
     outputTokens?: number;
+    totalTokens?: number;
 };
 
 export type ModelCallFinished = ModelCallStarted & {

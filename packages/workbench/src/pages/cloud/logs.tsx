@@ -6,6 +6,7 @@ import {Eye,RefreshCw} from "lucide-react";
 import {queryPath,type AiLog} from "../../services/cloud/admin";
 import type {ApiParams} from "../../services/cloud/query";
 const statusNames:Record<string,string>={running:"进行中",success:"成功",error:"失败",cancelled:"已取消"};
+const operationNames: Record<string, string> = { image: "生图", edit: "参考图生图", text: "文本", video: "视频生成", "video-query": "视频结果", audio: "音频" };
 export function LogsPage({details=false}:{details?:boolean}){
     const [filters,setFilters]=useState<ApiParams>({});
     const [selected,setSelected]=useState<AiLog|null>(null);
@@ -27,11 +28,11 @@ export function LogsPage({details=false}:{details?:boolean}){
     <AdminTable rowKey={row=>`${row.userId}:${row.id}`} items={query.data?.items??[]} minWidth="min-w-[1050px]" unit="条" columns={[
         {title:"时间",render:(_,row)=>new Date(row.startedAt).toLocaleString()},
         {title:"用户",render:(_,row)=>row.user.displayName||row.user.username},
-        {title:"模型",render:(_,row)=>row.model},{title:"类型",render:(_,row)=>row.operation},
+        {title:"模型",render:(_,row)=>row.model},{title:"类型",render:(_,row)=>operationNames[row.operation]??row.operation},
         {title:"状态",render:(_,row)=><Badge variant={row.status==="error"?"destructive":"secondary"}>{statusNames[row.status]||row.status}</Badge>},
         {title:"耗时",render:(_,row)=>row.finishedAt?`${Math.max(0,(Date.parse(row.finishedAt)-Date.parse(row.startedAt))/1000).toFixed(1)} s`:"—"},
         {title:"输入 / 输出 Token",render:(_,row)=>`${row.usage.inputTokens??"—"} / ${row.usage.outputTokens??"—"}`},
-        {title:"费用",render:()=>"—"},
+        {title:"总 Token",render:(_,row)=>row.usage.totalTokens??"—"},
         ...(details?[{title:"操作",key:"view",render:(_:unknown,row:AiLog)=><Button variant="ghost" onClick={()=>setSelected(row)}><Eye/>详情</Button>}]:[]),
     ]}/></section>
     <AdminDrawer title="AI 调用详情" wide open={!!selected} onClose={()=>setSelected(null)}>{selected?<div className="space-y-5"><dl className="space-y-2">{[{key:"id",label:"请求 ID",children:selected.id},{key:"model",label:"模型",children:selected.model},{key:"media",label:"参考 / 输出媒体",children:`${selected.media.inputCount}（${selected.media.inputTypes.join("、")||"无"}）/ ${selected.media.outputCount}（${selected.media.outputType}）`},{key:"params",label:"参数",children:JSON.stringify(selected.parameters)}].map(({key,label,children})=><div key={key}><dt className="font-medium">{label}</dt><dd className="break-words text-muted-foreground">{children}</dd></div>)}</dl>{[["输入",selected.inputText],["输出",selected.outputText],["错误",selected.error]].map(([label,value])=><section key={label}><h2 className="mb-2 text-sm font-medium">{label}</h2><pre className="whitespace-pre-wrap break-words rounded-xl bg-muted p-4 text-sm">{value||"—"}</pre></section>)}</div>:null}</AdminDrawer></div>;

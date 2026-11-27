@@ -6,7 +6,7 @@ import type { Session } from "./auth.js";
 import { transaction } from "./db.js";
 import { audit, fail, readSettings, settingsSchema, storageQuota, storageUsage } from "./management.js";
 
-import {cleanLogText,logParameterKeys} from "../../shared/ai-log.js";
+import {cleanLogText,logParameterKeys} from "../../packages/shared/src/ai-log.js";
 
 type Guard = (request:FastifyRequest) => Promise<Session>;
 export function adminRoutes(app:FastifyInstance,pool:Pool,config:Config,requireAdmin:Guard,requireSuperAdmin:Guard,requireSession:Guard,reschedule:()=>Promise<void>) {
@@ -68,7 +68,7 @@ export function adminRoutes(app:FastifyInstance,pool:Pool,config:Config,requireA
         return {items:(await pool.query("SELECT a.*,u.profile->>'username' AS username FROM canvas_admin_audit a LEFT JOIN canvas_users u ON u.id=a.actor_id ORDER BY a.created_at DESC")).rows};
     });
     const requestSchema=z.object({
-        id:z.string().min(1),accountId:z.string().min(1),operation:z.enum(["image","edit","text","video","audio"]),model:z.string(),
+        id:z.string().min(1),accountId:z.string().min(1),operation:z.enum(["image","edit","text","video","video-query","audio"]),model:z.string(),
         status:z.enum(["running","success","error","cancelled"]),startedAt:z.iso.datetime(),finishedAt:z.iso.datetime().nullable(),
         inputText:z.string(),outputText:z.string(),error:z.string(),
         parameters:z.partialRecord(z.enum(logParameterKeys),z.union([z.string(),z.number(),z.boolean(),z.null()])),

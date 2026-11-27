@@ -58,8 +58,8 @@ export function createBrowserModels(): ModelAdapter {
                 images: await readReferences(images.map((media) => ({ media, kind: "image" as const })), signal),
             }) }, createBrowserScriptHost(options?.signal));
         },
-        async generateText({ call, messages }, { signal, onEvent }) {
-            return executeModel({ ...browserRun(call, { signal }), action: "text", onDelta: (text) => onEvent({ type: "text", text }), inputs: async (signal) => {
+        async generateText({ call, messages }, { signal, onEvent, onUsage }) {
+            return executeModel({ ...browserRun(call, { signal }), action: "text", onUsage, onDelta: (text) => onEvent({ type: "text", text }), inputs: async (signal) => {
                 const images = await readReferences(messages.flatMap((message) => typeof message.content === "string" ? [] : message.content.flatMap((part) => part.type === "image_url" ? [{ media: part.image_url, kind: "image" as const }] : [])), signal);
                 let index = 0;
                 return { messages: messages.map((message) => typeof message.content === "string" ? message : { ...message, content: message.content.map((part) => part.type === "image_url" ? { ...part, image_url: { url: images[index++] } } : part) }) };
