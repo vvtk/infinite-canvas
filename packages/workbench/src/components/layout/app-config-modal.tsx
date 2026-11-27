@@ -58,7 +58,9 @@ function AppConfigPanel({ hidePrivateChannels }: { hidePrivateChannels?: boolean
         if (tab.id === "builtin:appearance" && appearanceEmpty) return false;
         return !hidePrivateChannels || !["builtin:channels", "builtin:preferences"].includes(tab.id);
     });
-    const current = appTabs.find((tab) => tab.id === selection.tab) ?? appTabs[0];
+    const restrictedSelection = hidePrivateChannels && (selection.tab === "builtin:channels" || selection.tab === "builtin:preferences");
+    const targetTab = restrictedSelection ? "builtin:system-channel" : selection.tab;
+    const current = appTabs.find((tab) => tab.id === targetTab) ?? appTabs[0];
     const activeId = current.id;
     useLayoutEffect(() => {
         if (!open) return;
