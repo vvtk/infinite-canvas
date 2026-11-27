@@ -5,25 +5,18 @@ import { useConfigStore, encodeGroupModel, decodeGroupModel, defaultConfig, setA
 import { cloudRequest } from "./api";
 import { accountChannelPrefix, setupAccountChannel } from "./credentials";
 import { getSession, subscribe } from "./session-context";
-import type { SystemModel } from "../../../../../shared/system-channel";
+import { generationOptionCategories, type GenerationOption, type GenerationOptionCategory, type SystemChannelSnapshot, type SystemGenerationOptions } from "../../../../../shared/system-channel";
+import { normalizeGenerationOptions } from "@workbench/lib/generation-options";
 
-export type SystemChannelSnapshot = {
-    revision: number;
-    data: {
-        models: SystemModel[];
-        enabledModels: string[];
-        defaults: Record<string, string | boolean>;
-    };
-};
 export const systemSelectionKeys = ["imageModel", "videoModel", "textModel", "audioModel"] as const;
 export const systemPreferenceKeys = [
     "quality", "size", "background", "count", "canvasImageCount", "videoSize", "videoSeconds", "vquality",
     "videoGenerateAudio", "videoWatermark", "videoMode", "audioVoice", "audioFormat", "audioSpeed",
-    "audioInstructions", "reasoningEffort",
+    "audioInstructions", "reasoningEffort", "systemPrompt", "nodeRegenerateBehavior",
 ] as const satisfies readonly (keyof AiConfig)[];
 const preferenceKeys = [...systemSelectionKeys, ...systemPreferenceKeys];
 export type SystemPreferenceKey = typeof preferenceKeys[number];
-type Overrides = Partial<Record<SystemPreferenceKey, string>>;
+type Overrides = Partial<Record<SystemPreferenceKey, string>> & { generationOptions?: SystemGenerationOptions };
 const capabilitySettings = {
     image: ["quality", "size", "background", "count", "canvasImageCount"],
     video: ["videoSize", "videoSeconds", "vquality", "videoGenerateAudio", "videoWatermark", "videoMode"],
@@ -43,13 +36,22 @@ let applying = false;
 let sessionKey = getSession().key;
 function sanitize(value: unknown): Overrides {
     if (!value || typeof value !== "object" || Array.isArray(value)) return {};
-    return Object.fromEntries(preferenceKeys.flatMap(field => {
+    const overrides: Overrides = Object.fromEntries(preferenceKeys.flatMap(field => {
         const entry = (value as Record<string, unknown>)[field];
         return valid(field, entry) ? [[field, entry]] : [];
     }));
+    const options = (value as Overrides).generationOptions;
+    if (options && typeof options === "object") {
+        const normalized = normalizeGenerationOptions(options);
+        overrides.generationOptions = Object.fromEntries(generationOptionCategories.filter(category => Array.isArray(options[category])).map(category => [category, normalized[category]]));
+    }
+    return overrides;
 }
 function valid(field: SystemPreferenceKey, value: unknown): value is string {
-    return typeof value === "string" && (field !== "reasoningEffort" || ["auto", "low", "medium", "high", "xhigh"].includes(value));
+    if (typeof value !== "string") return false;
+    if (field === "reasoningEffort") return ["auto", "low", "medium", "high", "xhigh"].includes(value);
+    if (field === "nodeRegenerateBehavior") return value === "new-node" || value === "overwrite";
+    return true;
 }
 function preferenceError(error: unknown) {
     useSystemChannelStore.setState({ error: error instanceof Error ? error.message : "账号模型偏好保存失败" });
@@ -96,6 +98,18 @@ function accountGroupId() {
 function isAccountSelection(value: string) {
     return decodeGroupModel(value)?.groupId === accountGroupId();
 }
+export async function updateSystemGenerationOptions(category: GenerationOptionCategory, options?: GenerationOption[]) {
+    const key = getSession().key;
+    await loadSystemPreferences();
+    if (!getSession().userId || getSession().key !== key) return;
+    const { overrides } = useSystemChannelStore.getState();
+    const generationOptions = { ...overrides.generationOptions };
+    if (options) generationOptions[category] = options;
+    else delete generationOptions[category];
+    useSystemChannelStore.setState({ overrides: { ...overrides, generationOptions } });
+    await persistOverrides();
+}
+
 /** Automatic application leaves private and unresolved non-account selections untouched. */
 export function applySystemPreferences(force = false) {
     const { snapshot, overrides, preferencesReady } = useSystemChannelStore.getState();

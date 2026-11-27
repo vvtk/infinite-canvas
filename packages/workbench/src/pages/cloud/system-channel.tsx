@@ -13,7 +13,8 @@ import {useConfigStore} from "../../stores/use-config-store";
 import {guessCapability} from "../../lib/model-utils";
 import { AdminModelSelect } from "./system-model-select";
 import { ModelCallSelectModal, resolveSystemCallScript } from "../../components/layout/model-call-select-modal";
-import { SystemPreferencesForm } from "./system-preferences-form";
+import { GenerationPreferences } from "@workbench/components/layout/config-preferences";
+import { ModelPicker } from "@workbench/components/model-picker";
 import { pruneSystemModels, type SystemChannelConfig, type SystemChannelSnapshot, type SystemModel } from "../../../../../shared/system-channel";
 
 export function SystemChannelPage({ modelsOnly = false }: { modelsOnly?: boolean }) {
@@ -86,7 +87,14 @@ export function SystemChannelPage({ modelsOnly = false }: { modelsOnly?: boolean
             </div>
             {!draft.models.length && <p className="text-sm text-muted-foreground">请先在系统渠道模型中配置模型。</p>}
             {selectOpen && <AdminModelSelect channel={null} catalog={draft.models.map(model => model.name)} selectedNames={draft.enabledModels} onConfirm={enabledModels => setDraft(current => current && pruneSystemModels({ ...current, enabledModels }))} onClose={() => setSelectOpen(false)} />}
-            <SystemPreferencesForm value={draft.defaults} models={draft.models.filter(model => draft.enabledModels.includes(model.name))} onChange={(key, value) => setDraft({ ...draft, defaults: { ...draft.defaults, [key]: value } })} />
+            <section aria-label="生成偏好" className="generation-workspace-controls space-y-6 border-t border-border pt-6">
+                <GenerationPreferences value={{ ...draft.defaults, systemPrompt: draft.defaults.systemPrompt ?? draft.defaults.textSystemPrompt }}
+                    onChange={(key, value) => setDraft(current => current && { ...current, defaults: { ...current.defaults, [key]: value } })}
+                    onOptionsChange={(category, options) => setDraft(current => current && { ...current, defaults: { ...current.defaults, generationOptions: { ...current.defaults.generationOptions, [category]: options } } })}
+                    renderModel={({ id, key, capability }) => <ModelPicker id={id} fullWidth
+                        catalog={draft.models.filter(model => model.capability === capability && draft.enabledModels.includes(model.name)).map(model => model.name)}
+                        value={draft.defaults[key]} onChange={value => setDraft(current => current && { ...current, defaults: { ...current.defaults, [key]: value } })} />} />
+            </section>
         </>}
         </fieldset>
     </section>;

@@ -16,28 +16,26 @@ import { listCallScripts, useCallScriptStore } from "@workbench/stores/use-call-
 import { ConfigAppearance } from "./config-appearance";
 import { ConfigChannels } from "./config-channels";
 import { ConfigCanvasPreferences } from "./config-canvas-preferences";
-import { AccountSettings, AccountSystemChannel } from "@workbench/features/llmroam/ui";
+import { AccountSettings, AccountGenerationPreferences } from "@workbench/features/llmroam/ui";
 import { accountChannelPrefix } from "@workbench/features/llmroam/credentials";
 import { ConfigExternalAgent } from "./config-external-agent";
 import { ConfigLocalProxy } from "./config-local-proxy";
 import { ConfigLocalStorage } from "./config-local-storage";
 import { ConfigObjectStorage } from "./config-object-storage";
 import { ConfigPlugins } from "./config-plugins";
-import { ConfigPreferences } from "./config-preferences";
 import { ConfigPromptSources } from "./config-prompt-sources";
 import styles from "./app-config-modal.module.css";
 
-type SettingsTab = { id: string; title: string; icon: ReactNode; page?: boolean; hidden?: boolean; Content: (props: { signal: AbortSignal }) => ReactNode };
+type SettingsTab = { id: string; title: string; icon: ReactNode; page?: boolean; hidden?: boolean; Content: (props: { signal: AbortSignal; hidePrivateChannels?: boolean }) => ReactNode };
 const allTabs: SettingsTab[] = [
     { id: "builtin:account", title: "个人中心", icon: <UserRound className="size-[18px]" />, Content: AccountSettings },
-    { id: "builtin:system-channel", title: "系统渠道", icon: <Server className="size-[18px]" />, Content: AccountSystemChannel },
     { id: "builtin:channels", title: "私人渠道", icon: <SlidersHorizontal className="size-[18px]" />, page: true, Content: ConfigChannels },
     { id: "builtin:external-agent", title: "Agent配置", icon: <Bot className="size-[18px]" />, Content: ConfigExternalAgent },
     { id: "builtin:plugins", title: "插件", icon: <Puzzle className="size-[18px]" />, page: true, Content: ConfigPlugins },
     { id: "builtin:appearance", title: "外观", icon: <Palette className="size-[18px]" />, Content: ConfigAppearance },
     { id: "builtin:local-proxy", title: "本地代理", icon: <Network className="size-[18px]" />, hidden: network.kind !== "browser", Content: ConfigLocalProxy },
     { id: "builtin:object-storage", title: "对象存储", icon: <Server className="size-[18px]" />, Content: ConfigObjectStorage },
-    { id: "builtin:preferences", title: "生成偏好", icon: <Settings2 className="size-[18px]" />, Content: ConfigPreferences },
+    { id: "builtin:preferences", title: "生成偏好", icon: <Settings2 className="size-[18px]" />, Content: AccountGenerationPreferences },
     { id: "builtin:canvas", title: "画布偏好", icon: <Settings2 className="size-[18px]" />, Content: ConfigCanvasPreferences },
     { id: "builtin:prompt-sources", title: "提示词来源", icon: <MessageSquareText className="size-[18px]" />, Content: ConfigPromptSources },
     { id: "builtin:local-storage", title: "本地存储", icon: <HardDrive className="size-[18px]" />, Content: ConfigLocalStorage },
@@ -56,10 +54,10 @@ function AppConfigPanel({ hidePrivateChannels }: { hidePrivateChannels?: boolean
         if (tab.id === "builtin:account" && !cloudWeb) return false;
         if (tab.hidden || (cloudWeb && tab.id === "builtin:prompt-sources")) return false;
         if (tab.id === "builtin:appearance" && appearanceEmpty) return false;
-        return !hidePrivateChannels || !["builtin:channels", "builtin:preferences"].includes(tab.id);
+        return !hidePrivateChannels || tab.id !== "builtin:channels";
     });
-    const restrictedSelection = hidePrivateChannels && (selection.tab === "builtin:channels" || selection.tab === "builtin:preferences");
-    const targetTab = restrictedSelection ? "builtin:system-channel" : selection.tab;
+    const restrictedSelection = hidePrivateChannels && selection.tab === "builtin:channels";
+    const targetTab = restrictedSelection || selection.tab === "builtin:system-channel" ? "builtin:preferences" : selection.tab;
     const current = appTabs.find((tab) => tab.id === targetTab) ?? appTabs[0];
     const activeId = current.id;
     useLayoutEffect(() => {
@@ -91,13 +89,13 @@ function AppConfigPanel({ hidePrivateChannels }: { hidePrivateChannels?: boolean
                     </div>
                     <p className="m-0 mt-1 text-sm leading-6 [overflow-wrap:anywhere]">{configIssue.message}</p>
                 </div>
-                {configIssue.channelId && (systemIssue || !hidePrivateChannels) ? <Button type="button" variant="ghost" size="xs" className="shrink-0 self-start sm:self-center" onClick={() => useConfigStore.setState({ configSelection: systemIssue ? { tab: "builtin:system-channel" } : { tab: "builtin:channels", channelId: configIssue.channelId!, groupId: configIssue.groupId } })}><Pencil aria-hidden className="size-3.5" />{systemIssue ? "查看系统渠道" : "编辑此分组"}</Button> : null}
+                {configIssue.channelId && (systemIssue || !hidePrivateChannels) ? <Button type="button" variant="ghost" size="xs" className="shrink-0 self-start sm:self-center" onClick={() => useConfigStore.setState({ configSelection: systemIssue ? { tab: "builtin:preferences" } : { tab: "builtin:channels", channelId: configIssue.channelId!, groupId: configIssue.groupId } })}><Pencil aria-hidden className="size-3.5" />{systemIssue ? "打开生成偏好" : "编辑此分组"}</Button> : null}
             </div>
         </div>
     ) : null;
 
     const ready = view?.tabId === activeId && !view.scope.signal.aborted ? view : undefined;
-    const content = ready ? <current.Content signal={ready.scope.signal} /> : null;
+    const content = ready ? <current.Content signal={ready.scope.signal} hidePrivateChannels={hidePrivateChannels} /> : null;
 
     return <Tabs.Root orientation="vertical" className="flex h-[min(740px,calc(100dvh_-_128px))] min-h-0" value={activeId} onValueChange={(tab) => useConfigStore.setState({ configSelection: { tab } })}>
         <div className="flex w-16 min-h-0 shrink-0 flex-col border-r border-(--channel-line) px-2 py-4 sm:w-42 sm:px-3 sm:py-5 lg:w-44">

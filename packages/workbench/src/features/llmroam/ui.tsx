@@ -1,13 +1,11 @@
-import { DefaultModelFields } from "@workbench/components/layout/generation-preference-controls";
+import { ConfigPreferences, GenerationPreferences, type GenerationPreferencesValue, type PreferenceField } from "@workbench/components/layout/config-preferences";
+import { useCloudSession } from "@workbench/services/cloud/runtime";
 import { ModelPicker } from "@workbench/components/model-picker";
 import { useSiteSettings } from "@workbench/services/site-settings";
-import { useCanvasPreferencesStore } from "@workbench/stores/use-canvas-preferences-store";
-import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
 import { Dialog, DropdownMenu } from "radix-ui";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
-import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@infinite-canvas/plugin-sdk/ui/select";
 import { toast } from "sonner";
 import { ChartNoAxesColumn, Cloud, KeyRound, LogOut, RefreshCw, ShieldCheck, UserRound, X } from "lucide-react";
 import { useConfigStore, type AccountSettingsSection, defaultConfig } from "@workbench/stores/use-config-store";
@@ -16,7 +14,7 @@ import { loginAccount, initializeAccountSession, useUserStore } from "./session"
 import { logoutAccount } from "./cloud-bridge";
 import { revokeAccountCredentials } from "./credentials";
 import { getSession } from "./session-context";
-import { activateSystemChannel, refreshSystemChannel, useSystemChannelStore, systemPreferenceKeys, updateSystemPreference, resetSystemPreferences, type SystemPreferenceKey } from "./system-channel";
+import { activateSystemChannel, refreshSystemChannel, useSystemChannelStore, updateSystemGenerationOptions, updateSystemPreference, resetSystemPreferences } from "./system-channel";
 
 function report(error: unknown) {
     if (error instanceof Error && error.name === "AbortError") return;
@@ -187,7 +185,21 @@ export function AccountSettings() {
     </div>;
 }
 
-export function AccountSystemChannel() {
+export function AccountGenerationPreferences({ hidePrivateChannels }: { hidePrivateChannels?: boolean }) {
+    const session = useCloudSession();
+    const [scope, setScope] = useState<"system" | "local">("system");
+    if (!session) return <ConfigPreferences />;
+    const useLocal = !hidePrivateChannels && scope === "local";
+    return <div className="space-y-6">
+        {!hidePrivateChannels && <div role="group" aria-label="生成偏好范围" className="flex flex-wrap gap-2">
+            <Button type="button" variant={useLocal ? "outline" : "default"} aria-pressed={!useLocal} onClick={() => setScope("system")}>系统渠道</Button>
+            <Button type="button" variant={useLocal ? "default" : "outline"} aria-pressed={useLocal} onClick={() => setScope("local")}>本机偏好</Button>
+        </div>}
+        {useLocal ? <ConfigPreferences /> : <AccountSystemChannel key={session.key} />}
+    </div>;
+}
+
+function AccountSystemChannel() {
     const user = useUserStore(state => state.user);
     const system = useSystemChannelStore();
     const [busy, setBusy] = useState(false);
@@ -200,68 +212,40 @@ export function AccountSystemChannel() {
         catch (error) { report(error); }
         finally { setBusy(false); }
     };
-    const enabledModels = system.snapshot?.data.enabledModels;
     return <div className="space-y-6">
         <div className="space-y-3">
             <p className="text-sm text-muted-foreground">{user ? `账号专用渠道，系统配置版本 ${system.snapshot?.revision ?? "未加载"}` : "登录后获取系统模型与默认配置。"}</p>
             {system.error && <p role="alert" className="text-sm text-destructive">{system.error}</p>}
             <Button disabled={busy || system.loading} onClick={() => user ? void activate() : loginAccount()}>{user ? "使用系统渠道（保留个人设置）" : "登录使用系统渠道"}</Button>
-            {enabledModels && <p className="text-sm text-muted-foreground">已启用：{system.snapshot?.data.models.filter(model => enabledModels.includes(model.name)).map(model => model.name).join("、") || "无"}</p>}
+            {system.snapshot && <p className="text-sm text-muted-foreground">已开放 {system.snapshot.data.enabledModels.length} 个系统模型</p>}
         </div>
-        {user && system.snapshot && <SystemPreferencesForm />}
+        {user && system.snapshot && system.preferencesReady && <SystemPreferencesForm />}
     </div>;
 }
 
-const preferenceLabels: Record<typeof systemPreferenceKeys[number], string> = {
-    quality: "图片质量", size: "图片比例", background: "图片背景", count: "图片数量", canvasImageCount: "画布图片数量",
-    videoSize: "视频尺寸", videoSeconds: "视频时长", vquality: "视频质量", videoGenerateAudio: "视频生成音频", videoWatermark: "视频水印", videoMode: "视频模式",
-    audioVoice: "音色", audioFormat: "音频格式", audioSpeed: "语速", audioInstructions: "音频指令", reasoningEffort: "推理强度",
-};
 function SystemPreferencesForm() {
-    const { snapshot, overrides, preferencesReady } = useSystemChannelStore();
-    const developerMode = useCanvasPreferencesStore(state => state.developerMode);
-    const id = useId();
+    const { snapshot, overrides } = useSystemChannelStore();
     if (!snapshot) return null;
-
-    const fieldValue = (field: SystemPreferenceKey) => String(overrides[field] ?? snapshot.data.defaults[field] ?? defaultConfig[field]);
-    const isOverridden = (field: SystemPreferenceKey) => Object.hasOwn(overrides, field);
-    const update = (field: SystemPreferenceKey, value: string | undefined) => void updateSystemPreference(field, value).catch(report);
-    const status = (field: SystemPreferenceKey) => developerMode && <span className="ml-1 text-xs text-muted-foreground">{isOverridden(field) ? "个人覆盖" : "跟随系统"}</span>;
-    const reset = (field: SystemPreferenceKey) => isOverridden(field) && <Button className="mt-2" variant="ghost" size="sm" disabled={!preferencesReady} onClick={() => update(field, undefined)}>恢复系统默认</Button>;
-    const renderField = (field: typeof systemPreferenceKeys[number]) => {
-        const value = fieldValue(field);
-        const choices = field === "reasoningEffort" ? ["auto", "low", "medium", "high", "xhigh"] : field === "videoGenerateAudio" || field === "videoWatermark" ? ["true", "false"] : null;
-        const fieldId = `${id}-${field}`;
-        return <div key={field} className="min-w-0 space-y-2 text-sm">
-            <label htmlFor={fieldId} className="mb-2 block w-fit leading-[22px]">{preferenceLabels[field]}{status(field)}</label>
-            {choices ? (
-                <Select disabled={!preferencesReady} value={value} onValueChange={next => update(field, next)}>
-                    <SelectTrigger id={fieldId} className="w-full min-w-0"><SelectValue /></SelectTrigger>
-                    <SelectContent>{choices.map(option => <SelectItem key={option} value={option}>{option}</SelectItem>)}</SelectContent>
-                </Select>
-            ) : <Input id={fieldId} disabled={!preferencesReady} value={value} onChange={event => update(field, event.target.value)} />}
-            {reset(field)}
-        </div>;
+    const { defaults, enabledModels, models } = snapshot.data;
+    const value: GenerationPreferencesValue = {
+        ...defaultConfig, ...defaults, ...overrides,
+        nodeRegenerateBehavior: overrides.nodeRegenerateBehavior === "overwrite" || overrides.nodeRegenerateBehavior === "new-node"
+            ? overrides.nodeRegenerateBehavior : defaults.nodeRegenerateBehavior,
+        systemPrompt: overrides.systemPrompt ?? defaults.systemPrompt ?? defaults.textSystemPrompt,
+        generationOptions: { ...defaults.generationOptions, ...overrides.generationOptions },
     };
-
-    return <section aria-labelledby={`${id}-heading`} className="generation-workspace-controls space-y-8 border-t border-border pt-6">
-        <div className="space-y-1">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 id={`${id}-heading`} className="text-base font-semibold">生成偏好</h3>
-                <Button variant="ghost" disabled={!preferencesReady} onClick={() => void resetSystemPreferences().catch(report)}>全部恢复系统默认</Button>
-            </div>
-            <p className="text-sm text-muted-foreground">设置保存在当前账号的本机浏览器。未覆盖项跟随系统默认值，自动应用时跳过私人渠道。</p>
+    const update = (key: PreferenceField, next: string) => void updateSystemPreference(key, next).catch(report);
+    return <section aria-label="生成偏好" className="generation-workspace-controls space-y-6 border-t border-border pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm text-muted-foreground">个人设置保存在当前账号的本机浏览器，未覆盖项跟随系统默认。</p>
+            <Button type="button" variant="ghost" onClick={() => void resetSystemPreferences().catch(report)}>全部恢复系统默认</Button>
         </div>
-        <DefaultModelFields
-            renderPicker={({ id, key, capability }) => <ModelPicker id={id} fullWidth disabled={!preferencesReady}
-                catalog={snapshot.data.models.filter(model => model.capability === capability && snapshot.data.enabledModels.includes(model.name)).map(model => model.name)}
-                value={fieldValue(key)} onChange={next => update(key, next)} />}
-            renderStatus={({ key }) => status(key)}
-            renderAction={({ key }) => reset(key)}
-        />
-        <div className="space-y-3">
-            <h4 className="text-sm font-semibold">生成参数</h4>
-            <div className="grid gap-4 md:grid-cols-2">{systemPreferenceKeys.map(renderField)}</div>
-        </div>
+        <GenerationPreferences value={value} onChange={update}
+            onOptionsChange={(category, options) => void updateSystemGenerationOptions(category, options).catch(report)}
+            onResetOptions={category => void updateSystemGenerationOptions(category).catch(report)}
+            overriddenOptions={overrides.generationOptions}
+            renderModel={({ id, key, capability }) => <ModelPicker id={id} fullWidth
+                catalog={models.filter(model => model.capability === capability && enabledModels.includes(model.name)).map(model => model.name)}
+                value={value[key]} onChange={next => update(key, next)} />} />
     </section>;
 }

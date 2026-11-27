@@ -2,19 +2,8 @@ import { generationLevelLabels } from "@workbench/constant/labels";
 import { audioFormatOptions, audioSpeedLabel, audioVoiceOptions } from "./audio-generation";
 import { mediaRatioOptions, mediaScaleOptions, videoRatioOptions } from "./media-size";
 
-/** 偏好设置中可增删的生成可选项，运行时面板只展示启用的项。 */
-export type GenerationOptionCategory =
-    | "quality"
-    | "imageScale"
-    | "imageRatio"
-    | "imageCount"
-    | "videoResolution"
-    | "videoRatio"
-    | "audioVoice"
-    | "audioFormat"
-    | "audioSpeed";
-
-export type GenerationOption = { value: string; label: string; enabled: boolean };
+import type { GenerationOption, GenerationOptionCategory } from "../../../../shared/system-channel";
+export type { GenerationOption, GenerationOptionCategory } from "../../../../shared/system-channel";
 
 export type GenerationOptions = Record<GenerationOptionCategory, GenerationOption[]>;
 
