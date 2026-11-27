@@ -82,11 +82,15 @@ export function AccountActions({ style }: { style?: CSSProperties }) {
             <Dialog.Trigger asChild><button type="button" className={triggerClass} disabled={status === "loading"}>{status === "loading" ? "检查登录中" : "登录"}</button></Dialog.Trigger>
             <Dialog.Portal>
                 <Dialog.Overlay className="fixed inset-0 z-[1100] bg-black/40" />
-                <Dialog.Content className="workbench-dialog fixed left-1/2 top-1/2 z-[1101] w-80 max-w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 space-y-5 rounded-xl border border-border bg-popover p-6 text-popover-foreground shadow-lg">
-                    <Dialog.Title className="text-lg font-medium">登录 LLMRoam</Dialog.Title>
-                    <Dialog.Description className="text-sm text-muted-foreground">连接账号以使用系统模型、个人中心和云同步。</Dialog.Description>
-                    <Button className="w-full" onClick={() => loginAccount()}>前往 LLMRoam 授权登录</Button>
-                    <Dialog.Close asChild><button type="button" aria-label="关闭登录" className="absolute right-3 top-3 rounded p-1 hover:bg-accent"><X className="size-4" /></button></Dialog.Close>
+                <Dialog.Content className="workbench-dialog fixed left-1/2 top-1/2 z-[1101] flex w-[360px] max-w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-7 rounded-lg bg-popover px-9 py-[52px] text-popover-foreground">
+                    <Dialog.Title className="sr-only">登录 LLMRoam</Dialog.Title>
+                    <Dialog.Description className="sr-only">连接账号以使用系统模型、个人中心和云同步。</Dialog.Description>
+                    <img src={`${import.meta.env.BASE_URL}llmroam-logo.png`} alt="" className="size-20 object-contain" />
+                    <Button type="button" size="sm" className="w-full font-normal" onClick={() => {
+                        setLoginOpen(false);
+                        loginAccount();
+                    }}>授权登录</Button>
+                    <Dialog.Close asChild><button type="button" aria-label="关闭登录" className="absolute right-4 top-4 rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-accent-foreground"><X className="size-4" /></button></Dialog.Close>
                 </Dialog.Content>
             </Dialog.Portal>
         </Dialog.Root>}
