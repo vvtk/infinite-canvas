@@ -16,6 +16,12 @@ import { revokeAccountCredentials } from "./credentials";
 import { getSession } from "./session-context";
 import { activateSystemChannel, refreshSystemChannel, useSystemChannelStore, updateSystemGenerationOptions, updateSystemPreference, resetSystemPreferences } from "./system-channel";
 
+function formatCloudStorageGiB(bytes: number) {
+    const gibibytes = bytes / 1024 ** 3;
+    if (gibibytes > 0 && gibibytes < 0.01) return "<0.01";
+    return gibibytes.toLocaleString("zh-CN", { maximumFractionDigits: 2 });
+}
+
 function report(error: unknown) {
     if (error instanceof Error && error.name === "AbortError") return;
     toast.error(error instanceof Error ? error.message : "操作失败");
@@ -168,7 +174,7 @@ export function AccountSettings() {
                 <h2 className="font-medium">{user.displayName || user.username}</h2>
                 {user.avatarUrl && <img className="size-12 rounded-full" src={user.avatarUrl} alt="账号头像" />}
                 <p className="text-sm">ID：{user.displayId || user.id} · {getSession().admin ? "管理员" : "用户"}</p>
-                {overview ? <><p>积分：{overview.user.points}</p>{showStorage && <p className="text-sm">云存储用量：{overview.storage.usedBytes.toLocaleString()} / {overview.storage.quotaBytes.toLocaleString()} 字节</p>}{/^https?:\/\//.test(overview.links.rechargeUrl) && <a className="text-sm underline" href={overview.links.rechargeUrl} target="_blank" rel="noopener noreferrer">打开钱包 / 充值</a>}</> : <p role="status">{overviewError || "正在加载账号资料"}</p>}
+                {overview ? <><p>积分：{overview.user.points}</p>{showStorage && <p className="text-sm">云存储用量：{formatCloudStorageGiB(overview.storage.usedBytes)} / {formatCloudStorageGiB(overview.storage.quotaBytes)} GiB</p>}{/^https?:\/\//.test(overview.links.rechargeUrl) && <a className="text-sm underline" href={overview.links.rechargeUrl} target="_blank" rel="noopener noreferrer">打开钱包 / 充值</a>}</> : <p role="status">{overviewError || "正在加载账号资料"}</p>}
                 <Button variant="outline" onClick={() => setRevision(value => value + 1)}><RefreshCw className="size-4" />刷新资料</Button>
             </section>
             <section data-account-section="permissions" tabIndex={-1} className="scroll-mt-6 focus-visible:ring-2 focus-visible:ring-ring space-y-3 rounded-xl border border-border p-4">
