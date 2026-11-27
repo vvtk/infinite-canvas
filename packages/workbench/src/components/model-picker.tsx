@@ -7,7 +7,7 @@ import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import type { ModelCapability } from "@infinite-canvas/shared/models";
-import { findGroupModel, modelOptionLabel, modelOptionName, selectableModelsByCapability, type AiConfig } from "@workbench/stores/use-config-store";
+import { accountChannelPrefix, findGroupModel, modelOptionLabel, modelOptionName, selectableModelsByCapability, type AiConfig } from "@workbench/stores/use-config-store";
 
 type ModelPickerProps = {
     id?: string;
@@ -185,5 +185,7 @@ function emptyModelLabel(config: AiConfig, capability?: ModelCapability) {
 
 function modelProviderLabel(config: AiConfig | undefined, model: string) {
     const found = config && findGroupModel(config, model);
-    return found ? `${found.channel.name}-${found.group.name}` : "";
+    if (!found) return "";
+    if (found.channel.id.startsWith(accountChannelPrefix)) return "系统配置";
+    return `${found.channel.name}-${found.group.name}`;
 }
