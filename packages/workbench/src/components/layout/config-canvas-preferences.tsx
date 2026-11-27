@@ -7,7 +7,6 @@ import { SettingsNetworkSwitch } from "./settings-network-controls";
 const switches: { key: keyof CanvasPreferences; label: string; description: string }[] = [
     { key: "alwaysShowPanels", label: "始终显示节点面板", description: "未选中节点时也显示节点操作面板。" },
     { key: "showCanvasReferencePicker", label: "画布参考素材选择", description: "在生成面板中显示从画布选择参考素材的入口。" },
-    { key: "matchNodePanelWidth", label: "面板匹配节点宽度", description: "节点面板宽度跟随节点。" },
     { key: "hideImageBackground", label: "隐藏图片背景", description: "图片节点使用透明背景。" },
     { key: "showAgent", label: "显示 Canvas Agent", description: "显示画布智能助手入口。" },
     { key: "developerMode", label: "开发者模式", description: "在系统渠道设置中标记个人覆盖项和跟随系统的默认值。" },
