@@ -2,12 +2,18 @@ import type { CanvasDocumentOp } from "@infinite-canvas/shared/canvas/ops/apply"
 import type { Position } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { prepareTutorialWorkflow, type TutorialWorkflow, type WorkflowModelResolver } from "./tutorial-workflow";
 
-export interface CanvasTutorialItem { id: string; title: string; description?: string }
+import type { WorkflowDocument } from "@workbench/services/cloud/tutorial-workflow-types";
+
+export type CanvasTutorialItem = { id: string; title: string; description: string; category: string } & (
+    | { format: "workflow"; nodeCount: number }
+    | { format: "markdown"; content: string }
+    | { format: "link"; href: string }
+);
 /** 云 host 提供当前登录会话 signal；退出、换号或卸载时必须中断。 */
 export interface CanvasTutorialLibrary {
     signal: AbortSignal;
-    list(query: string, page: number, signal: AbortSignal): Promise<{ items: CanvasTutorialItem[]; hasMore: boolean }>;
-    load(id: string, signal: AbortSignal): Promise<unknown>;
+    list(page: number, signal: AbortSignal): Promise<{ items: CanvasTutorialItem[]; total: number }>;
+    load(id: string, signal: AbortSignal): Promise<WorkflowDocument | undefined>;
     readMedia(file: TutorialWorkflow["media"][number], signal: AbortSignal): Promise<Blob>;
     resolveModel: WorkflowModelResolver;
 }

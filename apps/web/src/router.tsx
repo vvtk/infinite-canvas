@@ -1,6 +1,6 @@
 import { PluginPageView } from "@infinite-canvas/workbench/components/plugins/plugin-contributions";
 import { useEffect } from "react";
-import { createBrowserRouter, Link, Outlet, useLocation, useMatch, useNavigate, useOutletContext } from "react-router-dom";
+import { createBrowserRouter, Link, Navigate, Outlet, useLocation, useMatch, useNavigate, useOutletContext } from "react-router-dom";
 import { toast } from "sonner";
 
 import { AnalyticsTracker } from "@/components/layout/analytics-tracker";
@@ -90,6 +90,7 @@ export const router = createBrowserRouter([
             { path: "/", element: <HomePage /> },
             { path: "/create/history", element: <CreateHistoryPage /> },
             { path: "/create", element: <CreatePage /> },
+            { path: "/video", element: <Navigate to="/create?type=video" replace /> },
             { path: "/assets", element: <AssetsPage /> },
             { path: "/prompts", element: <PromptsPage /> },
             { path: "/canvas", element: <CanvasPage /> },

@@ -1,9 +1,9 @@
 import { toast } from "sonner";
 import { resolveCanvasAssetDrag } from "@workbench/lib/canvas/canvas-asset-transfer";
 import { registerPublicCanvasAssetLibrary } from "@workbench/lib/canvas/public-asset-library";
-import { registerCanvasTutorialLibrary } from "@workbench/lib/canvas/tutorial-library";
+import { registerCanvasTutorialLibrary, type CanvasTutorialItem } from "@workbench/lib/canvas/tutorial-library";
 import { prepareTutorialWorkflow, workflowMediaUrl, type TutorialWorkflow, type WorkflowModelResolver } from "@workbench/lib/canvas/tutorial-workflow";
-import { encodeGroupModel, resolveModelForCapability, useConfigStore } from "@workbench/stores/use-config-store";
+import { encodeGroupModel, modelOptionName, selectableModelsByCapability, useConfigStore } from "@workbench/stores/use-config-store";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import { fetchLibraryItem, type LibraryList } from "./cloud/admin";
 import { assertCloudSession, cloudRequest, type CloudWebAdapter } from "./cloud/runtime";
@@ -16,21 +16,23 @@ async function readTutorialMedia(file: TutorialWorkflow["media"][number], signal
 
 const resolveTutorialModel: WorkflowModelResolver = ({ name, capability }) => {
     const config = useConfigStore.getState().config;
-    for (const channel of config.channels) {
-        const group = channel.groups.find((group) => group.models.some((model) => model.name === name && model.capability === capability));
-        if (group) return encodeGroupModel(group.id, name);
-    }
-    return resolveModelForCapability(config, undefined, capability);
+    const matches = selectableModelsByCapability(config, capability).filter((model) => modelOptionName(model) === name);
+    return matches.length === 1 ? matches[0] : encodeGroupModel("workflow-unresolved", name);
 };
 
 export function cloudLibraryActions(navigate: (path: string) => void, signal: AbortSignal, signedIn: boolean) {
-    if (signedIn) registerCanvasTutorialLibrary({
+    registerCanvasTutorialLibrary({
         signal,
-        async list(keyword, page, requestSignal) {
-            const pageSize = 15;
-            const params = new URLSearchParams({ format: "workflow", keyword, page: String(page), pageSize: String(pageSize) });
-            const result = await cloudRequest<LibraryList>(`/library/tutorials?${params}`, undefined, "GET", requestSignal);
-            return { items: result.items.map(({ id, data }) => ({ id, title: data.title, description: data.description })), hasMore: page * pageSize < result.total };
+        async list(page, requestSignal) {
+            const result = await cloudRequest<LibraryList>(`/library/tutorials?page=${page}&pageSize=20`, undefined, "GET", requestSignal);
+            const items = result.items.flatMap<CanvasTutorialItem>(({ id, data }) => {
+                const base = { id, title: data.title, description: data.description, category: data.category };
+                if (data.format === "workflow") return [{ ...base, format: data.format, nodeCount: data.workflowSummary?.nodeCount ?? 0 }];
+                if (data.format === "markdown") return [{ ...base, format: data.format, content: data.content ?? "" }];
+                if (data.format === "link") return [{ ...base, format: data.format, href: data.href ?? "" }];
+                return [];
+            });
+            return { items, total: result.total };
         },
         async load(id, requestSignal) {
             return (await fetchLibraryItem("tutorials", id, requestSignal)).data.workflow;

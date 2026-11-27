@@ -13,7 +13,7 @@ export function registerBuiltinSideTabs() {
     if (registered) return;
     registered = true;
     builtinPlugin.extensions.contribute(canvasSideTabs, { id: "builtin:projects", value: { title: "项目列表", Content: CanvasProjectsTab } });
-    builtinPlugin.extensions.contribute(canvasSideTabs, { id: "builtin:tutorials", value: { title: "公共教程", Content: CanvasTutorialsTab } });
+    builtinPlugin.extensions.contribute(canvasSideTabs, { id: "builtin:tutorials", value: { title: "教程中心", Content: CanvasTutorialsTab } });
     builtinPlugin.extensions.contribute(canvasSideTabs, { id: "builtin:canvas", value: { title: "画布", Content: CanvasNodesTab } });
     builtinPlugin.extensions.contribute(canvasSideTabs, { id: "builtin:assets", value: { title: "资产", Content: CanvasAssetsTab } });
     builtinPlugin.extensions.contribute(canvasSideTabs, { id: "builtin:public-assets", value: { title: "公共素材", Content: CanvasPublicAssetsTab } });

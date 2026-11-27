@@ -5,15 +5,15 @@ description: 公共教程、视频剪辑与资源写入的 host 边界
 
 ## 公共教程入口
 
-画布侧栏通过稳定 SDK `canvasSideTabs` 提供 `builtin:tutorials` 公共教程页签，支持搜索、分页、重试、拖入及点击插入。此入口只向当前画布追加节点，与主入口的独立跳转、复制并行。
+画布侧栏通过稳定 SDK `canvasSideTabs` 提供 `builtin:tutorials` 「教程中心」页签，支持流程图和 Markdown 预览、链接跳转、分页、重试及将流程拖入或插入画布。此入口只向当前画布追加节点，与主入口的独立跳转、复制并行。
 
-云端 host 在真实登录会话建立后，从 `@workbench/lib/canvas/tutorial-library` 调用 `registerCanvasTutorialLibrary(adapter)`，保存并在卸载时调用返回的清理函数。CLI/Desktop 不需要初始化云库。adapter 必须提供：
+云端 host 在访客或登录会话建立后，从 `@workbench/lib/canvas/tutorial-library` 调用 `registerCanvasTutorialLibrary(adapter)`，保存并在卸载时调用返回的清理函数。CLI/Desktop 不需要初始化云库。adapter 必须提供：
 
-- `signal`：真实账号会话的中断信号，换号、退出或权限失效时 abort。
-- `list(query, page, signal)`：页码从 1 开始，返回 `{ items: [{ id, title, description? }], hasMore }`。公共接口返回的总数由云端适配器换算为 hasMore。
+- `signal`：当前会话的中断信号，换号、退出或权限失效时 abort。
+- `list(page, signal)`：每页 20 条，页码从 1 开始，返回 `{ items, total }`。条目包含标题、说明、分类和格式，以及对应的节点数、正文或链接。
 - `load(id, signal)`：读取教程详情，返回 `item.data.workflow`，不返回整个 LibraryItem。
 - `readMedia(file, signal)`：按 `file.mediaId` 取得原始 Blob；不能返回缩略图或把公共存储键当私人键。
-- `resolveModel({ name, capability })`：解析为当前用户可用的本地模型 ID；未配置时抛错，不伪造映射。
+- `resolveModel({ name, capability })`：匹配当前工作区的同名同能力模型；没有唯一匹配时保留原模型名，插入后可手动重新选择。
 
 云 Web 在启动时通过 `cloudLibraryActions` 注册上述 adapter。切换账号或退出后，会话信号中断旧读取，页面重新加载对应账号的工作区。未绑定时面板显示“公共教程库尚未连接”。
 
