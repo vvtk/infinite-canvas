@@ -176,7 +176,7 @@ export function AccountSettings() {
                 <h2 className="font-medium">账号权限</h2>
                 <p className="text-sm">当前身份：{getSession().admin ? "管理员" : "普通用户"}</p>
                 <p className="text-sm text-muted-foreground">模型授权与云端数据访问由当前账号会话和站点权限决定。</p>
-                {getSession().admin && <Link className="text-sm underline" to="/admin">打开管理后台</Link>}
+                {getSession().admin && <Link className="text-sm underline" to="/admin" onClick={() => useConfigStore.getState().setConfigDialogOpen(false)}>打开管理后台</Link>}
             </section>
             <section data-account-section="authorization" tabIndex={-1} className="scroll-mt-6 focus-visible:ring-2 focus-visible:ring-ring space-y-3 rounded-xl border border-border p-4"><h2 className="font-medium">模型授权</h2><p className="text-sm text-muted-foreground">撤销账号模型凭据并移除本机账号渠道；再次使用系统渠道时重新获取授权。</p>
                 {confirmRevoke ? <div className="flex items-center gap-2"><span>确认撤销账号模型凭据？</span><Button disabled={busy} variant="destructive" onClick={() => void revoke()}>确认撤销</Button><Button variant="ghost" disabled={busy} onClick={() => setConfirmRevoke(false)}>取消</Button></div> : <Button variant="outline" onClick={() => setConfirmRevoke(true)}>撤销模型凭据</Button>}
