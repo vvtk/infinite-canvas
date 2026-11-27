@@ -98,7 +98,7 @@ export const router = createBrowserRouter([
             ...(CANVAS_CLOUD_ENABLED ? [
                 { path: "/account", element: <AccountRoute /> },
                 { path: "/account/data", element: <DataRoute /> },
-                { path: "/admin/*", element: <div className="h-full overflow-auto"><CloudAdminFeature /></div> },
+                { path: "/admin/*", element: <CloudAdminFeature /> },
                 { path: "/library/*", element: <div className="h-full overflow-auto"><CloudPublicFeature /></div> },
             ] : []),
             { path: "*", element: <NotFound /> },
