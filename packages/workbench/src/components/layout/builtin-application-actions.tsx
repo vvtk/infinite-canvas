@@ -7,6 +7,7 @@ import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { hostActions } from "@workbench/lib/canvas/host-actions";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
 import { useConfigStore } from "@workbench/stores/use-config-store";
+import { useCanvasPreferencesStore } from "@workbench/stores/use-canvas-preferences-store";
 import { useAgentStore } from "@workbench/stores/use-agent-store";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import { GitHubLink } from "./github-link";
@@ -28,7 +29,7 @@ export function registerBuiltinApplicationActions() {
                 const themeTitle = theme === "dark" ? "切换到浅色主题" : "切换到深色主题";
                 const canvasScope = target.canvasScope;
                 return [
-                    { id: "builtin:docs", type: "external", title: "文档", icon: <BookOpen className="size-4" />, href: DOCS_URL },
+                    { id: "builtin:docs", type: "external", title: "文档", hidden: target.variant === "canvas", icon: <BookOpen className="size-4" />, href: DOCS_URL },
                     { id: "builtin:config", type: "action", title: "配置", icon: <Settings2 className="size-4" />, hidden: !target.showConfig, run: () => {
                         ctx.scope.signal.throwIfAborted();
                         useConfigStore.getState().openConfigDialog(false);
@@ -38,7 +39,7 @@ export function registerBuiltinApplicationActions() {
                         useThemeStore.getState().setTheme(next);
                     }} className={applicationActionClassName} style={style} aria-label={themeTitle} title={themeTitle} /> },
                     { id: "builtin:version", type: "content", title: "查看版本更新", content: <VersionReleaseModal style={style} /> },
-                    { id: "builtin:github", type: "content", title: "GitHub", content: <GitHubLink className="size-7 bg-transparent text-base hover:bg-transparent dark:hover:bg-transparent" style={style} /> },
+                    { id: "builtin:github", type: "content", title: "GitHub", hidden: target.variant !== "canvas", content: <GitHubLink className="size-7 bg-transparent text-base hover:bg-transparent dark:hover:bg-transparent" style={style} /> },
                     ...items,
                     ...(canvasScope ? [
                         { id: "builtin:shortcuts", type: "action" as const, title: "快捷键", icon: <Keyboard className="size-4" />, run: () => hostActions.canvasOpenShortcuts(undefined, ctx.signal) },
@@ -51,8 +52,10 @@ export function registerBuiltinApplicationActions() {
 }
 
 function CanvasAgentAction() {
+    const showAgent = useCanvasPreferencesStore((state) => state.showAgent);
     const open = useAgentStore((state) => state.panelOpen);
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    if (!showAgent) return null;
     return <div className="flex items-center gap-1.5 pl-0.5">
         <span className="h-6 w-px" style={{ background: theme.toolbar.border }} />
         <Button
