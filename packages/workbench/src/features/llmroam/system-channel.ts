@@ -1,7 +1,7 @@
 import localforage from "localforage";
 import { create } from "zustand";
 import type { ModelCapability } from "@infinite-canvas/shared/models";
-import { useConfigStore, encodeGroupModel, decodeGroupModel, defaultConfig, setAccountModels, type AiConfig } from "@workbench/stores/use-config-store";
+import { useConfigStore, encodeGroupModel, decodeGroupModel, defaultConfig, setAccountModels, selectableModelsByCapability, type AiConfig } from "@workbench/stores/use-config-store";
 import { cloudRequest } from "./api";
 import { accountChannelPrefix, setupAccountChannel } from "./credentials";
 import { getSession, subscribe } from "./session-context";
@@ -143,7 +143,7 @@ export async function updateSystemGenerationOptions(category: GenerationOptionCa
     await persistOverrides();
 }
 
-/** Automatic application leaves private and unresolved non-account selections untouched. */
+/** Automatic application keeps available private selections and only replaces stale ones with a valid system model. */
 export function applySystemPreferences(force = false) {
     const { snapshot, overrides, preferencesReady } = useSystemChannelStore.getState();
     if (!snapshot || !preferencesReady || !getSession().userId) return;
@@ -155,11 +155,11 @@ export function applySystemPreferences(force = false) {
         const field = `${capability}Model` as const;
         const current = config[field];
         const managed = decodeGroupModel(current)?.groupId.startsWith(accountChannelPrefix);
-        if (!force && current && !managed) continue;
         const name = overrides[field] ?? snapshot.data.defaults[field];
         const model = snapshot.data.models.find(item => item.name === name && item.capability === capability && snapshot.data.enabledModels.includes(item.name));
         // An unavailable override stays persisted, but cannot silently generate with a different model.
         const selection = model ? encodeGroupModel(group.id, model.name) : "";
+        if (!force && current && !managed && (!selection || selectableModelsByCapability(config, capability).includes(current))) continue;
         patch[field] = selection;
     }
     if (!Object.entries(patch).some(([field, value]) => config[field as keyof AiConfig] !== value)) return;
