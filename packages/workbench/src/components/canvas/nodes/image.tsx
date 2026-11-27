@@ -198,7 +198,11 @@ function ExpandedImageCard({ node, image, index, scope, selected, tools, onSelec
                     animation: `canvas-batch-child-in 320ms ${index * 35}ms cubic-bezier(.2,.85,.18,1) both`,
                 } as CSSProperties}
             onMouseDown={(event) => event.stopPropagation()}
-            onPointerDown={(event) => event.stopPropagation()}
+            onPointerDown={(event) => {
+                // Let a right click dismiss any open node menu before opening this one.
+                if (event.button !== 2) event.stopPropagation();
+            }}
+            onContextMenu={(event) => event.stopPropagation()}
             onClick={(event) => { event.stopPropagation(); onSelect(); }}
             onDoubleClick={(event) => {
                 if (!hasImage || (event.target instanceof Element && event.target.closest("button"))) return;
