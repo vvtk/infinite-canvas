@@ -1,13 +1,13 @@
 import { useSiteSettings } from "@workbench/services/site-settings";
 import { useCanvasPreferencesStore } from "@workbench/stores/use-canvas-preferences-store";
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { Link } from "react-router-dom";
 import { Dialog, DropdownMenu } from "radix-ui";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { toast } from "sonner";
 import { ChartNoAxesColumn, Cloud, KeyRound, LogOut, RefreshCw, ShieldCheck, UserRound, X } from "lucide-react";
-import { useConfigStore, createModelChannel, createModelGroup, updateChannels, defaultConfig } from "@workbench/stores/use-config-store";
+import { useConfigStore, type AccountSettingsSection, createModelChannel, createModelGroup, updateChannels, defaultConfig } from "@workbench/stores/use-config-store";
 import { channels } from "@workbench/services/channels/runtime";
 import { guessCapability } from "@workbench/lib/model-utils";
 import { fetchAccountOverview, type AccountOverview } from "./api";
@@ -21,6 +21,18 @@ function report(error: unknown) {
     if (error instanceof Error && error.name === "AbortError") return;
     toast.error(error instanceof Error ? error.message : "操作失败");
 }
+export function openAccountSettings(accountSection?: AccountSettingsSection) {
+    useConfigStore.getState().openConfigDialog(false, { tab: "builtin:account", accountSection });
+}
+
+export function parseAccountSettingsSection(hash: string): AccountSettingsSection | undefined {
+    switch (hash) {
+        case "#usage": return "usage";
+        case "#permissions": return "permissions";
+        case "#authorization": return "authorization";
+    }
+}
+
 export function AccountActions({ style }: { style?: CSSProperties }) {
     const { user, status, error } = useUserStore();
     const [busy, setBusy] = useState(false);
@@ -28,6 +40,10 @@ export function AccountActions({ style }: { style?: CSSProperties }) {
     const [loginOpen, setLoginOpen] = useState(false);
     const [overview, setOverview] = useState<AccountOverview | null>(null);
     const [overviewError, setOverviewError] = useState("");
+    const accountAction = useRef<(() => void) | null>(null);
+    const selectAccountSection = (section?: AccountSettingsSection) => {
+        accountAction.current = () => openAccountSettings(section);
+    };
     const sessionKey = getSession().key;
     useEffect(() => {
         if (!open || !user) return;
@@ -57,7 +73,11 @@ export function AccountActions({ style }: { style?: CSSProperties }) {
                 <button type="button" className={triggerClass} disabled={busy} aria-label="账号菜单">{avatar}<span className="hidden max-w-24 truncate sm:inline">{user.displayName || user.username}</span></button>
             </DropdownMenu.Trigger>
             <DropdownMenu.Portal>
-                <DropdownMenu.Content align="end" sideOffset={8} className="workbench-dialog z-[1101] w-[304px] max-w-[calc(100vw-16px)] rounded-2xl border border-border bg-popover p-3 text-popover-foreground shadow-2xl">
+                <DropdownMenu.Content onCloseAutoFocus={() => {
+                    const action = accountAction.current;
+                    accountAction.current = null;
+                    if (action) queueMicrotask(action);
+                }} align="end" sideOffset={8} className="workbench-dialog z-[1101] w-[304px] max-w-[calc(100vw-16px)] rounded-2xl border border-border bg-popover p-3 text-popover-foreground shadow-2xl">
                     <DropdownMenu.Label className="flex items-center gap-3 px-2.5 py-2">{avatar}<span className="min-w-0"><span className="block truncate font-medium">{user.displayName || user.username}</span><span className="block text-xs text-muted-foreground">ID：{user.displayId || user.id}</span></span></DropdownMenu.Label>
                     <div className="my-3" aria-live="polite">
                         {overview ? <section className="rounded-xl bg-muted p-3">
@@ -69,12 +89,12 @@ export function AccountActions({ style }: { style?: CSSProperties }) {
                         </section> : <div role="status" className={`rounded-xl p-3 text-xs ${overviewError ? "bg-destructive/10 text-destructive" : "bg-muted text-muted-foreground"}`}>{overviewError || "正在加载账号用量…"}</div>}
                     </div>
                     <DropdownMenu.Separator className="my-1 h-px bg-border" />
-                    <DropdownMenu.Item asChild className={itemClass}><Link to="/account"><UserRound className="size-4" />个人中心</Link></DropdownMenu.Item>
-                    <DropdownMenu.Item asChild className={itemClass}><Link to="/account#usage"><ChartNoAxesColumn className="size-4" />账号用量</Link></DropdownMenu.Item>
+                    <DropdownMenu.Item className={itemClass} onSelect={() => selectAccountSection()}><UserRound className="size-4" />个人中心</DropdownMenu.Item>
+                    <DropdownMenu.Item className={itemClass} onSelect={() => selectAccountSection("usage")}><ChartNoAxesColumn className="size-4" />账号用量</DropdownMenu.Item>
                     <DropdownMenu.Item asChild className={itemClass}><Link to="/account/data"><Cloud className="size-4" />云同步 / 数据管理</Link></DropdownMenu.Item>
-                    <DropdownMenu.Item asChild className={itemClass}><Link to="/account#permissions"><ShieldCheck className="size-4" />账号权限</Link></DropdownMenu.Item>
+                    <DropdownMenu.Item className={itemClass} onSelect={() => selectAccountSection("permissions")}><ShieldCheck className="size-4" />账号权限</DropdownMenu.Item>
                     {getSession().admin && <DropdownMenu.Item asChild className={itemClass}><Link to="/admin"><ShieldCheck className="size-4" />管理后台</Link></DropdownMenu.Item>}
-                    <DropdownMenu.Item asChild className={itemClass}><Link to="/account#authorization"><KeyRound className="size-4" />撤销模型凭据</Link></DropdownMenu.Item>
+                    <DropdownMenu.Item className={itemClass} onSelect={() => selectAccountSection("authorization")}><KeyRound className="size-4" />撤销模型凭据</DropdownMenu.Item>
                     <DropdownMenu.Separator className="my-1 h-px bg-border" />
                     <DropdownMenu.Item disabled={busy} className={`${itemClass} text-destructive`} onSelect={() => void logout()}><LogOut className="size-4" />退出登录</DropdownMenu.Item>
                 </DropdownMenu.Content>
@@ -99,10 +119,9 @@ export function AccountActions({ style }: { style?: CSSProperties }) {
     </div>;
 }
 
-export function AccountPage({ hidePrivateChannels = false, dataManagementLink }: {
-    hidePrivateChannels?: boolean;
-    dataManagementLink?: ReactNode;
-} = {}) {
+export function AccountSettings() {
+    const section = useConfigStore(state => state.configSelection.accountSection);
+    const panel = useRef<HTMLDivElement>(null);
     const showStorage = useSiteSettings((state) => state.cloudStorageEnabled === true);
     const { user, status, error } = useUserStore();
     const [overview, setOverview] = useState<AccountOverview | null>(null);
@@ -111,12 +130,15 @@ export function AccountPage({ hidePrivateChannels = false, dataManagementLink }:
     const [busy, setBusy] = useState(false);
     const [confirmRevoke, setConfirmRevoke] = useState(false);
     const sessionKey = getSession().key;
-    const { hash, key: locationKey } = useLocation();
     useEffect(() => {
-        if (["#usage", "#permissions", "#authorization"].includes(hash)) {
-            document.getElementById(hash.slice(1))?.scrollIntoView({ block: "start" });
-        }
-    }, [hash, locationKey, user?.id]);
+        if (!section || !user) return;
+        const frame = requestAnimationFrame(() => {
+            const target = panel.current?.querySelector<HTMLElement>(`[data-account-section="${section}"]`);
+            target?.focus({ preventScroll: true });
+            target?.scrollIntoView({ block: "start" });
+        });
+        return () => cancelAnimationFrame(frame);
+    }, [section, user?.id]);
     useEffect(() => {
         const controller = new AbortController();
         setOverview(null);
@@ -130,40 +152,38 @@ export function AccountPage({ hidePrivateChannels = false, dataManagementLink }:
             if (!controller.signal.aborted && getSession().key === sessionKey) setOverviewError(error instanceof Error ? error.message : "资料加载失败");
         });
         return () => controller.abort();
-    }, [sessionKey, revision]);
+    }, [sessionKey, revision, user?.id]);
     const revoke = async () => {
         setBusy(true);
         try { await revokeAccountCredentials(); setConfirmRevoke(false); toast.success("账号模型凭据已撤销"); }
         catch (error) { report(error); }
         finally { setBusy(false); }
     };
-    return <main className="h-full overflow-auto p-6 text-foreground"><div className="mx-auto max-w-3xl space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-            <h1 className="text-2xl font-semibold">个人中心</h1>
-            {dataManagementLink}
-        </div>
-        <AccountActions />
+    return <div ref={panel} className="space-y-6">
+        {user && <Link className="inline-flex items-center gap-2 text-sm underline" to="/account/data" onClick={() => useConfigStore.getState().setConfigDialogOpen(false)}><Cloud className="size-4" />数据管理</Link>}
         <p role="status" className="text-sm text-muted-foreground">{({ loading: "正在检查账号会话", authenticated: "账号已连接", guest: "尚未登录", offline: "账号服务暂时不可用" })[status]}</p>
-        {!user ? <><p className="text-sm text-muted-foreground">{error || "登录后查看个人资料和账号模型渠道。"}</p><Button onClick={() => void initializeAccountSession()}>重试连接</Button></> : <>
-            <section id="usage" className="scroll-mt-6 space-y-3 rounded-xl border border-border bg-card p-4">
+        {!user ? <><p className="text-sm text-muted-foreground">{error || "登录后查看个人资料、用量和模型授权。"}</p><div className="flex flex-wrap gap-2">
+            <Button disabled={status === "loading"} onClick={() => loginAccount()}>登录</Button>
+            {error && <Button variant="outline" onClick={() => void initializeAccountSession()}>重试连接</Button>}
+        </div></> : <>
+            <section data-account-section="usage" tabIndex={-1} className="scroll-mt-6 focus-visible:ring-2 focus-visible:ring-ring space-y-3 rounded-xl border border-border bg-card p-4">
                 <h2 className="font-medium">{user.displayName || user.username}</h2>
                 {user.avatarUrl && <img className="size-12 rounded-full" src={user.avatarUrl} alt="账号头像" />}
                 <p className="text-sm">ID：{user.displayId || user.id} · {getSession().admin ? "管理员" : "用户"}</p>
                 {overview ? <><p>积分：{overview.user.points}</p>{showStorage && <p className="text-sm">云存储用量：{overview.storage.usedBytes.toLocaleString()} / {overview.storage.quotaBytes.toLocaleString()} 字节</p>}{/^https?:\/\//.test(overview.links.rechargeUrl) && <a className="text-sm underline" href={overview.links.rechargeUrl} target="_blank" rel="noopener noreferrer">打开钱包 / 充值</a>}</> : <p role="status">{overviewError || "正在加载账号资料"}</p>}
                 <Button variant="outline" onClick={() => setRevision(value => value + 1)}><RefreshCw className="size-4" />刷新资料</Button>
             </section>
-            <section id="permissions" className="scroll-mt-6 space-y-3 rounded-xl border border-border p-4">
+            <section data-account-section="permissions" tabIndex={-1} className="scroll-mt-6 focus-visible:ring-2 focus-visible:ring-ring space-y-3 rounded-xl border border-border p-4">
                 <h2 className="font-medium">账号权限</h2>
                 <p className="text-sm">当前身份：{getSession().admin ? "管理员" : "普通用户"}</p>
                 <p className="text-sm text-muted-foreground">模型授权与云端数据访问由当前账号会话和站点权限决定。</p>
                 {getSession().admin && <Link className="text-sm underline" to="/admin">打开管理后台</Link>}
             </section>
-            <section id="authorization" className="scroll-mt-6 space-y-3 rounded-xl border border-border p-4"><h2 className="font-medium">模型授权</h2><p className="text-sm text-muted-foreground">撤销账号模型凭据并移除本机账号渠道；再次使用系统渠道时重新获取授权。</p>
+            <section data-account-section="authorization" tabIndex={-1} className="scroll-mt-6 focus-visible:ring-2 focus-visible:ring-ring space-y-3 rounded-xl border border-border p-4"><h2 className="font-medium">模型授权</h2><p className="text-sm text-muted-foreground">撤销账号模型凭据并移除本机账号渠道；再次使用系统渠道时重新获取授权。</p>
                 {confirmRevoke ? <div className="flex items-center gap-2"><span>确认撤销账号模型凭据？</span><Button disabled={busy} variant="destructive" onClick={() => void revoke()}>确认撤销</Button><Button variant="ghost" disabled={busy} onClick={() => setConfirmRevoke(false)}>取消</Button></div> : <Button variant="outline" onClick={() => setConfirmRevoke(true)}>撤销模型凭据</Button>}
             </section>
         </>}
-        <AccountChannels hidePrivateChannels={hidePrivateChannels} />
-    </div></main>;
+    </div>;
 }
 
 export function AccountChannels({ hidePrivateChannels = false }: { hidePrivateChannels?: boolean } = {}) {

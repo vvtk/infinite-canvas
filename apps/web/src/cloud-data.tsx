@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { Link } from "react-router-dom";
+import { openAccountSettings } from "@infinite-canvas/workbench/llmroam/ui";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { LegacyImportPanel } from "@infinite-canvas/workbench/components/cloud-data";
 import { createCloudData, createWorkbenchCloudDataBindings, MissingCloudMediaError, type CloudConflict, type CloudSyncReceipt, type DataAccountAdapter, type DataSession } from "@infinite-canvas/workbench/services/cloud-data";
@@ -146,7 +146,7 @@ function AccountData({ context }: { context: NonNullable<typeof active> }) {
         settingsError ? "暂时无法读取站点配置，云同步等待确认。" : "正在确认云端存储状态。";
     return <main className="h-full overflow-auto p-6 text-foreground">
         <div className="mx-auto max-w-3xl space-y-6">
-            <Link to="/account" className="text-sm underline">返回个人中心</Link>
+            <button type="button" className="cursor-pointer text-sm underline" onClick={() => openAccountSettings()}>返回个人中心</button>
             <h1 className="text-2xl font-semibold">数据管理</h1>
             <LegacyImportPanel account={context.account} namespace={context.namespace} flushLocal={context.bindings.flushLocal} onImported={context.bindings.onImported} />
             <section aria-label="云同步" className="space-y-3 border-t pt-4">

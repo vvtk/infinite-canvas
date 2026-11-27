@@ -5,6 +5,7 @@ import { AnimatedThemeToggler } from "@workbench/components/ui/animated-theme-to
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { hostActions } from "@workbench/lib/canvas/host-actions";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
+import { getCloudWeb } from "@workbench/services/cloud/runtime";
 import { useConfigStore } from "@workbench/stores/use-config-store";
 import { useCanvasPreferencesStore } from "@workbench/stores/use-canvas-preferences-store";
 import { useAgentStore } from "@workbench/stores/use-agent-store";
@@ -28,7 +29,7 @@ export function registerBuiltinApplicationActions() {
                 return [
                     { id: "builtin:config", type: "action", title: "配置", icon: <Settings2 className="size-4" />, hidden: !target.showConfig, run: () => {
                         ctx.scope.signal.throwIfAborted();
-                        useConfigStore.getState().openConfigDialog(false);
+                        useConfigStore.getState().openConfigDialog(false, getCloudWeb() ? "builtin:account" : undefined);
                     } },
                     { id: "builtin:theme", type: "content", title: themeTitle, content: <AnimatedThemeToggler theme={theme} signal={ctx.scope.signal} onThemeChange={(next) => {
                         ctx.scope.signal.throwIfAborted();

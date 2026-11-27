@@ -95,16 +95,19 @@ export const defaultConfig: AiConfig = {
     generationOptions: defaultGenerationOptions,
 };
 
+export type AccountSettingsSection = "usage" | "permissions" | "authorization";
+type ConfigSelection = { tab: string; channelId?: string; groupId?: string; accountSection?: AccountSettingsSection };
+
 type ConfigStore = {
     config: AiConfig;
     isConfigOpen: boolean;
-    configSelection: { tab: string; channelId?: string; groupId?: string };
+    configSelection: ConfigSelection;
     configModel: string | null;
     autoFetchGroupId: string | null;
     shouldPromptContinue: boolean;
     updateConfig: <K extends Exclude<keyof AiConfig, "channels">>(key: K, value: AiConfig[K]) => void;
     isAiConfigReady: (config: AiConfig, model: string) => boolean;
-    openConfigDialog: (shouldPromptContinue?: boolean, tab?: string, model?: string) => void;
+    openConfigDialog: (shouldPromptContinue?: boolean, tab?: string | ConfigSelection, model?: string) => void;
     setConfigDialogOpen: (isOpen: boolean) => void;
     clearPromptContinue: () => void;
 };
@@ -181,7 +184,7 @@ export const useConfigStore = create<ConfigStore>()(persist(
         shouldPromptContinue: false,
         updateConfig: (key, value) => set((state) => ({ config: { ...state.config, [key]: value } })),
         isAiConfigReady: (config, model) => !getModelConfigIssue(config, model),
-        openConfigDialog: (shouldPromptContinue = false, tab = "builtin:system-channel", configModel: string | null = null) => set({ isConfigOpen: true, shouldPromptContinue, configSelection: { tab }, configModel }),
+        openConfigDialog: (shouldPromptContinue = false, tab = "builtin:system-channel", configModel: string | null = null) => set({ isConfigOpen: true, shouldPromptContinue, configSelection: typeof tab === "string" ? { tab } : tab, configModel }),
         setConfigDialogOpen: (isConfigOpen) => set({ isConfigOpen, configModel: null }),
         clearPromptContinue: () => set({ shouldPromptContinue: false }),
     }),

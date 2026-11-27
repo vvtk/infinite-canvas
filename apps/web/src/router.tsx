@@ -18,7 +18,7 @@ import PromptsPage from "@infinite-canvas/workbench/pages/prompts";
 import { CloudAdminFeature, CloudPublicFeature } from "@infinite-canvas/workbench/pages/cloud";
 import { useCloudSession } from "@infinite-canvas/workbench/services/cloud/runtime";
 import { privateChannelsRestricted, useSiteSettings } from "@infinite-canvas/workbench/services/site-settings";
-import { AccountPage } from "@infinite-canvas/workbench/llmroam/ui";
+import { openAccountSettings, parseAccountSettingsSection } from "@infinite-canvas/workbench/llmroam/ui";
 import { AccountDataPage } from "./cloud-data";
 import { NavigationContext } from "@infinite-canvas/workbench/constant/navigation-tools";
 import { siteNavigationTools } from "./navigation";
@@ -43,7 +43,7 @@ function WebLayout() {
     const settings = useSiteSettings((state) => state.settings);
     const hidePrivateChannels = useSiteSettings((state) => privateChannelsRestricted(state, session?.admin));
     useEffect(() => {
-        if (!CANVAS_CLOUD_ENABLED) return;
+        if (!CANVAS_CLOUD_ENABLED || pathname === "/account") return;
         const params = new URLSearchParams(search);
         const error = params.get("auth_error");
         if (error === null) return;
@@ -72,9 +72,14 @@ function AdminRoute() {
     return <CloudAdminFeature brand={brand} notice={notice} hidePrivateChannels={hidePrivateChannels} />;
 }
 
-function AccountRoute() {
-    const { hidePrivateChannels } = useOutletContext<SiteOptions>();
-    return <AccountPage hidePrivateChannels={hidePrivateChannels} dataManagementLink={<Link className="text-sm underline" to="/account/data">数据管理</Link>} />;
+function AccountRedirect() {
+    const { hash, search } = useLocation();
+    const navigate = useNavigate();
+    useEffect(() => {
+        void navigate({ pathname: "/", search }, { replace: true });
+        openAccountSettings(parseAccountSettingsSection(hash));
+    }, [hash, search, navigate]);
+    return null;
 }
 
 export const router = createBrowserRouter([
@@ -90,7 +95,7 @@ export const router = createBrowserRouter([
             { path: "/canvas", element: <CanvasPage /> },
             { path: "/canvas/:id", element: <CanvasProjectPage /> },
             ...(CANVAS_CLOUD_ENABLED ? [
-                { path: "/account", element: <AccountRoute /> },
+                { path: "/account", element: <AccountRedirect /> },
                 { path: "/account/data", element: <AccountDataPage /> },
                 { path: "/admin/*", element: <AdminRoute /> },
                 { path: "/library/*", element: <div className="h-full overflow-auto"><CloudPublicFeature /></div> },

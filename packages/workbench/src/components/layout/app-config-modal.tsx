@@ -1,4 +1,4 @@
-import { Bot, CircleAlert, HardDrive, MessageSquareText, Network, Palette, Pencil, Puzzle, Server, Settings2, SlidersHorizontal, X } from "lucide-react";
+import { Bot, CircleAlert, HardDrive, MessageSquareText, Network, Palette, Pencil, Puzzle, Server, Settings2, SlidersHorizontal, UserRound, X } from "lucide-react";
 import { Dialog, Tabs } from "radix-ui";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -8,6 +8,7 @@ import { layouts, themes } from "@infinite-canvas/plugin-sdk/builtin";
 import { applicationBinding, pluginRegistry } from "@workbench/lib/plugins/registry";
 import { usePluginStore } from "@workbench/stores/use-plugin-store";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
+import { useCloudSession } from "@workbench/services/cloud/runtime";
 import { network } from "@workbench/services/network/runtime";
 import { workspaceConfigWrites } from "@workbench/stores/use-workspace-config-store";
 import { getModelConfigIssue, modelOptionLabel, useConfigStore, channelWrites } from "@workbench/stores/use-config-store";
@@ -15,7 +16,7 @@ import { listCallScripts, useCallScriptStore } from "@workbench/stores/use-call-
 import { ConfigAppearance } from "./config-appearance";
 import { ConfigChannels } from "./config-channels";
 import { ConfigCanvasPreferences } from "./config-canvas-preferences";
-import { AccountChannels } from "@workbench/features/llmroam/ui";
+import { AccountChannels, AccountSettings } from "@workbench/features/llmroam/ui";
 import { accountChannelPrefix } from "@workbench/features/llmroam/credentials";
 import { ConfigExternalAgent } from "./config-external-agent";
 import { ConfigLocalProxy } from "./config-local-proxy";
@@ -28,6 +29,7 @@ import styles from "./app-config-modal.module.css";
 
 type SettingsTab = { id: string; title: string; icon: ReactNode; page?: boolean; hidden?: boolean; Content: (props: { signal: AbortSignal }) => ReactNode };
 const allTabs: SettingsTab[] = [
+    { id: "builtin:account", title: "个人中心", icon: <UserRound className="size-[18px]" />, Content: AccountSettings },
     { id: "builtin:system-channel", title: "系统渠道", icon: <Server className="size-[18px]" />, Content: () => <AccountChannels hidePrivateChannels /> },
     { id: "builtin:channels", title: "私人渠道", icon: <SlidersHorizontal className="size-[18px]" />, page: true, Content: ConfigChannels },
     { id: "builtin:external-agent", title: "Agent配置", icon: <Bot className="size-[18px]" />, Content: ConfigExternalAgent },
@@ -48,8 +50,9 @@ function AppConfigPanel({ hidePrivateChannels }: { hidePrivateChannels?: boolean
     const config = useConfigStore((state) => state.config);
     const configModel = useConfigStore((state) => state.configModel);
     usePluginStore((state) => state.revision);
+    const cloudWeb = Boolean(useCloudSession());
     const appearanceEmpty = !pluginRegistry.query(themes, applicationBinding).length && !pluginRegistry.query(layouts, applicationBinding).length;
-    const appTabs = allTabs.filter((tab) => (tab.id !== "builtin:appearance" || !appearanceEmpty) && (!hidePrivateChannels || !["builtin:channels", "builtin:preferences"].includes(tab.id)));
+    const appTabs = allTabs.filter((tab) => (tab.id !== "builtin:account" || cloudWeb) && (tab.id !== "builtin:appearance" || !appearanceEmpty) && (!hidePrivateChannels || !["builtin:channels", "builtin:preferences"].includes(tab.id)));
     const current = appTabs.find((tab) => tab.id === selection.tab) ?? appTabs[0];
     const activeId = current.id;
     useLayoutEffect(() => {
