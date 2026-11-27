@@ -2,16 +2,18 @@ import { canvasShortcutLabel, isCanvasShortcut } from "@workbench/lib/canvas/key
 import { useCanvasShortcutStore } from "@workbench/stores/canvas/use-canvas-shortcut-store";
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
+import { nanoid } from "nanoid";
 import { Slider } from "radix-ui";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Textarea } from "@infinite-canvas/plugin-sdk/ui/textarea";
 import { CanvasDialog } from "./canvas-dialog";
 import { ImageEditorAction } from "./image-editor-action";
-import { Brush, Eraser, ImagePlus, LoaderCircle, Redo2, RotateCcw, Undo2, WandSparkles, ZoomIn, ZoomOut } from "lucide-react";
+import { Brush, Eraser, ImagePlus, LoaderCircle, Redo2, RotateCcw, Undo2, Plus, WandSparkles, X, ZoomIn, ZoomOut } from "lucide-react";
 
 import { getPluginErrorMessage, PluginError } from "@infinite-canvas/shared/plugins";
 import { useImageEditorViewport } from "@workbench/components/canvas/use-image-editor-viewport";
 import { hostActions } from "@workbench/lib/canvas/host-actions";
+import { blobToDataUrl } from "@workbench/services/image-storage";
 import type { ImageNodeEditorProps } from "@workbench/components/canvas/use-image-node-edits";
 
 type DrawMode = "paint" | "erase";
@@ -25,6 +27,7 @@ const maskOverlayAlpha = 0.4;
 
 export function CanvasNodeMaskEditDialog({ nodeId, slotId, scope, dataUrl, loadingPreview, open, onClose, onLoadPreview }: ImageNodeEditorProps) {
     const shortcutBindings = useCanvasShortcutStore((state) => state.bindings);
+    const fileInputRef = useRef<HTMLInputElement>(null);
     const maskCanvasRef = useRef<HTMLCanvasElement>(null);
     const previewCanvasRef = useRef<HTMLCanvasElement>(null);
     const imageRef = useRef<HTMLImageElement>(null);
@@ -38,6 +41,9 @@ export function CanvasNodeMaskEditDialog({ nodeId, slotId, scope, dataUrl, loadi
     const hasPreview = Boolean(dataUrl && dataUrl !== failedPreview);
     const image = hasPreview && loadedPreview?.url === dataUrl ? loadedPreview : null;
     const [prompt, setPrompt] = useState("");
+    const [references, setReferences] = useState<{ id: string; file: File; preview: string }[]>([]);
+    const [reading, setReading] = useState(false);
+    const busy = reading || submitting !== null;
     const [brushSize, setBrushSize] = useState(defaultBrushSize);
     const [mode, setMode] = useState<DrawMode>("paint");
     const [error, setError] = useState("");
@@ -206,25 +212,54 @@ export function CanvasNodeMaskEditDialog({ nodeId, slotId, scope, dataUrl, loadi
         return () => window.removeEventListener("keydown", handleKeyDown, true);
     }, [open, redoMask, undoMask, shortcutBindings, scope, viewport.stageRef]);
 
+    const addReferences = async (files: File[]) => {
+        if (busy || !files.length) return;
+        setReading(true);
+        setError("");
+        try {
+            const additions = await Promise.all(files.map(async (file) => {
+                const preview = await blobToDataUrl(file);
+                const element = new Image();
+                element.src = preview;
+                await element.decode();
+                return { id: nanoid(), file, preview };
+            }));
+            if (!scope.signal.aborted) setReferences((current) => [...current, ...additions]);
+        } catch {
+            if (!scope.signal.aborted) setError("读取参考图片失败");
+        } finally {
+            if (!scope.signal.aborted) setReading(false);
+        }
+    };
+
     const submit = async (generate: boolean) => {
         const canvas = maskCanvasRef.current;
         const element = imageRef.current;
-        if (!prompt) return setError("请输入修改要求");
-        if (!image || !canvas || !element) return;
+        if (busy || !image || !canvas || !element) return;
+        const instructions = prompt.trim();
+        if (generate && !instructions) return setError("请输入修改要求");
         setSubmitting(generate);
         setError("");
         try {
             scope.signal.throwIfAborted();
             if (!canvasHasPaint(canvas)) return setError("请先涂抹局部区域");
-            await hostActions.nodeEditImageMask({ nodeId, slotId, prompt, maskDataUrl: buildMaskOverlay(element, canvas), generate }, scope.signal);
-            onClose();
+            await hostActions.nodeEditImageMask({
+                nodeId,
+                slotId,
+                prompt: instructions,
+                maskDataUrl: buildMaskOverlay(element, canvas),
+                generate,
+                referenceFiles: references.map(({ file }) => file),
+                editorSignal: scope.signal,
+                onCommitted: onClose,
+            });
         } catch (error) {
             if (!scope.signal.aborted) { console.error("[canvas] image mask editor", nodeId, error); setError(getPluginErrorMessage(error)); }
         } finally { if (!scope.signal.aborted) setSubmitting(null); }
     };
 
     return (
-        <CanvasDialog title="局部遮罩编辑" hideTitle open={open} onClose={onClose} width={980}>
+        <CanvasDialog title="局部遮罩编辑" hideTitle open={open} onClose={onClose} closeDisabled={busy} width={980}>
             <div className="grid gap-5 lg:grid-cols-[minmax(360px,1fr)_320px]" data-canvas-no-zoom>
                 <div
                     ref={viewport.viewportRef}
@@ -312,30 +347,49 @@ export function CanvasNodeMaskEditDialog({ nodeId, slotId, scope, dataUrl, loadi
 
                     <div className="space-y-2">
                         <div className="text-sm font-medium opacity-75">修改要求</div>
+                        <input ref={fileInputRef} type="file" accept="image/*" multiple hidden disabled={busy} onChange={(event) => {
+                            const files = Array.from(event.currentTarget.files ?? []);
+                            event.currentTarget.value = "";
+                            void addReferences(files);
+                        }} />
+                        <div className="flex min-h-12 gap-2 overflow-x-auto pb-1" role="group" aria-label="参考图">
+                            {references.map(({ id, file, preview }) => (
+                                <div key={id} className="group relative size-12 shrink-0 rounded-xl border border-current/15">
+                                    <img src={preview} alt={file.name} title={file.name} className="size-full rounded-[inherit] object-cover" />
+                                    <button type="button" disabled={busy} aria-label={`移除参考图 ${file.name}`} className="absolute right-0 top-0 grid size-5 place-items-center rounded-full border border-current/15 bg-(--workbench-elevated-panel) opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100" onClick={() => setReferences((current) => current.filter((item) => item.id !== id))}>
+                                        <X className="size-3" />
+                                    </button>
+                                </div>
+                            ))}
+                            <Button type="button" variant="outline" className="size-12 shrink-0 rounded-xl" title="添加参考图" aria-label="添加参考图" aria-busy={reading} disabled={busy} onClick={() => fileInputRef.current?.click()}>
+                                {reading ? <LoaderCircle className="size-4 animate-spin" /> : <Plus className="size-4" />}
+                            </Button>
+                        </div>
                         <Textarea
                             aria-label="修改要求"
                             className="min-h-0 [field-sizing:fixed]"
-                            rows={6}
+                            rows={4}
+                            disabled={busy}
                             value={prompt}
-                            aria-invalid={Boolean(error && !prompt)}
+                            aria-invalid={error === "请输入修改要求"}
                             placeholder="例如：把选中区域改成金属材质，保持原图光影"
                             onChange={(event) => {
                                 setPrompt(event.target.value);
                                 setError("");
                             }}
                         />
-                        {error ? <div className="text-xs font-medium text-[#ef4444]">{error}</div> : null}
+                        {error ? <div role="alert" className="text-xs font-medium text-[#ef4444]">{error}</div> : null}
                     </div>
 
                     <div className="mt-auto flex items-center justify-between gap-2">
-                        <Button type="button" size="sm" variant="outline" onClick={resetMask}>
+                        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={resetMask}>
                             <RotateCcw className="size-4" />重置
                         </Button>
                         <div className="flex items-center gap-2">
-                            <Button type="button" size="sm" variant="outline" aria-busy={submitting === false} disabled={!image || submitting !== null} onClick={() => { void submit(false); }}>
+                            <Button type="button" size="sm" variant="outline" aria-busy={submitting === false} disabled={!image || busy} onClick={() => { void submit(false); }}>
                                 {submitting === false ? <LoaderCircle className="size-4 animate-spin" /> : <ImagePlus className="size-4" />}导出到画布
                             </Button>
-                            <Button type="button" size="sm" aria-busy={submitting === true} disabled={!image || submitting !== null} onClick={() => { void submit(true); }}>
+                            <Button type="button" size="sm" aria-busy={submitting === true} disabled={!image || busy} onClick={() => { void submit(true); }}>
                                 {submitting === true ? <LoaderCircle className="size-4 animate-spin" /> : <WandSparkles className="size-4" />}立刻生成
                             </Button>
                         </div>

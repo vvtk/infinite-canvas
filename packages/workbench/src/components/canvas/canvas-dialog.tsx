@@ -2,10 +2,10 @@ import { X } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { useRef, type ReactNode } from "react";
 
-export function CanvasDialog({ title, open, onClose, description, width, top, hideTitle, children }: { title: string; open: boolean; onClose: () => void; description?: string; width?: number; top?: boolean; hideTitle?: boolean; children: ReactNode }) {
+export function CanvasDialog({ title, open, onClose, description, width, top, hideTitle, closeDisabled, children }: { title: string; open: boolean; onClose: () => void; description?: string; width?: number; top?: boolean; hideTitle?: boolean; closeDisabled?: boolean; children: ReactNode }) {
     const content = useRef<HTMLDivElement>(null);
     const opener = useRef<HTMLElement | null>(null);
-    return <Dialog.Root open={open} onOpenChange={next => { if (!next) onClose(); }}>
+    return <Dialog.Root open={open} onOpenChange={next => { if (!next && !closeDisabled) onClose(); }}>
         <Dialog.Portal>
             <Dialog.Overlay className="fixed inset-0 z-[1000] bg-black/45" />
             <Dialog.Content ref={content} role={description ? "alertdialog" : "dialog"} aria-modal="true" data-canvas-shortcuts-ignore
@@ -18,12 +18,13 @@ export function CanvasDialog({ title, open, onClose, description, width, top, hi
                     if (cancel) { event.preventDefault(); cancel.focus(); }
                 }}
                 onCloseAutoFocus={event => { event.preventDefault(); if (opener.current?.isConnected) opener.current.focus({ preventScroll: true }); }}
+                onInteractOutside={event => { if (closeDisabled) event.preventDefault(); }}
                 onEscapeKeyDown={event => {
-                    if (content.current?.querySelector(".workbench-image-preview, [data-canvas-resource-mention-menu]")) event.preventDefault();
+                    if (closeDisabled || content.current?.querySelector(".workbench-image-preview, [data-canvas-resource-mention-menu]")) event.preventDefault();
                     else event.stopPropagation();
                 }}>
                 <Dialog.Title className={hideTitle ? "sr-only" : "mb-2 pr-7 text-base font-semibold"}>{title}</Dialog.Title>
-                <Dialog.Close aria-label="关闭" className="absolute right-3 top-3 grid size-8 place-items-center rounded text-current/60 hover:bg-muted"><X className="size-4" /></Dialog.Close>
+                <Dialog.Close aria-label="关闭" disabled={closeDisabled} className="absolute right-3 top-3 grid size-8 place-items-center rounded text-current/60 hover:bg-muted"><X className="size-4" /></Dialog.Close>
                 {description && <Dialog.Description className="text-sm opacity-60">{description}</Dialog.Description>}
                 {children}
             </Dialog.Content>

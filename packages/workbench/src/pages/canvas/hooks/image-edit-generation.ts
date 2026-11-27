@@ -1,8 +1,10 @@
+import { buildImageSlotCopy } from "@workbench/components/canvas/nodes/image-transactions";
+import type { HostActionMap } from "@workbench/lib/canvas/host-actions";
 import { commitHostTransaction } from "@workbench/lib/canvas/host-transaction";
 import type { Dispatch, SetStateAction } from "react";
 import { nanoid } from "nanoid";
-import type { CanvasSnapshot, CommandContext, ImageAngleParams, ImageMaskEditParams } from "@infinite-canvas/plugin-sdk";
-import { nodeOpenPanel } from "@infinite-canvas/plugin-sdk/builtin";
+import type { CanvasSnapshot, CommandContext, ImageAngleParams } from "@infinite-canvas/plugin-sdk";
+import { canvasFocusNode, nodeOpenPanel } from "@infinite-canvas/plugin-sdk/builtin";
 import { getPluginErrorMessage, PluginError } from "@infinite-canvas/shared/plugins";
 import { ModelExecutionError } from "@infinite-canvas/shared/model-http";
 import { CanvasNodeType, type CanvasNodeData } from "@infinite-canvas/shared/canvas/schema/canvas";
@@ -35,7 +37,7 @@ type ImageEditGeneration = {
 };
 
 type AngleInput = { nodeId: string; slotId?: string; params: ImageAngleParams };
-type MaskInput = { nodeId: string; slotId?: string } & ImageMaskEditParams;
+type MaskInput = HostActionMap["nodeEditImageMask"][0];
 
 export function createImageEditCommands(generation: ImageEditGeneration) {
     const { session } = generation;
@@ -52,6 +54,8 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
     const run = async (input: AngleInput | MaskInput, context: CommandContext): Promise<CanvasSnapshot> => {
         const { nodeId, slotId } = input;
         const mask = "maskDataUrl" in input ? input : undefined;
+        mask?.editorSignal.throwIfAborted();
+        const instructions = mask?.prompt.trim();
         const generate = mask ? mask.generate : true;
         const { node, resource } = source(nodeId, context, slotId);
         const slot = slotId === undefined ? undefined : node.metadata?.images?.find(image => image.id === slotId);
@@ -63,11 +67,18 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
             throw new ModelExecutionError("MODEL_CONFIG_MISSING");
         }
         const metadata = slot ?? ((resource.storageKey ? resource.storageKey === node.metadata?.storageKey : resource.url === node.metadata?.content) ? node.metadata : undefined);
-        const references = [{ id: node.id, name: `${node.title || node.id}.png`, type: metadata?.mimeType || "image/png", dataUrl: resource.url, storageKey: resource.storageKey }];
-        const prompt = mask ? `参考${imageReferenceLabel(0)}为原图，${imageReferenceLabel(1)}是在原图上用蓝色半透明标注出的待修改区域。请只修改蓝色标注覆盖的区域，其余区域与原图保持完全一致，输出与原图相同尺寸的完整图片，并且结果中不要保留任何蓝色标注。修改要求：${mask.prompt}` : buildAnglePrompt((input as AngleInput).params);
+        // 连线引用节点的主图，给副图创建独立来源以便后续手动生成仍使用同一张图。
+        const sourceCopy = mask && slotId !== undefined ? buildImageSlotCopy(node, slotId, nanoid()) : undefined;
+        const anchor = sourceCopy ?? node;
+        const references = [{ id: anchor.id, name: `${node.title || node.id}.png`, type: metadata?.mimeType || "image/png", dataUrl: resource.url, storageKey: resource.storageKey }];
+        const prompt = mask ? [
+            `参考${imageReferenceLabel(0)}为原图，${imageReferenceLabel(1)}是在原图上用蓝色半透明标注出的待修改区域。请只修改蓝色标注覆盖的区域，其余区域与原图保持完全一致，输出与原图相同尺寸的完整图片，并且结果中不要保留任何蓝色标注。`,
+            mask.referenceFiles.length ? `${mask.referenceFiles.map((_, index) => imageReferenceLabel(index + 2)).join("、")}为补充参考图，仅用于指导蓝色标注区域的修改，不得改变选区之外的内容。` : "",
+            instructions ? `修改要求：${instructions}` : "",
+        ].filter(Boolean).join("\n\n") : buildAnglePrompt((input as AngleInput).params);
         const childId = nanoid();
         const imageId = nanoid();
-        const size = mask ? { width: node.width, height: node.height } : NODE_DEFAULT_SIZE[CanvasNodeType.Image];
+        const size = mask ? { width: anchor.width, height: anchor.height } : NODE_DEFAULT_SIZE[CanvasNodeType.Image];
         const controller = new AbortController();
         const { signal } = controller;
         const parent = AbortSignal.any([context.signal, session.signal, resource.signal]);
@@ -97,19 +108,31 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
         });
         try {
             let generationMetadata: ReturnType<typeof buildImageGenerationMetadata> | undefined;
-            const image = mask && await prepareImage(mask.maskDataUrl, signal);
-            {
-                checkNodes();
-                signal.throwIfAborted();
-                const nodes: CanvasNodeData[] = [];
-                if (image) {
-                    const maskId = nanoid();
-                    nodes.push({ id: maskId, type: CanvasNodeType.Image, title: "遮罩标注", position: { x: node.position.x, y: node.position.y + node.height + 96 }, width: node.width, height: node.height, metadata: imageMetadata(image) });
-                    references.push({ id: maskId, name: "mask.png", type: image.mimeType || "image/png", dataUrl: image.url, storageKey: image.storageKey });
+            const nodes: CanvasNodeData[] = sourceCopy ? [sourceCopy] : [];
+            if (mask) {
+                const saveSignal = AbortSignal.any([signal, mask.editorSignal]);
+                const image = await prepareImage(mask.maskDataUrl, saveSignal);
+                const maskId = nanoid();
+                const maskY = anchor.position.y + anchor.height + 96;
+                nodes.push({ id: maskId, type: CanvasNodeType.Image, title: "遮罩标注", position: { x: anchor.position.x, y: maskY }, ...size, metadata: imageMetadata(image) });
+                references.push({ id: maskId, name: "mask.png", type: image.mimeType, dataUrl: image.url, storageKey: image.storageKey });
+                const { width: referenceWidth, height: referenceHeight } = NODE_DEFAULT_SIZE[CanvasNodeType.Image];
+                let referenceY = maskY + size.height + 24;
+                for (const file of mask.referenceFiles) {
+                    const reference = await prepareImage(file, saveSignal);
+                    const id = nanoid();
+                    nodes.push({ id, type: CanvasNodeType.Image, title: file.name, position: { x: anchor.position.x, y: referenceY }, width: referenceWidth, height: referenceHeight, metadata: imageMetadata(reference) });
+                    references.push({ id, name: file.name, type: reference.mimeType, dataUrl: reference.url, storageKey: reference.storageKey });
+                    referenceY += referenceHeight + 24;
                 }
+                saveSignal.throwIfAborted();
+            }
+            checkNodes();
+            signal.throwIfAborted();
+            {
                 generationMetadata = buildImageGenerationMetadata("edit", config, 1, references);
                 const snapshot = { generationType: "edit" as const, prompt, model: config.model, size: config.size, quality: config.quality, background: config.background, systemPrompt: config.systemPrompt, references: generationMetadata.references || [] };
-                nodes.push({ id: childId, type: CanvasNodeType.Image, title: mask ? mask.prompt.slice(0, 32) || "局部编辑结果" : buildAngleLabel((input as AngleInput).params), position: { x: node.position.x + node.width + 96, y: node.position.y }, width: size.width, height: size.height, metadata: { prompt, composerContent: prompt, status: generate ? "loading" : "idle", ...generationMetadata, images: [{ id: imageId, status: generate ? "loading" : "idle", content: "", naturalWidth: 0, naturalHeight: 0, bytes: 0, mimeType: "", generation: snapshot }] } });
+                nodes.push({ id: childId, type: CanvasNodeType.Image, title: mask ? instructions?.slice(0, 32) || "局部编辑结果" : buildAngleLabel((input as AngleInput).params), position: { x: anchor.position.x + anchor.width + 96, y: anchor.position.y }, width: size.width, height: size.height, metadata: { prompt, composerContent: prompt, status: generate ? "loading" : "idle", ...generationMetadata, images: [{ id: imageId, status: generate ? "loading" : "idle", content: "", naturalWidth: 0, naturalHeight: 0, bytes: 0, mimeType: "", generation: snapshot }] } });
                 signal.throwIfAborted();
                 if (generate) {
                     generation.startGenerationRequest(childId, node.id, childId, controller, context.signal);
@@ -118,13 +141,16 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
                 }
                 commitHostTransaction(context.canvas!, [
                     ...generation.placeNodes(nodes, childId).map((node) => ({ type: "add_node" as const, node })),
-                    ...references.map((reference) => ({ type: "connect_nodes" as const, connection: { id: nanoid(), fromNodeId: reference.id, toNodeId: childId, ...(reference.id !== node.id ? { uploadedReference: true } : {}) } })),
+                    ...references.map((reference) => ({ type: "connect_nodes" as const, connection: { id: nanoid(), fromNodeId: reference.id, toNodeId: childId, ...(reference.id !== anchor.id ? { uploadedReference: true } : {}) } })),
                 ], { selection: { nodeIds: [childId], connectionId: null } });
                 created = true;
             }
+            // 保存回执后关闭编辑器，已提交的生成请求由画布会话管理。
+            mask?.onCommitted();
             checkNodes();
             signal.throwIfAborted();
             await executeCommand(nodeOpenPanel, { nodeId: childId }, { scope: context.scope, signal, session });
+            if (mask) void executeCommand(canvasFocusNode, { nodeId: childId }, { scope: context.scope, signal, session }).catch(() => undefined);
             if (generate) {
                 const options = generation.task.options(childId, node.id, signal, imageId);
                 const image = (await requestEdit(config, prompt, references, options))[0];
