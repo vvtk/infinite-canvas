@@ -32,7 +32,8 @@ function legacyReference(input: unknown) {
 export function convertLegacyCanvasNode(input: unknown) {
     const node = object(input), raw = node.metadata === undefined ? {} : object(node.metadata);
     if (!["text", "image", "video", "audio", "group", "config", "video-edit:editor"].includes(String(node.type))) throw new Error("旧画布包含不支持的节点，请在旧版导出恢复");
-    const type = node.type === "config" ? generationModeSchema.parse(raw.generationMode ?? "image") : node.type;
+    const type = node.type;
+    if (type === "config") raw.generationMode = generationModeSchema.parse(raw.generationMode ?? "image");
     const metadata = Object.fromEntries(Object.keys(nodeMetadataSchema.shape).filter((key) => key in raw && !["references", "images", "tasks", "webVideoTask", "webVideoSubmissionId", "attachments", "errorDetails"].includes(key)).map((key) => [key, raw[key]]));
     if (node.type === "video-edit:editor" && raw.videoEditRecipe !== undefined) metadata.videoEditRecipe = recipeSchema.parse(raw.videoEditRecipe);
     if (metadata.status === "loading") metadata.status = "idle";

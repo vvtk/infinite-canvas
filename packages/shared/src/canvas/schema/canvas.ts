@@ -2,7 +2,7 @@ import { z } from "zod";
 import { pluginJsonSchema, projectDomainDeclarationSchema, type PluginJsonValue } from "../../plugins.js";
 
 export enum CanvasNodeType {
-    Image = "image", Text = "text", Video = "video", Audio = "audio", Group = "group",
+    Image = "image", Text = "text", Video = "video", Audio = "audio", Group = "group", Config = "config",
 }
 export type CanvasNodeTypeId = CanvasNodeType | (string & {});
 export const positionSchema = z.object({ x: z.number().finite(), y: z.number().finite() });
@@ -55,6 +55,7 @@ export const nodeMetadataSchema = z.object({
     status: nodeStatusSchema.optional(),
     errorDetails: z.string().optional(),
     fontSize: z.number().optional(),
+    generationMode: generationModeSchema.optional(),
     generationType: z.enum(["generation", "edit"]).optional(),
     model: z.string().optional(),
     reasoningEffort: z.enum(["auto", "low", "medium", "high", "xhigh"]).optional(),
