@@ -11,9 +11,17 @@ import { loadWorkspaceConfig } from "../stores/use-workspace-config-store";
 import { initializeStorageInspection } from "../services/storage-inspection/runtime";
 import { createBrowserStorageInspection } from "../services/storage-inspection/browser";
 
+import type { ChannelImport } from "../services/channels/import-link";
+export { takeChannelImportFromUrl } from "../services/channels/import-link";
+
+export async function importBrowserChannel(credentials: ChannelImport, signal: AbortSignal) {
+    const { importChannelCredentials } = await import("../stores/use-config-store");
+    if (!signal.aborted) await importChannelCredentials(credentials, signal);
+}
+
 export { selectBrowserDataNamespace } from "../utils/indexed-db";
 
-export async function startBrowser() {
+export async function startBrowser(importChannelUrl = true) {
     await prepareBrowserStorage();
     const storage = createBrowserStorage();
     initializeStorage(storage);
@@ -27,7 +35,7 @@ export async function startBrowser() {
     const { createBrowserChannels } = await import("../services/channels/browser");
     initializeChannels(createBrowserChannels());
     const { loadChannelConfig } = await import("../stores/use-config-store");
-    await loadChannelConfig();
+    await loadChannelConfig(importChannelUrl);
     initializeModels(createBrowserModels());
     const { createBrowserPlugins } = await import("../services/plugins/browser");
     initializePlugins(createBrowserPlugins());

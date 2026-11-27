@@ -1,5 +1,5 @@
 import { PluginPageView } from "@infinite-canvas/workbench/components/plugins/plugin-contributions";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { createBrowserRouter, Link, Outlet, useLocation, useMatch, useNavigate, useOutletContext } from "react-router-dom";
 import { toast } from "sonner";
 
@@ -17,8 +17,7 @@ import PromptsPage from "@infinite-canvas/workbench/pages/prompts";
 
 import { CloudAdminFeature, CloudPublicFeature } from "@infinite-canvas/workbench/pages/cloud";
 import { useCloudSession } from "@infinite-canvas/workbench/services/cloud/runtime";
-import type { PublicSettings } from "@infinite-canvas/workbench/services/cloud/admin";
-import { accountCloudAdapter } from "@infinite-canvas/workbench/llmroam";
+import { privateChannelsRestricted, useSiteSettings } from "@infinite-canvas/workbench/services/site-settings";
 import { AccountPage } from "@infinite-canvas/workbench/llmroam/ui";
 import { AccountDataPage } from "./cloud-data";
 import { NavigationContext } from "@infinite-canvas/workbench/constant/navigation-tools";
@@ -41,7 +40,8 @@ function WebLayout() {
     const adminRoute = useMatch("/admin/*");
     const navigate = useNavigate();
     const session = useCloudSession();
-    const [settings, setSettings] = useState<PublicSettings>();
+    const settings = useSiteSettings((state) => state.settings);
+    const hidePrivateChannels = useSiteSettings((state) => privateChannelsRestricted(state, session?.admin));
     useEffect(() => {
         if (!CANVAS_CLOUD_ENABLED) return;
         const params = new URLSearchParams(search);
@@ -51,21 +51,6 @@ function WebLayout() {
         void navigate({ pathname, search: params.toString(), hash }, { replace: true, state });
         toast.error(loginErrors.get(error) ?? "授权未完成，请重试", { ...workbenchMessageOptions.error, id: "llmroam-login-error" });
     }, [pathname, search, hash, state, navigate]);
-    useEffect(() => {
-        if (!CANVAS_CLOUD_ENABLED) return;
-        const controller = new AbortController();
-        const read = () => void accountCloudAdapter.request<PublicSettings>("/library/settings", undefined, "GET", controller.signal).then((next) => {
-            if (!controller.signal.aborted) setSettings(next);
-        }).catch(() => {});
-        read();
-        window.addEventListener("focus", read);
-        window.addEventListener("canvas:site-settings-changed", read);
-        return () => {
-            controller.abort();
-            window.removeEventListener("focus", read);
-            window.removeEventListener("canvas:site-settings-changed", read);
-        };
-    }, [pathname]);
     const siteName = settings?.siteName?.trim() || "无限画布";
     useEffect(() => { if (CANVAS_CLOUD_ENABLED) document.title = siteName; }, [siteName]);
     const logo = settings?.logoUrl;
@@ -74,7 +59,7 @@ function WebLayout() {
     </Link>;
     const options: SiteOptions = {
         brand, notice: settings?.announcement,
-        hidePrivateChannels: settings?.hidePrivateChannels && !session?.admin,
+        hidePrivateChannels,
         syncDisabled: settings?.userCloudStorageEnabled === false,
     };
     const content = <><AnalyticsTracker /><Outlet context={options} /></>;

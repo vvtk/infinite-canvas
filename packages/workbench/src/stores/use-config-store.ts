@@ -6,6 +6,8 @@ import { nanoid } from "nanoid";
 import { toast } from "sonner";
 
 import { createSettingsWriter } from "@workbench/utils/settings-writer";
+import { takeChannelImportFromUrl, type ChannelImport } from "@workbench/services/channels/import-link";
+import { privateChannelsRestricted } from "@workbench/services/site-settings";
 import { channels } from "@workbench/services/channels/runtime";
 import { defaultCallScriptId } from "@workbench/lib/model-utils";
 import { defaultGenerationOptions, normalizeGenerationOptions, type GenerationOptions } from "@workbench/lib/generation-options";
@@ -285,21 +287,17 @@ export const channelWrites = createSettingsWriter(async (value: ModelChannel[]) 
     }
 });
 
-export async function loadChannelConfig() {
+export async function loadChannelConfig(importUrl = true) {
+    const credentials = importUrl ? takeChannelImportFromUrl() : undefined;
     const saved = await channels.load();
     const initial = saved === null ? await channels.save(defaultConfig.channels) : saved;
     useConfigStore.setState((state) => ({ config: withChannels(state.config, initial.map(createModelChannel)) }));
-    void importChannelFromUrl();
+    if (credentials) void importChannelCredentials(credentials);
 }
 
-/** 地址栏带 baseUrl 与 apiKey 时补齐渠道与分组，读取后立即从地址栏移除；模型由渠道设置面板自动拉取。 */
-async function importChannelFromUrl() {
-    const params = new URLSearchParams(location.search);
-    const baseUrl = (params.get("baseUrl") ?? params.get("baseurl"))?.replace(/\/+$/, "");
-    const apiKey = params.get("apiKey") ?? params.get("apikey");
-    if (!baseUrl) return;
-    ["baseUrl", "baseurl", "apiKey", "apikey"].forEach((key) => params.delete(key));
-    history.replaceState(null, "", `${location.pathname}${params.size ? `?${params}` : ""}${location.hash}`);
+/** 补齐渠道与分组，模型由渠道设置面板自动拉取。 */
+export async function importChannelCredentials({ baseUrl, apiKey }: ChannelImport, signal?: AbortSignal) {
+    if (signal?.aborted || privateChannelsRestricted()) return;
     if (apiKey) toast.warning("温馨提示：您的密钥出现在了网页地址中，建议使用完后轮换密钥，避免泄漏。", { ...workbenchMessageOptions.warning, duration: 15000 });
     const current = useConfigStore.getState().config.channels;
     const existing = current.find((item) => item.baseUrl.replace(/\/+$/, "") === baseUrl);
@@ -318,8 +316,13 @@ async function importChannelFromUrl() {
     const channel = existing ?? createModelChannel({ name: host.at(-2) ?? host[0], baseUrl });
     const group = createModelGroup({ name: `分组 ${channel.groups.length + 1}`, apiKey: apiKey ?? "", hasApiKey: Boolean(apiKey) });
     const next = { ...channel, groups: [...channel.groups, group] };
-    void updateChannels(existing ? current.map((item) => item === existing ? next : item) : [...current, next]);
-    useConfigStore.setState({ isConfigOpen: true, configSelection: { tab: "builtin:channels", channelId: channel.id, groupId: group.id }, autoFetchGroupId: apiKey ? group.id : null });
+    try {
+        await updateChannels(existing ? current.map((item) => item === existing ? next : item) : [...current, next]);
+        if (signal?.aborted || privateChannelsRestricted()) return;
+        useConfigStore.setState({ isConfigOpen: true, configSelection: { tab: "builtin:channels", channelId: channel.id, groupId: group.id }, autoFetchGroupId: apiKey ? group.id : null });
+    } catch {
+        if (!signal?.aborted) toast.error("无法保存链接中的渠道配置，请重试。", workbenchMessageOptions.error);
+    }
 }
 
 export function updateChannels(value: ModelChannel[]) {

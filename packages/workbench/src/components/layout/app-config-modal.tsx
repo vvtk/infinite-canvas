@@ -54,7 +54,9 @@ function AppConfigPanel({ hidePrivateChannels }: { hidePrivateChannels?: boolean
     const activeId = current.id;
     useLayoutEffect(() => {
         if (!open) return;
-        if (useConfigStore.getState().configSelection.tab !== activeId) useConfigStore.setState({ configSelection: { tab: activeId } });
+        if (useConfigStore.getState().configSelection.tab !== activeId) {
+            useConfigStore.setState({ configSelection: { tab: activeId }, autoFetchGroupId: null });
+        }
         const scope = new PluginScope();
         setView({ tabId: activeId, scope });
         return () => {
@@ -79,7 +81,7 @@ function AppConfigPanel({ hidePrivateChannels }: { hidePrivateChannels?: boolean
                     </div>
                     <p className="m-0 mt-1 text-sm leading-6 [overflow-wrap:anywhere]">{configIssue.message}</p>
                 </div>
-                {configIssue.channelId && !hidePrivateChannels ? <Button type="button" variant="ghost" size="xs" className="shrink-0 self-start sm:self-center" onClick={() => useConfigStore.setState({ configSelection: systemIssue ? { tab: "builtin:system-channel" } : { tab: "builtin:channels", channelId: configIssue.channelId!, groupId: configIssue.groupId } })}><Pencil aria-hidden className="size-3.5" />{systemIssue ? "查看系统渠道" : "编辑此分组"}</Button> : null}
+                {configIssue.channelId && (systemIssue || !hidePrivateChannels) ? <Button type="button" variant="ghost" size="xs" className="shrink-0 self-start sm:self-center" onClick={() => useConfigStore.setState({ configSelection: systemIssue ? { tab: "builtin:system-channel" } : { tab: "builtin:channels", channelId: configIssue.channelId!, groupId: configIssue.groupId } })}><Pencil aria-hidden className="size-3.5" />{systemIssue ? "查看系统渠道" : "编辑此分组"}</Button> : null}
             </div>
         </div>
     ) : null;

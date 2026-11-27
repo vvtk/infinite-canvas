@@ -1,5 +1,7 @@
 import type { ObjectStorageConfig } from "@infinite-canvas/shared/object-storage";
 import { defaultWorkspaceConfig, workspaceConfigSchema, type WorkspaceConfig } from "@infinite-canvas/shared/workspace-config";
+import { privateChannelsRestricted } from "./site-settings";
+import { accountChannelPrefix } from "@workbench/features/llmroam/credentials";
 import { workspaceConfig } from "./workspace-config/runtime";
 import saveAs from "file-saver";
 
@@ -41,20 +43,30 @@ export async function importAppConfig(file: File) {
     } catch {
         throw new Error("配置文件格式不正确");
     }
-    if (data.app !== "infinite-canvas" || data.version !== 7 || !data.config || !data.syncConnections || !data.objectStorage || !data.promptSources || !Array.isArray(data.callScripts?.scripts) || !Array.isArray(data.callScripts.removedBuiltinIds)) throw new Error("配置文件格式不正确");
+    if (data.app !== "infinite-canvas" || data.version !== 7 || !Array.isArray(data.config?.channels) || !data.syncConnections || !data.objectStorage || !data.promptSources || !Array.isArray(data.callScripts?.scripts) || !Array.isArray(data.callScripts.removedBuiltinIds)) throw new Error("配置文件格式不正确");
     const workspace = workspaceConfigSchema.safeParse({ syncConnections: data.syncConnections, objectStorage: data.objectStorage });
     if (!workspace.success) throw new Error("配置文件格式不正确");
     const config = data.config;
     await Promise.all([channelWrites.flush(), workspaceConfigWrites.flush()]);
     const { scripts, removedBuiltinIds } = data.callScripts;
     await updateCallScripts(() => ({ scripts, removedBuiltinIds }));
-    const currentGroups = useConfigStore.getState().config.channels.flatMap((channel) => channel.groups);
-    void updateChannels(config.channels.map((channel) => ({ ...channel, groups: channel.groups.map((group) => {
-        const current = currentGroups.find((item) => item.id === group.id);
-        return { ...group, hasApiKey: Boolean(group.apiKey || (group.hasApiKey && (current?.apiKey || current?.hasApiKey))) };
-    }) })));
-    await channelWrites.flush();
+    const importPrivateChannels = !privateChannelsRestricted();
+    if (importPrivateChannels) {
+        const currentChannels = useConfigStore.getState().config.channels;
+        const managed = currentChannels.filter((channel) => channel.id.startsWith(accountChannelPrefix));
+        const currentGroups = currentChannels.flatMap((channel) => channel.groups);
+        const imported = config.channels.filter((channel) => !channel.id.startsWith(accountChannelPrefix));
+        await updateChannels([...imported.map((channel) => ({ ...channel, groups: channel.groups.map((group) => {
+            const current = currentGroups.find((item) => item.id === group.id);
+            return { ...group, hasApiKey: Boolean(group.apiKey || (group.hasApiKey && (current?.apiKey || current?.hasApiKey))) };
+        }) })), ...managed]);
+    }
     await saveWorkspaceConfig(workspace.data);
-    useConfigStore.setState({ config: { ...config, channels: useConfigStore.getState().config.channels } });
+    useConfigStore.setState(({ config: current }) => ({ config: !importPrivateChannels || privateChannelsRestricted() ? {
+        ...config, channels: current.channels, models: current.models,
+        baseUrl: current.baseUrl, apiKey: current.apiKey, channelMode: current.channelMode,
+        model: current.model, imageModel: current.imageModel, videoModel: current.videoModel,
+        textModel: current.textModel, audioModel: current.audioModel,
+    } : { ...config, channels: current.channels, models: current.models } }));
     usePromptSourceStore.getState().saveConfig(data.promptSources);
 }
