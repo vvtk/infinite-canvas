@@ -218,7 +218,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
     const [isNodeResizing, setIsNodeResizing] = useState(false);
     const [dropTargetGroupId, setDropTargetGroupId] = useState<string | null>(null);
     const [referencePickerNodeId, setReferencePickerNodeId] = useState<string | null>(null);
-    const { stopConfirmation, setRunningNodeId, isGenerating, generationRequestsRef } = useNodeGeneration(session, { setDialogNodeId, capturePanel, setReferencePickerNodeId, setExpandedBatchNodeIds });
+    const { stopConfirmation, setRunningNodeId, isGenerating, generationRequestsRef } = useNodeGeneration(session, { containerRef, setDialogNodeId, capturePanel, setReferencePickerNodeId, setExpandedBatchNodeIds });
     const imageEditors = useImageNodeEdits(session, setDialogNodeId);
     useImageNodeActions(session);
     useLayoutEffect(() => registerCanvasMediaImport(session, generationRequestsRef.current), [session, generationRequestsRef]);
