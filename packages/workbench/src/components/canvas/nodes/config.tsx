@@ -49,6 +49,7 @@ export function ConfigContent({ ctx }: CanvasNodeContentProps) {
     for (const input of resources) counts[input.type]++;
     const canGenerate = Boolean(prompt.trim()) || (mode === "audio" ? counts.text > 0 : mode === "text" ? counts.text + counts.image > 0 : resources.length > 0);
     const isRunning = ctx.isGenerating;
+    const generationDisabled = !isRunning && !canGenerate;
     const append = mode === "image" && Boolean(getConfigImageOutput(node.id, snapshot.nodes, snapshot.connections));
     const patchVideo = (key: string, value: string) => update({ [{ videoSize: "size", videoSeconds: "seconds", videoGenerateAudio: "generateAudio", videoWatermark: "watermark" }[key] ?? key]: value });
     const run = () => {
@@ -76,7 +77,7 @@ export function ConfigContent({ ctx }: CanvasNodeContentProps) {
                 : mode === "audio" ? <CanvasAudioSettingsPopover config={config} buttonClassName={settingsClass} onConfigChange={(key, value) => update({ [key]: value })} />
                 : <CanvasTextSettingsPopover config={config} count={node.metadata?.textCount || 1} buttonClassName={settingsClass} onConfigChange={(_, reasoningEffort) => update({ reasoningEffort })} onCountChange={textCount => update({ textCount })} />}
         </div>
-        <Button className="h-9 w-full rounded-lg" variant={isRunning ? "destructive" : "default"} disabled={!isRunning && !canGenerate} onMouseDown={event => event.stopPropagation()} onClick={run}>{isRunning ? <Square className="size-3.5" /> : <Play className="size-3.5" />}{isRunning ? "停止生成" : append ? "追加生成" : "开始生成"}</Button>
+        <Button className="h-9 w-full rounded-lg disabled:border disabled:opacity-100" style={generationDisabled ? { background: theme.toolbar.activeBg, borderColor: theme.node.stroke, color: theme.node.faint } : undefined} variant={isRunning ? "destructive" : "default"} disabled={generationDisabled} onMouseDown={event => event.stopPropagation()} onClick={run}>{isRunning ? <Square className="size-3.5" /> : <Play className="size-3.5" />}{isRunning ? "停止生成" : append ? "追加生成" : "开始生成"}</Button>
     </div>;
 }
 

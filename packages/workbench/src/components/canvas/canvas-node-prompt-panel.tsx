@@ -93,6 +93,8 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
         });
     };
 
+    const generationDisabled = !isRunning && !prompt && !canUseReferences;
+
     const openExpandedEditor = () => {
         setExpanded(true);
     };
@@ -153,8 +155,9 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
                 </div>
                 <Button
                     type="button" variant={isRunning ? "destructive" : "default"}
-                    className="col-span-full h-9 w-full rounded-lg px-3"
-                    disabled={!isRunning && !prompt && !canUseReferences}
+                    className="col-span-full h-9 w-full rounded-lg px-3 disabled:border disabled:opacity-100"
+                    style={generationDisabled ? { background: theme.toolbar.activeBg, borderColor: theme.node.stroke, color: theme.node.faint } : undefined}
+                    disabled={generationDisabled}
                     onClick={() => (isRunning ? void ctx.commands.execute(nodeStop, { nodeId: node.id, confirm: true }, { scope: ctx.scope }).catch(report) : submit())}
                     aria-label={isRunning ? "停止生成" : generationLabel}
                 >
