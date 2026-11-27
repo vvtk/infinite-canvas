@@ -10,6 +10,8 @@ export type CanvasNodeViewMode = "list" | "grid";
 
 type CanvasSidePanelStore = {
     selectedTab: string;
+    expanded: boolean;
+    setExpanded: (expanded: boolean) => void;
     width: number;
     panelOpen: boolean;
     panelMounted: boolean;
@@ -24,9 +26,11 @@ type CanvasSidePanelStore = {
 
 export const useCanvasSidePanelStore = create<CanvasSidePanelStore>()(persist((set, get) => ({
     selectedTab: "builtin:canvas",
+    expanded: false,
+    setExpanded: (expanded) => set({ expanded }),
     width: CANVAS_SIDE_PANEL_DEFAULT_WIDTH,
-    panelOpen: false,
-    panelMounted: false,
+    panelOpen: true,
+    panelMounted: true,
     panelClosing: false,
     nodeViewMode: "list",
     setWidth: (width) => set({ width }),

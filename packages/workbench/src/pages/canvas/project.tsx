@@ -1113,8 +1113,8 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
     }, []);
 
     return (
-        <main className="isolate flex h-full min-h-0 overflow-hidden" style={{ background: theme.canvas.background, color: theme.node.text }}>
-            {view ? <CanvasSidePanel view={view} /> : null}
+        <main className="relative isolate flex h-full min-h-0 overflow-hidden" style={{ background: theme.canvas.background, color: theme.node.text }}>
+            {view ? <CanvasSidePanel view={view} session={session} /> : null}
             <section className="relative min-w-0 flex-1 overflow-hidden">
                 {view ? <CanvasChrome session={session} view={view} /> : null}
 
