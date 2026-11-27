@@ -1084,12 +1084,6 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
         [commandOptions, screenToCanvas],
     );
 
-    const preventCanvasContextMenu = useCallback((event: ReactMouseEvent) => {
-        if ((event.target as HTMLElement).closest("[data-node-id]")) return;
-        event.preventDefault();
-        setContextMenu(null);
-    }, []);
-
     const handleAssetInsert = useCallback(async (asset: CanvasAssetInput, signal: AbortSignal) => {
         await executeCommand(canvasInsertAsset, { asset, position: getCanvasCenter!() }, { ...commandOptions, signal });
     }, [commandOptions, getCanvasCenter]);
@@ -1132,12 +1126,12 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                         if (!referencePickerNodeId) handleCanvasMouseDown(event);
                     }}
                     onCanvasDeselect={referencePickerNodeId ? undefined : deselectCanvas}
-                    onCanvasDoubleClick={(event) => {
+                    onCanvasContextMenu={(event) => {
+                        event.preventDefault();
                         if (referencePickerNodeId) return;
                         setContextMenu(null);
                         setNodeCreatePosition(screenToCanvas(event.clientX, event.clientY));
                     }}
-                    onContextMenu={preventCanvasContextMenu}
                     onDrop={handleDrop}
                 >
                     <svg className="absolute left-0 top-0 h-[10000px] w-[10000px] overflow-visible" style={{ pointerEvents: "none", transform: "translateZ(0)", zIndex: 0 }}>

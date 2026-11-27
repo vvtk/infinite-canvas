@@ -17,7 +17,7 @@ const shortcuts = [
     { keys: ["拖动"], value: "框选多个节点" },
     { keys: ["Shift / Cmd", "点击"], value: "追加选择节点" },
     { keys: ["拖入图片/视频/音频"], value: "上传到画布" },
-    { keys: ["双击画布空白处"], value: "打开「选择节点」弹窗" },
+    { keys: ["右键画布空白处"], value: "打开「选择节点」弹窗" },
 ];
 
 export function CanvasChrome({ session, view }: { session: CanvasSession; view: CanvasViewController }) {

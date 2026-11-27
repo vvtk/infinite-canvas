@@ -12,15 +12,14 @@ type InfiniteCanvasProps = {
     onViewportChange: (viewport: ViewportTransform) => void;
     onCanvasMouseDown?: (event: React.PointerEvent<HTMLDivElement>) => void;
     onCanvasDeselect?: () => void;
-    onCanvasDoubleClick?: (event: React.MouseEvent<HTMLDivElement>) => void;
-    onContextMenu?: (event: React.MouseEvent) => void;
+    onCanvasContextMenu?: (event: React.MouseEvent<HTMLDivElement>) => void;
     onDrop?: (event: React.DragEvent<HTMLDivElement>) => void;
     children: React.ReactNode;
 };
 
 const navigationBoundary = "[data-canvas-no-zoom],[role='dialog'],[role='alertdialog'],[role='menu'],[role='listbox']";
 
-export function InfiniteCanvas({ containerRef, viewport, tool, backgroundMode = "lines", onViewportChange, onCanvasMouseDown, onCanvasDeselect, onCanvasDoubleClick, onContextMenu, onDrop, children }: InfiniteCanvasProps) {
+export function InfiniteCanvas({ containerRef, viewport, tool, backgroundMode = "lines", onViewportChange, onCanvasMouseDown, onCanvasDeselect, onCanvasContextMenu, onDrop, children }: InfiniteCanvasProps) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const panState = useRef({
         isPanning: false,
@@ -147,10 +146,10 @@ export function InfiniteCanvas({ containerRef, viewport, tool, backgroundMode = 
         }
     };
 
-    const handleDoubleClick = (event: React.MouseEvent<HTMLDivElement>) => {
+    const handleContextMenu = (event: React.MouseEvent<HTMLDivElement>) => {
         const target = event.target instanceof Element ? event.target : null;
-        if (!target || !event.currentTarget.contains(target) || target.closest(navigationBoundary) || target.closest("[data-node-id],[data-connection-id]")) return;
-        onCanvasDoubleClick?.(event);
+        if (event.defaultPrevented || !target || !event.currentTarget.contains(target) || target.closest(navigationBoundary) || target.closest("[data-node-id],[data-connection-id],[data-connection-create-menu]")) return;
+        onCanvasContextMenu?.(event);
     };
 
     useEffect(() => {
@@ -221,9 +220,8 @@ export function InfiniteCanvas({ containerRef, viewport, tool, backgroundMode = 
             className="relative h-full w-full select-none overflow-hidden"
             style={{ background: theme.canvas.background, cursor }}
             onPointerDown={handlePointerDown}
-            onDoubleClick={handleDoubleClick}
             onWheel={handleWheel}
-            onContextMenu={onContextMenu}
+            onContextMenu={handleContextMenu}
             onDragOver={(event) => event.preventDefault()}
             onDrop={onDrop}
         >
