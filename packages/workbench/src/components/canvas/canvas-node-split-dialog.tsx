@@ -1,3 +1,5 @@
+import { canvasShortcutLabel, isCanvasShortcut } from "@workbench/lib/canvas/keyboard-shortcuts";
+import { useCanvasShortcutStore } from "@workbench/stores/canvas/use-canvas-shortcut-store";
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { Grid2x2, ListRestart, LoaderCircle, PanelTop, Redo2, Rows3, Trash2, Undo2, ZoomIn, ZoomOut } from "lucide-react";
 import { toast } from "sonner";
@@ -19,6 +21,7 @@ const maxGridSize = 12;
 type ActiveLine = { axis: "horizontal" | "vertical"; index: number } | null;
 
 export function CanvasNodeSplitDialog({ nodeId, scope, dataUrl, image, loadingPreview, open, onClose, onLoadPreview }: ImageNodeEditorProps) {
+    const shortcutBindings = useCanvasShortcutStore((state) => state.bindings);
     const [submitting, setSubmitting] = useState(false);
     const [failedPreview, setFailedPreview] = useState<string>();
     const hasPreview = Boolean(dataUrl && dataUrl !== failedPreview && image);
@@ -129,11 +132,12 @@ export function CanvasNodeSplitDialog({ nodeId, scope, dataUrl, image, loadingPr
         if (!open) return;
         const handleKeyDown = (event: KeyboardEvent) => {
             const target = event.target instanceof Element ? event.target : null;
-            if (target?.closest("input,textarea,[contenteditable='true']")) return;
-            const key = event.key.toLowerCase();
-            const isUndo = (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && key === "z";
-            const isRedo = (event.metaKey || event.ctrlKey) && !event.altKey && ((event.shiftKey && key === "z") || (!event.shiftKey && key === "y"));
-            const isDelete = event.key === "Delete" || event.key === "Backspace";
+            if (event.defaultPrevented || event.isComposing || scope.signal.aborted || target?.closest("input,textarea,select,[contenteditable]:not([contenteditable='false'])")) return;
+            const editorDialog = viewport.stageRef.current?.closest('[role="dialog"], [role="alertdialog"]');
+            if (!editorDialog || target?.closest('[role="dialog"], [role="alertdialog"]') !== editorDialog) return;
+            const isUndo = isCanvasShortcut(event, shortcutBindings, "undo");
+            const isRedo = isCanvasShortcut(event, shortcutBindings, "redo");
+            const isDelete = isCanvasShortcut(event, shortcutBindings, "delete");
             if (!isUndo && !isRedo && !isDelete) return;
             event.preventDefault();
             event.stopPropagation();
@@ -144,7 +148,7 @@ export function CanvasNodeSplitDialog({ nodeId, scope, dataUrl, image, loadingPr
         };
         window.addEventListener("keydown", handleKeyDown, true);
         return () => window.removeEventListener("keydown", handleKeyDown, true);
-    }, [active, open, params, redoSplit, undoSplit]);
+    }, [active, open, params, redoSplit, undoSplit, shortcutBindings, scope, viewport.stageRef]);
     const confirmParams = { ...params, horizontalLines, verticalLines, rows, columns };
     const confirm = async () => {
         setSubmitting(true);
@@ -164,7 +168,7 @@ export function CanvasNodeSplitDialog({ nodeId, scope, dataUrl, image, loadingPr
                 <div>
                     <h2 className="text-xl font-semibold">切分图片</h2>
                     <p className="mt-1 text-sm opacity-60">{`生成 ${total} 个图片子节点，并按原图网格排列到画布右侧`}</p>
-                    <p className="mt-2 text-xs leading-5 opacity-55">滚轮缩放 · 中键或空格+左键拖动画面 · Delete 删除选中线 · Ctrl/Cmd+Z 撤回 · Ctrl/Cmd+Shift+Z 重做</p>
+                    <p className="mt-2 text-xs leading-5 opacity-55">滚轮缩放 · 中键或空格+左键拖动画面 · {canvasShortcutLabel(shortcutBindings, "delete")} 删除选中线 · {canvasShortcutLabel(shortcutBindings, "undo")} 撤回 · {canvasShortcutLabel(shortcutBindings, "redo")} 重做</p>
                 </div>
                 <div className="grid gap-6 md:grid-cols-[minmax(260px,1fr)_280px]">
                     <div className="rounded-xl border p-4">
@@ -184,8 +188,8 @@ export function CanvasNodeSplitDialog({ nodeId, scope, dataUrl, image, loadingPr
                         </div>
                         <div className="mt-3 flex items-center justify-between text-sm">
                             <TooltipProvider delayDuration={200}><div className="flex items-center gap-1">
-                                <ImageEditorAction label="撤回切图调整" hint="撤回切图调整 (Ctrl/Cmd+Z)" disabled={!historySize} onClick={undoSplit}><Undo2 aria-hidden className="size-4" /></ImageEditorAction>
-                                <ImageEditorAction label="重做切图调整" hint="重做切图调整 (Ctrl/Cmd+Shift+Z)" disabled={!redoSize} onClick={redoSplit}><Redo2 aria-hidden className="size-4" /></ImageEditorAction>
+                                <ImageEditorAction label="撤回切图调整" hint={`撤回切图调整 (${canvasShortcutLabel(shortcutBindings, "undo")})`} disabled={!historySize} onClick={undoSplit}><Undo2 aria-hidden className="size-4" /></ImageEditorAction>
+                                <ImageEditorAction label="重做切图调整" hint={`重做切图调整 (${canvasShortcutLabel(shortcutBindings, "redo")})`} disabled={!redoSize} onClick={redoSplit}><Redo2 aria-hidden className="size-4" /></ImageEditorAction>
                                 <ImageEditorAction label="缩小" disabled={!viewport.canZoomOut} onClick={viewport.zoomOut}><ZoomOut aria-hidden className="size-4" /></ImageEditorAction>
                                 <button type="button" className="min-w-14 text-center text-xs font-semibold tabular-nums opacity-70" onClick={viewport.resetZoom}>
                                     {Math.round(viewport.zoom * 100)}%
