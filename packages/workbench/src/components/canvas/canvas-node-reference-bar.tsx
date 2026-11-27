@@ -10,6 +10,7 @@ import { MediaPlayer } from "@workbench/components/media-player";
 import { readNodeResource, useNodeRegistryVersion } from "@workbench/lib/canvas/node-registry";
 import { getGroupResourceNodes } from "@workbench/lib/canvas/canvas-resource-references";
 import { getImagePreviewRevision, loadImagePreview, previewUrlFor, subscribeImagePreviews } from "@workbench/services/image-storage";
+import { useCanvasPreferencesStore } from "@workbench/stores/use-canvas-preferences-store";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import { CanvasNodeType } from "@infinite-canvas/shared/canvas/schema/canvas";
 import type { ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
@@ -21,6 +22,7 @@ import type { ScopeBinding } from "@infinite-canvas/plugin-sdk/runtime";
 export function CanvasNodeReferenceBar({ nodeId, scope, nodes, connectedNodes, onDisconnect, onStartSelection }: { nodeId: string; scope: ScopeBinding; nodes: readonly ReadonlyCanvasNode[]; connectedNodes: readonly ReadonlyCanvasNode[]; onDisconnect?: (fromNodeId: string, toNodeId: string) => void; onStartSelection?: (nodeId: string) => void }) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     useNodeRegistryVersion((state) => state.version);
+    const showCanvasReferencePicker = useCanvasPreferencesStore(state => state.showCanvasReferencePicker);
     const [showCanvasReferences, setShowCanvasReferences] = useState(false);
     const [uploading, setUploading] = useState(false);
     const uploadInput = useRef<HTMLInputElement>(null);
@@ -43,9 +45,9 @@ export function CanvasNodeReferenceBar({ nodeId, scope, nodes, connectedNodes, o
             </div>
             {showCanvasReferences && <div className="thin-scrollbar flex min-h-12 gap-2 overflow-x-auto pb-1">
                 {references.map(({ node, sourceNodeId }) => <ReferenceItem key={`${sourceNodeId}:${node.id}`} node={node} scope={scope} onRemove={() => onDisconnect?.(sourceNodeId, nodeId)} />)}
-                <button type="button" className="grid size-12 shrink-0 place-items-center rounded-xl border bg-transparent transition hover:opacity-70" style={{ borderColor: theme.toolbar.border, color: theme.node.muted }} title="从画布选择参考节点" onClick={() => onStartSelection?.(nodeId)}>
+                {showCanvasReferencePicker && onStartSelection && <button type="button" className="grid size-12 shrink-0 place-items-center rounded-xl border bg-transparent transition hover:opacity-70" style={{ borderColor: theme.toolbar.border, color: theme.node.muted }} title="从画布选择参考节点" onClick={() => onStartSelection?.(nodeId)}>
                     <Plus className="size-4" />
-                </button>
+                </button>}
             </div>}
         </div>
     );
