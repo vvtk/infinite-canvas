@@ -1,9 +1,11 @@
+import { useCanvasShortcutStore } from "@workbench/stores/canvas/use-canvas-shortcut-store";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@infinite-canvas/plugin-sdk/ui/tooltip";
 import { Puzzle } from "lucide-react";
 import type { PluginMenuItem, PluginMenuTarget } from "@infinite-canvas/plugin-sdk";
 import { usePluginMenu } from "@workbench/hooks/use-plugin-menu";
 
 export function CanvasToolbarContent({ target, items: defaults, showLabels }: { target: PluginMenuTarget; items: PluginMenuItem[]; showLabels: boolean }) {
+    useCanvasShortcutStore((state) => state.bindings);
     const { items, theme, execute, renderItemContent } = usePluginMenu(target, defaults);
     const nodeToolbar = target.location === "canvas.nodeToolbar";
     return <TooltipProvider delayDuration={200} skipDelayDuration={0}>{items.map((item) => {
@@ -26,7 +28,7 @@ export function CanvasToolbarContent({ target, items: defaults, showLabels }: { 
             <TooltipTrigger asChild data-canvas-no-zoom>
                 {item.disabled ? <span role="button" tabIndex={0} aria-disabled aria-label={item.tooltip ?? item.title} aria-pressed={item.active} className="inline-flex shrink-0 cursor-not-allowed rounded-lg">{button}</span> : button}
             </TooltipTrigger>
-            <TooltipContent side="top" className="z-[1100]" data-canvas-no-zoom>{item.tooltip ?? item.title}</TooltipContent>
+            <TooltipContent side="top" className="z-[1100]" data-canvas-no-zoom>{item.tooltip ?? item.title}{item.shortcut ? ` (${item.shortcut})` : ""}</TooltipContent>
         </Tooltip>;
     })}</TooltipProvider>;
 }

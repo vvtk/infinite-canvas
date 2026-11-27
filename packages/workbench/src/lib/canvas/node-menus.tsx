@@ -1,3 +1,5 @@
+import { canvasShortcutLabel } from "@workbench/lib/canvas/keyboard-shortcuts";
+import { useCanvasShortcutStore } from "@workbench/stores/canvas/use-canvas-shortcut-store";
 import { Group, Plus, Trash2, Ungroup } from "lucide-react";
 import type { PluginMenuItem } from "@infinite-canvas/plugin-sdk";
 import { canvasApply, canvasDeleteNodes, canvasGroupNodes, canvasUngroupNodes, menus, nodeDuplicate } from "@infinite-canvas/plugin-sdk/builtin";
@@ -15,7 +17,7 @@ export function registerCanvasNodeMenus(session: CanvasSession) {
                 if (session.signal.aborted || canvas.projectId !== session.projectId) return items;
                 const options = { scope: canvas.scope };
                 if (target.location === "canvas.connectionContext") return [...items, {
-                    id: "builtin:delete", type: "action", icon: <Trash2 />, title: "删除", danger: true,
+                    id: "builtin:delete", type: "action", icon: <Trash2 />, title: "删除", danger: true, shortcut: canvasShortcutLabel(useCanvasShortcutStore.getState().bindings, "delete"),
                     run: () => ctx.commands.execute(canvasApply, { ops: [{ type: "delete_connections", ids: [target.connectionId] }] }, options),
                 }];
                 if (target.location !== "canvas.nodeContext" && target.location !== "canvas.selectionToolbar") return items;
@@ -26,7 +28,7 @@ export function registerCanvasNodeMenus(session: CanvasSession) {
                     if (!ctx.commands.canExecute(command, { nodeIds }, options)) continue;
                     actions.push({
                         id: command === canvasGroupNodes ? "builtin:group" : "builtin:ungroup",
-                        type: "action", icon: <Icon className="size-4" />, title, tooltip,
+                        type: "action", icon: <Icon className="size-4" />, title, tooltip, shortcut: canvasShortcutLabel(useCanvasShortcutStore.getState().bindings, command === canvasGroupNodes ? "group" : "ungroup"),
                         run: () => {
                             if (target.location === "canvas.nodeContext") {
                                 const current = canvas.getSelectedIds();
@@ -42,7 +44,7 @@ export function registerCanvasNodeMenus(session: CanvasSession) {
                     disabled: !ctx.commands.canExecute(nodeDuplicate, { nodeId: target.nodeId }, options),
                     run: () => ctx.commands.execute(nodeDuplicate, { nodeId: target.nodeId }, options),
                 }, ...items, {
-                    id: "builtin:delete", type: "action", icon: <Trash2 />, title: "删除", danger: true,
+                    id: "builtin:delete", type: "action", icon: <Trash2 />, title: "删除", danger: true, shortcut: canvasShortcutLabel(useCanvasShortcutStore.getState().bindings, "delete"),
                     disabled: !ctx.commands.canExecute(canvasDeleteNodes, { nodeIds: [target.nodeId] }, options),
                     run: () => ctx.commands.execute(canvasDeleteNodes, { nodeIds: [target.nodeId] }, options),
                 }];
