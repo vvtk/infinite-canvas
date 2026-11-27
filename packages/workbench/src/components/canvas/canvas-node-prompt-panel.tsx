@@ -1,5 +1,5 @@
 import { useCanvasPreferencesStore } from "@workbench/stores/use-canvas-preferences-store";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { ArrowUp, LoaderCircle, Maximize2, Pin, PinOff, Square } from "lucide-react";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@infinite-canvas/plugin-sdk/ui/tooltip";
@@ -41,9 +41,11 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
     const { node, isGenerating: isRunning } = ctx;
     const alwaysShowPanels = useCanvasPreferencesStore(state => state.alwaysShowPanels);
     const panelPinned = node.metadata?.panelPinned ?? alwaysShowPanels;
-    const nodes = ctx.getNodes();
+    // 连线与上游资源变化不一定修改当前节点，面板独立订阅画布以刷新参考内容。
+    const snapshot = useSyncExternalStore(ctx.subscribe, ctx.getSnapshot);
+    const nodes = snapshot.nodes;
     const connectedNodes = ctx.getUpstream();
-    const mentionReferences = buildNodeMentionReferences(node, nodes, ctx.getConnections(), ctx.scope);
+    const mentionReferences = buildNodeMentionReferences(node, nodes, snapshot.connections, ctx.scope);
     const globalConfig = useEffectiveConfig();
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
