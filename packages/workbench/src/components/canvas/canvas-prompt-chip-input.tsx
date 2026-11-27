@@ -350,13 +350,19 @@ function serializeEditor(editor: HTMLElement) {
 
 function serializeNodes(nodes: NodeListOf<ChildNode>) {
     let result = "";
-    nodes.forEach((node) => {
+    let previousBlock = false;
+    nodes.forEach((node, index) => {
+        const element = node instanceof HTMLElement ? node : null;
+        const block = element?.tagName === "DIV" || element?.tagName === "P";
+        if (index > 0 && (block || previousBlock)) result += "\n";
+        previousBlock = block;
         if (node.nodeType === Node.TEXT_NODE) result += node.textContent || "";
-        if (!(node instanceof HTMLElement)) return;
-        const label = node.dataset.refToken;
-        if (label) result += label;
-        else if (node.tagName === "BR") result += "\n";
-        else result += serializeNodes(node.childNodes);
+        if (!element) return;
+        const token = element.dataset.refToken;
+        if (token) result += token;
+        // A lone BR in a blank paragraph keeps the caret visible; the block boundary already represents the line.
+        else if (element.tagName === "BR") { if (nodes.length > 1) result += "\n"; }
+        else result += serializeNodes(element.childNodes);
     });
     return result;
 }
