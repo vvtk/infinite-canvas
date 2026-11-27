@@ -58,7 +58,12 @@ function WebLayout() {
         }).catch(() => {});
         read();
         window.addEventListener("focus", read);
-        return () => { controller.abort(); window.removeEventListener("focus", read); };
+        window.addEventListener("canvas:site-settings-changed", read);
+        return () => {
+            controller.abort();
+            window.removeEventListener("focus", read);
+            window.removeEventListener("canvas:site-settings-changed", read);
+        };
     }, [pathname]);
     const siteName = settings?.siteName?.trim() || "无限画布";
     useEffect(() => { if (CANVAS_CLOUD_ENABLED) document.title = siteName; }, [siteName]);
