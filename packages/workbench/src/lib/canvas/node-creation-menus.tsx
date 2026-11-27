@@ -1,4 +1,4 @@
-import { Group, ImageIcon, List, Music2, Type, Video } from "lucide-react";
+import { Group, ImageIcon, List, Music2, Settings2, Type, Video } from "lucide-react";
 import type { CanvasNodeDefinition, PluginMenuItem } from "@infinite-canvas/plugin-sdk";
 import { menus, nodeCreate } from "@infinite-canvas/plugin-sdk/builtin";
 import { CanvasNodeType, type Position } from "@infinite-canvas/shared/canvas/schema/canvas";
@@ -17,6 +17,7 @@ export function registerCanvasCreationMenus(session: CanvasSession, getCanvasCen
                 if (session.signal.aborted || canvas.projectId !== session.projectId) return items;
                 let choices: Pick<CanvasNodeDefinition, "type" | "title" | "description" | "icon" | "showInCreateMenu">[];
                 if (target.location === "canvas.connectionCreate") choices = [
+                    { type: CanvasNodeType.Config, icon: <Settings2 />, title: "生成配置", description: "组装连线输入，独立配置生成" },
                     { type: CanvasNodeType.Text, icon: <List />, title: "文本生成", description: "脚本、广告词、品牌文案" },
                     { type: CanvasNodeType.Image, icon: <ImageIcon />, title: "图片生成", description: "海报、插画、产品图" },
                     { type: CanvasNodeType.Video, icon: <Video />, title: "视频生成", description: "短片、动态广告、动画" },
@@ -27,6 +28,7 @@ export function registerCanvasCreationMenus(session: CanvasSession, getCanvasCen
                     { type: CanvasNodeType.Image, title: "图片", icon: <ImageIcon /> },
                     { type: CanvasNodeType.Video, title: "视频", icon: <Video /> },
                     { type: CanvasNodeType.Audio, title: "音频", icon: <Music2 /> },
+                    { type: CanvasNodeType.Config, title: "生成配置", icon: <Settings2 /> },
                     { type: CanvasNodeType.Group, title: "组", icon: <Group /> },
                 ];
                 else if (target.location === "canvas.create") choices = listNodeDefinitions().filter((definition) => (getNodePluginId(definition.type) !== "builtin") === Boolean(target.extensions));

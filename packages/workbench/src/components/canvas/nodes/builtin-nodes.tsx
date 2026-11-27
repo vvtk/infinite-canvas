@@ -1,4 +1,4 @@
-import { FileText, FolderPlus, Group, Image as ImageIcon, Minus, Music2, Plus, Video } from "lucide-react";
+import { FileText, FolderPlus, Group, Image as ImageIcon, Minus, Music2, Plus, Settings2, Video } from "lucide-react";
 
 import { NODE_SPECS } from "@infinite-canvas/shared/canvas/schema/node-specs";
 import { registerNodeDefinitions } from "@workbench/lib/canvas/node-registry";
@@ -7,6 +7,7 @@ import type { CanvasNodeDefinition, CanvasNodeResource, ReadonlyCanvasNode } fro
 import { canvasApply, nodeResources, nodeTools } from "@infinite-canvas/plugin-sdk/builtin";
 import { hostActions, runNodeCommand } from "@workbench/lib/canvas/host-actions";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
+import { ConfigContent, ConfigComposer } from "./config";
 import { TextContent } from "./text";
 import { ImageContent } from "./image";
 import { MediaContent } from "./media";
@@ -20,6 +21,7 @@ import { hasNodeMedia } from "@workbench/lib/media-source";
 const iconClass = "size-4";
 
 const BUILTIN_DEFINITIONS: CanvasNodeDefinition[] = ([
+    { type: CanvasNodeType.Config, title: "生成配置", description: "组装连线输入并生成图片、文本、视频或音频", icon: <Settings2 className={iconClass} />, Content: ConfigContent, Panel: ConfigComposer, appearance: { background: "fill", border: "normal", bottomGradient: false } },
     { type: CanvasNodeType.Text, title: "文本", description: "脚本、广告词、品牌文案", icon: <FileText className={iconClass} />, Content: TextContent, contentOverflow: "visible", useBuiltinPanel: { mode: "text" }, autoOpenPanel: true },
     { type: CanvasNodeType.Image, title: "图片", description: "海报、插画、产品图", icon: <ImageIcon className={iconClass} />, Content: ImageContent, contentOverflow: "visible", appearance: (node: ReadonlyCanvasNode) => node.metadata?.storageKey || node.metadata?.content ? { background: "transparent", border: node.metadata?.keepMediaFrame ? "normal" : "none", bottomGradient: false } : { background: "fill", border: "normal", bottomGradient: true }, minimapColor: "#10b981", keepAspectRatio: (node: ReadonlyCanvasNode) => !node.metadata?.freeResize, useBuiltinPanel: { mode: "image" } },
     { type: CanvasNodeType.Video, title: "视频", description: "短片、动态广告、动画", icon: <Video className={iconClass} />, Content: MediaContent, appearance: (node: ReadonlyCanvasNode) => ({ background: hasNodeMedia(node) ? "transparent" : "fill", border: "normal", bottomGradient: !hasNodeMedia(node) }), minimapColor: "#f97316", keepAspectRatio: () => true, useBuiltinPanel: { mode: "video" } },

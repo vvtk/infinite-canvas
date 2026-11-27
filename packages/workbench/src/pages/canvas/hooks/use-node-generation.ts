@@ -31,7 +31,7 @@ import { useAssetStore } from "@workbench/stores/use-asset-store";
 import { getDataUrlByteSize } from "@workbench/lib/image-utils";
 import { fitNodeSize, resizeMediaFrame } from "@workbench/lib/canvas/canvas-node-size";
 import { audioMetadata, buildAudioGenerationMetadata, buildImageGenerationMetadata, createCanvasNode, imageMetadata, videoMetadata } from "@workbench/lib/canvas/canvas-node-factory";
-import { buildGenerationConfig, generationReferences, getGenerationCount, hasResumableVideoTask, isGenerationCanceled, resetWebVideoSubmission, resolveMetadataReferences, sourceNodeReferenceImages } from "@workbench/lib/canvas/canvas-generation-helpers";
+import { buildGenerationConfig, getConfigImageOutput, generationReferences, getGenerationCount, hasResumableVideoTask, isGenerationCanceled, resetWebVideoSubmission, resolveMetadataReferences, sourceNodeReferenceImages } from "@workbench/lib/canvas/canvas-generation-helpers";
 import { buildNodeGenerationContext, buildNodeResponseMessages } from "@workbench/components/canvas/canvas-node-generation";
 import type { CanvasNodeGenerationMode } from "@workbench/components/canvas/canvas-node-prompt-panel";
 import type { ReferenceVideo, ReferenceAudio } from "@workbench/types/media";
@@ -378,6 +378,8 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
             const commitCanvas = (ops: CanvasDocumentOp[], nodeIds?: string[]) => commitHostTransaction(commandContext.canvas!, ops, nodeIds ? { selection: { nodeIds, connectionId: null } } : undefined);
             const sourceNode = nodesRef.current.find((node) => node.id === nodeId);
             if (!sourceNode) throw new PluginError("PLUGIN_NOT_FOUND");
+            if (generationRequestsRef.current.has(nodeId)) throw new PluginError("PLUGIN_INACTIVE");
+            if (sourceNode.type === CanvasNodeType.Config && mode !== (sourceNode.metadata?.generationMode ?? "image")) throw new PluginError("PLUGIN_OPERATION_FAILED");
             const definition = getNodeDefinition(sourceNode.type);
             if ((definition?.useBuiltinPanel && definition.useBuiltinPanel.mode !== mode) || sourceNode.type === CanvasNodeType.Group) throw new PluginError("PLUGIN_OPERATION_FAILED");
             const generationConfig = buildGenerationConfig(effectiveConfig, sourceNode, mode);
@@ -432,7 +434,9 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
             const sourceResource = readNodeResource(sourceNode, "execute", commandContext.scope);
             const generationContext = buildNodeGenerationContext(nodeId, nodesRef.current, connectionsRef.current, editingTextNode ? `请根据要求修改以下文本。\n\n原文：\n${sourceTextContent}\n\n修改要求：\n${prompt}` : prompt, commandContext.scope);
             const webVideoSubmissionId = mode === "video" && !models.tasks ? crypto.randomUUID() : undefined;
-            const connectedOutput = mode === "image" && sourceNode.type !== CanvasNodeType.Image
+            const connectedOutput = mode === "image" && sourceNode.type === CanvasNodeType.Config
+                ? getConfigImageOutput(nodeId, nodesRef.current, connectionsRef.current)
+                : mode === "image" && sourceNode.type !== CanvasNodeType.Image
                 ? nodesRef.current.find((node) => node.id === sourceNode.metadata?.imageOutputNodeId &&
                     node.type === CanvasNodeType.Image && node.metadata?.imageGenerationSourceId === nodeId &&
                     connectionsRef.current.some((edge) => edge.fromNodeId === nodeId && edge.toNodeId === node.id))
@@ -449,6 +453,7 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
             setRunningNodeId(nodeId);
             const controller = startGenerationRequest(nodeId, nodeId, nodeId, new AbortController(), AbortSignal.any([commandContext.signal, generationContext.signal, ...(sourceResource ? [sourceResource.signal] : [])]));
             const begin = (metadata: CanvasNodeMetadata) => {
+                if (sourceNode.type === CanvasNodeType.Config) commitCanvas([{ type: "update_node", id: nodeId, metadata: { composerContent: prompt } }]);
                 const changes = { ...(mode === "image" && rootId !== nodeId ? { imageGenerationSourceId: nodeId } : {}), status: NODE_STATUS_LOADING, errorDetails: undefined, tasks: undefined, prompt: effectivePrompt, composerContent: prompt, ...metadata };
                 if (rootId === nodeId || connectedOutput) {
                     commitCanvas([{ type: "update_node", id: rootId, metadata: changes }]);
@@ -707,6 +712,10 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
     const handleRetryNode = useCallback(
         async (node: CanvasNodeData, commandContext: CommandContext, imageId?: string) => {
             const commitCanvas = (ops: CanvasDocumentOp[]) => commitHostTransaction(commandContext.canvas!, ops);
+            if (node.type === CanvasNodeType.Config) {
+                await handleGenerateNode(node.id, node.metadata?.generationMode ?? "image", node.metadata?.composerContent ?? node.metadata?.prompt ?? "", commandContext);
+                return;
+            }
             const retryTarget = resolveNodeRetryTarget(projectId, node, imageId, Boolean(models.tasks));
             if (retryTarget.kind === "tasks") {
                 if (generationRequestsRef.current.has(node.id)) throw new PluginError("PLUGIN_INACTIVE");

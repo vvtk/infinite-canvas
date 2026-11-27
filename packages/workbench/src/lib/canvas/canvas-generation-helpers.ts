@@ -155,3 +155,12 @@ export function buildAngleLabel(params: ImageAngleParams) {
 export function buildAnglePrompt(params: ImageAngleParams) {
     return `基于参考图重新生成同一主体的新视角，保持主体、颜色、材质和画面风格一致，不要只做透视变形。${buildAngleLabel(params)}。`;
 }
+
+// 旧版配置输出按保存的连线顺序选择；只有明确的图片生成结果才可追加。
+export function getConfigImageOutput<T extends ReadonlyCanvasNode>(nodeId: string, nodes: readonly T[], connections: readonly { fromNodeId: string; toNodeId: string }[]) {
+    const source = nodes.find(node => node.id === nodeId);
+    if (source?.type !== CanvasNodeType.Config) return undefined;
+    const outputs = connections.filter(edge => edge.fromNodeId === nodeId).map(edge => nodes.find(node => node.id === edge.toNodeId));
+    return outputs.find(node => node?.type === CanvasNodeType.Image && node.metadata?.imageGenerationSourceId === nodeId && node.id === source.metadata?.imageOutputNodeId)
+        ?? outputs.find(node => node?.type === CanvasNodeType.Image && Boolean(node.metadata?.generationType) && (!node.metadata?.imageGenerationSourceId || node.metadata.imageGenerationSourceId === nodeId));
+}
