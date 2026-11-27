@@ -36,7 +36,6 @@ export function UserStatusActions({ showConfig = true, variant = "default", regi
     const actions = binding ? resolveApplicationActions({ variant, region, showConfig, canvasScope }, binding) : [];
 
     return <div data-slot="user-status-actions" data-region={region} className={region === "canvas-leading" ? "flex min-w-0 items-center gap-2" : "inline-flex shrink-0 items-center gap-1"}>
-        {region === "status" && ExtraActions ? <ExtraActions style={style} /> : null}
         {actions.map(({ item, ctx, entry, assertActive }) => {
             const failed = (error: unknown) => {
                 console.error(`[plugins] ${entry.pluginId} ${entry.point}/${entry.id}/${item.id} action`, error);
@@ -58,5 +57,6 @@ export function UserStatusActions({ showConfig = true, variant = "default", regi
                 }}>{icon}</button>}
             </div>;
         })}
+        {region === "status" && ExtraActions ? <ExtraActions style={style} /> : null}
     </div>;
 }

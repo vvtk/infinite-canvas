@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
+import { Dialog, DropdownMenu } from "radix-ui";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { toast } from "sonner";
-import { LogIn, LogOut, RefreshCw, ShieldCheck, UserRound } from "lucide-react";
+import { ChartNoAxesColumn, Cloud, KeyRound, LogIn, LogOut, RefreshCw, ShieldCheck, UserRound, X } from "lucide-react";
 import { useConfigStore, createModelChannel, createModelGroup, updateChannels, defaultConfig } from "@workbench/stores/use-config-store";
 import { channels } from "@workbench/services/channels/runtime";
 import { guessCapability } from "@workbench/lib/model-utils";
@@ -21,18 +22,66 @@ function report(error: unknown) {
 export function AccountActions({ style }: { style?: CSSProperties }) {
     const { user, status, error } = useUserStore();
     const [busy, setBusy] = useState(false);
+    const [open, setOpen] = useState(false);
+    const [loginOpen, setLoginOpen] = useState(false);
+    const [overview, setOverview] = useState<AccountOverview | null>(null);
+    const [overviewError, setOverviewError] = useState("");
+    const sessionKey = getSession().key;
+    useEffect(() => {
+        if (!open || !user) return;
+        const controller = new AbortController();
+        setOverview(null);
+        setOverviewError("");
+        void fetchAccountOverview(controller.signal).then(result => {
+            if (controller.signal.aborted || getSession().key !== sessionKey) return;
+            setOverview(result);
+            useUserStore.getState().setUser({ ...result.user, id: user.id });
+        }).catch(error => {
+            if (!controller.signal.aborted && getSession().key === sessionKey) setOverviewError(error instanceof Error ? error.message : "用量加载失败");
+        });
+        return () => controller.abort();
+    }, [open, sessionKey, user?.id]);
     const logout = async () => {
         setBusy(true);
         try { await logoutAccount(); } catch (error) { report(error); }
         finally { setBusy(false); }
     };
-    return <div style={style} className="flex items-center gap-2 text-sm">
-        {user ? <>
-            <Link className="inline-flex items-center gap-1 hover:underline" to="/account"><UserRound className="size-4" />{user.displayName || user.username}</Link>
-            {(user.isAdmin || (user.role ?? 0) >= 10) && <Link to="/admin" aria-label="管理后台"><ShieldCheck className="size-4" /></Link>}
-            <Button variant="ghost" size="sm" disabled={busy} onClick={() => void logout()}><LogOut className="size-4" />退出</Button>
-        </> : <Button variant="ghost" size="sm" disabled={status === "loading"} onClick={() => loginAccount()}><LogIn className="size-4" />{status === "loading" ? "检查登录中" : "登录 LLMRoam"}</Button>}
-        {error && <><span role="status" className="text-destructive">{error}</span><Button variant="ghost" size="sm" disabled={busy} onClick={() => void initializeAccountSession()}>重试连接</Button></>}
+    const triggerClass = "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md px-2 text-sm transition hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-50";
+    const itemClass = "flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-sm outline-none data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50";
+    const avatar = user?.avatarUrl ? <img src={user.avatarUrl} alt="" referrerPolicy="no-referrer" className="size-6 rounded-full object-cover" /> : <UserRound className="size-4" />;
+    return <div style={style} className="inline-flex items-center gap-1">
+        {user ? <DropdownMenu.Root open={open} onOpenChange={setOpen}>
+            <DropdownMenu.Trigger asChild>
+                <button type="button" className={triggerClass} disabled={busy} aria-label="账号菜单">{avatar}<span className="hidden max-w-24 truncate sm:inline">{user.displayName || user.username}</span></button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+                <DropdownMenu.Content align="end" sideOffset={8} className="workbench-dialog z-[1101] w-72 max-w-[calc(100vw-16px)] rounded-xl border border-border bg-popover p-2 text-popover-foreground shadow-lg">
+                    <DropdownMenu.Label className="flex items-center gap-3 px-2.5 py-2">{avatar}<span className="min-w-0"><span className="block truncate font-medium">{user.displayName || user.username}</span><span className="block text-xs text-muted-foreground">ID：{user.displayId || user.id}</span></span></DropdownMenu.Label>
+                    <div role="status" className="px-2.5 py-2 text-xs text-muted-foreground">{overview ? <><p>积分：{overview.user.points.toLocaleString()}</p><p>云存储：{overview.storage.usedBytes.toLocaleString()} / {overview.storage.quotaBytes.toLocaleString()} 字节</p></> : overviewError || "正在加载账号用量…"}</div>
+                    <DropdownMenu.Separator className="my-1 h-px bg-border" />
+                    <DropdownMenu.Item asChild className={itemClass}><Link to="/account"><UserRound className="size-4" />个人中心</Link></DropdownMenu.Item>
+                    <DropdownMenu.Item asChild className={itemClass}><Link to="/account#usage"><ChartNoAxesColumn className="size-4" />账号用量</Link></DropdownMenu.Item>
+                    <DropdownMenu.Item asChild className={itemClass}><Link to="/account/data"><Cloud className="size-4" />云同步 / 数据管理</Link></DropdownMenu.Item>
+                    <DropdownMenu.Item asChild className={itemClass}><Link to="/account#permissions"><ShieldCheck className="size-4" />账号权限</Link></DropdownMenu.Item>
+                    {getSession().admin && <DropdownMenu.Item asChild className={itemClass}><Link to="/admin"><ShieldCheck className="size-4" />管理后台</Link></DropdownMenu.Item>}
+                    <DropdownMenu.Item asChild className={itemClass}><Link to="/account#authorization"><KeyRound className="size-4" />撤销模型凭据</Link></DropdownMenu.Item>
+                    <DropdownMenu.Separator className="my-1 h-px bg-border" />
+                    <DropdownMenu.Item disabled={busy} className={`${itemClass} text-destructive`} onSelect={() => void logout()}><LogOut className="size-4" />退出登录</DropdownMenu.Item>
+                </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+        </DropdownMenu.Root> : <Dialog.Root open={loginOpen} onOpenChange={setLoginOpen}>
+            <Dialog.Trigger asChild><button type="button" className={triggerClass} disabled={status === "loading"}><LogIn className="size-4" />{status === "loading" ? "检查登录中" : "登录 LLMRoam"}</button></Dialog.Trigger>
+            <Dialog.Portal>
+                <Dialog.Overlay className="fixed inset-0 z-[1100] bg-black/40" />
+                <Dialog.Content className="workbench-dialog fixed left-1/2 top-1/2 z-[1101] w-80 max-w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 space-y-5 rounded-xl border border-border bg-popover p-6 text-popover-foreground shadow-lg">
+                    <Dialog.Title className="text-lg font-medium">登录 LLMRoam</Dialog.Title>
+                    <Dialog.Description className="text-sm text-muted-foreground">连接账号以使用系统模型、个人中心和云同步。</Dialog.Description>
+                    <Button className="w-full" onClick={() => loginAccount()}>前往 LLMRoam 授权登录</Button>
+                    <Dialog.Close asChild><button type="button" aria-label="关闭登录" className="absolute right-3 top-3 rounded p-1 hover:bg-accent"><X className="size-4" /></button></Dialog.Close>
+                </Dialog.Content>
+            </Dialog.Portal>
+        </Dialog.Root>}
+        {error && <button type="button" title={error} aria-label={`重试账号连接：${error}`} className={triggerClass} disabled={busy} onClick={() => void initializeAccountSession()}><RefreshCw className="size-4" /><span className="sr-only">重试连接</span></button>}
     </div>;
 }
 
@@ -47,6 +96,12 @@ export function AccountPage({ hidePrivateChannels = false, dataManagementLink }:
     const [busy, setBusy] = useState(false);
     const [confirmRevoke, setConfirmRevoke] = useState(false);
     const sessionKey = getSession().key;
+    const { hash, key: locationKey } = useLocation();
+    useEffect(() => {
+        if (["#usage", "#permissions", "#authorization"].includes(hash)) {
+            document.getElementById(hash.slice(1))?.scrollIntoView({ block: "start" });
+        }
+    }, [hash, locationKey, user?.id]);
     useEffect(() => {
         const controller = new AbortController();
         setOverview(null);
@@ -75,14 +130,20 @@ export function AccountPage({ hidePrivateChannels = false, dataManagementLink }:
         <AccountActions />
         <p role="status" className="text-sm text-muted-foreground">{({ loading: "正在检查账号会话", authenticated: "账号已连接", guest: "尚未登录", offline: "账号服务暂时不可用" })[status]}</p>
         {!user ? <><p className="text-sm text-muted-foreground">{error || "登录后查看个人资料和账号模型渠道。"}</p><Button onClick={() => void initializeAccountSession()}>重试连接</Button></> : <>
-            <section className="space-y-3 rounded-xl border border-border bg-card p-4">
+            <section id="usage" className="scroll-mt-6 space-y-3 rounded-xl border border-border bg-card p-4">
                 <h2 className="font-medium">{user.displayName || user.username}</h2>
                 {user.avatarUrl && <img className="size-12 rounded-full" src={user.avatarUrl} alt="账号头像" />}
                 <p className="text-sm">ID：{user.displayId || user.id} · {getSession().admin ? "管理员" : "用户"}</p>
                 {overview ? <><p>积分：{overview.user.points}</p><p className="text-sm">云存储用量：{overview.storage.usedBytes.toLocaleString()} / {overview.storage.quotaBytes.toLocaleString()} 字节</p>{/^https?:\/\//.test(overview.links.rechargeUrl) && <a className="text-sm underline" href={overview.links.rechargeUrl} target="_blank" rel="noopener noreferrer">打开钱包 / 充值</a>}</> : <p role="status">{overviewError || "正在加载账号资料"}</p>}
                 <Button variant="outline" onClick={() => setRevision(value => value + 1)}><RefreshCw className="size-4" />刷新资料</Button>
             </section>
-            <section className="space-y-3 rounded-xl border border-border p-4"><h2 className="font-medium">模型授权</h2><p className="text-sm text-muted-foreground">撤销后移除本机账号渠道凭据；再次使用系统渠道时重新获取授权。</p>
+            <section id="permissions" className="scroll-mt-6 space-y-3 rounded-xl border border-border p-4">
+                <h2 className="font-medium">账号权限</h2>
+                <p className="text-sm">当前身份：{getSession().admin ? "管理员" : "普通用户"}</p>
+                <p className="text-sm text-muted-foreground">模型授权与云端数据访问由当前账号会话和站点权限决定。</p>
+                {getSession().admin && <Link className="text-sm underline" to="/admin">打开管理后台</Link>}
+            </section>
+            <section id="authorization" className="scroll-mt-6 space-y-3 rounded-xl border border-border p-4"><h2 className="font-medium">模型授权</h2><p className="text-sm text-muted-foreground">撤销账号模型凭据并移除本机账号渠道；再次使用系统渠道时重新获取授权。</p>
                 {confirmRevoke ? <div className="flex items-center gap-2"><span>确认撤销账号模型凭据？</span><Button disabled={busy} variant="destructive" onClick={() => void revoke()}>确认撤销</Button><Button variant="ghost" disabled={busy} onClick={() => setConfirmRevoke(false)}>取消</Button></div> : <Button variant="outline" onClick={() => setConfirmRevoke(true)}>撤销模型凭据</Button>}
             </section>
         </>}
