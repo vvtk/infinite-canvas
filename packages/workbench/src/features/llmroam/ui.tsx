@@ -214,11 +214,14 @@ export function AccountGenerationPreferences({ hidePrivateChannels }: { hidePriv
     const [scope, setScope] = useState<"system" | "local">("system");
     const [activating, setActivating] = useState(false);
     if (!session) return <ConfigPreferences />;
+    if (!session.userId) return <div className="space-y-6">
+        <AccountSystemChannel key={session.key} />
+        {!hidePrivateChannels && <ConfigPreferences />}
+    </div>;
     const useLocal = !hidePrivateChannels && scope === "local";
     const selectSystem = async () => {
         if (activating) return;
         setScope("system");
-        if (!session.userId) return;
         setActivating(true);
         try { await activateSystemChannel(); }
         catch (error) { report(error); }
