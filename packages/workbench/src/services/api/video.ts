@@ -6,7 +6,7 @@ import { modelConnectionFingerprint } from "@infinite-canvas/shared/channels";
 
 import { clampVideoSeconds, computeVideoSize, inferVideoRatio } from "@workbench/lib/media-size";
 import { readMediaBlob, uploadMediaFile, type UploadedFile } from "@workbench/services/file-storage";
-import { boolConfig, channelWrites, encodeGroupModel, findGroupModel, resolveModelRequestConfig, resolveVideoTaskRequestConfig, type AiConfig } from "@workbench/stores/use-config-store";
+import { boolConfig, channelWrites, encodeGroupModel, findVideoTaskModel, resolveModelRequestConfig, resolveVideoTaskRequestConfig, type AiConfig } from "@workbench/stores/use-config-store";
 import { callScriptsReady } from "@workbench/stores/use-call-script-store";
 import { models } from "./models/runtime";
 import type { ModelRequestOptions, VideoGenerationResult, VideoGenerationTask, VideoGenerationTaskState } from "./models/types";
@@ -21,7 +21,7 @@ export async function requestVideoGeneration(config: AiConfig, prompt: string, r
 
 // 每笔任务的随机标识参与摘要，待查记录不保存渠道凭据。
 export function videoChannelFingerprint(config: AiConfig, model: string, token: string) {
-    const target = findGroupModel(config, model, true);
+    const target = findVideoTaskModel(config, model);
     if (!target?.model) throw new ModelExecutionError("MODEL_VIDEO_CONNECTION_CHANGED");
     return modelConnectionFingerprint(token, target.channel, target.group);
 }

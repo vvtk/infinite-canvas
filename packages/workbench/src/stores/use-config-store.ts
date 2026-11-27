@@ -144,16 +144,25 @@ function effectiveChannelModels(group: ModelGroup) {
     return Array.from(accountModels.byName.values(), ({ name, capability }) => ({ name, capability }));
 }
 
-export function findGroupModel(config: AiConfig, value: string, includeUnavailableAccountModel = false) {
-    const getModels = (group: ModelGroup) => includeUnavailableAccountModel && group.id.startsWith(accountChannelPrefix) && accountModels?.groupId !== group.id
-        ? group.models : effectiveChannelModels(group);
+export function findGroupModel(config: AiConfig, value: string) {
     const decoded = decodeGroupModel(value);
     if (decoded) {
         const target = findModelGroup(config.channels, decoded.groupId);
-        return target && { ...target, model: getModels(target.group).find((item) => item.name === decoded.model) };
+        return target && { ...target, model: effectiveChannelModels(target.group).find((item) => item.name === decoded.model) };
     }
-    const matches = config.channels.flatMap((channel) => channel.groups.flatMap((group) => getModels(group).filter((model) => model.name === value).map((model) => ({ channel, group, model }))));
+    const matches = config.channels.flatMap((channel) => channel.groups.flatMap((group) => effectiveChannelModels(group).filter((model) => model.name === value).map((model) => ({ channel, group, model }))));
     return matches.length === 1 ? matches[0] : undefined;
+}
+
+/** 原视频任务使用已保存的模型标识，调用方仍须核对原渠道指纹。 */
+export function findVideoTaskModel(config: AiConfig, value: string) {
+    const decoded = decodeGroupModel(value);
+    if (decoded?.model && decoded.groupId === accountModels?.groupId) {
+        const target = findModelGroup(config.channels, decoded.groupId);
+        const model: ChannelModel = { name: decoded.model, capability: "video" };
+        return target && { ...target, model };
+    }
+    return findGroupModel(config, value);
 }
 
 function accountModelScript(groupId: string, name: string): CallScript | undefined {
@@ -304,7 +313,7 @@ export function resolveModelRequestConfig(config: AiConfig, value: string, reque
 }
 
 export function resolveVideoTaskRequestConfig(config: AiConfig, value: string, scriptId: string, script: string): ModelCall {
-    const target = findGroupModel(config, value, true);
+    const target = findVideoTaskModel(config, value);
     if (target?.group.id.startsWith(accountChannelPrefix)) {
         const { channel, group, model } = target;
         if (!model || accountModels?.groupId !== group.id || !channel.baseUrl || !group.apiKey || !script.trim()) throw new ModelExecutionError("MODEL_CONFIG_MISSING");
