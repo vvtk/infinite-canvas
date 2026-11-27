@@ -1,28 +1,32 @@
-import {useState,type ReactNode} from "react";
+import {useState,type ComponentProps,type ReactNode} from "react";
 import {AlertDialog,AlertDialogCancel,AlertDialogContent,AlertDialogDescription,AlertDialogFooter,AlertDialogHeader,AlertDialogTitle} from "@infinite-canvas/plugin-sdk/ui/alert-dialog";
 import {Table,TableBody,TableCell,TableHead,TableHeader,TableRow} from "@infinite-canvas/plugin-sdk/ui/table";
 import {ListPagination} from "../../components/ui/list-pagination";
 import {Sheet,SheetContent,SheetHeader,SheetTitle} from "../../components/ui/sheet";
 import {Button} from "./ui";
 
-export function AdminTable<T>({items,columns,rowKey,minWidth,unit="条"}:{
+export function AdminTable<T>({items,columns,rowKey,minWidth,unit="条",pagination,onRow}:{
     items:T[];
-    columns:{title:string;key?:string;render:(value:undefined,row:T)=>ReactNode}[];
+    columns:{title:string;key?:string;render:(value:undefined,row:T,index:number)=>ReactNode}[];
     rowKey:(row:T)=>string;
     minWidth?:string;
     unit?:string;
+    pagination?:false|{current:number;pageSize:number;total:number;onChange:(page:number,size:number)=>void};
+    onRow?:(row:T)=>ComponentProps<typeof TableRow>;
 }){
     const [page,setPage]=useState(1),[size,setSize]=useState(10);
     const current=Math.min(page,Math.max(1,Math.ceil(items.length/size)));
+    const visible=pagination===undefined?items.slice((current-1)*size,current*size):items;
+    const pager=pagination??{current,pageSize:size,total:items.length,onChange:(next:number,nextSize:number)=>{setPage(nextSize===size?next:1);setSize(nextSize);}};
     return <>
         <Table className={minWidth}>
             <TableHeader><TableRow>{columns.map(column=><TableHead key={column.key??column.title}>{column.title}</TableHead>)}</TableRow></TableHeader>
-            <TableBody>{items.slice((current-1)*size,current*size).map(row=><TableRow key={rowKey(row)}>{columns.map(column=><TableCell key={column.key??column.title}>{column.render(undefined,row)}</TableCell>)}</TableRow>)}</TableBody>
+            <TableBody>{visible.map((row,index)=><TableRow key={rowKey(row)} {...onRow?.(row)}>{columns.map(column=><TableCell key={column.key??column.title}>{column.render(undefined,row,index)}</TableCell>)}</TableRow>)}</TableBody>
         </Table>
-        <div className="mt-4 flex flex-wrap items-center justify-end gap-3 text-sm">
-            <span>共 {items.length} {unit}</span>
-            <ListPagination current={current} pageSize={size} total={items.length} onChange={(next,nextSize)=>{setPage(nextSize===size?next:1);setSize(nextSize);}}/>
-        </div>
+        {pager&&<div className="mt-4 flex flex-wrap items-center justify-end gap-3 text-sm">
+            <span>共 {pager.total} {unit}</span>
+            <ListPagination {...pager}/>
+        </div>}
     </>;
 }
 
