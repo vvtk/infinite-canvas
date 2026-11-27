@@ -24,7 +24,7 @@ import { NavigationContext } from "@infinite-canvas/workbench/constant/navigatio
 import { siteNavigationTools } from "./navigation";
 import { CANVAS_CLOUD_ENABLED } from "./constant/runtime-config";
 
-type SiteOptions = UserLayoutSiteProps & { syncDisabled?: boolean };
+type SiteOptions = UserLayoutSiteProps;
 
 const loginErrors = new Map([
     ["access_denied", "已取消授权，请重新登录并允许授权"],
@@ -60,7 +60,6 @@ function WebLayout() {
     const options: SiteOptions = {
         brand, notice: settings?.announcement,
         hidePrivateChannels,
-        syncDisabled: settings?.userCloudStorageEnabled === false,
     };
     const content = <><AnalyticsTracker /><Outlet context={options} /></>;
     return <NavigationContext.Provider value={siteNavigationTools(settings?.publicLibraryNavigationVisible === true)}>
@@ -78,11 +77,6 @@ function AccountRoute() {
     return <AccountPage hidePrivateChannels={hidePrivateChannels} dataManagementLink={<Link className="text-sm underline" to="/account/data">数据管理</Link>} />;
 }
 
-function DataRoute() {
-    const { syncDisabled } = useOutletContext<SiteOptions>();
-    return <AccountDataPage syncDisabled={syncDisabled} />;
-}
-
 export const router = createBrowserRouter([
     {
         element: <WebLayout />,
@@ -97,7 +91,7 @@ export const router = createBrowserRouter([
             { path: "/canvas/:id", element: <CanvasProjectPage /> },
             ...(CANVAS_CLOUD_ENABLED ? [
                 { path: "/account", element: <AccountRoute /> },
-                { path: "/account/data", element: <DataRoute /> },
+                { path: "/account/data", element: <AccountDataPage /> },
                 { path: "/admin/*", element: <AdminRoute /> },
                 { path: "/library/*", element: <div className="h-full overflow-auto"><CloudPublicFeature /></div> },
             ] : []),

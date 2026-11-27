@@ -1,6 +1,7 @@
 import {useState} from "react";
 import {Streamdown} from "streamdown";
-import {fetchLibraryItem,queryPath,type LibraryItem,type LibraryList,type ResourceKind,type PublicSettings} from "../../services/cloud/admin";
+import {fetchLibraryItem,queryPath,type LibraryItem,type LibraryList,type ResourceKind} from "../../services/cloud/admin";
+import {useSiteSettings} from "../../services/site-settings";
 import {assertCloudSession,getCloudWeb} from "../../services/cloud/runtime";
 import {workflowGraphError} from "../../services/cloud/tutorial-workflow-types";
 import {WorkflowDocumentPreview} from "./workflow-document-preview";
@@ -24,7 +25,8 @@ export function LibraryPage({kind}:{kind:ResourceKind}){
     const [detail,setDetail]=useState<LibraryItem|null>(null);
     const query=useCloudQuery<LibraryList>(queryPath(`/library/${kind}`,{keyword:search,category,tag,sourceId,page,pageSize}),false);
     const sources=useCloudQuery<{items:{id:string;name:string;homepage:string}[]}>("/library/prompt-sources",false);
-    const settings=useCloudQuery<PublicSettings>("/library/settings",false);
+    const settings=useSiteSettings(state=>state.settings);
+    const settingsError=useSiteSettings(state=>state.error);
     const {busy,run}=useAction(query.refresh),bridge=getCloudWeb();
     const items=query.data?.items||[];
     const open=async(item:LibraryItem,intent?:"copy")=>{
@@ -43,10 +45,10 @@ export function LibraryPage({kind}:{kind:ResourceKind}){
             await consume(full);
         }
     };
-    if(settings.data?.publicContent[kind]===false)return <p>本站暂未开放{libraryNames[kind]}。</p>;
+    if(settings?.publicContent[kind]===false)return <p>本站暂未开放{libraryNames[kind]}。</p>;
     return <section className="space-y-4"><h1 className="text-lg font-semibold">公共{libraryNames[kind]}</h1>
         <form className="flex flex-wrap items-end gap-3" onSubmit={e=>{e.preventDefault();setSearch(keyword);setPage(1);}}><Field label="关键词"><Input value={keyword} onChange={e=>setKeyword(e.target.value)}/></Field><Field label="分类"><select className={fieldClass} value={category} onChange={e=>{setCategory(e.target.value);setPage(1);}}><option value="">全部</option>{query.data?.categories.map(value=><option key={value}>{value}</option>)}</select></Field><Field label="标签"><select className={fieldClass} value={tag} onChange={e=>{setTag(e.target.value);setPage(1);}}><option value="">全部</option>{query.data?.tags.map(value=><option key={value}>{value}</option>)}</select></Field><Field label="来源"><select className={fieldClass} disabled={kind!=="prompts"} value={sourceId} onChange={e=>{setSourceId(e.target.value);setPage(1);}}><option value="">全部</option>{sources.data?.items.map(source=><option key={source.id} value={source.id}>{source.name}</option>)}</select></Field><Button>查询</Button><Button type="button" variant="outline" onClick={query.refresh}>刷新</Button></form>
-        <Status {...query}/>{kind==="prompts"&&sources.error?<p role="alert" className="text-destructive">{sources.error}</p>:null}<Status loading={settings.loading} error={settings.error}/>
+        <Status {...query}/>{kind==="prompts"&&sources.error?<p role="alert" className="text-destructive">{sources.error}</p>:null}<Status loading={!settings&&!settingsError} error={settingsError}/>
         {detail?<div><Button variant="outline" onClick={()=>setDetail(null)}>关闭详情</Button><LibraryDetail item={detail}/></div>:null}
         {!query.loading&&!query.error&&items.length===0?<p>暂无内容</p>:null}
         <div className="grid gap-3 md:grid-cols-2">{items.map(item=><article key={item.id} className="space-y-3 rounded-xl border border-border bg-card p-4">

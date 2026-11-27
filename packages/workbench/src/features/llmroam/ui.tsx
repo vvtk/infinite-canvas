@@ -1,3 +1,4 @@
+import { useSiteSettings } from "@workbench/services/site-settings";
 import { useCanvasPreferencesStore } from "@workbench/stores/use-canvas-preferences-store";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
@@ -102,6 +103,7 @@ export function AccountPage({ hidePrivateChannels = false, dataManagementLink }:
     hidePrivateChannels?: boolean;
     dataManagementLink?: ReactNode;
 } = {}) {
+    const showStorage = useSiteSettings((state) => state.cloudStorageEnabled === true);
     const { user, status, error } = useUserStore();
     const [overview, setOverview] = useState<AccountOverview | null>(null);
     const [overviewError, setOverviewError] = useState("");
@@ -147,7 +149,7 @@ export function AccountPage({ hidePrivateChannels = false, dataManagementLink }:
                 <h2 className="font-medium">{user.displayName || user.username}</h2>
                 {user.avatarUrl && <img className="size-12 rounded-full" src={user.avatarUrl} alt="账号头像" />}
                 <p className="text-sm">ID：{user.displayId || user.id} · {getSession().admin ? "管理员" : "用户"}</p>
-                {overview ? <><p>积分：{overview.user.points}</p><p className="text-sm">云存储用量：{overview.storage.usedBytes.toLocaleString()} / {overview.storage.quotaBytes.toLocaleString()} 字节</p>{/^https?:\/\//.test(overview.links.rechargeUrl) && <a className="text-sm underline" href={overview.links.rechargeUrl} target="_blank" rel="noopener noreferrer">打开钱包 / 充值</a>}</> : <p role="status">{overviewError || "正在加载账号资料"}</p>}
+                {overview ? <><p>积分：{overview.user.points}</p>{showStorage && <p className="text-sm">云存储用量：{overview.storage.usedBytes.toLocaleString()} / {overview.storage.quotaBytes.toLocaleString()} 字节</p>}{/^https?:\/\//.test(overview.links.rechargeUrl) && <a className="text-sm underline" href={overview.links.rechargeUrl} target="_blank" rel="noopener noreferrer">打开钱包 / 充值</a>}</> : <p role="status">{overviewError || "正在加载账号资料"}</p>}
                 <Button variant="outline" onClick={() => setRevision(value => value + 1)}><RefreshCw className="size-4" />刷新资料</Button>
             </section>
             <section id="permissions" className="scroll-mt-6 space-y-3 rounded-xl border border-border p-4">
