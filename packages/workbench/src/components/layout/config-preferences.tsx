@@ -1,6 +1,7 @@
 import { Check } from "lucide-react";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@infinite-canvas/plugin-sdk/ui/select";
 import { Textarea } from "@infinite-canvas/plugin-sdk/ui/textarea";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import { useId, useState } from "react";
@@ -9,7 +10,6 @@ import { ModelPicker } from "@workbench/components/model-picker";
 import { generationOptionCatalog, normalizeGenerationOptions, type GenerationOptionCategory } from "@workbench/lib/generation-options";
 import { useConfigStore } from "@workbench/stores/use-config-store";
 import styles from "./app-config-modal.module.css";
-import { SettingsNetworkSwitch } from "./settings-network-controls";
 
 const modelGroups: { capability: ModelCapability; modelKey: "imageModel" | "videoModel" | "textModel" | "audioModel"; label: string }[] = [
     { capability: "image", modelKey: "imageModel", label: "默认生图模型" },
@@ -71,18 +71,26 @@ export function ConfigPreferences() {
                 />)}
             </div>
         </section>
-        <section aria-labelledby={`${sectionId}-generation`} className={`${styles.channels} generation-preferences settings-network generation-workspace-controls`}>
-            <h3 id={`${sectionId}-generation`} className="mb-2 text-sm font-semibold">画布与交互</h3>
-            <div className="mb-6 min-w-0 max-w-[420px]">
-                <label htmlFor={`${sectionId}-count`} className="mb-2 block w-fit text-sm leading-[22px]">画布默认生图张数</label>
-                <Input id={`${sectionId}-count`} className="settings-network-field" type="number" min={1} max={15} aria-describedby={`${sectionId}-count-help`} value={config.canvasImageCount}
-                    onChange={(event) => updateConfig("canvasImageCount", event.target.value)} onBlur={(event) => updateConfig("canvasImageCount", normalizeImageCount(event.target.value))} />
-                <p id={`${sectionId}-count-help`} className="min-h-6 text-sm leading-[22px] text-(--channel-tertiary)">新建画布图片节点时使用；创作页张数可在输入框的参数弹窗里选择。</p>
-            </div>
+        <section className="mb-6 grid gap-4 md:grid-cols-2">
+            {([["quality", "默认图片质量"], ["vquality", "默认视频分辨率"], ["audioVoice", "默认音色"], ["audioFormat", "默认音频格式"], ["audioSpeed", "默认语速"]] as const).map(([key, label]) => {
+                const category = key === "vquality" ? "videoResolution" : key;
+                const choices = options[category].filter(option => option.enabled);
+                return <div key={key} className="grid gap-2 text-sm">
+                    <label htmlFor={`${sectionId}-${key}`}>{label}</label>
+                    <Select value={config[key]} onValueChange={value => updateConfig(key, value)}>
+                        <SelectTrigger id={`${sectionId}-${key}`}><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                            {config[key] && !choices.some(option => option.value === config[key]) && <SelectItem value={config[key]}>{config[key]}</SelectItem>}
+                            {choices.map(option => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
+                        </SelectContent>
+                    </Select>
+                </div>;
+            })}
+            <label className="grid gap-2 text-sm" htmlFor={`${sectionId}-size`}>默认图片尺寸或比例<Input id={`${sectionId}-size`} value={config.size} placeholder="1:1 / 1024x1024" onChange={event => updateConfig("size", event.target.value)} /></label>
         </section>
-        <div className="settings-network generation-workspace-controls mb-6 flex min-h-8 items-center justify-between gap-3">
-            <label htmlFor={`${sectionId}-focus`} className="text-sm">选中自动居中</label>
-            <SettingsNetworkSwitch id={`${sectionId}-focus`} checked={config.autoFocusOnSelect} onCheckedChange={(checked) => updateConfig("autoFocusOnSelect", checked)} />
+        <div className="generation-workspace-controls mb-6">
+            <label htmlFor={`${sectionId}-audio-instructions`} className="mb-2 block text-sm">音频指令</label>
+            <Textarea id={`${sectionId}-audio-instructions`} rows={2} value={config.audioInstructions} onChange={event => updateConfig("audioInstructions", event.target.value)} />
         </div>
         <div className="generation-workspace-controls">
             <label htmlFor={`${sectionId}-system-prompt`} className="mb-2 block w-fit text-sm leading-[22px]">系统提示词</label>
@@ -159,6 +167,3 @@ function OptionCategoryEditor({ label, options, namePlaceholder, valuePlaceholde
     </div>;
 }
 
-function normalizeImageCount(value: string) {
-    return String(Math.max(1, Math.min(15, Math.floor(Math.abs(Number(value)) || 3))));
-}
