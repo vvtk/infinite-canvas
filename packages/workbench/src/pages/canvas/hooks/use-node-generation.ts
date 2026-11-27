@@ -1,7 +1,8 @@
+import { placeGeneratedNode, readGenerationPlacement } from "@workbench/lib/canvas/canvas-generation-placement";
 import { uploadCanvasReferences } from "@workbench/lib/canvas/manual-references";
 import { computeMediaSize, inferMediaScale } from "@workbench/lib/media-size";
 import { commitHostTransaction } from "@workbench/lib/canvas/host-transaction";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction, type RefObject } from "react";
 import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { nanoid } from "nanoid";
@@ -62,13 +63,26 @@ function applyGeneratedVideo(item: CanvasNodeData, video: UploadedFile, extra: C
 }
 
 type NodeGenerationOptions = {
+    containerRef: RefObject<HTMLDivElement | null>;
     setDialogNodeId: Dispatch<SetStateAction<string | null>>;
     capturePanel: (nodeId: string) => OpenNodePanel | null;
     setReferencePickerNodeId: Dispatch<SetStateAction<string | null>>;
     setExpandedBatchNodeIds: Dispatch<SetStateAction<Set<string>>>;
 };
 
-export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, capturePanel, setReferencePickerNodeId, setExpandedBatchNodeIds }: NodeGenerationOptions) {
+export function useNodeGeneration(session: CanvasSession, { containerRef, setDialogNodeId, capturePanel, setReferencePickerNodeId, setExpandedBatchNodeIds }: NodeGenerationOptions) {
+    const generatedPositions = useRef(new Map<string, { x: number; y: number }>());
+    const placeNodes = useCallback((nodes: CanvasNodeData[], openNodeId?: string) => {
+        const snapshot = session.getSnapshot();
+        const placement = readGenerationPlacement(containerRef.current, snapshot.viewport.k, openNodeId);
+        const existing = [...snapshot.nodes];
+        return nodes.map((node) => {
+            const placed = placeGeneratedNode(node, existing, placement, openNodeId && node.id !== openNodeId ? "down" : "right");
+            existing.push(placed);
+            generatedPositions.current.set(placed.id, { ...placed.position });
+            return placed;
+        });
+    }, [session, containerRef]);
     const [stopConfirmations, setStopConfirmations] = useState<(NodeStopConfirmation & { id: string; pending: boolean })[]>([]);
     const presentStop = useCallback((choice: NodeStopConfirmation) => {
         const id = nanoid();
@@ -103,7 +117,19 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
         const document = session.getSnapshot();
         const target = document.nodes.find((node) => node.id === nodeId);
         if (!target) return false;
-        const nodes = update(document.nodes);
+        let nodes = update(document.nodes);
+        const anchor = generatedPositions.current.get(nodeId);
+        const result = nodes.find(node => node.id === nodeId);
+        if (anchor && result && result !== target) {
+            const moved = anchor.x !== target.position.x || anchor.y !== target.position.y;
+            const resized = target.width !== result.width || target.height !== result.height;
+            if (moved || resized) {
+                generatedPositions.current.delete(nodeId);
+                const anchored = { ...result, position: target.position };
+                const settled = moved ? anchored : placeGeneratedNode(anchored, nodes, readGenerationPlacement(containerRef.current, document.viewport.k));
+                nodes = nodes.map(node => node.id === nodeId ? settled : node);
+            }
+        }
         if (nodes.find((node) => node.id === nodeId) === target) return false;
         session.updateDocument(() => ({ nodes, connections: document.connections }), { source: { kind: "system", id: "generation" }, history: false });
         if (models.tasks && taskId) task.applied(taskId, signal);
@@ -111,7 +137,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
         const applied = nodes.find((node) => node.id === nodeId);
         if (applied) registerCanvasNodeAsset(applied, "生成");
         return true;
-    }, [session, task.canApply, task.applied]);
+    }, [session, containerRef, task.canApply, task.applied]);
 
     const applyImageResult = useCallback<ApplyCanvasImageResult>(async ({ nodeId, signal, taskId }, url, update, onAccepted) => {
         if (taskId && !task.canApply(taskId, nodeId, signal)) throw new ModelExecutionError("MODEL_TASK_CONFLICT");
@@ -131,6 +157,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
     useEffect(() => () => {
         generationRequestsRef.current.forEach(({ controller, release }) => { release(); controller.abort(); });
         generationRequestsRef.current.clear();
+        generatedPositions.current.clear();
     }, [projectId]);
     useEffect(() => session.subscribe(() => {
         const nodes = new Map(session.getSnapshot().nodes.map((node) => [node.id, node]));
@@ -160,6 +187,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
         if (request?.controller !== controller || controller.signal.reason?.message === "task-stop") return false;
         request.release();
         generationRequestsRef.current.delete(targetNodeId);
+        generatedPositions.current.delete(targetNodeId);
         return true;
     }, []);
 
@@ -425,7 +453,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                     if (rootId !== nodeId) startGenerationRequest(rootId, nodeId, nodeId, controller);
                 } else {
                     commitCanvas([
-                        { type: "add_node", node: { ...target, metadata: { ...target.metadata, ...changes } } },
+                        { type: "add_node", node: placeNodes([{ ...target, metadata: { ...target.metadata, ...changes } }])[0] },
                         { type: "connect_nodes", connection: { id: nanoid(), fromNodeId: nodeId, toNodeId: rootId } },
                         ...(mode === "image" ? [{ type: "update_node" as const, id: nodeId, metadata: { imageOutputNodeId: rootId } }] : []),
                     ]);
@@ -671,7 +699,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                 if (finishGenerationRequest(nodeId, controller)) setRunningNodeId((current) => current === nodeId ? null : current);
             }
         },
-        [applyImageResult, capturePanel, completeAudioNodeTask, completeVideoNodeTask, effectiveConfig, finishGenerationRequest, isAiConfigReady, openConfigDialog, startGenerationRequest],
+        [placeNodes, applyImageResult, capturePanel, completeAudioNodeTask, completeVideoNodeTask, effectiveConfig, finishGenerationRequest, isAiConfigReady, openConfigDialog, startGenerationRequest],
     );
 
     const handleRetryNode = useCallback(
@@ -865,13 +893,13 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                 y: node.position.y + node.height / 2,
             });
             const snapshot = commitHostTransaction(context.canvas!, [
-                { type: "add_node", node: imageNode },
+                { type: "add_node", node: placeNodes([imageNode], imageNode.id)[0] },
                 { type: "connect_nodes", connection: { id: nanoid(), fromNodeId: node.id, toNodeId: imageNode.id } },
             ], { selection: { nodeIds: [imageNode.id], connectionId: null } });
             setDialogNodeId(imageNode.id);
             return snapshot;
         },
-        [setDialogNodeId],
+        [setDialogNodeId, placeNodes],
     );
 
     const saveNodeAsset = useCallback(
@@ -955,7 +983,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
             ...value, enabled: (input, context) => context.canvas?.projectId === session.projectId && !session.signal.aborted && session.getSnapshot().nodes.some((node) => node.id === input.nodeId) && (value.enabled?.(input, context) ?? true),
         } }));
         disposers.push(bindHostActions(session, {
-            ...createImageEditCommands({ session, getConfig: () => handlers.current.effectiveConfig, startGenerationRequest, finishGenerationRequest, task, applyImageResult, setRunningNodeId }),
+            ...createImageEditCommands({ session, getConfig: () => handlers.current.effectiveConfig, startGenerationRequest, finishGenerationRequest, task, applyImageResult, setRunningNodeId, placeNodes }),
             nodeCreateImageFromText: ({ nodeId }, context) => handlers.current.generateImageFromTextNode(getNode(nodeId, context), context),
             nodeSaveAsset: ({ nodeId }, context) => handlers.current.saveNodeAsset(getNode(nodeId, context), context),
             nodeUploadReferences: ({ nodeId, files }, context) => uploadCanvasReferences(nodeId, files, context),
@@ -968,7 +996,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
             nodeTogglePanel: ({ nodeId }, context) => { getNode(nodeId, context); setDialogNodeId((current) => current === nodeId ? null : nodeId); },
         }));
         return () => { for (const dispose of disposers) dispose(); };
-    }, [session, setDialogNodeId, setReferencePickerNodeId, presentStop]);
+    }, [session, placeNodes, setDialogNodeId, setReferencePickerNodeId, presentStop]);
 
     const isGenerating = useCallback((nodeId: string) => runningNodeId === nodeId || Boolean(generationRequestsRef.current.get(nodeId) && !generationRequestsRef.current.get(nodeId)!.controller.signal.aborted), [runningNodeId]);
     return { stopConfirmation: stopConfirmations[0], runningNodeId, setRunningNodeId, isGenerating, startGenerationRequest, finishGenerationRequest, generationRequestsRef, setGenerationNodes, applyImageResult, task };

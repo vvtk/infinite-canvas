@@ -25,6 +25,7 @@ export type ApplyCanvasImageResult = (target: { nodeId: string; signal: AbortSig
 
 type ImageEditGeneration = {
     session: CanvasSession;
+    placeNodes: (nodes: CanvasNodeData[], openNodeId?: string) => CanvasNodeData[];
     getConfig: () => AiConfig;
     startGenerationRequest: (targetNodeId: string, originNodeId: string, runningId?: string, controller?: AbortController, parentSignal?: AbortSignal) => AbortController;
     finishGenerationRequest: (targetNodeId: string, controller: AbortController) => boolean;
@@ -114,7 +115,7 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
                     generation.setRunningNodeId(childId);
                 }
                 commitHostTransaction(context.canvas!, [
-                    ...nodes.map((node) => ({ type: "add_node" as const, node })),
+                    ...generation.placeNodes(nodes, childId).map((node) => ({ type: "add_node" as const, node })),
                     ...references.map((reference) => ({ type: "connect_nodes" as const, connection: { id: nanoid(), fromNodeId: reference.id, toNodeId: childId, ...(reference.id !== node.id ? { uploadedReference: true } : {}) } })),
                 ], { selection: { nodeIds: [childId], connectionId: null } });
                 created = true;
