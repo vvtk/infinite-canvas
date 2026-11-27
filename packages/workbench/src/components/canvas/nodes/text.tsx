@@ -1,3 +1,4 @@
+import { nodeContentScale } from "@workbench/lib/canvas/canvas-node-size";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { ChevronRight, RefreshCw, Star } from "lucide-react";
 import { toast } from "sonner";
@@ -19,9 +20,9 @@ export function TextContent({ ctx }: CanvasNodeContentProps) {
     const primaryId = node.metadata?.primaryTextId ?? texts[0]?.id;
     const primary = texts.find((text) => text.id === primaryId);
     const content = primary?.content || node.metadata?.content || "";
-    const fontSize = node.metadata?.fontSize || 14;
-    const textStyle: CSSProperties = { fontSize, lineHeight: `${Math.round(fontSize * 1.65)}px`, color: theme.node.text, boxSizing: "border-box" };
-    const padding = texts.length > 1 ? "px-4 pb-4 pt-14" : "p-4";
+    const zoom = nodeContentScale(node.width, node.height);
+    const fontSize = (node.metadata?.fontSize || 14) * zoom;
+    const textStyle: CSSProperties = { fontSize, lineHeight: `${Math.round(fontSize * 1.65)}px`, color: theme.node.text, boxSizing: "border-box", padding: 16 * zoom, paddingTop: texts.length > 1 ? Math.max(48, 56 * zoom) : 16 * zoom };
     const references = buildNodeMentionReferences(node, ctx.getNodes(), ctx.getConnections(), ctx.scope);
 
     useEffect(() => {
@@ -59,11 +60,11 @@ export function TextContent({ ctx }: CanvasNodeContentProps) {
         <div className="flex h-full w-full flex-col overflow-hidden rounded-3xl" onDoubleClick={(event) => { event.stopPropagation(); setEditing(true); }}>
             {editing ? <CanvasResourceMentionTextarea
                 ref={textarea}
-                className={`thin-scrollbar m-0 block h-full w-full resize-none appearance-none overflow-y-auto whitespace-pre-wrap break-words border-none bg-transparent font-mono outline-none select-text ${padding}`}
+                className={`thin-scrollbar m-0 block h-full w-full resize-none appearance-none overflow-y-auto whitespace-pre-wrap break-words border-none bg-transparent font-mono outline-none select-text`}
                 style={textStyle} value={content} references={references} highlightLabels={false} onChange={update}
                 onBlur={() => setEditing(false)} onKeyDown={(event) => { if (event.key === "Escape") setEditing(false); }}
                 onMouseDown={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()} onWheel={(event) => event.stopPropagation()}
-            /> : content ? <div className={`thin-scrollbar block h-full w-full overflow-y-auto whitespace-pre-wrap break-words bg-transparent font-mono ${padding}`} style={textStyle} onWheel={(event) => event.stopPropagation()}>{content}</div>
+            /> : content ? <div className={`thin-scrollbar block h-full w-full overflow-y-auto whitespace-pre-wrap break-words bg-transparent font-mono`} style={textStyle} onWheel={(event) => event.stopPropagation()}>{content}</div>
                 : primary ? <TextSlotStatus ctx={ctx} text={primary} /> : <div className="p-4 font-mono" style={{ color: theme.node.placeholder }}>双击编辑文字</div>}
         </div>
         {texts.length > 1 ? <button

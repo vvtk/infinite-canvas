@@ -1,3 +1,4 @@
+import { nodeContentScale } from "@workbench/lib/canvas/canvas-node-size";
 import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { Music2, RefreshCw, Video } from "lucide-react";
@@ -39,7 +40,7 @@ export function MediaContent({ ctx }: CanvasNodeContentProps) {
     const video = node.type === CanvasNodeType.Video;
     const resource = readNodeResource(node, "render", ctx.scope);
     if (!resource || (resource.kind !== "video" && resource.kind !== "audio") || !(resource.storageKey || resource.url)) return (
-        <div className={`flex h-full w-full flex-col items-center justify-center ${video ? "gap-3" : "gap-2"}`} style={{ color: theme.node.placeholder }}>
+        <div className={`flex h-full w-full flex-col items-center justify-center ${video ? "gap-3" : "gap-2"}`} style={{ color: theme.node.placeholder, zoom: nodeContentScale(node.width, node.height) }}>
             {video ? <Video className="size-7 opacity-35" /> : <Music2 className="size-7 opacity-35" />}
             <span className="text-sm">{video ? "空视频节点" : "空音频节点"}</span>
         </div>

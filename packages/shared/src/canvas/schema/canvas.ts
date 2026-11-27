@@ -80,6 +80,7 @@ export const nodeMetadataSchema = z.object({
     naturalWidth: z.number().optional(),
     naturalHeight: z.number().optional(),
     freeResize: z.boolean().optional(),
+    keepMediaFrame: z.boolean().optional(),
     images: z.array(nodeImageSchema).optional(),
     primaryImageId: z.string().optional(),
     storageKey: z.string().optional(),

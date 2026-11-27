@@ -11,7 +11,7 @@ import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
 import { prepareImage } from "@workbench/lib/canvas/canvas-session-media";
 import { buildAngleLabel, buildAnglePrompt, buildGenerationConfig, isGenerationCanceled } from "@workbench/lib/canvas/canvas-generation-helpers";
 import { buildImageGenerationMetadata, imageMetadata } from "@workbench/lib/canvas/canvas-node-factory";
-import { fitNodeSize } from "@workbench/lib/canvas/canvas-node-size";
+import { fitNodeSize, resizeMediaFrame } from "@workbench/lib/canvas/canvas-node-size";
 import { readNodeResource } from "@workbench/lib/canvas/node-registry";
 import { executeCommand } from "@workbench/lib/plugins/commands";
 import { pluginRegistry } from "@workbench/lib/plugins/registry";
@@ -130,7 +130,7 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
                     checkNodes();
                     signal.throwIfAborted();
                     const imageSize = fitNodeSize(uploaded.width, uploaded.height, size.width, size.height);
-                    return nodes.map((item) => item.id === childId && item.type === CanvasNodeType.Image ? { ...item, ...imageSize, metadata: { ...item.metadata, ...imageMetadata(uploaded), prompt, ...generationMetadata, primaryImageId: imageId, images: item.metadata?.images?.map((slot) => slot.id === imageId ? { ...slot, content: uploaded.url || "", storageKey: uploaded.storageKey, naturalWidth: uploaded.width, naturalHeight: uploaded.height, bytes: uploaded.bytes, mimeType: uploaded.mimeType, status: "success" as const } : slot) } } : item);
+                    return nodes.map((item) => item.id === childId && item.type === CanvasNodeType.Image ? { ...item, ...resizeMediaFrame(item, imageSize), metadata: { ...item.metadata, ...imageMetadata(uploaded), prompt, ...generationMetadata, primaryImageId: imageId, images: item.metadata?.images?.map((slot) => slot.id === imageId ? { ...slot, content: uploaded.url || "", storageKey: uploaded.storageKey, naturalWidth: uploaded.width, naturalHeight: uploaded.height, bytes: uploaded.bytes, mimeType: uploaded.mimeType, status: "success" as const } : slot) } } : item);
                 }, () => { resultAccepted = true; });
                 if (!applied) throw new PluginError("PLUGIN_NOT_FOUND");
                 signal.throwIfAborted();

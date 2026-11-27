@@ -1,3 +1,16 @@
+import type { CanvasNodeData } from "@infinite-canvas/shared/canvas/schema/canvas";
+
+export const MATCHED_NODE_SIZE = { width: 400, height: 282 };
+
+export function nodeContentScale(width: number, height: number) {
+    return Math.min(width / MATCHED_NODE_SIZE.width, height / MATCHED_NODE_SIZE.height);
+}
+
+export function resizeMediaFrame(node: CanvasNodeData, size: { width: number; height: number }) {
+    if (node.metadata?.keepMediaFrame) return { width: node.width, height: node.height, position: node.position };
+    return { ...size, position: { x: node.position.x + (node.width - size.width) / 2, y: node.position.y + (node.height - size.height) / 2 } };
+}
+
 export function fitNodeSize(width: number, height: number, maxWidth = 640, maxHeight = 640) {
     const w = Math.max(1, width);
     const h = Math.max(1, height);

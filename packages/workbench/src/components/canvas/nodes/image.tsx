@@ -1,3 +1,4 @@
+import { nodeContentScale } from "@workbench/lib/canvas/canvas-node-size";
 import { ContextMenu } from "radix-ui";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { CSSProperties } from "react";
@@ -79,9 +80,9 @@ export function ImageContent({ ctx }: CanvasNodeContentProps) {
             </button>
         </div>
     );
-    else if (!isBatchRoot && !hasImage) content = <div className="flex h-full w-full flex-col items-center justify-center gap-3" style={{ color: theme.node.placeholder }}>
-        <div className="flex size-14 items-center justify-center rounded-2xl" style={{ background: theme.toolbar.activeBg }}><ImageIcon className="size-6 opacity-30" /></div>
-        <span className="text-[10px] tracking-[0.18em] opacity-50">空图片节点</span>
+    else if (!isBatchRoot && !hasImage) content = <div className="flex h-full w-full flex-col items-center justify-center gap-3" style={{ color: theme.node.placeholder, zoom: nodeContentScale(node.width, node.height) }}>
+        <ImageIcon className="size-7 opacity-35" />
+        <span className="text-sm">空图片节点</span>
     </div>;
 
     else content = (
@@ -99,7 +100,7 @@ export function ImageContent({ ctx }: CanvasNodeContentProps) {
                         draggable={false}
                         onDragStart={(event) => event.preventDefault()}
                         onError={() => setFailedPreview(primarySource)}
-                        className={`pointer-events-none block h-full w-full select-none ${node.metadata?.freeResize ? "object-fill" : "object-contain"}`}
+                        className="pointer-events-none block h-full w-full select-none object-contain"
                     />
                 ) : hasImage ? <div className="grid size-full place-items-center" title="双击查看图片"><ImageIcon className="size-6 opacity-40" /></div> : (
                     <ImageSlotStatus image={primaryImage} />
