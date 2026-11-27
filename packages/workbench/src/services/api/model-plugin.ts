@@ -3,8 +3,7 @@ import { modelCapabilityLabels } from "@workbench/constant/labels";
 import { runScript, type ScriptHost } from "@infinite-canvas/model-runtime/script";
 import { assertCallScript, toModelError } from "@infinite-canvas/model-runtime/execute";
 import { createCallScriptSource } from "@infinite-canvas/model-runtime/call-scripts/template";
-import { useCallScriptStore } from "@workbench/stores/use-call-script-store";
-import { normalizeLocalProxyUrl, useConfigStore } from "@workbench/stores/use-config-store";
+import { modelRuntimeScripts, normalizeLocalProxyUrl, useConfigStore } from "@workbench/stores/use-config-store";
 
 import type { ModelCapability } from "@infinite-canvas/shared/models";
 import type { ModelCall, ModelExecutionConfig } from "@infinite-canvas/shared/model-execution";
@@ -39,12 +38,13 @@ export type RunPluginArgs = {
 
 /** 聊天工具循环：校验调用方式后运行脚本，回调在停止后不再送达。 */
 export async function runModelCall<T = unknown>(args: RunPluginArgs & { config: ModelCall }): Promise<T> {
-    assertCallScript(useCallScriptStore.getState(), args.config, args.capability);
+    assertCallScript(modelRuntimeScripts(args.config), args.config, args.capability);
     const { signal } = args;
     const guard = <A extends unknown[], V>(callback: ((...values: A) => V) | undefined) => callback && ((...values: A) => { signal?.throwIfAborted(); return callback(...values); });
     signal?.throwIfAborted();
     const result = await runModelPlugin<T>({
         ...args,
+        script: args.config.script,
         onDelta: guard(args.onDelta), onAgentEvent: guard(args.onAgentEvent),
         onAgentStepStart: guard(args.onAgentStepStart), onAgentStepEnd: guard(args.onAgentStepEnd),
         onAgentCompacting: guard(args.onAgentCompacting), onAgentContextCompacted: guard(args.onAgentContextCompacted),

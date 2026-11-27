@@ -7,7 +7,7 @@ import { resolveGeneratedVideo, videoChannelFingerprint, waitForVideoGenerationT
 import type { UploadedFile } from "@workbench/services/file-storage";
 import { storage } from "@workbench/services/storage/runtime";
 import { callScriptsReady } from "@workbench/stores/use-call-script-store";
-import { channelWrites, getModelConfigIssue, type AiConfig } from "@workbench/stores/use-config-store";
+import { channelWrites, type AiConfig } from "@workbench/stores/use-config-store";
 
 export function sameWebVideoTask(current: CanvasWebVideoTask | undefined, expected: CanvasWebVideoTask) {
     return !!current && sameCanvasVideoRun(current, expected) && current.paused === expected.paused;
@@ -105,7 +105,6 @@ export async function readWebVideoTaskResult(session: CanvasSession, binding: Ca
             await channelWrites.flush();
             const config = getConfig();
             if (await videoChannelFingerprint(config, model, runId) !== original) throw new ModelExecutionError("MODEL_VIDEO_CONNECTION_CHANGED");
-            if (getModelConfigIssue(config, model, undefined, scriptId)) throw new ModelExecutionError("MODEL_CONFIG_MISSING");
             return config;
         }, binding, { signal: observing });
         observing.throwIfAborted();

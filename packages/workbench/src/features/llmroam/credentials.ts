@@ -1,10 +1,10 @@
 import { channels } from "@workbench/services/channels/runtime";
-import { useConfigStore, createModelChannel, createModelGroup, updateChannels } from "@workbench/stores/use-config-store";
+import { accountChannelPrefix, useConfigStore, createModelChannel, createModelGroup, updateChannels } from "@workbench/stores/use-config-store";
 import { guessCapability } from "@workbench/lib/model-utils";
 import { cloudRequest } from "./api";
 import { getSession, getSessionSignal } from "./session-context";
 
-export const accountChannelPrefix = "llmroam-account:";
+export { accountChannelPrefix };
 let generation = 0;
 let credentialController = new AbortController();
 let pending: { key: string; promise: Promise<void> } | undefined;

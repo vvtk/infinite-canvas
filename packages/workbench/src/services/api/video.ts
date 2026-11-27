@@ -5,7 +5,7 @@ import { modelConnectionFingerprint } from "@infinite-canvas/shared/channels";
 
 import { clampVideoSeconds, computeVideoSize, inferVideoRatio } from "@workbench/lib/media-size";
 import { readMediaBlob, uploadMediaFile, type UploadedFile } from "@workbench/services/file-storage";
-import { boolConfig, channelWrites, encodeGroupModel, findGroupModel, resolveModelRequestConfig, type AiConfig } from "@workbench/stores/use-config-store";
+import { boolConfig, channelWrites, encodeGroupModel, findGroupModel, resolveModelRequestConfig, resolveVideoTaskRequestConfig, type AiConfig } from "@workbench/stores/use-config-store";
 import { callScriptsReady } from "@workbench/stores/use-call-script-store";
 import { models } from "./models/runtime";
 import type { ModelRequestOptions, VideoGenerationResult, VideoGenerationTask, VideoGenerationTaskState } from "./models/types";
@@ -20,7 +20,7 @@ export async function requestVideoGeneration(config: AiConfig, prompt: string, r
 
 // 每笔任务的随机标识参与摘要，待查记录不保存渠道凭据。
 export function videoChannelFingerprint(config: AiConfig, model: string, token: string) {
-    const target = findGroupModel(config, model);
+    const target = findGroupModel(config, model, true);
     if (!target?.model) throw new ModelExecutionError("MODEL_VIDEO_CONNECTION_CHANGED");
     return modelConnectionFingerprint(token, target.channel, target.group);
 }
@@ -77,9 +77,9 @@ export async function pollVideoGenerationTask(config: AiConfig, task: VideoGener
     if (models.tasks && !task.result) return { status: "completed", result: await waitForLocalVideo(task.id, options) };
     await Promise.all([callScriptsReady, channelWrites.flush()]);
     if (!task.scriptId) throw new ModelExecutionError("MODEL_CONFIG_MISSING");
-    const requestConfig = resolveModelRequestConfig(config, task.model, task.scriptId);
+    const requestConfig = resolveVideoTaskRequestConfig(config, task.model, task.scriptId, task.script);
     if (task.result) return { status: "completed", result: task.result };
-    return models.queryVideoTask({ call: { ...requestConfig, script: task.script }, taskId: task.id }, options);
+    return models.queryVideoTask({ call: requestConfig, taskId: task.id }, options);
 }
 
 export async function storeGeneratedVideo(result: VideoGenerationResult, signal?: AbortSignal): Promise<UploadedFile> {

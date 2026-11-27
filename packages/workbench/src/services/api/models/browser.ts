@@ -1,7 +1,7 @@
 import { network } from "@workbench/services/network/runtime";
 import { executeModel } from "@infinite-canvas/model-runtime/execute";
 import type { ModelCall } from "@infinite-canvas/shared/model-execution";
-import { useCallScriptStore } from "@workbench/stores/use-call-script-store";
+import { modelRuntimeScripts } from "@workbench/stores/use-config-store";
 import { createBrowserScriptHost } from "../model-plugin";
 import type { ModelAdapter, ModelRequestOptions } from "./types";
 import { observeModels } from "./observe";
@@ -40,7 +40,7 @@ async function readReferences(references: ModelReference[], signal?: AbortSignal
 }
 
 function browserRun(call: ModelCall, options?: ModelRequestOptions) {
-    return { call, config: call, scripts: useCallScriptStore.getState(), signal: options?.signal, onUpstream: options?.onUpstream };
+    return { call, config: call, scripts: modelRuntimeScripts(call), signal: options?.signal, onUpstream: options?.onUpstream };
 }
 
 export function createBrowserModels(): ModelAdapter {
@@ -88,7 +88,7 @@ export function createBrowserModels(): ModelAdapter {
             }
         },
         async queryVideoTask({ call, taskId }, options) {
-            const state = await executeModel({ ...browserRun(call, options), action: "video-query", taskId }, createBrowserScriptHost(options?.signal));
+            const state = await executeModel({ call, config: call, scripts: { scripts: [], removedBuiltinIds: [], pluginScripts: [] }, signal: options?.signal, onUpstream: options?.onUpstream, action: "video-query", taskId }, createBrowserScriptHost(options?.signal));
             return state.status === "failed" ? { status: "failed", error: state.message ?? modelErrorMessages.MODEL_TASK_FAILED } : state;
         },
     });

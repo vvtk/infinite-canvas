@@ -12,7 +12,10 @@ import { channels } from "@workbench/services/channels/runtime";
 import { defaultCallScriptId } from "@workbench/lib/model-utils";
 import { defaultGenerationOptions, normalizeGenerationOptions, type GenerationOptions } from "@workbench/lib/generation-options";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
-import { listCallScripts } from "./use-call-script-store";
+import { listCallScripts, useCallScriptStore } from "./use-call-script-store";
+import { builtinCallScripts } from "@infinite-canvas/model-runtime/call-scripts/builtin";
+import { ModelExecutionError } from "@infinite-canvas/shared/model-http";
+import type { SystemModel } from "../../../../shared/system-channel";
 import type { ModelChannel, ModelGroup, ChannelModel } from "@infinite-canvas/shared/channels";
 import type { CallScript, ModelCapability } from "@infinite-canvas/shared/models";
 import type { AgentModelSettings, ModelCall, ReasoningEffort } from "@infinite-canvas/shared/model-execution";
@@ -123,14 +126,50 @@ export function findModelGroup(channels: ModelChannel[], groupId: string) {
     }
 }
 
-export function findGroupModel(config: AiConfig, value: string) {
+export const accountChannelPrefix = "llmroam-account:";
+let accountModels: { groupId: string; byName: Map<string, SystemModel> } | undefined;
+
+export function setAccountModels(groupId: string | null, models: SystemModel[] = []) {
+    accountModels = groupId ? { groupId, byName: new Map(models.map((model) => [model.name, model])) } : undefined;
+    useConfigStore.setState(({ config }) => ({ config: { ...config, models: modelOptionsFromChannels(config.channels) } }));
+}
+
+function accountModel(groupId: string, name: string) {
+    return accountModels?.groupId === groupId ? accountModels.byName.get(name) : undefined;
+}
+
+function effectiveChannelModels(group: ModelGroup) {
+    if (!group.id.startsWith(accountChannelPrefix)) return group.models;
+    return group.models.flatMap((model) => {
+        const managed = accountModel(group.id, model.name);
+        return managed ? [{ ...model, capability: managed.capability }] : [];
+    });
+}
+
+export function findGroupModel(config: AiConfig, value: string, includeUnavailableAccountModel = false) {
+    const getModels = includeUnavailableAccountModel ? (group: ModelGroup) => group.models : effectiveChannelModels;
     const decoded = decodeGroupModel(value);
     if (decoded) {
         const target = findModelGroup(config.channels, decoded.groupId);
-        return target && { ...target, model: target.group.models.find((item) => item.name === decoded.model) };
+        return target && { ...target, model: getModels(target.group).find((item) => item.name === decoded.model) };
     }
-    const matches = config.channels.flatMap((channel) => channel.groups.flatMap((group) => group.models.filter((model) => model.name === value).map((model) => ({ channel, group, model }))));
+    const matches = config.channels.flatMap((channel) => channel.groups.flatMap((group) => getModels(group).filter((model) => model.name === value).map((model) => ({ channel, group, model }))));
     return matches.length === 1 ? matches[0] : undefined;
+}
+
+function accountModelScript(groupId: string, name: string): CallScript | undefined {
+    const model = accountModel(groupId, name);
+    if (!model) return;
+    if (!model.script?.trim()) return builtinCallScripts.find((script) => script.id === defaultCallScriptId(name, model.capability));
+    return { id: `system-channel:${groupId}:${name}`, name: "系统调用脚本", description: "", capability: model.capability, source: model.script };
+}
+
+export function modelRuntimeScripts(call: ModelCall) {
+    const directory = useCallScriptStore.getState();
+    if (!call.groupId.startsWith(accountChannelPrefix)) return directory;
+    const script = accountModelScript(call.groupId, call.model);
+    if (!script || script.id !== call.scriptId) throw new ModelExecutionError("MODEL_CONFIG_MISSING");
+    return { scripts: [script], removedBuiltinIds: [], pluginScripts: [] };
 }
 
 export function modelCapabilityOf(config: AiConfig, value: string): ModelCapability | undefined {
@@ -151,15 +190,16 @@ export function resolveModelForCapability(config: AiConfig, currentModel: string
 
 export function selectableModelsByCapability(config: AiConfig, capability?: ModelCapability) {
     if (!capability) return config.models;
-    return config.channels.flatMap((channel) => channel.groups.flatMap((group) => group.models.filter((model) => model.capability === capability).map((model) => encodeGroupModel(group.id, model.name))));
+    return config.channels.flatMap((channel) => channel.groups.flatMap((group) => effectiveChannelModels(group).filter((model) => model.capability === capability).map((model) => encodeGroupModel(group.id, model.name))));
 }
 
 export function getModelConfigIssue(config: AiConfig, value: string, scripts: CallScript[] = listCallScripts(), requestedScriptId?: string) {
     const decoded = decodeGroupModel(value);
     const name = modelOptionName(value);
     const { channel, group, model } = findGroupModel(config, value) || {};
-    const scriptId = requestedScriptId ?? (model && (model.scriptId ?? defaultCallScriptId(model.name, model.capability)));
-    const script = scripts.find((item) => item.id === scriptId);
+    const managed = group?.id.startsWith(accountChannelPrefix) && model ? accountModelScript(group.id, model.name) : undefined;
+    const scriptId = requestedScriptId ?? managed?.id ?? (model && (model.scriptId ?? defaultCallScriptId(model.name, model.capability)));
+    const script = group?.id.startsWith(accountChannelPrefix) ? (managed?.id === scriptId ? managed : undefined) : scripts.find((item) => item.id === scriptId);
     let reason: string;
     if (!value) reason = "modelRequired";
     else if (decoded && !group) reason = "groupUnavailable";
@@ -244,7 +284,7 @@ export function modelOptionLabel(config: AiConfig, value: string) {
 }
 
 export function modelOptionsFromChannels(channels: ModelChannel[]) {
-    return channels.flatMap((channel) => channel.groups.flatMap((group) => group.models.map((model) => encodeGroupModel(group.id, model.name))));
+    return channels.flatMap((channel) => channel.groups.flatMap((group) => effectiveChannelModels(group).map((model) => encodeGroupModel(group.id, model.name))));
 }
 
 export function normalizeModelOptionValue(value: string | undefined, channels: ModelChannel[]) {
@@ -258,18 +298,33 @@ export function resolveModelRequestConfig(config: AiConfig, value: string, reque
     const issue = getModelConfigIssue(config, value, undefined, requestedScriptId);
     if (issue) throw new Error(issue.message);
     const { channel, group, model } = findGroupModel(config, value)!;
-    const scriptId = requestedScriptId ?? model!.scriptId ?? defaultCallScriptId(model!.name, model!.capability);
-    const callScript = listCallScripts().find((item) => item.id === scriptId)!;
+    const managed = accountModelScript(group.id, model!.name);
+    const scriptId = requestedScriptId ?? managed?.id ?? model!.scriptId ?? defaultCallScriptId(model!.name, model!.capability);
+    const callScript = managed ?? listCallScripts().find((item) => item.id === scriptId)!;
+    return buildModelCall(config, channel, group, model!, scriptId, callScript.source);
+}
+
+export function resolveVideoTaskRequestConfig(config: AiConfig, value: string, scriptId: string, script: string): ModelCall {
+    const target = findGroupModel(config, value, true);
+    if (target?.group.id.startsWith(accountChannelPrefix)) {
+        const { channel, group, model } = target;
+        if (!model || accountModels?.groupId !== group.id || !channel.baseUrl || !group.apiKey || !script.trim()) throw new ModelExecutionError("MODEL_CONFIG_MISSING");
+        return buildModelCall(config, channel, group, model, scriptId, script);
+    }
+    return { ...resolveModelRequestConfig(config, value, scriptId), script };
+}
+
+function buildModelCall(config: AiConfig, channel: ModelChannel, group: ModelGroup, model: ChannelModel, scriptId: string, script: string): ModelCall {
     return {
         groupId: group.id,
-        model: model!.name,
+        model: model.name,
         baseUrl: channel.baseUrl,
         apiKey: group.apiKey,
         systemPrompt: config.systemPrompt,
         reasoningEffort: config.reasoningEffort,
         scriptId,
-        script: callScript.source,
-        agentSettings: model!.agentSettings,
+        script,
+        agentSettings: model.agentSettings,
     };
 }
 

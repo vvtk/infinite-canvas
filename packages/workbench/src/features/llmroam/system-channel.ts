@@ -1,15 +1,16 @@
 import localforage from "localforage";
 import { create } from "zustand";
 import type { ModelCapability } from "@infinite-canvas/shared/models";
-import { useConfigStore, encodeGroupModel, decodeGroupModel, defaultConfig, type AiConfig } from "@workbench/stores/use-config-store";
+import { useConfigStore, encodeGroupModel, decodeGroupModel, defaultConfig, setAccountModels, type AiConfig } from "@workbench/stores/use-config-store";
 import { cloudRequest } from "./api";
 import { accountChannelPrefix, setupAccountChannel } from "./credentials";
 import { getSession, subscribe } from "./session-context";
+import type { SystemModel } from "../../../../../shared/system-channel";
 
 export type SystemChannelSnapshot = {
     revision: number;
     data: {
-        models: { name: string; capability: ModelCapability; script?: string }[];
+        models: SystemModel[];
         enabledModels: string[];
         defaults: Record<string, string | boolean>;
     };
@@ -86,6 +87,7 @@ subscribe(() => {
     sessionKey = getSession().key;
     pending = undefined;
     loadingPreferences = undefined;
+    setAccountModels(null);
     useSystemChannelStore.setState({ snapshot: null, loading: false, error: "", overrides: {}, preferencesReady: false });
 });
 function accountGroupId() {
@@ -192,6 +194,7 @@ export function refreshSystemChannel(force = false) {
         loadSystemPreferences(),
     ]).then(([snapshot]) => {
         if (getSession().key !== session.key || pending?.promise !== promise) return;
+        setAccountModels(accountGroupId(), snapshot.data.models.filter((model) => snapshot.data.enabledModels.includes(model.name)));
         useSystemChannelStore.setState({ snapshot });
         applySystemPreferences();
     }).catch(error => {
