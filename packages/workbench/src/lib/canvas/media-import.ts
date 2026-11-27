@@ -76,10 +76,9 @@ export function registerCanvasMediaImport(session: CanvasSession, requests: Map<
                     if (index === 0 && replaced) return {
                         ...media,
                         id: replaced.id,
-                        position: media.type === CanvasNodeType.Image ? { ...replaced.position } : {
-                            x: replaced.position.x + replaced.width / 2 - media.width / 2,
-                            y: replaced.position.y + replaced.height / 2 - media.height / 2,
-                        },
+                        width: replaced.width,
+                        height: replaced.height,
+                        position: { ...replaced.position },
                         metadata: { ...media.metadata, ...(replaced.metadata?.groupId === undefined ? {} : { groupId: replaced.metadata.groupId }) },
                     };
                     if (source) {
