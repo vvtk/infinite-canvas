@@ -19,6 +19,8 @@ import type { PublicSettings } from "@infinite-canvas/workbench/services/cloud/a
 import { accountCloudAdapter } from "@infinite-canvas/workbench/llmroam";
 import { AccountPage } from "@infinite-canvas/workbench/llmroam/ui";
 import { AccountDataPage } from "./cloud-data";
+import { NavigationContext } from "@infinite-canvas/workbench/constant/navigation-tools";
+import { siteNavigationTools } from "./navigation";
 import { CANVAS_CLOUD_ENABLED } from "./constant/runtime-config";
 
 type SiteOptions = { hidePrivateChannels?: boolean; syncDisabled?: boolean };
@@ -44,10 +46,10 @@ function WebLayout() {
     const brand = settings && <Link to="/" className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-base font-medium tracking-tight">
         {logo && (/^https?:\/\//i.test(logo) || /^\/api\/library\/media\/[\w-]+$/.test(logo)) ? <img src={logo} alt="" className="size-5 object-contain" /> : <span className="size-5 bg-current" style={{ mask: "url(/logo.svg) center / contain no-repeat" }} />}{siteName}
     </Link>;
-    return <UserLayout brand={brand} notice={settings?.announcement} hidePrivateChannels={options.hidePrivateChannels}>
+    return <NavigationContext.Provider value={siteNavigationTools(settings?.publicLibraryNavigationVisible === true)}><UserLayout brand={brand} notice={settings?.announcement} hidePrivateChannels={options.hidePrivateChannels}>
         <AnalyticsTracker />
         <Outlet context={options} />
-    </UserLayout>;
+    </UserLayout></NavigationContext.Provider>;
 }
 
 function AccountRoute() {

@@ -60,8 +60,8 @@ export function adminRoutes(app:FastifyInstance,pool:Pool,config:Config,requireA
         return {success:true};
     });
     app.get("/api/library/settings",async()=>{
-        const {siteName,description,logoUrl,announcement,publicContent,hidePrivateChannels,userCloudStorageEnabled}=await readSettings(pool,config);
-        return {siteName,description,logoUrl,announcement,publicContent,hidePrivateChannels,userCloudStorageEnabled};
+        const {siteName,description,logoUrl,announcement,publicContent,publicLibraryNavigationVisible,hidePrivateChannels,userCloudStorageEnabled}=await readSettings(pool,config);
+        return {siteName,description,logoUrl,announcement,publicContent,publicLibraryNavigationVisible,hidePrivateChannels,userCloudStorageEnabled};
     });
     app.get("/api/admin/audit",async(request)=>{
         await requireAdmin(request);

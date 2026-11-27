@@ -22,5 +22,10 @@ export const navigationTools = [
         label: "素材",
         icon: FileText,
     },
-    ...(CANVAS_CLOUD_ENABLED ? [{ slug: "library", label: "公共库", icon: LibraryBig }] : []),
 ] as const;
+
+export function siteNavigationTools(publicLibraryNavigationVisible = false) {
+    return CANVAS_CLOUD_ENABLED && publicLibraryNavigationVisible
+        ? [...navigationTools, { slug: "library", label: "公共库", icon: LibraryBig }]
+        : navigationTools;
+}
