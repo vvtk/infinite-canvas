@@ -54,7 +54,6 @@ export function GenerationPreferences({ value: config, onChange: updateConfig, o
         return true;
     };
     return <>
-        <h2 className="text-base font-semibold">生成偏好</h2>
         <div className="mb-10">
             <DefaultModelFields renderPicker={renderModel} />
         </div>

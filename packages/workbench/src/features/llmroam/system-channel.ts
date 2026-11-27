@@ -253,7 +253,10 @@ export async function initializeSystemChannel() {
 }
 /** Explicit user action may switch private selections; automatic startup never does. */
 export async function activateSystemChannel() {
-    const key = getSession().key;
-    await initializeSystemChannel();
+    const { key, userId } = getSession();
+    if (!userId) return;
+    const { snapshot, preferencesReady } = useSystemChannelStore.getState();
+    const hasAccountChannel = useConfigStore.getState().config.channels.some(channel => channel.id === `${accountChannelPrefix}${userId}` && channel.groups.length > 0);
+    if (!snapshot || !preferencesReady || !hasAccountChannel) await initializeSystemChannel();
     if (getSession().key === key) applySystemPreferences(true);
 }

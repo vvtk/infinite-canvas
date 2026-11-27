@@ -187,38 +187,39 @@ export function AccountSettings() {
 export function AccountGenerationPreferences({ hidePrivateChannels }: { hidePrivateChannels?: boolean }) {
     const session = useCloudSession();
     const [scope, setScope] = useState<"system" | "local">("system");
+    const [activating, setActivating] = useState(false);
     if (!session) return <ConfigPreferences />;
     const useLocal = !hidePrivateChannels && scope === "local";
+    const selectSystem = async () => {
+        if (activating) return;
+        setScope("system");
+        if (!session.userId) return;
+        setActivating(true);
+        try { await activateSystemChannel(); }
+        catch (error) { report(error); }
+        finally { setActivating(false); }
+    };
     return <div className="space-y-6">
-        {!hidePrivateChannels && <div role="group" aria-label="生成偏好范围" className="flex flex-wrap gap-2">
-            <Button type="button" variant={useLocal ? "outline" : "default"} aria-pressed={!useLocal} onClick={() => setScope("system")}>系统渠道</Button>
-            <Button type="button" variant={useLocal ? "default" : "outline"} aria-pressed={useLocal} onClick={() => setScope("local")}>本机偏好</Button>
-        </div>}
+        <div role="group" aria-label="生成偏好范围" className="flex flex-wrap gap-2">
+            <Button type="button" variant={useLocal ? "outline" : "default"} aria-pressed={!useLocal} aria-disabled={activating} onClick={() => void selectSystem()}>系统渠道</Button>
+            {!hidePrivateChannels && <Button type="button" variant={useLocal ? "default" : "outline"} aria-pressed={useLocal} aria-disabled={activating} onClick={() => { if (!activating) setScope("local"); }}>本机偏好</Button>}
+        </div>
         {useLocal ? <ConfigPreferences /> : <AccountSystemChannel key={session.key} />}
     </div>;
 }
 
 function AccountSystemChannel() {
-    const user = useUserStore(state => state.user);
-    const system = useSystemChannelStore();
-    const [busy, setBusy] = useState(false);
+    const userId = useUserStore(state => state.user?.id);
+    const { error, loading, snapshot, preferencesReady } = useSystemChannelStore();
     useEffect(() => {
-        if (user) void refreshSystemChannel().catch(report);
-    }, [user?.id]);
-    const activate = async () => {
-        setBusy(true);
-        try { await activateSystemChannel(); }
-        catch (error) { report(error); }
-        finally { setBusy(false); }
-    };
+        if (userId) void refreshSystemChannel().catch(report);
+    }, [userId]);
+    if (!userId) return <Button type="button" onClick={() => loginAccount()}>登录使用系统渠道</Button>;
     return <div className="space-y-6">
-        <div className="space-y-3">
-            <p className="text-sm text-muted-foreground">{user ? `账号专用渠道，系统配置版本 ${system.snapshot?.revision ?? "未加载"}` : "登录后获取系统模型与默认配置。"}</p>
-            {system.error && <p role="alert" className="text-sm text-destructive">{system.error}</p>}
-            <Button disabled={busy || system.loading} onClick={() => user ? void activate() : loginAccount()}>{user ? "使用系统渠道（保留个人设置）" : "登录使用系统渠道"}</Button>
-            {system.snapshot && <p className="text-sm text-muted-foreground">已开放 {system.snapshot.data.enabledModels.length} 个系统模型</p>}
-        </div>
-        {user && system.snapshot && system.preferencesReady && <SystemPreferencesForm />}
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        {loading && !snapshot && <p role="status" className="text-sm text-muted-foreground">正在加载系统渠道</p>}
+        {snapshot && <p className="text-sm text-muted-foreground">已开放 {snapshot.data.enabledModels.length} 个系统模型</p>}
+        {snapshot && preferencesReady && <SystemPreferencesForm />}
     </div>;
 }
 

@@ -88,6 +88,7 @@ export function SystemChannelPage({ modelsOnly = false }: { modelsOnly?: boolean
             {!draft.models.length && <p className="text-sm text-muted-foreground">请先在系统渠道模型中配置模型。</p>}
             {selectOpen && <AdminModelSelect channel={null} catalog={draft.models.map(model => model.name)} selectedNames={draft.enabledModels} onConfirm={enabledModels => setDraft(current => current && pruneSystemModels({ ...current, enabledModels }))} onClose={() => setSelectOpen(false)} />}
             <section aria-label="生成偏好" className="generation-workspace-controls space-y-6 border-t border-border pt-6">
+                <h2 className="text-base font-semibold">生成偏好</h2>
                 <GenerationPreferences value={{ ...draft.defaults, systemPrompt: draft.defaults.systemPrompt ?? draft.defaults.textSystemPrompt }}
                     onChange={(key, value) => setDraft(current => current && { ...current, defaults: { ...current.defaults, [key]: value } })}
                     onOptionsChange={(category, options) => setDraft(current => current && { ...current, defaults: { ...current.defaults, generationOptions: { ...current.defaults.generationOptions, [category]: options } } })}
