@@ -25,7 +25,7 @@ const defaultParams: ImageUpscaleParams = {
     algorithm: "high",
 };
 
-export function CanvasNodeUpscaleDialog({ nodeId, scope, dataUrl, image, loadingPreview, open, onClose, onLoadPreview }: ImageNodeEditorProps) {
+export function CanvasNodeUpscaleDialog({ nodeId, slotId, scope, dataUrl, image, loadingPreview, open, onClose, onLoadPreview }: ImageNodeEditorProps) {
     const [submitting, setSubmitting] = useState(false);
     const [failedPreview, setFailedPreview] = useState<string>();
     const hasPreview = Boolean(dataUrl && dataUrl !== failedPreview && image);
@@ -47,7 +47,7 @@ export function CanvasNodeUpscaleDialog({ nodeId, scope, dataUrl, image, loading
     }, [image, sourceLongEdge]);
     const confirm = async () => {
         setSubmitting(true);
-        try { await hostActions.nodeUpscaleImage({ nodeId, params }, scope.signal); onClose(); }
+        try { await hostActions.nodeUpscaleImage({ nodeId, slotId, params }, scope.signal); onClose(); }
         catch (error) { if (!scope.signal.aborted) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); }
         finally { if (!scope.signal.aborted) setSubmitting(false); }
     };

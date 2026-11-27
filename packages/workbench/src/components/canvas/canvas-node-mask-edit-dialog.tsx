@@ -23,7 +23,7 @@ const defaultBrushSize = 100;
 const maskOverlayColor = "#2563eb";
 const maskOverlayAlpha = 0.4;
 
-export function CanvasNodeMaskEditDialog({ nodeId, scope, dataUrl, loadingPreview, open, onClose, onLoadPreview }: ImageNodeEditorProps) {
+export function CanvasNodeMaskEditDialog({ nodeId, slotId, scope, dataUrl, loadingPreview, open, onClose, onLoadPreview }: ImageNodeEditorProps) {
     const shortcutBindings = useCanvasShortcutStore((state) => state.bindings);
     const maskCanvasRef = useRef<HTMLCanvasElement>(null);
     const previewCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -216,7 +216,7 @@ export function CanvasNodeMaskEditDialog({ nodeId, scope, dataUrl, loadingPrevie
         try {
             scope.signal.throwIfAborted();
             if (!canvasHasPaint(canvas)) return setError("请先涂抹局部区域");
-            await hostActions.nodeEditImageMask({ nodeId, prompt, maskDataUrl: buildMaskOverlay(element, canvas), generate }, scope.signal);
+            await hostActions.nodeEditImageMask({ nodeId, slotId, prompt, maskDataUrl: buildMaskOverlay(element, canvas), generate }, scope.signal);
             onClose();
         } catch (error) {
             if (!scope.signal.aborted) { console.error("[canvas] image mask editor", nodeId, error); setError(getPluginErrorMessage(error)); }

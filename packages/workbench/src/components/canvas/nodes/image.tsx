@@ -5,10 +5,12 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import type { CSSProperties } from "react";
 import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
-import { ChevronRight, Copy, Download, Image as ImageIcon, RefreshCw, Star, Trash2 } from "lucide-react";
+import { Brush, Camera, ChevronRight, Copy, Download, FolderPlus, Grid2x2, Image as ImageIcon, Maximize2, RefreshCw, Scissors, Star, Trash2, ZoomIn } from "lucide-react";
 import { nanoid } from "nanoid";
-import type { CanvasNodeContentProps, ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
+import type { CanvasNodeContentProps, CanvasNodeToolbarItem, ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
 import type { ScopeBinding } from "@infinite-canvas/plugin-sdk/runtime";
+import { CanvasNodeType } from "@infinite-canvas/shared/canvas/schema/canvas";
+import { CanvasNodeHoverToolbar } from "../canvas-node-hover-toolbar";
 import { canvasApply, nodeOpenPanel, nodePreviewImage, nodeRetry } from "@infinite-canvas/plugin-sdk/builtin";
 import { getPluginErrorMessage, PluginError } from "@infinite-canvas/shared/plugins";
 import { executeNodeGeneration, hostActions } from "@workbench/lib/canvas/host-actions";
@@ -31,6 +33,8 @@ export function ImageContent({ ctx }: CanvasNodeContentProps) {
     const hasImage = resource?.kind === "image";
     const info = showImageInfo && hasImage ? <ImageInfoBar node={node} /> : null;
     const [failedPreview, setFailedPreview] = useState<string>();
+    const [selectedSlot, setSelectedSlot] = useState<string>();
+    useEffect(() => { if (!ctx.isSelected || !batchExpanded) setSelectedSlot(undefined); }, [ctx.isSelected, batchExpanded]);
     useEffect(() => { if (hasImage) void loadImagePreview(resource.storageKey); }, [hasImage, resource?.storageKey]);
     const run = async (action: () => Promise<unknown>) => {
         try { await action(); } catch (error) {
@@ -47,7 +51,9 @@ export function ImageContent({ ctx }: CanvasNodeContentProps) {
     const onRetryBatchImage = (slotId?: string) => { void run(() => executeNodeGeneration(ctx, nodeRetry, { nodeId: node.id, slotId })); };
     const onSetBatchPrimary = (slotId: string) => { void run(() => ctx.commands.execute(canvasApply, { ops: [buildImageSlotSelection(currentNode(), slotId)] }, { scope: ctx.scope })); };
     const onDeleteBatchImage = (slotId: string) => { void run(async () => {
-        const result = await ctx.commands.execute(canvasApply, { ops: [buildImageSlotRemoval(currentNode(), slotId)] }, { scope: ctx.scope });
+        const current = currentNode();
+        if (current.metadata?.images?.find(image => image.id === slotId)?.status === "loading") return;
+        const result = await ctx.commands.execute(canvasApply, { ops: [buildImageSlotRemoval(current, slotId)] }, { scope: ctx.scope });
         if ((result.nodes.find((item) => item.id === node.id)?.metadata?.images?.length || 0) < 2) ctx.setExpanded(false);
     }); };
     const onDuplicateBatchImage = (slotId: string) => { void run(async () => {
@@ -55,6 +61,24 @@ export function ImageContent({ ctx }: CanvasNodeContentProps) {
         await ctx.commands.execute(canvasApply, { ops: [{ type: "add_node", node: copy }], selection: { nodeIds: [copy.id], connectionId: null } }, { scope: ctx.scope });
         await ctx.commands.execute(nodeOpenPanel, { nodeId: copy.id }, { scope: ctx.scope });
     }); };
+    const slotTools = (image: ImageSlot): CanvasNodeToolbarItem[] => {
+        const target = { nodeId: node.id, slotId: image.id };
+        const editor = (tool: "mask" | "crop" | "split" | "upscale" | "angle") => () => hostActions.nodeOpenImageEditor({ ...target, tool });
+        return [
+            { id: "builtin:image-delete", title: "删除这张图片", label: "删除", icon: <Trash2 />, danger: true, onClick: () => onDeleteBatchImage(image.id) },
+            { id: "builtin:image-save-asset", title: "加入我的资产", label: "存资产", icon: <FolderPlus />, onClick: () => hostActions.nodeSaveAsset(target) },
+            { id: "builtin:image-download", title: "下载图片", label: "下载", icon: <Download />, onClick: () => onDownloadBatchImage(image.id) },
+            { id: "builtin:image-duplicate", title: "创建副本", label: "创建副本", icon: <Copy />, onClick: () => onDuplicateBatchImage(image.id) },
+            ...(image.generation?.prompt ? [{ id: "builtin:image-copy-prompt", title: "复制生成该图片的提示词", label: "复制提示词", icon: <Copy />, onClick: () => hostActions.nodeCopyPrompt(target) }] : []),
+            { id: "builtin:image-view", title: "查看图片详情", label: "查看大图", icon: <Maximize2 />, onClick: () => onViewBatchImage(image.id) },
+            { id: "builtin:image-mask", title: "添加蒙版遮罩后局部修改", label: "局部编辑", icon: <Brush />, onClick: editor("mask") },
+            { id: "builtin:image-crop", title: "裁剪并生成新节点", label: "裁剪", icon: <Scissors />, onClick: editor("crop") },
+            { id: "builtin:image-split", title: "按行列切分图片", label: "切图", icon: <Grid2x2 />, onClick: editor("split") },
+            { id: "builtin:image-upscale", title: "放大图片分辨率", label: "放大", icon: <ZoomIn />, onClick: editor("upscale") },
+            { id: "builtin:image-angle", title: "生成角度", label: "多角度", icon: <Camera />, defaultVisible: false, onClick: editor("angle") },
+            { id: "builtin:image-primary", title: "设为主图", label: "设为主图", icon: <Star />, onClick: () => onSetBatchPrimary(image.id) },
+        ];
+    };
     const onToggleBatch = () => {
         try { ctx.setExpanded(!batchExpanded); } catch (error) { if (!ctx.scope.signal.aborted) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); }
     };
@@ -91,9 +115,9 @@ export function ImageContent({ ctx }: CanvasNodeContentProps) {
             {batchExpanded
                 ? images
                       .filter((image) => image.id !== primaryImageId)
-                      .map((image, index) => <ExpandedImageCard key={image.id} node={node} image={image} index={index} scope={ctx.scope} onView={() => onViewBatchImage(image.id)} onSetPrimary={() => onSetBatchPrimary(image.id)} onDuplicate={() => onDuplicateBatchImage(image.id)} onDownload={() => onDownloadBatchImage(image.id)} onRetry={() => onRetryBatchImage(image.id)} onDelete={() => onDeleteBatchImage(image.id)} />)
+                      .map((image, index) => <ExpandedImageCard key={image.id} node={node} image={image} index={index} scope={ctx.scope} selected={ctx.isSelected && selectedSlot === image.id} tools={selectedSlot === image.id ? slotTools(image) : undefined} onSelect={() => setSelectedSlot(image.id)} onView={() => onViewBatchImage(image.id)} onSetPrimary={() => onSetBatchPrimary(image.id)} onDuplicate={() => onDuplicateBatchImage(image.id)} onRetry={() => onRetryBatchImage(image.id)} onDelete={() => onDeleteBatchImage(image.id)} />)
                 : null}
-            <div className="h-full w-full overflow-hidden rounded-3xl">
+            <div className="h-full w-full overflow-hidden rounded-3xl" onClick={() => setSelectedSlot(undefined)}>
                 {primarySource && primarySource !== failedPreview ? (
                     <img
                         src={primarySource}
@@ -139,7 +163,7 @@ export function ImageContent({ ctx }: CanvasNodeContentProps) {
     </div>;
 }
 
-function ExpandedImageCard({ node, image, index, scope, onView, onSetPrimary, onDuplicate, onDownload, onRetry, onDelete }: { node: ReadonlyCanvasNode; image: ImageSlot; index: number; scope: ScopeBinding; onView: () => void; onSetPrimary: () => void; onDuplicate: () => void; onDownload: () => void; onRetry: () => void; onDelete: () => void }) {
+function ExpandedImageCard({ node, image, index, scope, selected, tools, onSelect, onView, onSetPrimary, onDuplicate, onRetry, onDelete }: { node: ReadonlyCanvasNode; image: ImageSlot; index: number; scope: ScopeBinding; selected: boolean; tools?: CanvasNodeToolbarItem[]; onSelect: () => void; onView: () => void; onSetPrimary: () => void; onDuplicate: () => void; onRetry: () => void; onDelete: () => void }) {
     const hideImageBackground = useCanvasPreferencesStore(state => state.hideImageBackground);
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const resource = readNodeResource(node, "render", scope, image.id);
@@ -159,7 +183,7 @@ function ExpandedImageCard({ node, image, index, scope, onView, onSetPrimary, on
     const source = hasImage ? previewUrlFor(resource.storageKey) : undefined;
 
     return (
-        <ContextMenu.Root><ContextMenu.Trigger asChild><div
+        <><ContextMenu.Root><ContextMenu.Trigger asChild><div
             className={`absolute z-20 overflow-hidden rounded-3xl ${hasImage ? (hideImageBackground ? "" : "border-2") : "border shadow-[0_18px_50px_rgba(28,25,23,.18)]"}`}
             style={{
                     left: x,
@@ -167,7 +191,7 @@ function ExpandedImageCard({ node, image, index, scope, onView, onSetPrimary, on
                     width: node.width,
                     height: node.height,
                     background: hasImage && !hideImageBackground ? theme.node.fill : "transparent",
-                    borderColor: theme.node.stroke,
+                    borderColor: selected ? selectionColor : theme.node.stroke,
                     "--batch-from-x": `${-x}px`,
                     "--batch-from-y": `${-y}px`,
                     "--batch-from-rotate": `${4 + index * 2}deg`,
@@ -175,6 +199,7 @@ function ExpandedImageCard({ node, image, index, scope, onView, onSetPrimary, on
                 } as CSSProperties}
             onMouseDown={(event) => event.stopPropagation()}
             onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => { event.stopPropagation(); onSelect(); }}
             onDoubleClick={(event) => {
                 if (!hasImage || (event.target instanceof Element && event.target.closest("button"))) return;
                 event.stopPropagation();
@@ -182,30 +207,16 @@ function ExpandedImageCard({ node, image, index, scope, onView, onSetPrimary, on
             }}
         >
             {source && source !== failedPreview ? <img src={source} alt={node.title} draggable={false} onError={() => setFailedPreview(source)} className="pointer-events-none h-full w-full select-none object-contain" /> : hasImage ? <div className="grid size-full place-items-center" title="双击查看图片"><ImageIcon className="size-6 opacity-40" /></div> : <ImageSlotStatus image={image} />}
-            {hasImage ? (
-                <div className="pointer-events-none absolute inset-x-2 top-2 flex items-center gap-1 opacity-0 transition-opacity duration-150 group-hover/node:pointer-events-auto group-hover/node:opacity-100">
-                    <button type="button" className="flex h-8 min-w-0 flex-1 items-center justify-center gap-1 rounded-lg border px-1.5 text-[10px] font-medium shadow-[0_6px_18px_rgba(15,23,42,.16)] backdrop-blur-md transition hover:scale-[1.02]" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.toolbar.activeText }} title="下载" onClick={(event) => (event.stopPropagation(), onDownload())}>
-                        <Download className="size-3 shrink-0" />
-                        <span className="truncate">下载</span>
-                    </button>
-                    <button type="button" className="flex h-8 min-w-0 flex-1 items-center justify-center gap-1 rounded-lg border px-1.5 text-[10px] font-medium shadow-[0_6px_18px_rgba(15,23,42,.16)] backdrop-blur-md transition hover:scale-[1.02]" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.toolbar.activeText }} title="创建副本" onClick={(event) => (event.stopPropagation(), onDuplicate())}>
-                        <Copy className="size-3 shrink-0" />
-                        <span className="truncate">创建副本</span>
-                    </button>
-                    <button type="button" className="grid size-8 shrink-0 place-items-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10" style={{ color: theme.node.text }} title="删除这张图片" aria-label="删除这张图片" onClick={(event) => { event.stopPropagation(); onDelete(); }}><Trash2 className="size-3" /></button>
-                    <button type="button" className="flex h-8 min-w-0 flex-1 items-center justify-center gap-1 rounded-lg border px-1.5 text-[10px] font-medium shadow-[0_6px_18px_rgba(15,23,42,.16)] backdrop-blur-md transition hover:scale-[1.02]" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.toolbar.activeText }} title="设为主图" onClick={(event) => (event.stopPropagation(), onSetPrimary())}>
-                        <Star className="size-3 shrink-0" style={{ color: selectionColor }} />
-                        <span className="truncate">设为主图</span>
-                    </button>
-                </div>
-            ) : null}
             {image.status === "error" ? <BatchImageFailureActions placement="right" onRetry={onRetry} onDelete={onDelete} /> : null}
         </div></ContextMenu.Trigger>
             <ContextMenu.Portal><ContextMenu.Content onMouseDown={(event) => event.stopPropagation()} onContextMenu={(event) => event.stopPropagation()} className="z-[1200] min-w-32 rounded-lg border p-1 text-sm shadow-lg" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}>
                 {hasImage && <ContextMenu.Item className="cursor-pointer rounded px-3 py-2 outline-none focus:bg-black/5 dark:focus:bg-white/10" onSelect={onDuplicate}>创建副本</ContextMenu.Item>}
-                <ContextMenu.Item className="cursor-pointer rounded px-3 py-2 outline-none focus:bg-black/5 dark:focus:bg-white/10" onSelect={onDelete}>删除这张图片</ContextMenu.Item>
+                {hasImage && <ContextMenu.Item className="cursor-pointer rounded px-3 py-2 outline-none focus:bg-black/5 dark:focus:bg-white/10" onSelect={onSetPrimary}>设为主图</ContextMenu.Item>}
+                {image.status !== "loading" && <ContextMenu.Item className="cursor-pointer rounded px-3 py-2 outline-none focus:bg-black/5 dark:focus:bg-white/10" onSelect={onDelete}>删除这张图片</ContextMenu.Item>}
             </ContextMenu.Content></ContextMenu.Portal>
         </ContextMenu.Root>
+        {selected && hasImage && <CanvasNodeHoverToolbar node={{ id: node.id, type: CanvasNodeType.Image, title: node.title, width: node.width, height: node.height, position: { x, y } }} viewport={{ x: 0, y: 0, k: 1 }} slotId={image.id} extraTools={tools} onKeep={onSelect} onLeave={() => {}} />}
+        </>
     );
 }
 

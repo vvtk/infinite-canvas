@@ -34,33 +34,35 @@ type ImageEditGeneration = {
     setRunningNodeId: Dispatch<SetStateAction<string | null>>;
 };
 
-type AngleInput = { nodeId: string; params: ImageAngleParams };
-type MaskInput = { nodeId: string } & ImageMaskEditParams;
+type AngleInput = { nodeId: string; slotId?: string; params: ImageAngleParams };
+type MaskInput = { nodeId: string; slotId?: string } & ImageMaskEditParams;
 
 export function createImageEditCommands(generation: ImageEditGeneration) {
     const { session } = generation;
-    const source = (nodeId: string, context: CommandContext) => {
+    const source = (nodeId: string, context: CommandContext, slotId?: string) => {
         context.signal.throwIfAborted();
         if (session.signal.aborted || context.canvas?.projectId !== session.projectId) throw new PluginError("PLUGIN_PROJECT_CHANGED");
         const node = context.canvas.getNodes().find((item) => item.id === nodeId);
         if (!node) throw new PluginError("PLUGIN_NOT_FOUND");
-        const resource = readNodeResource(node, "execute", context.scope);
+        const resource = readNodeResource(node, "execute", context.scope, slotId);
         if (resource?.kind !== "image" || !(resource.storageKey || resource.url)) throw new PluginError("PLUGIN_NOT_FOUND");
         resource.signal.throwIfAborted();
         return { node, resource };
     };
     const run = async (input: AngleInput | MaskInput, context: CommandContext): Promise<CanvasSnapshot> => {
-        const { nodeId } = input;
+        const { nodeId, slotId } = input;
         const mask = "maskDataUrl" in input ? input : undefined;
         const generate = mask ? mask.generate : true;
-        const { node, resource } = source(nodeId, context);
-        const config = { ...buildGenerationConfig(generation.getConfig(), node, "image"), count: "1", ...(mask ? { size: node.metadata?.size || "auto" } : {}) };
+        const { node, resource } = source(nodeId, context, slotId);
+        const slot = slotId === undefined ? undefined : node.metadata?.images?.find(image => image.id === slotId);
+        const imageNode = slot ? { ...node, metadata: slot.generation ?? {} } : node;
+        const config = { ...buildGenerationConfig(generation.getConfig(), imageNode, "image"), count: "1", ...(mask ? { size: imageNode.metadata?.size || "auto" } : {}) };
         if (generate && !useConfigStore.getState().isAiConfigReady(config, config.model)) {
             const settings = useConfigStore.getState();
             settings.openConfigDialog(true, "builtin:channels", config.model);
             throw new ModelExecutionError("MODEL_CONFIG_MISSING");
         }
-        const metadata = (resource.storageKey ? resource.storageKey === node.metadata?.storageKey : resource.url === node.metadata?.content) ? node.metadata : undefined;
+        const metadata = slot ?? ((resource.storageKey ? resource.storageKey === node.metadata?.storageKey : resource.url === node.metadata?.content) ? node.metadata : undefined);
         const references = [{ id: node.id, name: `${node.title || node.id}.png`, type: metadata?.mimeType || "image/png", dataUrl: resource.url, storageKey: resource.storageKey }];
         const prompt = mask ? `参考${imageReferenceLabel(0)}为原图，${imageReferenceLabel(1)}是在原图上用蓝色半透明标注出的待修改区域。请只修改蓝色标注覆盖的区域，其余区域与原图保持完全一致，输出与原图相同尺寸的完整图片，并且结果中不要保留任何蓝色标注。修改要求：${mask.prompt}` : buildAnglePrompt((input as AngleInput).params);
         const childId = nanoid();
@@ -81,7 +83,7 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
         const checkNodes = () => {
             if (signal.aborted) return;
             try {
-                const current = source(nodeId, context);
+                const current = source(nodeId, context, slotId);
                 targetLost = created && session.getSnapshot().nodes.find((item) => item.id === childId)?.type !== CanvasNodeType.Image;
                 if (targetLost || current.node.type !== node.type || current.resource.contributionId !== resource.contributionId || current.resource.storageKey !== resource.storageKey || current.resource.url !== resource.url) controller.abort(new PluginError("PLUGIN_NOT_FOUND"));
             } catch (error) { controller.abort(error); }

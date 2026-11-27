@@ -18,12 +18,13 @@ import { IMAGE_TOOLBAR_PREFERENCES_KEY, isImageToolbarToolVisible, type ImageToo
 type CanvasNodeHoverToolbarProps = {
     node: CanvasNodeData | null;
     viewport: ViewportTransform;
+    slotId?: string;
     onKeep: (nodeId: string) => void;
     onLeave: () => void;
     extraTools?: CanvasNodeToolbarItem[];
 };
 
-export function CanvasNodeHoverToolbar({ node, viewport, onKeep, onLeave, extraTools = [] }: CanvasNodeHoverToolbarProps) {
+export function CanvasNodeHoverToolbar({ node, viewport, slotId, onKeep, onLeave, extraTools = [] }: CanvasNodeHoverToolbarProps) {
     const [preferences, setPreferences] = useState<ImageToolbarPreferences>(() => {
         const stored = window.localStorage.getItem(IMAGE_TOOLBAR_PREFERENCES_KEY);
         return stored ? JSON.parse(stored) : { visibility: {}, showLabels: false };
@@ -42,7 +43,7 @@ export function CanvasNodeHoverToolbar({ node, viewport, onKeep, onLeave, extraT
     const left = viewport.x + (node.position.x + node.width / 2) * viewport.k;
     const top = viewport.y + (node.position.y - 14) * viewport.k;
     const isImage = node.type === CanvasNodeType.Image;
-    const hasImage = isImage && readNodeResource(node, "render")?.kind === "image";
+    const hasImage = isImage && (slotId !== undefined || readNodeResource(node, "render")?.kind === "image");
 
     function openImageToolSettings() {
         onKeep(activeNode.id);
@@ -75,6 +76,7 @@ export function CanvasNodeHoverToolbar({ node, viewport, onKeep, onLeave, extraT
             <div
                 className="absolute z-[70] flex h-12 items-center overflow-visible rounded-[18px] border text-[15px] shadow-lg"
                 data-node-toolbar={node.id}
+                data-image-slot-toolbar={slotId}
                 style={{ left, top, transform: `translate(-50%, -100%) scale(${viewport.k})`, transformOrigin: "bottom center", background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}
                 onMouseEnter={() => onKeep(node.id)}
                 onMouseLeave={() => {

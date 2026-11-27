@@ -28,9 +28,9 @@ export function registerImageNodeActions(session: CanvasSession, copyText: Retur
         return node;
     };
     return bindHostActions(session, {
-        nodeCopyPrompt: async ({ nodeId }, context) => {
+        nodeCopyPrompt: async ({ nodeId, slotId }, context) => {
             const node = getNode(nodeId, context);
-            const prompt = node.metadata?.images?.find((image) => image.id === node.metadata?.primaryImageId)?.generation?.prompt ?? node.metadata?.prompt;
+            const prompt = node.metadata?.images?.find((image) => image.id === (slotId ?? node.metadata?.primaryImageId))?.generation?.prompt ?? (slotId === undefined ? node.metadata?.prompt : undefined);
             if (!prompt) throw new PluginError("PLUGIN_NOT_FOUND");
             if (!await copyText(prompt, "提示词已复制", context.signal)) throw new PluginError("PLUGIN_OPERATION_FAILED");
         },

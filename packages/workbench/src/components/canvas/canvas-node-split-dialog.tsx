@@ -20,7 +20,7 @@ const defaultParams: ImageSplitParams = { rows: 2, columns: 2, horizontalLines: 
 const maxGridSize = 12;
 type ActiveLine = { axis: "horizontal" | "vertical"; index: number } | null;
 
-export function CanvasNodeSplitDialog({ nodeId, scope, dataUrl, image, loadingPreview, open, onClose, onLoadPreview }: ImageNodeEditorProps) {
+export function CanvasNodeSplitDialog({ nodeId, slotId, scope, dataUrl, image, loadingPreview, open, onClose, onLoadPreview }: ImageNodeEditorProps) {
     const shortcutBindings = useCanvasShortcutStore((state) => state.bindings);
     const [submitting, setSubmitting] = useState(false);
     const [failedPreview, setFailedPreview] = useState<string>();
@@ -153,7 +153,7 @@ export function CanvasNodeSplitDialog({ nodeId, scope, dataUrl, image, loadingPr
     const confirm = async () => {
         setSubmitting(true);
         try {
-            const result = await hostActions.nodeSplitImage({ nodeId, params: confirmParams }, scope.signal);
+            const result = await hostActions.nodeSplitImage({ nodeId, slotId, params: confirmParams }, scope.signal);
             if (!scope.signal.aborted) {
                 toast.success(`已切分为 ${result.selection.nodeIds.length} 个子节点`, workbenchMessageOptions.success);
                 onClose();

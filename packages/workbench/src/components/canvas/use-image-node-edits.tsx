@@ -29,31 +29,32 @@ import { loadImagePreview, previewUrlFor, readImageBlob } from "@workbench/servi
 type ImageTool = "crop" | "split" | "upscale" | "angle" | "mask";
 type ImageEdit = { tool: "crop"; crop: ImageCropRect } | { tool: "split"; params: ImageSplitParams } | { tool: "upscale"; params: ImageUpscaleParams };
 type ImageSize = { width: number; height: number };
-type EditorRecord = { id: string; nodeId: string; tool: ImageTool; scope: ScopeBinding; controller: AbortController; sourceUrl?: string; storageKey?: string; dataUrl?: string; image: ImageSize | null; loadingPreview: boolean; release: () => void; previewUrl?: string };
+type EditorRecord = { id: string; nodeId: string; slotId?: string; tool: ImageTool; scope: ScopeBinding; controller: AbortController; sourceUrl?: string; storageKey?: string; dataUrl?: string; image: ImageSize | null; loadingPreview: boolean; release: () => void; previewUrl?: string };
 
-export type ImageNodeEditorProps = { nodeId: string; scope: ScopeBinding; dataUrl?: string; image: ImageSize | null; loadingPreview: boolean; open: boolean; onClose: () => void; onLoadPreview: () => void };
+export type ImageNodeEditorProps = { nodeId: string; slotId?: string; scope: ScopeBinding; dataUrl?: string; image: ImageSize | null; loadingPreview: boolean; open: boolean; onClose: () => void; onLoadPreview: () => void };
 
-function imageTarget(session: CanvasSession, nodeId: string, context: CommandContext) {
+function imageTarget(session: CanvasSession, nodeId: string, context: CommandContext, slotId?: string) {
     context.signal.throwIfAborted();
     if (session.signal.aborted || context.canvas?.projectId !== session.projectId) throw new PluginError("PLUGIN_PROJECT_CHANGED");
     const node = context.canvas.getNodes().find((item) => item.id === nodeId);
     if (!node) throw new PluginError("PLUGIN_NOT_FOUND");
-    const resource = readNodeResource(node, "execute", context.scope);
+    const resource = readNodeResource(node, "execute", context.scope, slotId);
     if (resource?.kind !== "image" || !(resource.storageKey || resource.url)) throw new PluginError("PLUGIN_NOT_FOUND");
     resource.signal.throwIfAborted();
     return { node, resource };
 }
 
-async function editImage(session: CanvasSession, nodeId: string, edit: ImageEdit, context: CommandContext, setDialogNodeId: Dispatch<SetStateAction<string | null>>) {
-    const { node, resource } = imageTarget(session, nodeId, context);
+async function editImage(session: CanvasSession, nodeId: string, edit: ImageEdit, context: CommandContext, setDialogNodeId: Dispatch<SetStateAction<string | null>>, slotId?: string) {
+    const { node, resource } = imageTarget(session, nodeId, context, slotId);
     const canvas = context.canvas!;
     const controller = new AbortController();
     const signal = AbortSignal.any([context.signal, session.signal, resource.signal, controller.signal]);
     const revision = session.getSnapshot().revision;
+    const prompt = slotId === undefined ? node.metadata?.prompt : node.metadata?.images?.find(image => image.id === slotId)?.generation?.prompt;
     const check = () => {
         if (signal.aborted) return;
         try {
-            const current = imageTarget(session, nodeId, context);
+            const current = imageTarget(session, nodeId, context, slotId);
             if (current.node.type !== node.type || current.resource.contributionId !== resource.contributionId || current.resource.storageKey !== resource.storageKey || current.resource.url !== resource.url) controller.abort(new PluginError("PLUGIN_NOT_FOUND"));
         } catch (error) { controller.abort(error); }
     };
@@ -74,7 +75,7 @@ async function editImage(session: CanvasSession, nodeId: string, edit: ImageEdit
                     id: nanoid(), type: CanvasNodeType.Image,
                     title: edit.tool === "split" ? `${node.title || "图片"} ${piece.row + 1}-${piece.column + 1}` : edit.tool === "crop" ? "裁剪图片" : "放大图片",
                     position: { x: node.position.x + node.width + 96 + piece.column * (size.width + 16), y: node.position.y + piece.row * (size.height + 16) },
-                    ...size, metadata: { ...imageMetadata(image), prompt: node.metadata?.prompt },
+                    ...size, metadata: { ...imageMetadata(image), prompt },
                 } satisfies CanvasNodeData;
             } catch (error) { controller.abort(error); throw error; }
         }));
@@ -100,12 +101,12 @@ async function editImage(session: CanvasSession, nodeId: string, edit: ImageEdit
     }
 }
 
-export function registerImageNodeEdits(session: CanvasSession, openEditor: (tool: ImageTool, node: ReadonlyCanvasNode, context: CommandContext) => void, setDialogNodeId: Dispatch<SetStateAction<string | null>>) {
+export function registerImageNodeEdits(session: CanvasSession, openEditor: (tool: ImageTool, node: ReadonlyCanvasNode, context: CommandContext, slotId?: string) => void, setDialogNodeId: Dispatch<SetStateAction<string | null>>) {
     return bindHostActions(session, {
-        nodeOpenImageEditor: ({ nodeId, tool }, context) => { openEditor(tool, imageTarget(session, nodeId, context).node, context); },
-        nodeCropImage: ({ nodeId, crop }, context) => editImage(session, nodeId, { tool: "crop", crop }, context, setDialogNodeId),
-        nodeSplitImage: ({ nodeId, params }, context) => editImage(session, nodeId, { tool: "split", params }, context, setDialogNodeId),
-        nodeUpscaleImage: ({ nodeId, params }, context) => editImage(session, nodeId, { tool: "upscale", params }, context, setDialogNodeId),
+        nodeOpenImageEditor: ({ nodeId, slotId, tool }, context) => { openEditor(tool, imageTarget(session, nodeId, context, slotId).node, context, slotId); },
+        nodeCropImage: ({ nodeId, slotId, crop }, context) => editImage(session, nodeId, { tool: "crop", crop }, context, setDialogNodeId, slotId),
+        nodeSplitImage: ({ nodeId, slotId, params }, context) => editImage(session, nodeId, { tool: "split", params }, context, setDialogNodeId, slotId),
+        nodeUpscaleImage: ({ nodeId, slotId, params }, context) => editImage(session, nodeId, { tool: "upscale", params }, context, setDialogNodeId, slotId),
     });
 }
 
@@ -121,17 +122,17 @@ export function useImageNodeEdits(session: CanvasSession, setDialogNodeId: Dispa
         setEditors([...records.current.values()]);
     }, []);
     useLayoutEffect(() => {
-        const dispose = registerImageNodeEdits(session, (tool, node, context) => {
+        const dispose = registerImageNodeEdits(session, (tool, node, context, slotId) => {
             const previous = records.current.get(tool);
             if (previous) close(previous);
-            const { resource } = imageTarget(session, node.id, context);
+            const { resource } = imageTarget(session, node.id, context, slotId);
             const revision = session.getSnapshot().revision;
             const controller = new AbortController();
             const scope = Object.freeze({ ...context.scope, signal: AbortSignal.any([context.signal, session.signal, resource.signal, controller.signal]) });
             scope.signal.throwIfAborted();
-            const metadata = (resource.storageKey ? resource.storageKey === node.metadata?.storageKey : resource.url === node.metadata?.content) ? node.metadata : undefined;
+            const metadata = slotId !== undefined ? node.metadata?.images?.find(image => image.id === slotId) : (resource.storageKey ? resource.storageKey === node.metadata?.storageKey : resource.url === node.metadata?.content) ? node.metadata : undefined;
             const record: EditorRecord = {
-                id: nanoid(), nodeId: node.id, tool, scope, controller, sourceUrl: resource.url, storageKey: resource.storageKey, loadingPreview: false,
+                id: nanoid(), nodeId: node.id, slotId, tool, scope, controller, sourceUrl: resource.url, storageKey: resource.storageKey, loadingPreview: false,
                 dataUrl: previewUrlFor(resource.storageKey),
                 image: metadata?.naturalWidth && metadata.naturalHeight ? { width: metadata.naturalWidth, height: metadata.naturalHeight } : null,
                 release: () => { unsubscribe(); releaseTarget(); unsubscribeRegistry(); scope.signal.removeEventListener("abort", abort); },
@@ -140,7 +141,7 @@ export function useImageNodeEdits(session: CanvasSession, setDialogNodeId: Dispa
             const check = () => {
                 if (scope.signal.aborted || session.signal.aborted) { close(record); return; }
                 const current = session.getSnapshot().nodes.find((item) => item.id === record.nodeId);
-                const currentResource = current ? readNodeResource(current, "render", scope) : null;
+                const currentResource = current ? readNodeResource(current, "render", scope, record.slotId) : null;
                 if (current?.type !== node.type || currentResource?.kind !== "image" || currentResource.contributionId !== resource.contributionId || currentResource.storageKey !== record.storageKey || currentResource.url !== record.sourceUrl) close(record);
             };
             const unsubscribe = session.subscribe(check);
@@ -167,7 +168,7 @@ export function useImageNodeEdits(session: CanvasSession, setDialogNodeId: Dispa
             record.scope.signal.throwIfAborted();
             const node = session.getSnapshot().nodes.find((item) => item.id === record.nodeId);
             if (!node) throw new PluginError("PLUGIN_NOT_FOUND");
-            const resource = readNodeResource(node, "execute", record.scope);
+            const resource = readNodeResource(node, "execute", record.scope, record.slotId);
             if (resource?.kind !== "image" || resource.storageKey !== record.storageKey || resource.url !== record.sourceUrl) throw new PluginError("PLUGIN_NOT_FOUND");
             const blob = await readImageBlob(resource.storageKey, resource.url, { signal: record.scope.signal });
             record.scope.signal.throwIfAborted();
@@ -192,7 +193,7 @@ export function useImageNodeEdits(session: CanvasSession, setDialogNodeId: Dispa
         }
     };
     return <>{editors.map((record) => {
-        const props: ImageNodeEditorProps = { nodeId: record.nodeId, scope: record.scope, dataUrl: record.dataUrl, image: record.image, loadingPreview: record.loadingPreview, open: true, onClose: () => close(record), onLoadPreview: () => { void loadPreview(record); } };
+        const props: ImageNodeEditorProps = { nodeId: record.nodeId, slotId: record.slotId, scope: record.scope, dataUrl: record.dataUrl, image: record.image, loadingPreview: record.loadingPreview, open: true, onClose: () => close(record), onLoadPreview: () => { void loadPreview(record); } };
         return record.tool === "crop" ? <CanvasNodeCropDialog key={record.id} {...props} /> : record.tool === "split" ? <CanvasNodeSplitDialog key={record.id} {...props} /> : record.tool === "upscale" ? <CanvasNodeUpscaleDialog key={record.id} {...props} /> : record.tool === "angle" ? <CanvasNodeAngleDialog key={record.id} {...props} /> : <CanvasNodeMaskEditDialog key={record.id} {...props} />;
     })}</>;
 }

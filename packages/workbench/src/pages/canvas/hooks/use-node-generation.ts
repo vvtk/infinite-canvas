@@ -917,8 +917,8 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
     );
 
     const saveNodeAsset = useCallback(
-        async (node: CanvasNodeData, context: CommandContext) => {
-            const resource = readNodeResource(node, "execute", context.scope);
+        async (node: CanvasNodeData, context: CommandContext, slotId?: string) => {
+            const resource = readNodeResource(node, "execute", context.scope, slotId);
             if (resource?.kind === "text") {
                 const content = resource.text;
                 if (!content) throw new PluginError("PLUGIN_OPERATION_FAILED");
@@ -940,20 +940,22 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
                 return;
             }
             if (resource?.kind !== "image" || !(resource.storageKey || resource.url)) throw new PluginError("PLUGIN_OPERATION_FAILED");
+            const metadata = slotId === undefined ? node.metadata : node.metadata?.images?.find(image => image.id === slotId);
+            const prompt = slotId === undefined ? node.metadata?.prompt : node.metadata?.images?.find(image => image.id === slotId)?.generation?.prompt;
             addAsset({
                 kind: "image",
-                title: node.metadata?.prompt?.slice(0, 24) || "画布图片",
+                title: prompt?.slice(0, 24) || "画布图片",
                 coverUrl: "",
                 source: "Canvas",
                 data: {
                     dataUrl: resource.url,
                     storageKey: resource.storageKey,
-                    width: node.metadata?.naturalWidth || node.width,
-                    height: node.metadata?.naturalHeight || node.height,
-                    bytes: node.metadata?.bytes || (resource.url ? getDataUrlByteSize(resource.url) : 0),
-                    mimeType: node.metadata?.mimeType || "image/png",
+                    width: metadata?.naturalWidth || node.width,
+                    height: metadata?.naturalHeight || node.height,
+                    bytes: metadata?.bytes || (resource.url ? getDataUrlByteSize(resource.url) : 0),
+                    mimeType: metadata?.mimeType || "image/png",
                 },
-                metadata: { source: "canvas", nodeId: node.id, prompt: node.metadata?.prompt },
+                metadata: { source: "canvas", nodeId: node.id, prompt },
             });
             toast.success("已加入我的资产", workbenchMessageOptions.success);
         },
@@ -999,7 +1001,7 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
         disposers.push(bindHostActions(session, {
             ...createImageEditCommands({ session, getConfig: () => handlers.current.effectiveConfig, startGenerationRequest, finishGenerationRequest, task, applyImageResult, setRunningNodeId, placeNodes }),
             nodeCreateImageFromText: ({ nodeId }, context) => handlers.current.generateImageFromTextNode(getNode(nodeId, context), context),
-            nodeSaveAsset: ({ nodeId }, context) => handlers.current.saveNodeAsset(getNode(nodeId, context), context),
+            nodeSaveAsset: ({ nodeId, slotId }, context) => handlers.current.saveNodeAsset(getNode(nodeId, context), context, slotId),
             nodeUploadReferences: ({ nodeId, files }, context) => uploadCanvasReferences(nodeId, files, context),
             nodeSelectReferences: ({ nodeId }, context) => {
                 getNode(nodeId, context);

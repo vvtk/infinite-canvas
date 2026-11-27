@@ -18,7 +18,7 @@ const defaultParams: ImageAngleParams = {
     wideAngle: false,
 };
 
-export function CanvasNodeAngleDialog({ nodeId, scope, dataUrl, loadingPreview, open, onClose, onLoadPreview }: ImageNodeEditorProps) {
+export function CanvasNodeAngleDialog({ nodeId, slotId, scope, dataUrl, loadingPreview, open, onClose, onLoadPreview }: ImageNodeEditorProps) {
     const [submitting, setSubmitting] = useState(false);
     const [failedPreview, setFailedPreview] = useState<string>();
     const hasPreview = Boolean(dataUrl && dataUrl !== failedPreview);
@@ -31,7 +31,7 @@ export function CanvasNodeAngleDialog({ nodeId, scope, dataUrl, loadingPreview, 
     const update = <Key extends keyof ImageAngleParams>(key: Key, value: ImageAngleParams[Key]) => setParams((current) => ({ ...current, [key]: value }));
     const confirm = async () => {
         setSubmitting(true);
-        try { await hostActions.nodeGenerateImageAngle({ nodeId, params }, scope.signal); onClose(); }
+        try { await hostActions.nodeGenerateImageAngle({ nodeId, slotId, params }, scope.signal); onClose(); }
         catch (error) { if (!scope.signal.aborted) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); }
         finally { if (!scope.signal.aborted) setSubmitting(false); }
     };

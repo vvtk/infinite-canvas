@@ -22,7 +22,7 @@ const minSize = 0.06;
 const defaultCrop = { x: 0.12, y: 0.12, width: 0.76, height: 0.76 };
 const cropRatios = [{ label: "自由", value: "free" }, { label: "固定", value: "fixed" }, { label: "原图", value: "original" }, ...["1:1", "4:3", "16:9", "9:16"].map(value => ({ label: value, value }))];
 
-export function CanvasNodeCropDialog({ nodeId, scope, dataUrl, image, loadingPreview, open, onClose, onLoadPreview }: ImageNodeEditorProps) {
+export function CanvasNodeCropDialog({ nodeId, slotId, scope, dataUrl, image, loadingPreview, open, onClose, onLoadPreview }: ImageNodeEditorProps) {
     const [submitting, setSubmitting] = useState(false);
     const [failedPreview, setFailedPreview] = useState<string>();
     const hasPreview = Boolean(dataUrl && dataUrl !== failedPreview && image);
@@ -49,7 +49,7 @@ export function CanvasNodeCropDialog({ nodeId, scope, dataUrl, image, loadingPre
 
     const confirm = async () => {
         setSubmitting(true);
-        try { await hostActions.nodeCropImage({ nodeId, crop }, scope.signal); onClose(); }
+        try { await hostActions.nodeCropImage({ nodeId, slotId, crop }, scope.signal); onClose(); }
         catch (error) { if (!scope.signal.aborted) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); }
         finally { if (!scope.signal.aborted) setSubmitting(false); }
     };
