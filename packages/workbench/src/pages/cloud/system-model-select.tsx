@@ -2,8 +2,9 @@ import {toast as message} from "sonner";
 import {Tabs,TabsList,TabsTrigger} from "@infinite-canvas/plugin-sdk/ui/tabs";
 import {AdminDrawer} from "./admin-controls";
 import {Button,Input} from "./ui";
-import { RefreshCw } from "lucide-react";
+import {RefreshCw,X} from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import {Dialog} from "radix-ui";
 
 
 import {channels} from "../../services/channels/runtime";
@@ -20,7 +21,16 @@ export function AdminModelSelect({ channel, selectedNames, onConfirm, onClose, c
     const [loading, setLoading] = useState(false);
 
     const pending=useRef<AbortController|null>(null);
+    const opener=useRef<HTMLElement|null>(null);
+    const searchInput=useRef<HTMLInputElement|null>(null);
+    const closing=useRef(false);
     useEffect(()=>()=>pending.current?.abort(),[]);
+
+    const close = () => {
+        if(closing.current)return;
+        closing.current=true;
+        onClose();
+    };
 
     const currentList = catalog ?? (activeTab === "new" ? fetched : existing);
     const visibleList = useMemo(() => {
@@ -72,13 +82,12 @@ export function AdminModelSelect({ channel, selectedNames, onConfirm, onClose, c
     const confirm = () => {
         const ordered = [...existing, ...fetched].filter((name, index, list) => list.indexOf(name) === index).filter((name) => selected.has(name));
         onConfirm(ordered);
-        onClose();
+        close();
     };
 
-    return (
-        <AdminDrawer title={catalog ? "管理系统可用模型" : "选择渠道模型"} open wide onClose={onClose}>
+    const body = <>
             <div className="flex flex-wrap items-center gap-3">
-                <Input className="w-auto min-w-40 flex-1" aria-label="搜索模型" value={search} onChange={event=>setSearch(event.target.value)} placeholder="搜索模型"/>
+                <Input ref={searchInput} className="w-auto min-w-40 flex-1" aria-label="搜索模型" value={search} onChange={event=>setSearch(event.target.value)} placeholder="搜索模型"/>
                 {!catalog && <><Input className="w-auto min-w-40 flex-1" aria-label="输入模型名称" value={manual} onChange={event=>setManual(event.target.value)} onKeyDown={event=>{if(event.key==="Enter")addManual();}} placeholder="输入模型名称"/>
                 <Button onClick={addManual}>增加模型</Button>
                 <Button variant="outline" disabled={loading||!channel?.groups.length} onClick={() => void fetchModels()}><RefreshCw/>
@@ -116,10 +125,40 @@ export function AdminModelSelect({ channel, selectedNames, onConfirm, onClose, c
             ) : (
                 <div className="py-8 text-center text-sm text-muted-foreground">{catalog ? "没有匹配的目录模型。" : activeTab==="new"?"拉取模型列表或手动增加模型名称。":"暂无已选择的模型。"}</div>
             )}
-            <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4">
+    </>;
+    const actions = <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border px-5 py-4">
                 <p className="text-xs text-muted-foreground">已选择 {selected.size} / {new Set([...existing,...fetched]).size}</p>
-                <div className="flex gap-2"><Button variant="outline" onClick={onClose}>取消</Button><Button onClick={confirm}>确定</Button></div>
-            </div>
-        </AdminDrawer>
+                <div className="flex gap-2"><Button variant="outline" onClick={close}>取消</Button><Button onClick={confirm}>确定</Button></div>
+            </div>;
+
+    if (!catalog) return <AdminDrawer title="选择渠道模型" open wide onClose={onClose}>{body}{actions}</AdminDrawer>;
+
+    return (
+        <Dialog.Root open onOpenChange={(open)=>{if(!open)close();}}>
+            <Dialog.Portal>
+                <Dialog.Overlay className="fixed inset-0 z-[1100] flex items-center justify-center bg-black/45 p-3 sm:p-8">
+                    <Dialog.Content className="workbench-dialog relative flex max-h-[calc(100dvh-1.5rem)] w-full max-w-3xl flex-col rounded-lg border bg-popover text-popover-foreground shadow-xl outline-none sm:max-h-[calc(100dvh-4rem)]"
+                        onOpenAutoFocus={(event)=>{
+                            event.preventDefault();
+                            opener.current=document.activeElement instanceof HTMLElement?document.activeElement:null;
+                            searchInput.current?.focus({preventScroll:true});
+                        }}
+                        onCloseAutoFocus={(event)=>{
+                            event.preventDefault();
+                            if(opener.current?.isConnected)opener.current.focus({preventScroll:true});
+                        }}>
+                        <header className="relative shrink-0 border-b px-5 py-4">
+                            <Dialog.Title className="text-base font-semibold">{catalog ? "管理系统可用模型" : "选择渠道模型"}</Dialog.Title>
+                            <Dialog.Description className="sr-only">搜索并选择可用模型。</Dialog.Description>
+                            <Dialog.Close aria-label="关闭" className="absolute right-3 top-3 grid size-8 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-accent-foreground"><X className="size-4"/></Dialog.Close>
+                        </header>
+                        <div className="min-h-0 flex-1 overflow-y-auto p-5">
+                            {body}
+                        </div>
+                        {actions}
+                    </Dialog.Content>
+                </Dialog.Overlay>
+            </Dialog.Portal>
+        </Dialog.Root>
     );
 }
