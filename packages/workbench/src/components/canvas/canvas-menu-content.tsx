@@ -2,6 +2,7 @@ import { useCanvasShortcutStore } from "@workbench/stores/canvas/use-canvas-shor
 import { Puzzle, X } from "lucide-react";
 import type { PluginMenuItem, PluginMenuTarget } from "@infinite-canvas/plugin-sdk";
 import { usePluginMenu } from "@workbench/hooks/use-plugin-menu";
+import { canvasMenuActionClass, canvasMenuIconClass } from "./canvas-menu-styles";
 
 export function CanvasMenuContent({ target, items: defaults, title, onClose }: { target: PluginMenuTarget; items: PluginMenuItem[]; title?: string; onClose: () => void }) {
     useCanvasShortcutStore((state) => state.bindings);
@@ -17,11 +18,11 @@ export function CanvasMenuContent({ target, items: defaults, title, onClose }: {
                 type="button"
                 disabled={item.disabled}
                 title={item.tooltip}
-                className={`flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-black/5 focus-visible:bg-black/5 disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-white/10 dark:focus-visible:bg-white/10 ${item.description ? "min-h-14" : "min-h-9"}`}
+                className={`${canvasMenuActionClass} disabled:cursor-not-allowed disabled:opacity-40 ${item.description ? "min-h-14" : "min-h-9"}`}
                 style={{ color: item.danger ? "var(--destructive)" : theme.node.text }}
                 onClick={() => execute(item)}
             >
-                <span className="grid size-5 shrink-0 place-items-center text-sm leading-5 [&>svg]:size-4" style={{ color: item.danger ? "inherit" : theme.node.muted }}>{item.icon ?? <Puzzle />}</span>
+                <span className={canvasMenuIconClass} style={{ color: item.danger ? "inherit" : theme.node.muted }}>{item.icon ?? <Puzzle />}</span>
                 <span className="min-w-0 flex-1">
                     <span className={`block break-words font-medium leading-5 ${title ? "text-sm" : "text-xs"}`}>{item.title}</span>
                     {item.description ? <span className="mt-0.5 block whitespace-normal break-words text-xs leading-4" style={{ color: theme.node.muted }}>{item.description}</span> : null}

@@ -21,6 +21,7 @@ import { useThemeStore } from "@workbench/stores/use-theme-store";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import { loadImagePreview, previewUrlFor, subscribeImagePreviews, getImagePreviewRevision } from "@workbench/services/image-storage";
 import { CanvasNodeBatchFrame } from "../canvas-node-batch-frame";
+import { canvasContextMenuPanelClass, canvasMenuActionClass, canvasMenuIconClass } from "../canvas-menu-styles";
 import { buildImageSlotCopy, buildImageSlotRemoval, buildImageSlotSelection } from "./image-transactions";
 
 type ImageSlot = NonNullable<NonNullable<ReadonlyCanvasNode["metadata"]>["images"]>[number];
@@ -181,6 +182,13 @@ function ExpandedImageCard({ node, image, index, scope, selected, tools, onSelec
     const x = column * (node.width + 18);
     const y = (row - rows + 1) * (node.height + 18);
     const source = hasImage ? previewUrlFor(resource.storageKey) : undefined;
+    const menuActions = [
+        ...(hasImage ? [
+            { label: "创建副本", icon: Copy, onSelect: onDuplicate, danger: false },
+            { label: "设为主图", icon: Star, onSelect: onSetPrimary, danger: false },
+        ] : []),
+        ...(image.status !== "loading" ? [{ label: "删除这张图片", icon: Trash2, onSelect: onDelete, danger: true }] : []),
+    ];
 
     return (
         <><ContextMenu.Root><ContextMenu.Trigger asChild><div
@@ -213,11 +221,28 @@ function ExpandedImageCard({ node, image, index, scope, selected, tools, onSelec
             {source && source !== failedPreview ? <img src={source} alt={node.title} draggable={false} onError={() => setFailedPreview(source)} className="pointer-events-none h-full w-full select-none object-contain" /> : hasImage ? <div className="grid size-full place-items-center" title="双击查看图片"><ImageIcon className="size-6 opacity-40" /></div> : <ImageSlotStatus image={image} />}
             {image.status === "error" ? <BatchImageFailureActions placement="right" onRetry={onRetry} onDelete={onDelete} /> : null}
         </div></ContextMenu.Trigger>
-            <ContextMenu.Portal><ContextMenu.Content onMouseDown={(event) => event.stopPropagation()} onContextMenu={(event) => event.stopPropagation()} className="z-[1200] min-w-32 rounded-lg border p-1 text-sm shadow-lg" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}>
-                {hasImage && <ContextMenu.Item className="cursor-pointer rounded px-3 py-2 outline-none focus:bg-black/5 dark:focus:bg-white/10" onSelect={onDuplicate}>创建副本</ContextMenu.Item>}
-                {hasImage && <ContextMenu.Item className="cursor-pointer rounded px-3 py-2 outline-none focus:bg-black/5 dark:focus:bg-white/10" onSelect={onSetPrimary}>设为主图</ContextMenu.Item>}
-                {image.status !== "loading" && <ContextMenu.Item className="cursor-pointer rounded px-3 py-2 outline-none focus:bg-black/5 dark:focus:bg-white/10" onSelect={onDelete}>删除这张图片</ContextMenu.Item>}
-            </ContextMenu.Content></ContextMenu.Portal>
+            <ContextMenu.Portal>
+                <ContextMenu.Content
+                    className={`z-[1200] ${canvasContextMenuPanelClass}`}
+                    style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}
+                    onMouseDown={(event) => event.stopPropagation()}
+                    onContextMenu={(event) => event.stopPropagation()}
+                >
+                    <div className="grid min-w-0 grid-cols-1 gap-0.5">
+                        {menuActions.map(({ label, icon: Icon, onSelect, danger }) => (
+                            <ContextMenu.Item
+                                key={label}
+                                className={`${canvasMenuActionClass} min-h-9 text-xs font-medium leading-5 outline-none`}
+                                style={{ color: danger ? "var(--destructive)" : theme.node.text }}
+                                onSelect={onSelect}
+                            >
+                                <span aria-hidden="true" className={canvasMenuIconClass} style={{ color: danger ? "inherit" : theme.node.muted }}><Icon /></span>
+                                {label}
+                            </ContextMenu.Item>
+                        ))}
+                    </div>
+                </ContextMenu.Content>
+            </ContextMenu.Portal>
         </ContextMenu.Root>
         {selected && hasImage && <CanvasNodeHoverToolbar node={{ id: node.id, type: CanvasNodeType.Image, title: node.title, width: node.width, height: node.height, position: { x, y } }} viewport={{ x: 0, y: 0, k: 1 }} slotId={image.id} extraTools={tools} onKeep={onSelect} onLeave={() => {}} />}
         </>

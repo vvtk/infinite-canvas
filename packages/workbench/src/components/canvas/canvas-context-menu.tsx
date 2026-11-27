@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 
 import { CanvasMenuContent } from "./canvas-menu-content";
+import { canvasContextMenuPanelClass } from "./canvas-menu-styles";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import type { ContextMenuState } from "@workbench/types/canvas";
@@ -16,7 +17,7 @@ export function CanvasNodeContextMenu({ menu, onClose }: { menu: ContextMenuStat
 
     return (
         <div
-            className="fixed z-[80] min-w-44 overflow-hidden rounded-xl border p-1 shadow-2xl"
+            className={`fixed z-[80] ${canvasContextMenuPanelClass}`}
             data-canvas-no-zoom
             style={{ left: menu.x, top: menu.y, background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}
             onPointerDown={(event) => event.stopPropagation()}
