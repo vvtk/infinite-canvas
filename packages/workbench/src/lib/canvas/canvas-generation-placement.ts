@@ -98,7 +98,6 @@ export function readGenerationPlacement(container: HTMLElement | null, scale: nu
         if (definition?.hidePanel || definition?.panelPresentation === "fullscreen" || node.type === CanvasNodeType.Group) return undefined;
         if (sizes.has(node.id)) return sizes.get(node.id);
         if (!definition?.useBuiltinPanel || !(isGenerationPanelPinned(node, useCanvasPreferencesStore.getState().alwaysShowPanels) || node.id === openNodeId)) return undefined;
-        const reserve = reservedGenerationPanel(node.type);
-        return { width: reserve.width / scale, height: reserve.height / scale };
+        return reservedGenerationPanel(node.type);
     } };
 }

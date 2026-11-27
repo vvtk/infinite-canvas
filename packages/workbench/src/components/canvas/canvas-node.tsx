@@ -359,9 +359,9 @@ export const CanvasNode = React.memo(function CanvasNode({
             {!referenceSelectionState && !isGroup ? <ConnectionHandleDot side="left" visible={hovered || isSelected || isConnecting} onMouseDown={(event) => onConnectStart(event, data.id, "target")} /> : null}
             {!referenceSelectionState && (definition?.hasSourceHandle ?? true) ? <ConnectionHandleDot side="right" visible={hovered || isSelected || isConnecting} onMouseDown={(event) => onConnectStart(event, data.id, "source")} /> : null}
 
-            {/* Counter-scale the panel so its on-screen size stays constant while the canvas zooms. */}
+            {/* Builtin panels follow canvas zoom; custom plugin panels keep their screen size. */}
             {showPanel && !isGroup && renderPanel ? (
-                <div className="absolute left-1/2 top-full z-[70] pt-4" style={{ width: definition?.useBuiltinPanel ? 400 : 600, maxWidth: "calc(100vw - 16px)", transform: `translateX(-50%) scale(${1 / scale})`, transformOrigin: "top center" }} data-node-panel={data.id}>
+                <div className="absolute left-1/2 top-full z-[70] pt-4" style={{ width: definition?.useBuiltinPanel ? 400 : 600, maxWidth: definition?.useBuiltinPanel ? undefined : "calc(100vw - 16px)", transform: definition?.useBuiltinPanel ? "translateX(-50%)" : `translateX(-50%) scale(${1 / scale})`, transformOrigin: "top center" }} data-node-panel={data.id}>
                     {renderPanel(data)}
                 </div>
             ) : null}

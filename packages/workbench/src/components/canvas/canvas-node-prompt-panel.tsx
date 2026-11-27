@@ -1,6 +1,6 @@
 import { useCanvasPreferencesStore } from "@workbench/stores/use-canvas-preferences-store";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { ArrowUp, LoaderCircle, Maximize2, Pin, PinOff, Square } from "lucide-react";
+import { ArrowUp, LoaderCircle, Maximize2, Pin, PinOff, Play, Square } from "lucide-react";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@infinite-canvas/plugin-sdk/ui/tooltip";
 import { toast } from "sonner";
@@ -53,6 +53,8 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
     const nodeConfig = buildNodeConfig(globalConfig, node, mode);
     // 固定宽高比的节点只保留分辨率选择，尺寸统一按该比例换算，一次生成一张。
     const config = fixedRatio ? { ...nodeConfig, size: computeMediaSize(inferMediaScale(nodeConfig.size) === "auto" ? "2k" : inferMediaScale(nodeConfig.size), fixedRatio), count: "1" } : nodeConfig;
+    const compact = mode === "image";
+    const generationLabel = mode === "image" && !fixedRatio && hasImageResult(node) ? "追加图片" : "生成";
     const hasTextContent = mode === "text" && Boolean(node.metadata?.content);
     const hasImageContent = mode === "image" && Boolean(node.metadata?.storageKey || node.metadata?.content);
     const canUseReferences = mentionReferences.some((reference) => reference.nodeId !== node.id && (mode === "audio" ? reference.kind === "text" : mode !== "text" || reference.kind === "text" || reference.kind === "image"));
@@ -100,13 +102,13 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
     return (
         <div
             data-canvas-no-zoom
-            className="rounded-2xl border p-3 shadow-2xl backdrop-blur"
+            className="relative rounded-2xl border p-3 shadow-2xl backdrop-blur"
             style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}
             onMouseDown={(event) => event.stopPropagation()}
             onPointerDown={(event) => event.stopPropagation()}
             onWheel={(event) => event.stopPropagation()}
         >
-            <div className="mb-1 flex justify-end">
+            <div className="absolute right-2 top-2 z-10 flex justify-end">
                 <button type="button" className="rounded p-1 hover:bg-black/5 dark:hover:bg-white/10" aria-label={panelPinned ? "取消固定面板" : "固定面板"} title={panelPinned ? "取消固定面板" : "固定面板"} aria-pressed={Boolean(panelPinned)} onClick={() => { onConfigChange(node.id, { panelPinned: !panelPinned }); if (panelPinned) ctx.closePanel(); }}>
                     {panelPinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
                 </button>
@@ -117,25 +119,27 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
                 references={mentionReferences}
                 onChange={updatePrompt}
                 onSubmit={submit}
-                className="thin-scrollbar h-24 w-full cursor-text resize-none rounded-xl px-3 py-2 text-sm leading-5 outline-none"
+                className="thin-scrollbar min-h-[80px] max-h-[200px] w-full cursor-text resize-none overscroll-contain rounded-xl px-3 py-2 text-sm leading-5 outline-none"
                 style={{ background: "transparent", color: theme.node.text }}
                 placeholder={promptPlaceholder}
             />
 
             <div className="mt-2 grid min-w-0 grid-cols-2 items-center gap-2">
-                <div className="col-span-full flex min-w-0 flex-wrap items-center gap-2">
-                    <Tooltip><TooltipTrigger asChild>
-                        <Button type="button" variant="ghost" size="icon-sm" className="shrink-0 rounded-full" style={{ color: theme.node.text }} onClick={openExpandedEditor} aria-label="放大编辑"><Maximize2 className="size-3.5" /></Button>
-                    </TooltipTrigger><TooltipContent>放大编辑</TooltipContent></Tooltip>
-                    <CanvasPromptLibrary onSelect={updatePrompt} />
+                <div className={compact ? "col-span-full grid min-w-0 grid-cols-[auto_minmax(0,1fr)_minmax(0,1.15fr)] items-center gap-2" : "col-span-full flex min-w-0 flex-wrap items-center gap-2"}>
+                    <div className="flex shrink-0 items-center gap-1">
+                        <Tooltip><TooltipTrigger asChild>
+                            <Button type="button" variant="ghost" size="icon-sm" className="shrink-0 rounded-full" style={{ color: theme.node.text }} onClick={openExpandedEditor} aria-label="放大编辑"><Maximize2 className="size-3.5" /></Button>
+                        </TooltipTrigger><TooltipContent>放大编辑</TooltipContent></Tooltip>
+                        <CanvasPromptLibrary onSelect={updatePrompt} />
+                    </div>
                     {mode === "image" ? (
                         <>
-                            <ModelPicker config={config} value={config.model} onChange={(model) => onConfigChange(node.id, { model })} capability="image" onMissingConfig={() => openConfigDialog(true)} fullWidth className="min-w-0 flex-[1_1_10rem]" />
+                            <ModelPicker config={config} value={config.model} onChange={(model) => onConfigChange(node.id, { model })} capability="image" onMissingConfig={() => openConfigDialog(true)} fullWidth className="h-8 min-w-0 rounded-full" />
                             <CanvasImageSettingsPopover
                                 config={config}
                                 fixedRatio={fixedRatio}
                                 placement="topLeft"
-                                buttonClassName="!h-10 !max-w-full !justify-start !rounded-full !px-3"
+                                buttonClassName="!h-8 !w-full !min-w-0 !justify-start !rounded-full !px-2.5"
                                 onConfigChange={(key, value) => onConfigChange(node.id, key === "count" ? { count: Number(value) || 1 } : { [key]: value })}
                                 onMissingConfig={() => openConfigDialog(true)}
                                 onOpenChange={onImageSettingsOpenChange}
@@ -163,7 +167,7 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
                     className="col-span-full h-9 w-full rounded-lg px-3"
                     disabled={!isRunning && !prompt && !canUseReferences}
                     onClick={() => (isRunning ? void ctx.commands.execute(nodeStop, { nodeId: node.id, confirm: true }, { scope: ctx.scope }).catch(report) : submit())}
-                    aria-label={(isRunning ? "停止生成" : "生成")}
+                    aria-label={isRunning ? "停止生成" : generationLabel}
                 >
                     <span className="flex items-center gap-1.5">
                         {isRunning ? (
@@ -173,7 +177,7 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
                                 <span className="text-xs font-medium">停止</span>
                             </>
                         ) : (
-                            <><ArrowUp className="size-4" /><span>生成</span></>
+                            <>{compact ? <Play className="size-4" /> : <ArrowUp className="size-4" />}<span>{generationLabel}</span></>
                         )}
                     </span>
                 </Button>
@@ -231,4 +235,10 @@ function audioConfigPatch(key: CanvasAudioSettingKey, value: string) {
     if (key === "audioFormat") return { audioFormat: value };
     if (key === "audioSpeed") return { audioSpeed: value };
     return { audioInstructions: value };
+}
+
+function hasImageResult(node: ReadonlyCanvasNode) {
+    return node.type === "image"
+        && Boolean(node.metadata?.generationType || node.metadata?.images?.length)
+        && Boolean(node.metadata?.storageKey || node.metadata?.content || node.metadata?.images?.some((image) => image.storageKey || image.content));
 }
