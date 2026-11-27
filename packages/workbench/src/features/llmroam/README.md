@@ -11,7 +11,7 @@
 `cloud-bridge.ts` 导出 `initializeAccountSession`、`accountCloudAdapter`、`bootstrapAccount`、`cleanupAccount`、`logoutAccount`。
 `accountCloudAdapter` 提供 `request<T>(path, body?, method?, signal?)`、`getSession()`、`subscribe(listener)` 和 `systemChannelChanged(): Promise<void>`。管理员写入系统渠道成功后可直接调用 `accountCloudAdapter.systemChannelChanged()`，强制发起新的快照读取（不会复用写入前的在途请求），丢弃被替代读取的迟到结果，并自动应用未覆盖默认值，保留个人覆盖和私人渠道。快照为 `{ key, userId, admin }`；身份、授权或清理改变代次，普通资料/权限刷新保留代次并通知订阅者。默认请求绑定当前会话；退出接口使用独立请求完成服务端 cookie 清除。
 
-`ui.tsx` 导出 `AccountActions`、`AccountPage`、`AccountChannels`。主任务需添加 workbench package exports，接入 `/account` 路由和导航。管理员入口使用 `/admin`，权限以会话返回的 `isAdmin` / `role` 为依据；后端仍需执行鉴权。
+`ui.tsx` 提供 `AccountActions` 和设置弹窗中的 `AccountSettings`、`AccountSystemChannel`。旧 `/account` 链接打开设置弹窗的「个人中心」。管理员入口使用 `/admin`，权限以会话返回的 `isAdmin` / `role` 为依据；后端仍需执行鉴权。
 
 系统渠道读取 `/api/system-channel`，模型凭据通过 `/api/auth/credentials` 取得，按现有分组渠道 adapter 保存；私人渠道沿用相同 adapter 和现有渠道编辑器。启动、刷新系统配置、模型列表变化和切回账号渠道时自动应用可表示的默认值与个人覆盖。自动应用只处理空选择或账号渠道选择，保留私人渠道选择和其对应参数。用户明确点击「使用系统渠道」才切换全部能力的模型。后端模型列表中的旧脚本源码不作为 v1 调用脚本执行。
 
@@ -26,7 +26,7 @@
 - 文本：`textModel`、`reasoningEffort`。
 - 音频：`audioModel`、`audioVoice`、`audioFormat`、`audioSpeed`、`audioInstructions`。
 
-使用系统渠道时，在现有生成面板修改以上参数/模型会保存个人覆盖；私人渠道的编辑不保存成系统覆盖。账号页也可编辑、逐项恢复或全部恢复系统默认。没有覆盖的项跟随下一次配置刷新，缺少服务默认值的参数使用当前 v1 的内置默认值。被禁用或凭据模型列表不包含的模型保留偏好记录，但活动选择清空，不能静默改用其他模型。
+使用系统渠道时，在现有生成面板修改以上参数/模型会保存个人覆盖；私人渠道的编辑不保存成系统覆盖。「系统渠道」设置标签也可编辑、逐项恢复或全部恢复系统默认。没有覆盖的项跟随下一次配置刷新，缺少服务默认值的参数使用当前 v1 的内置默认值。被禁用或凭据模型列表不包含的模型保留偏好记录，但活动选择清空，不能静默改用其他模型。
 
 没有等价 v1 schema、因此不持久化或应用的旧字段：
 
@@ -40,5 +40,3 @@
 退出顺序：`logoutAccount()` 先中止当前会话信号，保留身份快照，随后等待服务端 `/api/auth/logout` 成功响应、本地渠道凭据移除和个人偏好保存。全部完成后才 `clearSession()` 广播 guest，主入口此时立即隐藏旧 UI、停止同步并 reload 是安全的。失败不广播 guest，错误写入 `useUserStore.error` 并由账号动作提示；可再次调用退出。失败期间旧会话信号保持 aborted，新旧云请求均不能回填；独立的退出 POST 仍可重试。`initializeAccountSession()` 忽略这类主动取消，不把它当作离线会话。普通过期 401 仍按既有规则失效；已取消请求的迟到 401 不触发身份广播。
 
 会话重检：主入口 focus / visibility 可直接调用 `initializeAccountSession()`，并发检查共用请求。已认证账号遇网络/服务错误时保留 user、authenticated 状态与 key，只更新可重试错误；只有确认会话失效才切换 guest。guest 的 `clearSession()` 是幂等操作，不轮换 guest key；guest 401 也不重复派发过期事件，避免命名空间 reload 循环。
-
-`AccountPage` 接受可选 `hidePrivateChannels?: boolean`（默认 false）和 `dataManagementLink?: ReactNode`。Web 可用公共站点设置隐藏整个私人渠道列表、新建与配置入口；系统渠道和账号个人设置仍展示。数据管理入口直接渲染在个人中心标题旁，未传入时无额外入口。独立使用的 `AccountChannels` 也支持相同的隐藏开关，默认行为不变。

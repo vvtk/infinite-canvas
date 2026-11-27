@@ -16,7 +16,7 @@ import { listCallScripts, useCallScriptStore } from "@workbench/stores/use-call-
 import { ConfigAppearance } from "./config-appearance";
 import { ConfigChannels } from "./config-channels";
 import { ConfigCanvasPreferences } from "./config-canvas-preferences";
-import { AccountChannels, AccountSettings } from "@workbench/features/llmroam/ui";
+import { AccountSettings, AccountSystemChannel } from "@workbench/features/llmroam/ui";
 import { accountChannelPrefix } from "@workbench/features/llmroam/credentials";
 import { ConfigExternalAgent } from "./config-external-agent";
 import { ConfigLocalProxy } from "./config-local-proxy";
@@ -30,7 +30,7 @@ import styles from "./app-config-modal.module.css";
 type SettingsTab = { id: string; title: string; icon: ReactNode; page?: boolean; hidden?: boolean; Content: (props: { signal: AbortSignal }) => ReactNode };
 const allTabs: SettingsTab[] = [
     { id: "builtin:account", title: "个人中心", icon: <UserRound className="size-[18px]" />, Content: AccountSettings },
-    { id: "builtin:system-channel", title: "系统渠道", icon: <Server className="size-[18px]" />, Content: () => <AccountChannels hidePrivateChannels /> },
+    { id: "builtin:system-channel", title: "系统渠道", icon: <Server className="size-[18px]" />, Content: AccountSystemChannel },
     { id: "builtin:channels", title: "私人渠道", icon: <SlidersHorizontal className="size-[18px]" />, page: true, Content: ConfigChannels },
     { id: "builtin:external-agent", title: "Agent配置", icon: <Bot className="size-[18px]" />, Content: ConfigExternalAgent },
     { id: "builtin:plugins", title: "插件", icon: <Puzzle className="size-[18px]" />, page: true, Content: ConfigPlugins },
