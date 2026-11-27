@@ -1,3 +1,4 @@
+import { useCanvasPreferencesStore } from "@workbench/stores/use-canvas-preferences-store";
 import { PluginBoundary } from "@workbench/components/plugins/plugin-contributions";
 import { nodes } from "@infinite-canvas/plugin-sdk/builtin";
 import { canvasBinding } from "@workbench/lib/plugins/runtime";
@@ -78,6 +79,7 @@ export const CanvasNode = React.memo(function CanvasNode({
     onContextMenu,
 }: CanvasNodeProps) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const hideImageBackground = useCanvasPreferencesStore(state => state.hideImageBackground);
 
     const [hovered, setHovered] = useState(false);
     const registryVersion = useNodeRegistryVersion((state) => state.version);
@@ -96,6 +98,8 @@ export const CanvasNode = React.memo(function CanvasNode({
     let appearance: CanvasNodeAppearance = { background: "fill", border: "normal", bottomGradient: true };
     const declaredAppearance = definition?.appearance;
     try { if (declaredAppearance) appearance = typeof declaredAppearance === "function" ? declaredAppearance(data) : declaredAppearance; } catch { /* 失败的外观贡献沿用完整卡片外观。 */ }
+    const hasImageContent = data.type === CanvasNodeType.Image && Boolean(data.metadata?.storageKey || data.metadata?.content);
+    if (hasImageContent) appearance = { ...appearance, background: hideImageBackground ? "transparent" : "fill", border: hideImageBackground ? "none" : "normal" };
     const background = isGroup || appearance.background === "transparent" ? "transparent" : theme.node.fill;
     const isActive = isConnectionTarget || isSelected || isFocusRelated;
     const titleInputRef = useRef<HTMLInputElement>(null);
@@ -398,6 +402,7 @@ function ResizeHandle({ corner, onMouseDown }: { corner: ResizeCorner; onMouseDo
 
 function ConnectionHandleDot({ side, visible, onMouseDown }: { side: "left" | "right"; visible: boolean; onMouseDown: (event: React.MouseEvent) => void }) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const hideImageBackground = useCanvasPreferencesStore(state => state.hideImageBackground);
 
     return (
         <div
