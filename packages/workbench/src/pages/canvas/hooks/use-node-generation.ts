@@ -438,7 +438,9 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
                     connectionsRef.current.some((edge) => edge.fromNodeId === nodeId && edge.toNodeId === node.id))
                 : undefined;
             if (connectedOutput && (generationRequestsRef.current.has(connectedOutput.id) || connectedOutput.metadata?.status === NODE_STATUS_LOADING || connectedOutput.metadata?.tasks?.length)) throw new PluginError("PLUGIN_INACTIVE");
-            const target = connectedOutput ?? (sourceNode.type === mode ? sourceNode : createCanvasNode(mode, {
+            const hasExistingResult = Boolean(sourceNode.metadata?.content?.trim() || sourceNode.metadata?.storageKey);
+            const createResultNode = mode !== "image" && hasExistingResult && generationConfig.nodeRegenerateBehavior !== "overwrite";
+            const target = connectedOutput ?? (sourceNode.type === mode && !createResultNode ? sourceNode : createCanvasNode(mode, {
                 x: sourceNode.position.x + sourceNode.width + 96 + getNodeSpec(mode).width / 2,
                 y: sourceNode.position.y + sourceNode.height / 2,
             }));
