@@ -11,17 +11,19 @@ import { findGroupModel, modelOptionLabel, modelOptionName, selectableModelsByCa
 
 type ModelPickerProps = {
     id?: string;
-    config: AiConfig;
+    disabled?: boolean;
     value?: string;
     onChange: (model: string) => void;
     capability?: ModelCapability;
     className?: string;
     fullWidth?: boolean;
     placeholder?: string;
-    onMissingConfig?: () => void;
-};
+} & (
+    | { config: AiConfig; catalog?: never; onMissingConfig?: () => void }
+    | { catalog: readonly string[]; config?: never; onMissingConfig?: never }
+);
 
-export function ModelPicker({ id, config, value, onChange, capability, className, fullWidth = false, placeholder, onMissingConfig }: ModelPickerProps) {
+export function ModelPicker({ id, config, catalog, value, onChange, capability, className, fullWidth = false, placeholder, onMissingConfig, disabled }: ModelPickerProps) {
     const pickerId = useId();
     const triggerRef = useRef<HTMLButtonElement>(null);
     const searchInput = useRef<HTMLInputElement>(null);
@@ -31,12 +33,15 @@ export function ModelPicker({ id, config, value, onChange, capability, className
     const [align, setAlign] = useState<"start" | "end">("start");
     const [search, setSearch] = useState("");
     const [activeIndex, setActiveIndex] = useState(0);
-    const options = useMemo(() => Array.from(new Set([...(config.channelMode === "local" && !capability ? [value] : []), ...selectableModelsByCapability(config, capability)].filter((model): model is string => Boolean(model)))), [capability, config, value]);
-    const keyword = search.toLowerCase();
-    const visibleOptions = useMemo(() => keyword ? options.filter((model) => `${modelOptionName(model)} ${modelProviderLabel(config, model)}`.toLowerCase().includes(keyword)) : options, [config, keyword, options]);
+    const options = useMemo(() => catalog ? ["", ...catalog] : Array.from(new Set([
+        ...(config.channelMode === "local" && !capability ? [value] : []), ...selectableModelsByCapability(config, capability),
+    ].filter((model): model is string => Boolean(model)))), [capability, catalog, config, value]);
+    const keyword = search.trim().toLowerCase();
+    const visibleOptions = useMemo(() => keyword ? options.filter((model) => `${optionLabel(model, Boolean(catalog))} ${modelProviderLabel(config, model)}`.toLowerCase().includes(keyword)) : options, [catalog, config, keyword, options]);
     const current = value || "";
     const selected = current && options.includes(current) ? current : "";
     const pickerPlaceholder = placeholder || "选择模型";
+    const displayName = selected ? optionLabel(selected, Boolean(catalog)) : current && catalog ? `${current}（当前不可用）` : current ? "请先选择模型" : pickerPlaceholder;
 
     useEffect(() => {
         const closeOtherPicker = (event: Event) => {
@@ -61,7 +66,7 @@ export function ModelPicker({ id, config, value, onChange, capability, className
         <Popover
             open={open}
             onOpenChange={(nextOpen) => {
-                if (nextOpen && !options.length && config.channelMode === "local" && onMissingConfig) {
+                if (nextOpen && !options.length && config?.channelMode === "local" && onMissingConfig) {
                     onMissingConfig();
                     return;
                 }
@@ -85,18 +90,19 @@ export function ModelPicker({ id, config, value, onChange, capability, className
                 <button
                     id={id}
                     ref={triggerRef}
+                    disabled={disabled}
                     type="button"
                     className={cn(
-                        "flex h-8 max-w-full items-center justify-between gap-2 rounded-md border border-input bg-transparent px-2.5 text-sm font-normal transition-colors outline-none select-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 data-[state=open]:border-ring data-[state=open]:ring-2 data-[state=open]:ring-ring/20 dark:bg-input/30 dark:hover:bg-input/50 [&_svg]:shrink-0",
+                        "flex h-8 max-w-full items-center justify-between gap-2 rounded-md border border-input bg-transparent px-2.5 text-sm font-normal transition-colors outline-none select-none disabled:opacity-50 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 data-[state=open]:border-ring data-[state=open]:ring-2 data-[state=open]:ring-ring/20 dark:bg-input/30 dark:hover:bg-input/50 [&_svg]:shrink-0",
                         fullWidth ? "w-full min-w-0" : "w-fit min-w-[9rem]",
                         className,
                     )}
                     onMouseDown={(event) => event.stopPropagation()}
                     onPointerDown={(event) => event.stopPropagation()}
-                    title={selected ? modelOptionLabel(config, selected) : pickerPlaceholder}
+                    title={selected && config ? modelOptionLabel(config, selected) : catalog && current ? current : pickerPlaceholder}
                 >
                     <ModelIcon model={selected} />
-                    <span className="min-w-0 flex-1 truncate text-left">{selected ? modelOptionName(selected) : current ? "请先选择模型" : pickerPlaceholder}</span>
+                    <span className="min-w-0 flex-1 truncate text-left">{displayName}</span>
                     <ChevronDownIcon className="pointer-events-none size-4 text-muted-foreground" />
                 </button>
             </PopoverTrigger>
@@ -131,7 +137,7 @@ export function ModelPicker({ id, config, value, onChange, capability, className
                             } else if (event.key === "ArrowUp") {
                                 event.preventDefault();
                                 moveActive(-1);
-                            } else if (event.key === "Enter" && visibleOptions[activeIndex]) {
+                            } else if (event.key === "Enter" && visibleOptions[activeIndex] !== undefined) {
                                 event.preventDefault();
                                 choose(visibleOptions[activeIndex]);
                             }
@@ -152,19 +158,23 @@ export function ModelPicker({ id, config, value, onChange, capability, className
                             onMouseEnter={() => setActiveIndex(index)}
                             onClick={() => choose(model)}
                         >
-                            <ModelIcon model={model} />
+                            {model ? <ModelIcon model={model} /> : <span className="size-4 shrink-0" aria-hidden="true" />}
                             <span className="min-w-0 flex-1">
-                                <span className="block truncate">{modelOptionName(model)}</span>
+                                <span className="block truncate">{optionLabel(model, Boolean(catalog))}</span>
                                 {modelProviderLabel(config, model) ? <span className="block truncate text-xs text-muted-foreground">{modelProviderLabel(config, model)}</span> : null}
                             </span>
                             {model === current ? <CheckIcon className="size-4 shrink-0" /> : null}
                         </button>
                     ))}
-                    {visibleOptions.length ? null : <div className="px-2 py-3 text-sm text-muted-foreground">{options.length ? "没有匹配的模型" : emptyModelLabel(config, capability)}</div>}
+                    {visibleOptions.length ? null : <div className="px-2 py-3 text-sm text-muted-foreground">{options.length ? "没有匹配的模型" : config ? emptyModelLabel(config, capability) : "暂无可用模型"}</div>}
                 </div>
             </PopoverContent>
         </Popover>
     );
+}
+
+function optionLabel(model: string, systemCatalog: boolean) {
+    return model ? systemCatalog ? model : modelOptionName(model) : "不选择模型";
 }
 
 function emptyModelLabel(config: AiConfig, capability?: ModelCapability) {
@@ -173,7 +183,7 @@ function emptyModelLabel(config: AiConfig, capability?: ModelCapability) {
     return config.models.length ? `暂无匹配的${label}模型` : "请先到配置里添加渠道和模型";
 }
 
-function modelProviderLabel(config: AiConfig, model: string) {
-    const found = findGroupModel(config, model);
+function modelProviderLabel(config: AiConfig | undefined, model: string) {
+    const found = config && findGroupModel(config, model);
     return found ? `${found.channel.name}-${found.group.name}` : "";
 }

@@ -1,22 +1,13 @@
-import { Check } from "lucide-react";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@infinite-canvas/plugin-sdk/ui/select";
 import { Textarea } from "@infinite-canvas/plugin-sdk/ui/textarea";
-import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import { useId, useState } from "react";
-import type { ModelCapability } from "@infinite-canvas/shared/models";
 import { ModelPicker } from "@workbench/components/model-picker";
 import { generationOptionCatalog, normalizeGenerationOptions, type GenerationOptionCategory } from "@workbench/lib/generation-options";
 import { useConfigStore } from "@workbench/stores/use-config-store";
+import { DefaultModelFields, PreferenceChip } from "./generation-preference-controls";
 import styles from "./app-config-modal.module.css";
-
-const modelGroups: { capability: ModelCapability; modelKey: "imageModel" | "videoModel" | "textModel" | "audioModel"; label: string }[] = [
-    { capability: "image", modelKey: "imageModel", label: "默认生图模型" },
-    { capability: "video", modelKey: "videoModel", label: "默认视频模型" },
-    { capability: "text", modelKey: "textModel", label: "默认文本模型" },
-    { capability: "audio", modelKey: "audioModel", label: "默认音频模型" },
-];
 
 export function ConfigPreferences() {
     const sectionId = useId();
@@ -46,15 +37,9 @@ export function ConfigPreferences() {
         } else updateOptions(category, [...current, { value: text, label: label.trim() || (category === "imageCount" ? `${text} 张` : text), enabled: true }]);
     };
     return <>
-        <section aria-labelledby={sectionId} className="mb-4">
-            <h3 id={sectionId} className="mb-2 text-sm font-semibold">默认模型</h3>
-            <div className="grid gap-4 md:grid-cols-2">
-                {modelGroups.map(({ capability, modelKey, label }) => <div key={modelKey} className="mb-6 min-w-0">
-                    <label htmlFor={`${sectionId}-${modelKey}`} className="mb-2 block w-fit text-sm leading-[22px]">{label}</label>
-                    <ModelPicker id={`${sectionId}-${modelKey}`} config={config} value={config[modelKey]} onChange={(model) => updateConfig(modelKey, model)} capability={capability} fullWidth />
-                </div>)}
-            </div>
-        </section>
+        <div className="mb-10">
+            <DefaultModelFields renderPicker={({ id, key, capability }) => <ModelPicker id={id} config={config} value={config[key]} onChange={model => updateConfig(key, model)} capability={capability} fullWidth />} />
+        </div>
         <section aria-labelledby={`${sectionId}-options`} className="mb-8">
             <h3 id={`${sectionId}-options`} className="mb-1 text-sm font-semibold">生成可选项</h3>
             <p className="mb-4 text-sm leading-[22px] text-(--channel-tertiary)">决定创作页和画布参数弹窗里出现哪些选项；具体使用哪一个仍在参数弹窗里选择。点击标签即可添加或移除，至少保留一个。</p>
@@ -154,21 +139,13 @@ function OptionCategoryEditor({ label, options, namePlaceholder, valuePlaceholde
             </div>
         </div>
         <div className="flex flex-wrap gap-1.5">
-            {options.map((option) => <button
+            {options.map((option) => <PreferenceChip
                 key={option.value}
-                type="button"
-                aria-pressed={option.enabled}
+                selected={option.enabled}
                 disabled={option.enabled && enabled <= 1}
                 title={option.enabled ? enabled <= 1 ? "至少保留一个可选项" : "点击移除" : "点击添加"}
-                className={cn(
-                    "inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-xs transition disabled:cursor-not-allowed disabled:opacity-60",
-                    option.enabled ? "border-foreground/25 bg-muted text-foreground" : "border-dashed text-muted-foreground hover:border-foreground/30 hover:text-foreground",
-                )}
                 onClick={() => onToggle(option.value)}
-            >
-                {option.enabled ? <Check className="size-3" aria-hidden="true" /> : null}
-                {option.label}
-            </button>)}
+            >{option.label}</PreferenceChip>)}
         </div>
         {adding ? <form className="mt-2 flex flex-wrap items-center gap-1.5" onSubmit={submit}>
             <Input className="h-8 w-32" aria-label={`${label}选项名称`} placeholder={namePlaceholder} value={name} onChange={(event) => setName(event.target.value)} />

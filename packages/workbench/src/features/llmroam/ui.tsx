@@ -1,3 +1,5 @@
+import { DefaultModelFields } from "@workbench/components/layout/generation-preference-controls";
+import { ModelPicker } from "@workbench/components/model-picker";
 import { useSiteSettings } from "@workbench/services/site-settings";
 import { useCanvasPreferencesStore } from "@workbench/stores/use-canvas-preferences-store";
 import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
@@ -14,7 +16,7 @@ import { loginAccount, initializeAccountSession, useUserStore } from "./session"
 import { logoutAccount } from "./cloud-bridge";
 import { revokeAccountCredentials } from "./credentials";
 import { getSession } from "./session-context";
-import { activateSystemChannel, refreshSystemChannel, useSystemChannelStore, systemSelectionKeys, systemPreferenceKeys, updateSystemPreference, resetSystemPreferences, type SystemPreferenceKey } from "./system-channel";
+import { activateSystemChannel, refreshSystemChannel, useSystemChannelStore, systemPreferenceKeys, updateSystemPreference, resetSystemPreferences, type SystemPreferenceKey } from "./system-channel";
 
 function report(error: unknown) {
     if (error instanceof Error && error.name === "AbortError") return;
@@ -210,8 +212,7 @@ export function AccountSystemChannel() {
     </div>;
 }
 
-const preferenceLabels: Record<SystemPreferenceKey, string> = {
-    imageModel: "默认生图模型", videoModel: "默认视频模型", textModel: "默认文本模型", audioModel: "默认音频模型",
+const preferenceLabels: Record<typeof systemPreferenceKeys[number], string> = {
     quality: "图片质量", size: "图片比例", background: "图片背景", count: "图片数量", canvasImageCount: "画布图片数量",
     videoSize: "视频尺寸", videoSeconds: "视频时长", vquality: "视频质量", videoGenerateAudio: "视频生成音频", videoWatermark: "视频水印", videoMode: "视频模式",
     audioVoice: "音色", audioFormat: "音频格式", audioSpeed: "语速", audioInstructions: "音频指令", reasoningEffort: "推理强度",
@@ -222,32 +223,24 @@ function SystemPreferencesForm() {
     const id = useId();
     if (!snapshot) return null;
 
-    const renderField = (field: SystemPreferenceKey) => {
-        const value = String(overrides[field] ?? snapshot.data.defaults[field] ?? defaultConfig[field]);
-        const overridden = Object.hasOwn(overrides, field);
-        const modelField = systemSelectionKeys.some(key => key === field);
-        const models = modelField ? snapshot.data.models.filter(model => `${model.capability}Model` === field && snapshot.data.enabledModels.includes(model.name)) : [];
+    const fieldValue = (field: SystemPreferenceKey) => String(overrides[field] ?? snapshot.data.defaults[field] ?? defaultConfig[field]);
+    const isOverridden = (field: SystemPreferenceKey) => Object.hasOwn(overrides, field);
+    const update = (field: SystemPreferenceKey, value: string | undefined) => void updateSystemPreference(field, value).catch(report);
+    const status = (field: SystemPreferenceKey) => developerMode && <span className="ml-1 text-xs text-muted-foreground">{isOverridden(field) ? "个人覆盖" : "跟随系统"}</span>;
+    const reset = (field: SystemPreferenceKey) => isOverridden(field) && <Button className="mt-2" variant="ghost" size="sm" disabled={!preferencesReady} onClick={() => update(field, undefined)}>恢复系统默认</Button>;
+    const renderField = (field: typeof systemPreferenceKeys[number]) => {
+        const value = fieldValue(field);
         const choices = field === "reasoningEffort" ? ["auto", "low", "medium", "high", "xhigh"] : field === "videoGenerateAudio" || field === "videoWatermark" ? ["true", "false"] : null;
         const fieldId = `${id}-${field}`;
-        const update = (next: string | undefined) => void updateSystemPreference(field, next).catch(report);
         return <div key={field} className="min-w-0 space-y-2 text-sm">
-            <label htmlFor={fieldId} className="mb-2 block w-fit leading-[22px]">{preferenceLabels[field]} {developerMode && <span className="text-xs text-muted-foreground">{overridden ? "个人覆盖" : "跟随系统"}</span>}</label>
-            {modelField ? (
-                <Select disabled={!preferencesReady} value={value ? `model:${value}` : "none"} onValueChange={next => update(next === "none" ? "" : next.slice("model:".length))}>
-                    <SelectTrigger id={fieldId} className="w-full min-w-0"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                        <SelectItem value="none">不选择模型</SelectItem>
-                        {value && !models.some(model => model.name === value) && <SelectItem disabled value={`model:${value}`}>{value}（当前不可用）</SelectItem>}
-                        {models.map(model => <SelectItem key={model.name} value={`model:${model.name}`}>{model.name}</SelectItem>)}
-                    </SelectContent>
-                </Select>
-            ) : choices ? (
-                <Select disabled={!preferencesReady} value={value} onValueChange={update}>
+            <label htmlFor={fieldId} className="mb-2 block w-fit leading-[22px]">{preferenceLabels[field]}{status(field)}</label>
+            {choices ? (
+                <Select disabled={!preferencesReady} value={value} onValueChange={next => update(field, next)}>
                     <SelectTrigger id={fieldId} className="w-full min-w-0"><SelectValue /></SelectTrigger>
                     <SelectContent>{choices.map(option => <SelectItem key={option} value={option}>{option}</SelectItem>)}</SelectContent>
                 </Select>
-            ) : <Input id={fieldId} disabled={!preferencesReady} value={value} onChange={event => update(event.target.value)} />}
-            {overridden && <Button variant="ghost" size="sm" disabled={!preferencesReady} onClick={() => update(undefined)}>恢复系统默认</Button>}
+            ) : <Input id={fieldId} disabled={!preferencesReady} value={value} onChange={event => update(field, event.target.value)} />}
+            {reset(field)}
         </div>;
     };
 
@@ -259,10 +252,13 @@ function SystemPreferencesForm() {
             </div>
             <p className="text-sm text-muted-foreground">设置保存在当前账号的本机浏览器。未覆盖项跟随系统默认值，自动应用时跳过私人渠道。</p>
         </div>
-        <div className="space-y-3">
-            <h4 className="text-sm font-semibold">默认模型</h4>
-            <div className="grid gap-x-4 gap-y-8 md:grid-cols-2">{systemSelectionKeys.map(renderField)}</div>
-        </div>
+        <DefaultModelFields
+            renderPicker={({ id, key, capability }) => <ModelPicker id={id} fullWidth disabled={!preferencesReady}
+                catalog={snapshot.data.models.filter(model => model.capability === capability && snapshot.data.enabledModels.includes(model.name)).map(model => model.name)}
+                value={fieldValue(key)} onChange={next => update(key, next)} />}
+            renderStatus={({ key }) => status(key)}
+            renderAction={({ key }) => reset(key)}
+        />
         <div className="space-y-3">
             <h4 className="text-sm font-semibold">生成参数</h4>
             <div className="grid gap-4 md:grid-cols-2">{systemPreferenceKeys.map(renderField)}</div>
