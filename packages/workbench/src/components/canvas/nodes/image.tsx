@@ -1,3 +1,4 @@
+import { useCanvasPreferencesStore } from "@workbench/stores/use-canvas-preferences-store";
 import { nodeContentScale } from "@workbench/lib/canvas/canvas-node-size";
 import { ContextMenu } from "radix-ui";
 import { useEffect, useState, useSyncExternalStore } from "react";
@@ -139,6 +140,7 @@ export function ImageContent({ ctx }: CanvasNodeContentProps) {
 }
 
 function ExpandedImageCard({ node, image, index, scope, onView, onSetPrimary, onDuplicate, onDownload, onRetry, onDelete }: { node: ReadonlyCanvasNode; image: ImageSlot; index: number; scope: ScopeBinding; onView: () => void; onSetPrimary: () => void; onDuplicate: () => void; onDownload: () => void; onRetry: () => void; onDelete: () => void }) {
+    const hideImageBackground = useCanvasPreferencesStore(state => state.hideImageBackground);
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const resource = readNodeResource(node, "render", scope, image.id);
     const hasImage = resource?.kind === "image";
@@ -158,13 +160,13 @@ function ExpandedImageCard({ node, image, index, scope, onView, onSetPrimary, on
 
     return (
         <ContextMenu.Root><ContextMenu.Trigger asChild><div
-            className={`absolute z-20 overflow-hidden rounded-3xl ${hasImage ? "" : "border shadow-[0_18px_50px_rgba(28,25,23,.18)]"}`}
+            className={`absolute z-20 overflow-hidden rounded-3xl ${hasImage ? (hideImageBackground ? "" : "border-2") : "border shadow-[0_18px_50px_rgba(28,25,23,.18)]"}`}
             style={{
                     left: x,
                     top: y,
                     width: node.width,
                     height: node.height,
-                    background: "transparent",
+                    background: hasImage && !hideImageBackground ? theme.node.fill : "transparent",
                     borderColor: theme.node.stroke,
                     "--batch-from-x": `${-x}px`,
                     "--batch-from-y": `${-y}px`,

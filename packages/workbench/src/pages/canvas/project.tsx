@@ -1,3 +1,5 @@
+import { isGenerationPanelPinned } from "@workbench/lib/canvas/canvas-generation-placement";
+import { useCanvasPreferencesStore } from "@workbench/stores/use-canvas-preferences-store";
 import { WORKFLOW_DRAG_TYPE } from "@workbench/lib/canvas/tutorial-workflow";
 import { prepareCanvasTutorialInsert } from "@workbench/lib/canvas/tutorial-library";
 import { CANVAS_ASSET_DRAG_TYPE, parseCanvasAssetDrag, resolveCanvasAssetDrag } from "@workbench/lib/canvas/canvas-asset-transfer";
@@ -169,6 +171,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
 
     const currentProject = useCanvasStore((state) => state.projects.find((project) => project.id === projectId));
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const alwaysShowPanels = useCanvasPreferencesStore(state => state.alwaysShowPanels);
     const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
     const { nodes, connections, viewport } = snapshot;
     const setNodes = useCallback((value: SetStateAction<CanvasNodeData[]>) => {
@@ -1173,7 +1176,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                             isConnectionTarget={connectionTargetNodeId === node.id}
                             isConnecting={Boolean(connectingParams)}
                             referenceSelectionState={!referenceConnectedNodeIds ? undefined : node.id === referencePickerNodeId ? "target" : referenceConnectedNodeIds.has(node.id) || !isCanvasReferenceNode(node, nodes) ? "disabled" : "available"}
-                            showPanel={!fullscreenNode && !isNodeResizing && (dialogNodeId === node.id || Boolean(node.metadata?.panelPinned && getNodeDefinition(node.type)?.useBuiltinPanel)) && !referencePickerNodeId && !selectionBox && !getNodeDefinition(node.type)?.hidePanel}
+                            showPanel={!fullscreenNode && !isNodeResizing && (dialogNodeId === node.id || isGenerationPanelPinned(node, alwaysShowPanels)) && !referencePickerNodeId && !selectionBox && !getNodeDefinition(node.type)?.hidePanel}
                             isGroupDropTarget={dropTargetGroupId === node.id}
                             pluginHost={pluginHost}
                             registryVersion={nodeRegistryVersion}

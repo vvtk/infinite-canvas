@@ -1,3 +1,4 @@
+import { useCanvasPreferencesStore } from "@workbench/stores/use-canvas-preferences-store";
 import { useEffect, useState } from "react";
 import { ArrowUp, LoaderCircle, Maximize2, Pin, PinOff, Square } from "lucide-react";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
@@ -38,6 +39,8 @@ type CanvasNodePromptPanelProps = {
 
 export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: CanvasNodePromptPanelProps) {
     const { node, isGenerating: isRunning } = ctx;
+    const alwaysShowPanels = useCanvasPreferencesStore(state => state.alwaysShowPanels);
+    const panelPinned = node.metadata?.panelPinned ?? alwaysShowPanels;
     const nodes = ctx.getNodes();
     const connectedNodes = ctx.getUpstream();
     const mentionReferences = buildNodeMentionReferences(node, nodes, ctx.getConnections(), ctx.scope);
@@ -102,8 +105,8 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
             onWheel={(event) => event.stopPropagation()}
         >
             <div className="mb-1 flex justify-end">
-                <button type="button" className="rounded p-1 hover:bg-black/5 dark:hover:bg-white/10" aria-label={node.metadata?.panelPinned ? "取消固定面板" : "固定面板"} title={node.metadata?.panelPinned ? "取消固定面板" : "固定面板"} aria-pressed={Boolean(node.metadata?.panelPinned)} onClick={() => { onConfigChange(node.id, { panelPinned: !node.metadata?.panelPinned }); if (node.metadata?.panelPinned) ctx.closePanel(); }}>
-                    {node.metadata?.panelPinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
+                <button type="button" className="rounded p-1 hover:bg-black/5 dark:hover:bg-white/10" aria-label={panelPinned ? "取消固定面板" : "固定面板"} title={panelPinned ? "取消固定面板" : "固定面板"} aria-pressed={Boolean(panelPinned)} onClick={() => { onConfigChange(node.id, { panelPinned: !panelPinned }); if (panelPinned) ctx.closePanel(); }}>
+                    {panelPinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
                 </button>
             </div>
             <CanvasNodeReferenceBar nodeId={node.id} scope={ctx.scope} nodes={nodes} connectedNodes={connectedNodes} onDisconnect={onDisconnectReference} onStartSelection={onStartReferenceSelection} />

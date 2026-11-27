@@ -1,3 +1,4 @@
+import { useCanvasPreferencesStore } from "@workbench/stores/use-canvas-preferences-store";
 import { getNodeDefinition } from "@workbench/lib/canvas/node-registry";
 import { CanvasNodeType, type CanvasNodeData } from "@infinite-canvas/shared/canvas/schema/canvas";
 
@@ -24,6 +25,10 @@ type PanelSize = { width: number; height: number };
 type Rect = { left: number; top: number; right: number; bottom: number };
 
 export type GenerationPlacement = { panelSize: (node: CanvasNodeData) => PanelSize | undefined };
+
+export function isGenerationPanelPinned(node: CanvasNodeData, alwaysShowPanels: boolean) {
+    return Boolean(getNodeDefinition(node.type)?.useBuiltinPanel && (node.metadata?.panelPinned ?? alwaysShowPanels));
+}
 
 export function readGenerationPanelSizes(container: HTMLElement | null, scale: number) {
     const sizes = new Map<string, PanelSize>();
@@ -92,7 +97,7 @@ export function readGenerationPlacement(container: HTMLElement | null, scale: nu
         const definition = getNodeDefinition(node.type);
         if (definition?.hidePanel || definition?.panelPresentation === "fullscreen" || node.type === CanvasNodeType.Group) return undefined;
         if (sizes.has(node.id)) return sizes.get(node.id);
-        if (!definition?.useBuiltinPanel || !(node.metadata?.panelPinned || node.id === openNodeId)) return undefined;
+        if (!definition?.useBuiltinPanel || !(isGenerationPanelPinned(node, useCanvasPreferencesStore.getState().alwaysShowPanels) || node.id === openNodeId)) return undefined;
         const reserve = reservedGenerationPanel(node.type);
         return { width: reserve.width / scale, height: reserve.height / scale };
     } };
