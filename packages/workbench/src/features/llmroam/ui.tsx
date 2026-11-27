@@ -22,6 +22,21 @@ function formatCloudStorageGiB(bytes: number) {
     return gibibytes.toLocaleString("zh-CN", { maximumFractionDigits: 2 });
 }
 
+function CloudStorageCard({ usedBytes, quotaBytes }: AccountOverview["storage"]) {
+    const used = Math.max(0, usedBytes);
+    const quota = Math.max(0, quotaBytes);
+    const percent = quota > 0 ? Math.min(100, used / quota * 100) : 0;
+    return <section className="rounded-xl bg-muted p-3">
+        <div className="text-xs text-muted-foreground">云端存储</div>
+        <div className="mt-1 text-xl font-semibold tabular-nums">
+            {formatCloudStorageGiB(used)} / {formatCloudStorageGiB(quota)} GiB
+        </div>
+        <div aria-hidden="true" className="mt-2 h-1.5 overflow-hidden rounded-full bg-border">
+            <div className="h-full rounded-full bg-foreground/70" style={{ width: `${percent}%` }} />
+        </div>
+    </section>;
+}
+
 function report(error: unknown) {
     if (error instanceof Error && error.name === "AbortError") return;
     toast.error(error instanceof Error ? error.message : "操作失败");
@@ -40,6 +55,7 @@ export function parseAccountSettingsSection(hash: string): AccountSettingsSectio
 
 export function AccountActions({ style }: { style?: CSSProperties }) {
     const { user, status, error } = useUserStore();
+    const showStorage = useSiteSettings(state => state.cloudStorageEnabled === true);
     const [busy, setBusy] = useState(false);
     const [open, setOpen] = useState(false);
     const [loginOpen, setLoginOpen] = useState(false);
@@ -82,16 +98,19 @@ export function AccountActions({ style }: { style?: CSSProperties }) {
                     const action = accountAction.current;
                     accountAction.current = null;
                     if (action) queueMicrotask(action);
-                }} align="end" sideOffset={8} className="workbench-dialog z-[1101] w-[304px] max-w-[calc(100vw-16px)] rounded-2xl border border-border bg-popover p-3 text-popover-foreground shadow-2xl">
+                }} align="end" sideOffset={8} className="workbench-dialog z-[1101] max-h-(--radix-dropdown-menu-content-available-height) w-[304px] max-w-[calc(100vw-16px)] overflow-y-auto rounded-2xl border border-border bg-popover p-3 text-popover-foreground shadow-2xl">
                     <DropdownMenu.Label className="flex items-center gap-3 px-2.5 py-2">{avatar}<span className="min-w-0"><span className="block truncate font-medium">{user.displayName || user.username}</span><span className="block text-xs text-muted-foreground">ID：{user.displayId || user.id}</span></span></DropdownMenu.Label>
-                    <div className="my-3" aria-live="polite">
-                        {overview ? <section className="rounded-xl bg-muted p-3">
-                            <div className="text-xs text-muted-foreground">积分余额</div>
-                            <div className="mt-1 flex items-end justify-between gap-3">
-                                <strong className="text-2xl font-semibold tabular-nums">{overview.user.points.toLocaleString(undefined, { maximumFractionDigits: Math.abs(overview.user.points) >= 1 ? 2 : 4 })}</strong>
-                                {/^https?:\/\//i.test(overview.links.rechargeUrl) && <a href={overview.links.rechargeUrl} target="_blank" rel="noopener noreferrer" className="text-sm font-medium text-foreground underline-offset-4 hover:underline">充值</a>}
-                            </div>
-                        </section> : <div role="status" className={`rounded-xl p-3 text-xs ${overviewError ? "bg-destructive/10 text-destructive" : "bg-muted text-muted-foreground"}`}>{overviewError || "正在加载账号用量…"}</div>}
+                    <div className="my-3 space-y-2" aria-live="polite">
+                        {overview ? <>
+                            <section className="rounded-xl bg-muted p-3">
+                                <div className="text-xs text-muted-foreground">积分余额</div>
+                                <div className="mt-1 flex items-end justify-between gap-3">
+                                    <strong className="text-2xl font-semibold tabular-nums">{overview.user.points.toLocaleString(undefined, { maximumFractionDigits: Math.abs(overview.user.points) >= 1 ? 2 : 4 })}</strong>
+                                    {/^https?:\/\//i.test(overview.links.rechargeUrl) && <a href={overview.links.rechargeUrl} target="_blank" rel="noopener noreferrer" className="text-sm font-medium text-foreground underline-offset-4 hover:underline">充值</a>}
+                                </div>
+                            </section>
+                            {showStorage && <CloudStorageCard {...overview.storage} />}
+                        </> : <div role="status" className={`rounded-xl p-3 text-xs ${overviewError ? "bg-destructive/10 text-destructive" : "bg-muted text-muted-foreground"}`}>{overviewError || "正在加载账号用量…"}</div>}
                     </div>
                     <DropdownMenu.Separator className="my-1 h-px bg-border" />
                     <DropdownMenu.Item className={itemClass} onSelect={() => selectAccountSection()}><UserRound className="size-4" />个人中心</DropdownMenu.Item>
