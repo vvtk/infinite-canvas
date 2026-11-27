@@ -17,9 +17,7 @@ import { getSession } from "./session-context";
 import { activateSystemChannel, refreshSystemChannel, useSystemChannelStore, updateSystemGenerationOptions, updateSystemPreference, resetSystemPreferences } from "./system-channel";
 
 function formatCloudStorageGiB(bytes: number) {
-    const gibibytes = bytes / 1024 ** 3;
-    if (gibibytes > 0 && gibibytes < 0.01) return "<0.01";
-    return gibibytes.toLocaleString("zh-CN", { maximumFractionDigits: 2 });
+    return (bytes / 1024 ** 3).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 function CloudStorageCard({ usedBytes, quotaBytes }: AccountOverview["storage"]) {
