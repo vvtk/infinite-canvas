@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { NavLink, Navigate, Outlet, useLocation } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { BookOpen, FileText, HardDrive, Image, LoaderCircle, Menu, Rss, ScrollText, Settings2, Users, Workflow, Zap } from "lucide-react";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@workbench/components/ui/sheet";
+import UserLayout, { type UserLayoutSiteProps } from "./user-layout";
 import { adminRequest } from "../services/cloud/admin";
 import { CloudError } from "../features/llmroam/api";
 import { useUserStore } from "../features/llmroam/session";
@@ -21,8 +22,37 @@ const menus = [
 ];
 const superAdminPaths = new Set(["settings", "storage", "system-channel", "system-channel-models"]);
 
-export default function AdminLayout() {
+function AdminMenu({ items, folded = false, onSelect }: { items: typeof menus; folded?: boolean; onSelect?: () => void }) {
+    return <nav aria-label="管理后台导航" className={cn("space-y-1 p-3", folded && "px-2")}>
+        {items.map(({ path, label, icon: Icon }) => <NavLink
+            key={path}
+            to={`/admin/${path}`}
+            end
+            onClick={onSelect}
+            title={folded ? label : undefined}
+            className={({ isActive }) => cn(
+                "flex min-w-0 items-center gap-3 rounded-xl px-4 py-3 text-sm transition-colors",
+                folded && "justify-center px-0",
+                isActive ? "bg-accent font-medium text-accent-foreground" : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+            )}
+        ><Icon className="size-4 shrink-0" aria-hidden /><span className={folded ? "sr-only" : "truncate"}>{label}</span></NavLink>)}
+    </nav>;
+}
+
+function AdminMenuDrawer({ items }: { items: typeof menus }) {
     const [open, setOpen] = useState(false);
+    return <Sheet open={open} onOpenChange={setOpen}>
+        <SheetTrigger asChild>
+            <Button variant="ghost" size="icon" className="shrink-0" aria-label="打开管理菜单"><Menu className="size-4" /></Button>
+        </SheetTrigger>
+        <SheetContent side="left" aria-describedby={undefined} className="gap-0">
+            <SheetHeader className="pr-12"><SheetTitle>管理后台</SheetTitle></SheetHeader>
+            <div className="min-h-0 flex-1 overflow-y-auto"><AdminMenu items={items} onSelect={() => setOpen(false)} /></div>
+        </SheetContent>
+    </Sheet>;
+}
+
+export default function AdminLayout(site: UserLayoutSiteProps) {
     const { pathname } = useLocation();
     const accountId = useUserStore(state => state.user?.id);
     const role = useUserStore(state => state.user?.role);
@@ -38,67 +68,38 @@ export default function AdminLayout() {
         placeholderData: keepPreviousData,
     });
 
-    useEffect(() => {
-        if (!open) return;
-        const desktop = window.matchMedia("(min-width: 48rem)");
-        const closeOnDesktop = () => { if (desktop.matches) setOpen(false); };
-        closeOnDesktop();
-        desktop.addEventListener("change", closeOnDesktop);
-        return () => desktop.removeEventListener("change", closeOnDesktop);
-    }, [open]);
+    if (permission.error instanceof CloudError && [401, 403].includes(permission.error.status)) {
+        return <Navigate to="/" replace />;
+    }
+    const currentPath = pathname.replace(/^\/admin\/?/i, "").split("/")[0].toLowerCase();
+    if (!permission.isPending && !permission.error && !isSuperAdmin && superAdminPaths.has(currentPath)) {
+        return <Navigate to="/admin/users" replace />;
+    }
 
+    const showMenu = !permission.isPending && !permission.error;
     const loading = <div className="flex h-full items-center justify-center">
         <LoaderCircle className="size-5 animate-spin" role="status" aria-label="正在检查后台权限" />
     </div>;
-    if (permission.isPending) return loading;
+    let content = loading;
     if (permission.error) {
-        if (permission.error instanceof CloudError && [401, 403].includes(permission.error.status)) {
-            return <Navigate to="/" replace />;
-        }
-        return <section className="space-y-3 p-6">
+        content = <section className="space-y-3">
             <div role="alert" className="text-destructive">
                 <h1 className="font-medium">管理后台暂时不可用</h1>
                 <p className="text-sm">{permission.error.message}</p>
             </div>
             <Button variant="outline" onClick={() => void permission.refetch()}>重试</Button>
         </section>;
+    } else if (showMenu && !permission.isPlaceholderData) {
+        content = <Outlet key={accountId} />;
     }
 
-    const currentPath = pathname.replace(/^\/admin\/?/i, "").split("/")[0].toLowerCase();
-    if (!isSuperAdmin && superAdminPaths.has(currentPath)) return <Navigate to="/admin/users" replace />;
-    const navigation = <nav aria-label="管理后台导航" className="space-y-1 p-3">
-        {visibleMenus.map(({ path, label, icon: Icon }) => <NavLink
-            key={path}
-            to={`/admin/${path}`}
-            onClick={() => setOpen(false)}
-            className={({ isActive }) => cn(
-                "flex items-center gap-3 rounded-xl px-4 py-3 text-sm transition-colors",
-                isActive ? "bg-accent font-medium text-accent-foreground" : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-            )}
-        ><Icon className="size-4 shrink-0" aria-hidden />{label}</NavLink>)}
-    </nav>;
-
-    return <div className="admin-shell flex h-full min-h-0 min-w-0 bg-background text-foreground">
-        <aside className="hidden w-56 shrink-0 overflow-y-auto border-r border-border bg-card md:block">
-            <div className="px-7 pb-2 pt-6 text-xs font-medium tracking-wider text-muted-foreground">管理后台</div>
-            {navigation}
-        </aside>
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-            <div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-2 md:hidden">
-                <Sheet open={open} onOpenChange={setOpen}>
-                    <SheetTrigger asChild>
-                        <Button variant="ghost" size="icon" aria-label="打开管理菜单"><Menu className="size-4" /></Button>
-                    </SheetTrigger>
-                    <SheetContent side="left" aria-describedby={undefined} className="gap-0">
-                        <SheetHeader className="pr-12"><SheetTitle>管理后台</SheetTitle></SheetHeader>
-                        <div className="min-h-0 flex-1 overflow-y-auto">{navigation}</div>
-                    </SheetContent>
-                </Sheet>
-                {visibleMenus.find(menu => menu.path === currentPath)?.label}
-            </div>
-            <main className="min-h-0 flex-1 overflow-auto p-4 md:p-6 lg:p-8">
-                {permission.isPlaceholderData ? loading : <Outlet key={accountId} />}
-            </main>
-        </div>
-    </div>;
+    return <UserLayout {...site} adminNavigation={{
+        sidebar: ({ folded }) => showMenu && <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto">
+            {!folded && <div className="px-7 pt-2 text-xs font-medium tracking-wider text-muted-foreground">管理后台</div>}
+            <AdminMenu items={visibleMenus} folded={folded} />
+        </div>,
+        mobile: showMenu && <AdminMenuDrawer items={visibleMenus} />,
+    }}>
+        <main className="h-full min-h-0 overflow-auto p-4 md:p-6 lg:p-8">{content}</main>
+    </UserLayout>;
 }

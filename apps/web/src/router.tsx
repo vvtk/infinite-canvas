@@ -1,11 +1,11 @@
 import { PluginPageView } from "@infinite-canvas/workbench/components/plugins/plugin-contributions";
 import { useEffect, useState } from "react";
-import { createBrowserRouter, Link, Outlet, useLocation, useNavigate, useOutletContext } from "react-router-dom";
+import { createBrowserRouter, Link, Outlet, useLocation, useMatch, useNavigate, useOutletContext } from "react-router-dom";
 import { toast } from "sonner";
 
 import { AnalyticsTracker } from "@/components/layout/analytics-tracker";
 import { workbenchMessageOptions } from "@infinite-canvas/workbench/components/ui/sonner";
-import UserLayout from "@infinite-canvas/workbench/layouts/user-layout";
+import UserLayout, { type UserLayoutSiteProps } from "@infinite-canvas/workbench/layouts/user-layout";
 import AssetsPage from "@infinite-canvas/workbench/pages/assets";
 import CanvasPage from "@infinite-canvas/workbench/pages/canvas";
 import CanvasProjectPage from "@infinite-canvas/workbench/pages/canvas/project";
@@ -25,7 +25,7 @@ import { NavigationContext } from "@infinite-canvas/workbench/constant/navigatio
 import { siteNavigationTools } from "./navigation";
 import { CANVAS_CLOUD_ENABLED } from "./constant/runtime-config";
 
-type SiteOptions = { hidePrivateChannels?: boolean; syncDisabled?: boolean };
+type SiteOptions = UserLayoutSiteProps & { syncDisabled?: boolean };
 
 const loginErrors = new Map([
     ["access_denied", "已取消授权，请重新登录并允许授权"],
@@ -38,6 +38,7 @@ const loginErrors = new Map([
 
 function WebLayout() {
     const { pathname, search, hash, state } = useLocation();
+    const adminRoute = useMatch("/admin/*");
     const navigate = useNavigate();
     const session = useCloudSession();
     const [settings, setSettings] = useState<PublicSettings>();
@@ -67,15 +68,24 @@ function WebLayout() {
     }, [pathname]);
     const siteName = settings?.siteName?.trim() || "无限画布";
     useEffect(() => { if (CANVAS_CLOUD_ENABLED) document.title = siteName; }, [siteName]);
-    const options: SiteOptions = { hidePrivateChannels: settings?.hidePrivateChannels && !session?.admin, syncDisabled: settings?.userCloudStorageEnabled === false };
     const logo = settings?.logoUrl;
     const brand = settings && <Link to="/" className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-base font-medium tracking-tight">
         {logo && (/^https?:\/\//i.test(logo) || /^\/api\/library\/media\/[\w-]+$/.test(logo)) ? <img src={logo} alt="" className="size-5 object-contain" /> : <span className="size-5 bg-current" style={{ mask: "url(/logo.svg) center / contain no-repeat" }} />}{siteName}
     </Link>;
-    return <NavigationContext.Provider value={siteNavigationTools(settings?.publicLibraryNavigationVisible === true)}><UserLayout brand={brand} notice={settings?.announcement} hidePrivateChannels={options.hidePrivateChannels}>
-        <AnalyticsTracker />
-        <Outlet context={options} />
-    </UserLayout></NavigationContext.Provider>;
+    const options: SiteOptions = {
+        brand, notice: settings?.announcement,
+        hidePrivateChannels: settings?.hidePrivateChannels && !session?.admin,
+        syncDisabled: settings?.userCloudStorageEnabled === false,
+    };
+    const content = <><AnalyticsTracker /><Outlet context={options} /></>;
+    return <NavigationContext.Provider value={siteNavigationTools(settings?.publicLibraryNavigationVisible === true)}>
+        {CANVAS_CLOUD_ENABLED && adminRoute ? content : <UserLayout brand={brand} notice={options.notice} hidePrivateChannels={options.hidePrivateChannels}>{content}</UserLayout>}
+    </NavigationContext.Provider>;
+}
+
+function AdminRoute() {
+    const { brand, notice, hidePrivateChannels } = useOutletContext<SiteOptions>();
+    return <CloudAdminFeature brand={brand} notice={notice} hidePrivateChannels={hidePrivateChannels} />;
 }
 
 function AccountRoute() {
@@ -103,7 +113,7 @@ export const router = createBrowserRouter([
             ...(CANVAS_CLOUD_ENABLED ? [
                 { path: "/account", element: <AccountRoute /> },
                 { path: "/account/data", element: <DataRoute /> },
-                { path: "/admin/*", element: <CloudAdminFeature /> },
+                { path: "/admin/*", element: <AdminRoute /> },
                 { path: "/library/*", element: <div className="h-full overflow-auto"><CloudPublicFeature /></div> },
             ] : []),
             { path: "*", element: <NotFound /> },

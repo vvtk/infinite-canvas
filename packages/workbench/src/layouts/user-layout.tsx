@@ -9,7 +9,7 @@ import type { PluginScope } from "@infinite-canvas/plugin-sdk/scope";
 import { CanvasMcpBridge } from "@workbench/components/agent/canvas-mcp-bridge";
 import { AgentPanel } from "@workbench/components/agent/agent-panel";
 import { AppConfigModal } from "@workbench/components/layout/app-config-modal";
-import { AppSidebar } from "@workbench/components/layout/app-sidebar";
+import { AppSidebar, SidebarFrame } from "@workbench/components/layout/app-sidebar";
 import { AppTopBar } from "@workbench/components/layout/app-top-bar";
 import { AppTopNav } from "@workbench/components/layout/app-top-nav";
 import { StorageNotice } from "@workbench/components/layout/storage-notice";
@@ -51,7 +51,14 @@ function LayoutFrame({ entry, parentSignal, fallback, ...props }: Pick<PluginLay
     return <Frame {...props} ctx={contribution.ctx} Link={Link} />;
 }
 
-export default function UserLayout({ children, brand = defaultBrand, notice, hidePrivateChannels }: { children: ReactNode; brand?: ReactNode; notice?: string; hidePrivateChannels?: boolean }) {
+export type UserLayoutSiteProps = { brand?: ReactNode; notice?: string; hidePrivateChannels?: boolean };
+
+type AdminNavigation = {
+    sidebar: Parameters<typeof SidebarFrame>[0]["children"];
+    mobile: ReactNode;
+};
+
+export default function UserLayout({ children, brand = defaultBrand, notice, hidePrivateChannels, adminNavigation }: UserLayoutSiteProps & { children: ReactNode; adminNavigation?: AdminNavigation }) {
     const tools = useContext(NavigationContext);
     const { pathname } = useLocation();
     const canvas = useMatch("/canvas/:id");
@@ -74,7 +81,7 @@ export default function UserLayout({ children, brand = defaultBrand, notice, hid
     const entries = (binding ? resolveNavigation(catalog, binding) : catalog).map(({ icon, ...item }) => ({ ...item, label: <>{icon}<span>{item.title}</span></> }));
     const items = entries.filter((item) => !item.hidden);
     const actions = <UserStatusActions />;
-    const navigation = <AppTopNav items={items} brand={brand} actions={actions} />;
+    const navigation = <AppTopNav items={adminNavigation ? [] : items} brand={brand} actions={actions} menu={adminNavigation?.mobile} />;
     const sidebar = !canvas;
     const [isDesktop, setIsDesktop] = useState(() => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(min-width: 64rem)").matches);
     const [sidebarCollapsed, setSidebarCollapsed] = useState(() => typeof window !== "undefined" && localStorage.getItem("workbench-sidebar-collapsed") === "1");
@@ -99,8 +106,12 @@ export default function UserLayout({ children, brand = defaultBrand, notice, hid
     });
     const mount = useCallback((slot: HTMLDivElement | null) => { if (slot) slot.appendChild(pageRoot); }, [pageRoot]);
     const page = <div ref={mount} className="h-full min-h-0 min-w-0 flex-1 overflow-hidden" />;
+    const sidebarProps = { brand, collapsed: sidebarCollapsed, onToggle: toggleSidebar };
+    const desktopSidebar = adminNavigation
+        ? <SidebarFrame {...sidebarProps}>{adminNavigation.sidebar}</SidebarFrame>
+        : <AppSidebar {...sidebarProps} items={items} />;
     const standard = <div className="flex h-full min-h-0 min-w-0">
-        {sidebar && isDesktop ? <AppSidebar items={items} brand={brand} collapsed={sidebarCollapsed} onToggle={toggleSidebar} /> : null}
+        {sidebar && isDesktop ? desktopSidebar : null}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             {sidebar && isDesktop ? <AppTopBar actions={actions} notice={notice} /> : sidebar && !isDesktop ? <div>{navigation}{notice && <p role="status" className="px-4 py-1 text-xs text-muted-foreground">{notice}</p>}</div> : null}
             {page}
@@ -109,7 +120,7 @@ export default function UserLayout({ children, brand = defaultBrand, notice, hid
     return <NavigationCatalogContext.Provider value={entries}>
         <div className="flex h-dvh overflow-hidden bg-background text-foreground">
             <div className="h-full min-w-0 flex-1 overflow-hidden">
-                {!canvas && layout && binding ? <PluginBoundary resetKey={layout} pluginId={layout.pluginId} contributionId={`${layout.point}/${layout.id}`} callbackName="Frame" fallback={standard}>
+                {!adminNavigation && !canvas && layout && binding ? <PluginBoundary resetKey={layout} pluginId={layout.pluginId} contributionId={`${layout.point}/${layout.id}`} callbackName="Frame" fallback={standard}>
                     <LayoutFrame entry={layout} parentSignal={binding.signal} fallback={standard} items={items} actions={actions} navigation={navigation} brand={brand}>{page}</LayoutFrame>
                 </PluginBoundary> : standard}
             </div>

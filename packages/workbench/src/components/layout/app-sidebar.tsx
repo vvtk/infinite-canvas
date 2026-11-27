@@ -18,7 +18,48 @@ const SIDEBAR_MOTION_MS = 260;
 const SIDEBAR_MOTION_SECONDS = SIDEBAR_MOTION_MS / 1000;
 const SIDEBAR_EASE = [0.22, 1, 0.36, 1] as const;
 
-export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<PluginLayoutProps, "items" | "brand"> & { collapsed?: boolean; onToggle: () => void }) {
+type SidebarState = { collapsed: boolean; folded: boolean };
+type SidebarFrameProps = { brand: ReactNode; collapsed?: boolean; onToggle: () => void };
+
+export function SidebarFrame({ brand, collapsed = false, onToggle, children }: SidebarFrameProps & { children: (state: SidebarState) => ReactNode }) {
+    // 收起时先让宽度动画走完再切换成图标布局，避免文字和图标提前跳位。
+    const [folded, setFolded] = useState(collapsed);
+
+    useEffect(() => {
+        if (!collapsed) {
+            setFolded(false);
+            return;
+        }
+        const timer = window.setTimeout(() => setFolded(true), SIDEBAR_MOTION_MS);
+        return () => window.clearTimeout(timer);
+    }, [collapsed]);
+
+    return <motion.aside
+        initial={false}
+        animate={{ width: collapsed ? 64 : 220 }}
+        transition={{ duration: SIDEBAR_MOTION_SECONDS, ease: SIDEBAR_EASE }}
+        className="flex shrink-0 flex-col overflow-hidden border-r border-border bg-foreground/[0.025]"
+    >
+        <div className={cn("flex h-14 shrink-0 items-center gap-2 pt-1", folded ? "justify-center" : "justify-between px-4")}>
+            <div
+                className={cn("min-w-0", collapsed && "[&_a]:gap-0 [&_a]:text-[0px]", folded && "grid size-8 cursor-pointer place-items-center rounded-md transition hover:bg-foreground/[0.06] [&_a]:justify-center")}
+                onClickCapture={folded ? (event) => { event.preventDefault(); event.stopPropagation(); onToggle(); } : undefined}
+                title={folded ? "展开侧栏" : undefined}
+            >{brand}</div>
+            {folded ? null : <button type="button" onClick={onToggle} aria-label="收起侧栏" title="收起侧栏" className={cn("grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground cursor-pointer transition hover:text-foreground", collapsed && "pointer-events-none opacity-0")}><PanelLeftClose className="size-4" /></button>}
+        </div>
+        {children({ collapsed, folded })}
+        {folded ? <div className="flex shrink-0 justify-center pb-3"><button type="button" onClick={onToggle} aria-label="展开侧栏" title="展开侧栏" className="grid size-8 place-items-center rounded-md text-muted-foreground cursor-pointer transition hover:text-foreground"><PanelLeftOpen className="size-4" /></button></div> : null}
+    </motion.aside>;
+}
+
+export function AppSidebar({ items, ...frame }: Pick<PluginLayoutProps, "items"> & SidebarFrameProps) {
+    return <SidebarFrame {...frame}>
+        {(state) => <AppSidebarContent items={items} {...state} />}
+    </SidebarFrame>;
+}
+
+function AppSidebarContent({ items, collapsed, folded }: Pick<PluginLayoutProps, "items"> & SidebarState) {
     const { search } = useLocation();
     const sessions = useCreateSessionStore((state) => state.sessions);
     const hydrated = useCreateSessionStore((state) => state.hydrated);
@@ -32,18 +73,7 @@ export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<P
     const [renameTitle, setRenameTitle] = useState("");
     const [deleteTarget, setDeleteTarget] = useState<CreateSession | null>(null);
     const [busy, setBusy] = useState(false);
-    // 收起时先让宽度动画走完再切换成图标布局，避免文字和图标提前跳位。
-    const [folded, setFolded] = useState(collapsed);
-
     useEffect(() => { void useCreateSessionStore.getState().load(); }, []);
-    useEffect(() => {
-        if (!collapsed) {
-            setFolded(false);
-            return;
-        }
-        const timer = window.setTimeout(() => setFolded(true), SIDEBAR_MOTION_MS);
-        return () => window.clearTimeout(timer);
-    }, [collapsed]);
 
     const saveRename = async () => {
         if (!renameTarget || busy || !renameTitle.trim()) return;
@@ -76,20 +106,6 @@ export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<P
     };
 
     return <>
-    <motion.aside
-        initial={false}
-        animate={{ width: collapsed ? 64 : 220 }}
-        transition={{ duration: SIDEBAR_MOTION_SECONDS, ease: SIDEBAR_EASE }}
-        className="flex shrink-0 flex-col overflow-hidden border-r border-border bg-foreground/[0.025]"
-    >
-        <div className={cn("flex h-14 shrink-0 items-center gap-2 pt-1", folded ? "justify-center" : "justify-between px-4")}>
-            <div
-                className={cn("min-w-0", collapsed && "[&_a]:gap-0 [&_a]:text-[0px]", folded && "grid size-8 cursor-pointer place-items-center rounded-md transition hover:bg-foreground/[0.06] [&_a]:justify-center")}
-                onClickCapture={folded ? (event) => { event.preventDefault(); event.stopPropagation(); onToggle(); } : undefined}
-                title={folded ? "展开侧栏" : undefined}
-            >{brand}</div>
-            {folded ? null : <button type="button" onClick={onToggle} aria-label="收起侧栏" title="收起侧栏" className={cn("grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground cursor-pointer transition hover:text-foreground", collapsed && "pointer-events-none opacity-0")}><PanelLeftClose className="size-4" /></button>}
-        </div>
         <nav aria-label="主导航" className="shrink-0 space-y-1 px-2">
             {items.map((item) => <Link key={item.id} to={item.to} aria-current={item.active ? "page" : undefined} aria-label={folded ? item.title : undefined} title={folded ? item.title : undefined}
                 className={cn("flex h-10 min-w-0 items-center overflow-hidden rounded-lg text-sm text-muted-foreground transition-colors duration-200 hover:bg-foreground/[0.045] hover:text-foreground [&>span]:min-w-0 [&>span]:truncate [&>span]:transition-opacity [&>span]:duration-150 [&_svg]:size-4",
@@ -134,8 +150,7 @@ export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<P
                 </Link>) : <Empty>暂无画布</Empty>}
             </Section>
         </div>
-        {folded ? <div className="flex shrink-0 justify-center pb-3"><button type="button" onClick={onToggle} aria-label="展开侧栏" title="展开侧栏" className="grid size-8 place-items-center rounded-md text-muted-foreground cursor-pointer transition hover:text-foreground"><PanelLeftOpen className="size-4" /></button></div> : null}
-    </motion.aside>
+
     <Dialog.Root open={Boolean(renameTarget)} onOpenChange={(open) => { if (!open && !busy) setRenameTarget(null); }}>
         <Dialog.Portal>
             <Dialog.Overlay className="fixed inset-0 z-[1100] bg-black/45" />

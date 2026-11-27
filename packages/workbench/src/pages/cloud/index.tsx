@@ -9,6 +9,7 @@ import {StoragePage} from "./storage";
 import {SystemChannelPage} from "./system-channel";
 import {UsersPage} from "./users";
 import AdminLayout from "../../layouts/admin-layout";
+import type {UserLayoutSiteProps} from "../../layouts/user-layout";
 import type {ResourceKind} from "../../services/cloud/admin";
 export {initializeCloudWeb} from "../../services/cloud/runtime";
 export type {CloudWebAdapter,CloudSession} from "../../services/cloud/runtime";
@@ -16,13 +17,13 @@ const kinds=Object.keys(libraryNames) as ResourceKind[];
 function PublicNavigation({items}:{items:string[][]}){
     return <nav aria-label="云功能导航" className="flex flex-wrap gap-2 border-b border-border pb-3">{items.map(([path,label])=><NavLink key={path} to={`/library/${path}`} end className={({isActive})=>`rounded-md px-3 py-2 text-sm hover:bg-accent ${isActive?'bg-accent text-accent-foreground':'text-muted-foreground'}`}>{label}</NavLink>)}</nav>;
 }
-/** 在云 Web 宿主的 /admin/* 路由挂载，不修改宿主 shell。 */
-export function CloudAdminFeature(){
+/** 在云 Web 宿主的 /admin/* 路由挂载后台专用布局。 */
+export function CloudAdminFeature(site: UserLayoutSiteProps){
     const session=useCloudSession();
     if(!getCloudWeb())return <p>此功能仅在云 Web 模式开放。</p>;
     if(!session?.userId||!session.admin)return <Navigate to="/" replace/>;
     return <Routes key={cloudSessionKey()}>
-        <Route element={<AdminLayout />}>
+        <Route element={<AdminLayout {...site} />}>
             <Route index element={<Navigate to="/admin/users" replace />} />
             <Route path="users" element={<UsersPage />} />
             <Route path="compute-logs" element={<LogsPage key="compute" />} />
