@@ -7,6 +7,7 @@ import type { ModelChannel } from "@infinite-canvas/shared/channels";
 import { channelSponsors, type ChannelSponsor } from "@workbench/constant/channel-sponsors";
 import { createModelChannel, createModelGroup, normalizeChannelModels, updateChannels, useConfigStore } from "@workbench/stores/use-config-store";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
+import { accountChannelPrefix } from "@workbench/features/llmroam/credentials";
 import { ChannelEditorPanel } from "./channel-editor-panel";
 import { ChannelRemoveConfirmation } from "./channel-remove-confirmation";
 import styles from "./app-config-modal.module.css";
@@ -15,14 +16,15 @@ import "./config-network.css";
 export function ConfigChannels({ signal }: { signal: AbortSignal }) {
     const config = useConfigStore((state) => state.config);
     const requestedSelection = useConfigStore((state) => state.configSelection);
-    const channels = config.channels;
+    const channels = config.channels.filter(channel => !channel.id.startsWith(accountChannelPrefix));
     const selectedChannel = channels.find((channel) => channel.id === requestedSelection.channelId) ?? channels[0];
     const groupId = selectedChannel?.groups.find((group) => group.id === requestedSelection.groupId)?.id ?? selectedChannel?.groups[0]?.id;
     // 只有当前渠道真正有了模型才切到分组与模型列表；名称、地址、密钥的变化都留在赞助商视图。
     const newChannel = Boolean(selectedChannel && !selectedChannel.groups.some((group) => group.models.length));
     const saveChannels = (next: ModelChannel[]) => {
         if (signal.aborted) return;
-        void updateChannels(next).catch(() => {
+        const managed = useConfigStore.getState().config.channels.filter(channel => channel.id.startsWith(accountChannelPrefix));
+        void updateChannels([...managed, ...next.filter(channel => !channel.id.startsWith(accountChannelPrefix))]).catch(() => {
             if (!signal.aborted) toast.error("渠道尚未保存，请检查连接后重新修改，或刷新后重试。", { ...workbenchMessageOptions.error, id: "channel-save" });
         });
     };
