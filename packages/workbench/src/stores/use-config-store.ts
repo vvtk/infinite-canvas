@@ -47,6 +47,8 @@ export type AiConfig = {
     proxyEnabled: boolean;
     proxyUrl: string;
     autoFocusOnSelect: boolean;
+    /** 仅已有文本、视频、音频的再次生成；不影响图片追加或重试。 */
+    nodeRegenerateBehavior: "new-node" | "overwrite";
     generationOptions: GenerationOptions;
 };
 
@@ -87,6 +89,7 @@ export const defaultConfig: AiConfig = {
     proxyEnabled: false,
     proxyUrl: DEFAULT_LOCAL_PROXY_URL,
     autoFocusOnSelect: false,
+    nodeRegenerateBehavior: "new-node",
     generationOptions: defaultGenerationOptions,
 };
 
