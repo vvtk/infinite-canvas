@@ -4,6 +4,8 @@ import localforage from "localforage";
 import { runPromptSource, type RawPrompt } from "./prompt-source-runtime";
 import { usePromptSourceStore } from "@workbench/stores/use-prompt-source-store";
 
+import { queryPath, type LibraryList } from "../cloud/admin";
+import { cloudRequest, getCloudWeb } from "../cloud/runtime";
 import type { PromptSource } from "./prompt-source-presets";
 
 export type Prompt = RawPrompt & {
@@ -20,6 +22,12 @@ export type PromptListResponse = {
     categories: string[];
     total: number;
 };
+
+export type PublicPromptSource = { id: string; name: string; homepage: string };
+
+export function fetchPublicPromptSources(signal?: AbortSignal) {
+    return cloudRequest<{ items: PublicPromptSource[] }>("/library/prompt-sources", undefined, "GET", signal);
+}
 
 export type PromptSourceStatus = {
     sourceId: string;
@@ -152,11 +160,35 @@ async function getAllPrompts(): Promise<Prompt[]> {
     return settled.flat();
 }
 
-export async function fetchPrompts({ keyword = "", tag = [], category = ALL_PROMPTS_OPTION, page = 1, pageSize = 20 }: { keyword?: string; tag?: string[]; category?: string; page?: number; pageSize?: number } = {}) {
-    const items = await getAllPrompts();
+type PromptListOptions = {
+    keyword?: string;
+    tag?: string[];
+    category?: string;
+    sourceId?: string;
+    page?: number;
+    pageSize?: number;
+    signal?: AbortSignal;
+};
+
+export async function fetchPrompts({ keyword = "", tag = [], category = ALL_PROMPTS_OPTION, sourceId, page = 1, pageSize = 20, signal }: PromptListOptions = {}): Promise<PromptListResponse> {
     const normalizedKeyword = keyword.trim().toLowerCase();
     const normalizedPage = Math.max(1, page);
     const normalizedPageSize = Math.max(1, Math.min(100, pageSize));
+    if (getCloudWeb()) {
+        const path = queryPath("/library/prompts", { keyword: normalizedKeyword, tag, category, sourceId, page: normalizedPage, pageSize: normalizedPageSize });
+        const { items, ...result } = await cloudRequest<LibraryList>(path, undefined, "GET", signal);
+        return {
+            ...result,
+            items: items.map(({ id, sourceId, data, createdAt, updatedAt }) => ({
+                id, sourceId: sourceId ?? "site", createdAt, updatedAt,
+                title: data.title, prompt: data.prompt ?? "", category: data.category,
+                description: data.description, coverUrl: data.coverUrl, tags: data.tags,
+                referenceImageUrls: data.referenceImageUrls ?? [], author: data.author,
+                sourceUrl: data.sourceUrl, githubUrl: data.sourceUrl ?? "", preview: "",
+            })),
+        };
+    }
+    const items = await getAllPrompts();
     const withoutTagFilter = filterPrompts(items, { keyword: normalizedKeyword, category, tags: [] });
     const filtered = filterPrompts(items, { keyword: normalizedKeyword, category, tags: tag });
     const categories = enabledSources().map((source) => source.name);

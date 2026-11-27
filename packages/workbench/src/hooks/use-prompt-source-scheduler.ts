@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
+import { getCloudWeb } from "@workbench/services/cloud/runtime";
 import { refreshDueSources } from "@workbench/services/api/prompts";
 import { usePromptSourceStore } from "@workbench/stores/use-prompt-source-store";
 
@@ -12,7 +13,7 @@ export function usePromptSourceScheduler() {
     const intervalMinutes = usePromptSourceStore((state) => state.schedule.intervalMinutes);
 
     useEffect(() => {
-        if (!intervalMinutes) return;
+        if (getCloudWeb() || !intervalMinutes) return;
         let running = false;
         const tick = async () => {
             if (running) return;

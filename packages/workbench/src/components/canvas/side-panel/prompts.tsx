@@ -1,9 +1,9 @@
-import { useMemo, useState, type ComponentProps } from "react";
+import { useEffect, useMemo, useState, type ComponentProps } from "react";
 import { ListEmpty } from "@workbench/components/ui/list-empty";
 import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { SidePanelSearch } from "./search";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { BookOpen, ChevronRight, Eye, FileText, LoaderCircle, Plus } from "lucide-react";
 import type { PluginCanvasSideTab } from "@infinite-canvas/plugin-sdk";
 import { canvasInsertAsset } from "@infinite-canvas/plugin-sdk/builtin";
@@ -12,14 +12,29 @@ import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { runPluginCallback } from "@workbench/lib/plugins/runtime";
 import { PromptDetailDialog } from "@workbench/components/prompts/prompt-detail-dialog";
-import { fetchSourcePrompts, type Prompt } from "@workbench/services/api/prompts";
+import { fetchPrompts, fetchPublicPromptSources, fetchSourcePrompts, type Prompt } from "@workbench/services/api/prompts";
+import { cloudSessionKey, getCloudWeb, useCloudSession } from "@workbench/services/cloud/runtime";
 import { usePromptSourceStore } from "@workbench/stores/use-prompt-source-store";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 
 export function CanvasPromptsTab({ ctx, view }: ComponentProps<PluginCanvasSideTab["Content"]>) {
-    const sources = usePromptSourceStore((state) => state.sources);
-    const enabledSources = useMemo(() => sources.filter((source) => source.enabled), [sources]);
+    useCloudSession();
+    const account = cloudSessionKey();
+    const cloudMode = !!getCloudWeb();
+    const localSources = usePromptSourceStore((state) => state.sources);
+    const publicSources = useQuery({
+        queryKey: ["library", "prompt-sources", account],
+        queryFn: ({ signal }) => fetchPublicPromptSources(signal),
+        enabled: cloudMode,
+    });
+    const sources = cloudMode ? publicSources.data?.items ?? [] : localSources.filter((source) => source.enabled);
     const [keyword, setKeyword] = useState("");
+    const [debouncedKeyword, setDebouncedKeyword] = useState("");
+    useEffect(() => {
+        if (!cloudMode) return;
+        const timer = window.setTimeout(() => setDebouncedKeyword(keyword.trim()), 300);
+        return () => window.clearTimeout(timer);
+    }, [cloudMode, keyword]);
     const [expanded, setExpanded] = useState<Record<string, boolean>>({});
     const [detail, setDetail] = useState<Prompt | null>(null);
     const copyPrompt = async (prompt: string) => {
@@ -39,28 +54,51 @@ export function CanvasPromptsTab({ ctx, view }: ComponentProps<PluginCanvasSideT
     return <div className="flex h-full flex-col">
         <div className="px-3 pb-2.5 pt-1"><SidePanelSearch placeholder="搜索提示词" value={keyword} onChange={setKeyword} /></div>
         <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3"><div className="space-y-1">
-            {enabledSources.length ? enabledSources.map((source) => <PromptSourceGroup key={source.id} sourceId={source.id} sourceName={source.name} keyword={keyword} open={!!expanded[source.id]} onToggle={() => setExpanded((previous) => ({ ...previous, [source.id]: !previous[source.id] }))} onInsert={insertPrompt} onView={(item) => { if (!ctx.signal.aborted) setDetail(item); }} />) : <ListEmpty text="暂无提示词" className="pt-12" />}
+            {publicSources.isLoading ? <PromptLoading label="正在加载提示词来源" /> : publicSources.isError ? <PromptRetry onRetry={() => void publicSources.refetch()} /> : null}
+            {sources.map((source) => <PromptSourceGroup key={source.id} sourceId={source.id} sourceName={source.name} keyword={cloudMode ? debouncedKeyword : keyword} cloudAccount={cloudMode ? account : undefined} open={!!expanded[source.id]} onToggle={() => setExpanded((previous) => ({ ...previous, [source.id]: !previous[source.id] }))} onInsert={insertPrompt} onView={(item) => { if (!ctx.signal.aborted) setDetail(item); }} />)}
+            {!sources.length && !publicSources.isLoading && !publicSources.isError && <ListEmpty text="暂无提示词" className="pt-12" />}
         </div></div>
         <PromptDetailDialog prompt={detail} onClose={() => setDetail(null)} onCopy={(prompt) => void copyPrompt(prompt)} />
     </div>;
 }
 
-function PromptSourceGroup({ sourceId, sourceName, keyword, open, onToggle, onInsert, onView }: { sourceId: string; sourceName: string; keyword: string; open: boolean; onToggle: () => void; onInsert: (prompt: Prompt) => Promise<void>; onView: (prompt: Prompt) => void }) {
+function PromptLoading({ label }: { label: string }) {
+    return <div className="flex justify-center py-6"><LoaderCircle role="status" aria-label={label} className="size-4 animate-spin" /></div>;
+}
+
+function PromptRetry({ onRetry }: { onRetry: () => void }) {
+    return <button type="button" onClick={onRetry} className="block w-full py-4 text-center text-xs text-red-500 opacity-80 transition hover:opacity-100">加载失败，点击重试</button>;
+}
+
+function PromptSourceGroup({ sourceId, sourceName, keyword, cloudAccount, open, onToggle, onInsert, onView }: { sourceId: string; sourceName: string; keyword: string; cloudAccount?: string; open: boolean; onToggle: () => void; onInsert: (prompt: Prompt) => Promise<void>; onView: (prompt: Prompt) => void }) {
     const showResults = open || !!keyword;
-    const query = useQuery({ queryKey: ["side-panel-prompts", sourceId], queryFn: () => fetchSourcePrompts(sourceId), enabled: showResults, staleTime: 1000 * 60 * 60 });
+    const query = useInfiniteQuery({
+        queryKey: ["side-panel-prompts", cloudAccount, sourceId, cloudAccount ? keyword : ""],
+        queryFn: async ({ pageParam, signal }) => {
+            if (cloudAccount) return fetchPrompts({ sourceId, keyword, page: pageParam, signal });
+            const items = await fetchSourcePrompts(sourceId);
+            return { items, total: items.length };
+        },
+        initialPageParam: 1,
+        getNextPageParam: (lastPage, pages) => pages.reduce((total, page) => total + page.items.length, 0) < lastPage.total ? pages.length + 1 : undefined,
+        enabled: showResults,
+        staleTime: cloudAccount ? 0 : 1000 * 60 * 60,
+    });
     const filtered = useMemo(() => {
-        const items = query.data || [];
+        const items = query.data?.pages.flatMap((page) => page.items) ?? [];
         const value = keyword.toLowerCase();
-        if (!value) return items;
+        if (cloudAccount || !value) return items;
         return items.filter((item) => [item.title, item.prompt, ...item.tags].join(" ").toLowerCase().includes(value));
-    }, [query.data, keyword]);
+    }, [cloudAccount, query.data, keyword]);
+    const total = cloudAccount ? query.data?.pages.at(-1)?.total : filtered.length;
     return <div>
-        <button type="button" onClick={onToggle} className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left text-xs font-semibold opacity-75 transition hover:opacity-100">
-            <ChevronRight className={cn("size-3.5 transition-transform", showResults && "rotate-90")} /><BookOpen className="size-3.5" /><span className="min-w-0 flex-1 truncate">{sourceName}</span>{showResults && query.isSuccess ? <span className="opacity-50">{filtered.length}</span> : null}
+        <button type="button" onClick={onToggle} aria-expanded={showResults} className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left text-xs font-semibold opacity-75 transition hover:opacity-100">
+            <ChevronRight className={cn("size-3.5 transition-transform", showResults && "rotate-90")} /><BookOpen className="size-3.5" /><span className="min-w-0 flex-1 truncate">{sourceName}</span>{showResults && query.isSuccess ? <span className="opacity-50">{total}</span> : null}
         </button>
         {showResults ? <div className="px-1 pb-2 pt-1">
-            {query.isLoading ? <div className="flex justify-center py-6"><LoaderCircle role="status" aria-label="正在加载提示词" className="size-4 animate-spin" /></div> : query.isError ? <button type="button" onClick={() => void query.refetch()} className="block w-full py-4 text-center text-xs text-red-500 opacity-80 transition hover:opacity-100">加载失败，点击重试</button> : filtered.length ? <div className="space-y-1.5">
+            {query.isLoading ? <PromptLoading label="正在加载提示词" /> : query.isError && !query.data ? <PromptRetry onRetry={() => void query.refetch()} /> : filtered.length ? <div className="space-y-1.5">
                 {filtered.map((item) => <PromptRow key={item.id} item={item} onInsert={() => void onInsert(item)} onView={() => onView(item)} />)}
+                {query.hasNextPage && <button type="button" disabled={query.isFetching} onClick={() => void query.fetchNextPage()} className="w-full rounded py-2 text-xs opacity-75 hover:bg-black/5 disabled:opacity-40 dark:hover:bg-white/5">{query.isFetchingNextPage ? "正在加载…" : query.isFetchNextPageError ? "加载失败，点击重试" : "加载更多"}</button>}
             </div> : <div className="py-4 text-center text-xs opacity-40">{keyword ? "无匹配提示词" : "该来源暂无提示词"}</div>}
         </div> : null}
     </div>;

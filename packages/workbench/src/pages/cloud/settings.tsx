@@ -1,6 +1,6 @@
 import {useState} from "react";
 import {toast as message} from "sonner";
-import {useQuery} from "@tanstack/react-query";
+import {useQuery,useQueryClient} from "@tanstack/react-query";
 import {Switch} from "@infinite-canvas/plugin-sdk/ui/switch";
 import {Textarea} from "@infinite-canvas/plugin-sdk/ui/textarea";
 import {AdminTable} from "./admin-controls";
@@ -10,6 +10,7 @@ import {adminRequest,uploadPublicFile,type SiteSettings} from "../../services/cl
 const GiB=1024**3;
 export function SettingsPage(){
     const account=cloudSessionKey();
+    const client=useQueryClient();
     const query=useQuery({queryKey:["admin","settings",account],queryFn:()=>adminRequest<{data:SiteSettings;revision:number}>("/settings")});
     const audit=useQuery({queryKey:["admin","audit",account],queryFn:()=>adminRequest<{items:Array<{id:string;username:string;action:string;target:string;summary:unknown;created_at:string}>}>("/audit")});
     return <div className="space-y-5">
@@ -19,6 +20,9 @@ export function SettingsPage(){
             {query.error&&<Button variant="outline" onClick={()=>void query.refetch()}>重试</Button>}
             {query.data&&<SettingsForm key={query.data.revision} settings={query.data.data} revision={query.data.revision} onSaved={()=>{
                 window.dispatchEvent(new Event("canvas:site-settings-changed"));
+                for(const queryKey of [["prompts"],["side-panel-prompts"],["library","prompt-sources"]]){
+                    void client.invalidateQueries({queryKey});
+                }
                 void query.refetch();void audit.refetch();
             }}/>}
         </section>

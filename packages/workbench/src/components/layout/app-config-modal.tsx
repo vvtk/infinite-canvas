@@ -41,7 +41,7 @@ const allTabs: SettingsTab[] = [
     { id: "builtin:canvas", title: "画布偏好", icon: <Settings2 className="size-[18px]" />, Content: ConfigCanvasPreferences },
     { id: "builtin:prompt-sources", title: "提示词来源", icon: <MessageSquareText className="size-[18px]" />, Content: ConfigPromptSources },
     { id: "builtin:local-storage", title: "本地存储", icon: <HardDrive className="size-[18px]" />, Content: ConfigLocalStorage },
-].filter((tab) => !tab.hidden);
+];
 
 function AppConfigPanel({ hidePrivateChannels }: { hidePrivateChannels?: boolean }) {
     const [view, setView] = useState<{ tabId: string; scope: PluginScope } | null>(null);
@@ -52,7 +52,12 @@ function AppConfigPanel({ hidePrivateChannels }: { hidePrivateChannels?: boolean
     usePluginStore((state) => state.revision);
     const cloudWeb = Boolean(useCloudSession());
     const appearanceEmpty = !pluginRegistry.query(themes, applicationBinding).length && !pluginRegistry.query(layouts, applicationBinding).length;
-    const appTabs = allTabs.filter((tab) => (tab.id !== "builtin:account" || cloudWeb) && (tab.id !== "builtin:appearance" || !appearanceEmpty) && (!hidePrivateChannels || !["builtin:channels", "builtin:preferences"].includes(tab.id)));
+    const appTabs = allTabs.filter((tab) => {
+        if (tab.id === "builtin:account" && !cloudWeb) return false;
+        if (tab.hidden || (cloudWeb && tab.id === "builtin:prompt-sources")) return false;
+        if (tab.id === "builtin:appearance" && appearanceEmpty) return false;
+        return !hidePrivateChannels || !["builtin:channels", "builtin:preferences"].includes(tab.id);
+    });
     const current = appTabs.find((tab) => tab.id === selection.tab) ?? appTabs[0];
     const activeId = current.id;
     useLayoutEffect(() => {
