@@ -9,7 +9,7 @@ export function buildImageSlotSelection(node: ReadonlyCanvasNode, slotId: string
     const image = node.metadata?.images?.find((item) => item.id === slotId);
     if (!image || !image.content && !image.storageKey) throw new PluginError("PLUGIN_NOT_FOUND");
     const edge = Math.max(node.width, node.height);
-    const size = node.metadata?.freeResize ? { width: node.width, height: node.height } : fitNodeSize(image.naturalWidth, image.naturalHeight, edge, edge);
+    const size = (node.metadata?.freeResize || node.metadata?.keepMediaFrame) ? { width: node.width, height: node.height } : fitNodeSize(image.naturalWidth, image.naturalHeight, edge, edge);
     return { type: "update_node", id: node.id, patch: {
         ...size,
         position: { x: node.position.x + (node.width - size.width) / 2, y: node.position.y + (node.height - size.height) / 2 },
@@ -33,7 +33,7 @@ export function buildImageSlotCopy(node: ReadonlyCanvasNode, slotId: string, id:
     const image = node.metadata?.images?.find((item) => item.id === slotId);
     if (!image || !image.content && !image.storageKey) throw new PluginError("PLUGIN_NOT_FOUND");
     const edge = Math.max(node.width, node.height);
-    const size = fitNodeSize(image.naturalWidth, image.naturalHeight, edge, edge);
+    const size = node.metadata?.keepMediaFrame ? { width: node.width, height: node.height } : fitNodeSize(image.naturalWidth, image.naturalHeight, edge, edge);
     return {
         id,
         type: CanvasNodeType.Image,
@@ -41,6 +41,7 @@ export function buildImageSlotCopy(node: ReadonlyCanvasNode, slotId: string, id:
         position: { x: node.position.x + node.width * 2 + 96, y: node.position.y + (node.height - size.height) / 2 },
         ...size,
         metadata: {
+            keepMediaFrame: node.metadata?.keepMediaFrame,
             content: image.content,
             storageKey: image.storageKey,
             naturalWidth: image.naturalWidth,

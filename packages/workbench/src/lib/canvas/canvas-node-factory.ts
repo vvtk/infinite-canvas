@@ -1,6 +1,7 @@
 import { NODE_DEFAULT_SIZE } from "@infinite-canvas/shared/canvas/schema/node-specs";
 import { getNodeSpec } from "@workbench/constant/canvas";
-import { nodeSizeFromRatio } from "@workbench/lib/canvas/canvas-node-size";
+import { MATCHED_NODE_SIZE, nodeSizeFromRatio, resizeMediaFrame } from "@workbench/lib/canvas/canvas-node-size";
+import { useCanvasPreferencesStore } from "@workbench/stores/use-canvas-preferences-store";
 import type { AiConfig } from "@workbench/stores/use-config-store";
 import type { UploadedImage } from "@workbench/services/image-storage";
 import type { UploadedFile } from "@workbench/services/file-storage";
@@ -8,7 +9,9 @@ import type { ReferenceImage } from "@workbench/types/image";
 import { CanvasNodeType, type CanvasImageGenerationType, type CanvasMediaReference, type CanvasNodeData, type CanvasNodeMetadata, type CanvasNodeTypeId, type Position } from "@infinite-canvas/shared/canvas/schema/canvas";
 
 export function createCanvasNode(type: CanvasNodeTypeId, position: Position, metadata?: CanvasNodeMetadata): CanvasNodeData {
-    const spec = getNodeSpec(type);
+    const original = getNodeSpec(type);
+    const matches = [CanvasNodeType.Image, CanvasNodeType.Video, CanvasNodeType.Text, CanvasNodeType.Audio].some(kind => kind === type) && useCanvasPreferencesStore.getState().matchNodePanelWidth;
+    const spec = matches ? { ...original, ...MATCHED_NODE_SIZE, metadata: { ...original.metadata, ...([CanvasNodeType.Image, CanvasNodeType.Video].some(kind => kind === type) ? { keepMediaFrame: true } : {}) } } : original;
     const id = `${type}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
     return {
@@ -77,5 +80,5 @@ export function applyNodeConfigPatch(node: CanvasNodeData, patch: Partial<Canvas
     const next = { ...node, metadata: { ...node.metadata, ...safePatch } };
     const spec = node.type === CanvasNodeType.Video ? NODE_DEFAULT_SIZE[CanvasNodeType.Video] : NODE_DEFAULT_SIZE[CanvasNodeType.Image];
     const size = typeof safePatch.size === "string" && !(node.metadata?.storageKey || node.metadata?.content) ? nodeSizeFromRatio(safePatch.size, spec.width, spec.height) : null;
-    return size && (node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video) ? { ...next, ...size, position: { x: node.position.x + node.width / 2 - size.width / 2, y: node.position.y + node.height / 2 - size.height / 2 } } : next;
+    return size && (node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video) ? { ...next, ...resizeMediaFrame(node, size) } : next;
 }
