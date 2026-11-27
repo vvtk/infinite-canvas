@@ -1,5 +1,5 @@
 import { createContext, useContext, useId, type ComponentType, type CSSProperties, type MouseEvent } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { toast } from "sonner";
 import { Puzzle } from "lucide-react";
 import type { ScopeBinding } from "@infinite-canvas/plugin-sdk/runtime";
@@ -28,6 +28,7 @@ type UserStatusActionsProps = {
 
 export function UserStatusActions({ showConfig = true, variant = "default", region = "status", canvasScope }: UserStatusActionsProps) {
     const ExtraActions = useContext(StatusActionContext);
+    const { pathname } = useLocation();
     const viewId = useId();
     const binding = usePluginViewScope(`application-actions:${viewId}:${region}`, undefined, canvasScope?.signal);
     usePluginStore((state) => state.revision);
@@ -36,7 +37,7 @@ export function UserStatusActions({ showConfig = true, variant = "default", regi
     const actions = binding ? resolveApplicationActions({ variant, region, showConfig, canvasScope }, binding) : [];
 
     return <div data-slot="user-status-actions" data-region={region} className={region === "canvas-leading" ? "flex min-w-0 items-center gap-2" : "inline-flex shrink-0 items-center gap-1"}>
-        {actions.map(({ item, ctx, entry, assertActive }) => {
+        {actions.filter(({ item }) => !(variant === "default" && pathname === "/" && (item.id === "builtin:docs" || item.id === "builtin:version"))).map(({ item, ctx, entry, assertActive }) => {
             const failed = (error: unknown) => {
                 console.error(`[plugins] ${entry.pluginId} ${entry.point}/${entry.id}/${item.id} action`, error);
                 if (!binding!.signal.aborted && !ctx.scope.signal.aborted) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error);
