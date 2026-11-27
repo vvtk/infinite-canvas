@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import type { CSSProperties, KeyboardEvent, MouseEvent, PointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { ImagePreview } from "@workbench/components/ui/image-preview-group";
-import { FileText, Image as ImageIcon, Music2, Video } from "lucide-react";
+import { FileText, Image as ImageIcon, Music2, Puzzle, Video } from "lucide-react";
 
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { isImeComposing, isPlainEnterKey } from "@workbench/lib/keyboard-event";
@@ -11,14 +11,20 @@ import type { CanvasResourceReference } from "@workbench/lib/canvas/canvas-resou
 import { useImagePreview } from "@workbench/hooks/use-image-preview";
 import { getImagePreviewRevision, loadImagePreview, previewUrlFor, subscribeImagePreviews } from "@workbench/services/image-storage";
 
+export type PromptChipReference = Omit<CanvasResourceReference, "kind"> & {
+    kind: CanvasResourceReference["kind"] | "group";
+    promptToken?: string;
+};
+
 type Props = {
     value: string;
-    references: CanvasResourceReference[];
+    references: PromptChipReference[];
     onChange: (value: string) => void;
     onSubmit?: () => void;
     className?: string;
     style?: CSSProperties;
     placeholder?: string;
+    ariaLabel?: string;
 };
 
 type MentionState = {
@@ -31,8 +37,8 @@ type Token =
     | { type: "reference"; label: string };
 
 // Prompt-panel contentEditable input: @ references embed thumbnail chips instead of plain label text.
-// Serialization converts chips back to reference labels so the generated value matches the former textarea semantics.
-export function CanvasPromptChipInput({ value, references, onChange, onSubmit, className, style, placeholder }: Props) {
+// Serialization uses the stored token, which defaults to the display label in generation panels.
+export function CanvasPromptChipInput({ value, references, onChange, onSubmit, className, style, placeholder, ariaLabel }: Props) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const editorRef = useRef<HTMLDivElement>(null);
     const composingRef = useRef(false);
@@ -45,7 +51,7 @@ export function CanvasPromptChipInput({ value, references, onChange, onSubmit, c
     const previewRevision = useSyncExternalStore(subscribeImagePreviews, getImagePreviewRevision);
     const currentReferences = useRef(references);
     useLayoutEffect(() => { currentReferences.current = references; }, [references]);
-    const openReferenceImage = useCallback((reference: CanvasResourceReference) => {
+    const openReferenceImage = useCallback((reference: PromptChipReference) => {
         if (!currentReferences.current.some((item) => item.active && item.id === reference.id && item.storageKey === reference.storageKey && item.sourceUrl === reference.sourceUrl && item.signal === reference.signal)) return;
         void openImage({ id: reference.id, storageKey: reference.storageKey, url: reference.sourceUrl, signal: reference.signal });
     }, [openImage]);
@@ -55,10 +61,10 @@ export function CanvasPromptChipInput({ value, references, onChange, onSubmit, c
     }, [references, imagePreview]);
 
     const activeReferences = useMemo(() => references.filter((item) => item.active), [references]);
-    const referenceByLabel = useMemo(() => new Map(activeReferences.map((item) => [item.label, item])), [activeReferences]);
-    // Match longer labels first so a shorter label cannot split a longer one.
-    const activeLabels = useMemo(() => Array.from(new Set(activeReferences.map((item) => item.label))).sort((a, b) => b.length - a.length), [activeReferences]);
-    const tokens = useMemo(() => parseTokens(value, activeLabels), [value, activeLabels]);
+    const referenceByToken = useMemo(() => new Map(activeReferences.map((item) => [item.promptToken ?? item.label, item])), [activeReferences]);
+    // Match longer tokens first so a shorter token cannot split a longer one.
+    const activeTokens = useMemo(() => [...referenceByToken.keys()].sort((a, b) => b.length - a.length), [referenceByToken]);
+    const tokens = useMemo(() => parseTokens(value, activeTokens), [value, activeTokens]);
 
     const candidates = useMemo(() => {
         if (!mention) return [];
@@ -78,12 +84,12 @@ export function CanvasPromptChipInput({ value, references, onChange, onSubmit, c
                 editor.append(document.createTextNode(token.value));
                 return;
             }
-            const reference = referenceByLabel.get(token.label);
+            const reference = referenceByToken.get(token.label);
             if (reference) editor.append(createReferenceChip(reference, theme, openReferenceImage));
             else editor.append(document.createTextNode(token.label));
         });
         lastEmittedRef.current = value;
-    }, [tokens, referenceByLabel, theme, value, openReferenceImage, previewRevision]);
+    }, [tokens, referenceByToken, theme, value, openReferenceImage, previewRevision]);
 
     const emit = (next: string) => {
         lastEmittedRef.current = next;
@@ -113,7 +119,7 @@ export function CanvasPromptChipInput({ value, references, onChange, onSubmit, c
         setActiveIndex(0);
     };
 
-    const insertReference = (reference: CanvasResourceReference) => {
+    const insertReference = (reference: PromptChipReference) => {
         const editor = editorRef.current;
         if (!editor) return;
         removeActiveMention();
@@ -151,6 +157,7 @@ export function CanvasPromptChipInput({ value, references, onChange, onSubmit, c
                 suppressContentEditableWarning
                 role="textbox"
                 aria-multiline="true"
+                aria-label={ariaLabel}
                 className={`${className || ""} overflow-y-auto whitespace-pre-wrap break-words outline-none`}
                 style={{ ...style, cursor: "text" }}
                 onInput={() => {
@@ -210,7 +217,7 @@ export function CanvasPromptChipInput({ value, references, onChange, onSubmit, c
     );
 }
 
-function MentionMenu({ container, rect, references, activeIndex, theme, onSelect }: { container: HTMLElement; rect: DOMRect | null; references: CanvasResourceReference[]; activeIndex: number; theme: (typeof canvasThemes)[keyof typeof canvasThemes]; onSelect: (reference: CanvasResourceReference) => void }) {
+function MentionMenu({ container, rect, references, activeIndex, theme, onSelect }: { container: HTMLElement; rect: DOMRect | null; references: PromptChipReference[]; activeIndex: number; theme: (typeof canvasThemes)[keyof typeof canvasThemes]; onSelect: (reference: PromptChipReference) => void }) {
     const selectedRef = useRef(false);
     const activeItemRef = useRef<HTMLButtonElement | null>(null);
     const menuRef = useRef<HTMLDivElement>(null);
@@ -225,7 +232,7 @@ function MentionMenu({ container, rect, references, activeIndex, theme, onSelect
         activeItemRef.current?.scrollIntoView({ block: "nearest" });
     }, [activeIndex, references]);
 
-    const selectReference = (reference: CanvasResourceReference) => {
+    const selectReference = (reference: PromptChipReference) => {
         if (selectedRef.current) return;
         selectedRef.current = true;
         onSelect(reference);
@@ -282,11 +289,11 @@ function MentionMenu({ container, rect, references, activeIndex, theme, onSelect
     );
 }
 
-function ReferencePreview({ reference }: { reference: CanvasResourceReference }) {
+function ReferencePreview({ reference }: { reference: PromptChipReference }) {
     const [failed, setFailed] = useState<string>();
     const preview = reference.kind === "image" ? previewUrlFor(reference.storageKey) : undefined;
     if (preview && preview !== failed) return <img src={preview} alt="" onError={() => setFailed(preview)} className="size-9 rounded-md object-cover" />;
-    const Icon = reference.kind === "audio" ? Music2 : reference.kind === "video" ? Video : reference.kind === "image" ? ImageIcon : FileText;
+    const Icon = reference.kind === "audio" ? Music2 : reference.kind === "video" ? Video : reference.kind === "image" ? ImageIcon : reference.kind === "group" ? Puzzle : FileText;
     return (
         <span className="grid size-9 shrink-0 place-items-center rounded-md bg-black/10">
             <Icon className="size-4" />
@@ -294,10 +301,10 @@ function ReferencePreview({ reference }: { reference: CanvasResourceReference })
     );
 }
 
-function createReferenceChip(reference: CanvasResourceReference, theme: (typeof canvasThemes)[keyof typeof canvasThemes], onImagePreview: (reference: CanvasResourceReference) => void) {
+function createReferenceChip(reference: PromptChipReference, theme: (typeof canvasThemes)[keyof typeof canvasThemes], onImagePreview: (reference: PromptChipReference) => void) {
     const wrapper: HTMLElement = document.createElement(reference.kind === "image" ? "button" : "span");
     wrapper.contentEditable = "false";
-    wrapper.dataset.refLabel = reference.label;
+    wrapper.dataset.refToken = reference.promptToken ?? reference.label;
     if (reference.kind === "image") {
         wrapper.setAttribute("type", "button");
         wrapper.setAttribute("aria-label", `预览${reference.label}`);
@@ -346,7 +353,7 @@ function serializeNodes(nodes: NodeListOf<ChildNode>) {
     nodes.forEach((node) => {
         if (node.nodeType === Node.TEXT_NODE) result += node.textContent || "";
         if (!(node instanceof HTMLElement)) return;
-        const label = node.dataset.refLabel;
+        const label = node.dataset.refToken;
         if (label) result += label;
         else if (node.tagName === "BR") result += "\n";
         else result += serializeNodes(node.childNodes);
@@ -397,7 +404,7 @@ function adjacentReferenceNode(range: Range, key: string) {
 function findReferenceSibling(node: Node, previous: boolean, includeSelf = false): HTMLElement | null {
     let current: Node | null = includeSelf ? node : previous ? node.previousSibling : node.nextSibling;
     while (current && current.nodeType === Node.TEXT_NODE && !(current.textContent || "").trim()) current = previous ? current.previousSibling : current.nextSibling;
-    return current instanceof HTMLElement && current.dataset.refLabel ? current : null;
+    return current instanceof HTMLElement && current.dataset.refToken ? current : null;
 }
 
 function textBeforeCaret() {

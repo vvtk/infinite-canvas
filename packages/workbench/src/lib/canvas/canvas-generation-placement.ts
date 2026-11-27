@@ -27,6 +27,7 @@ type Rect = { left: number; top: number; right: number; bottom: number };
 export type GenerationPlacement = { panelSize: (node: CanvasNodeData) => PanelSize | undefined };
 
 export function isGenerationPanelPinned(node: CanvasNodeData, alwaysShowPanels: boolean) {
+    if (node.type === CanvasNodeType.Config) return Boolean(node.metadata?.panelPinned);
     return Boolean(getNodeDefinition(node.type)?.useBuiltinPanel && (node.metadata?.panelPinned ?? alwaysShowPanels));
 }
 
@@ -97,7 +98,9 @@ export function readGenerationPlacement(container: HTMLElement | null, scale: nu
         const definition = getNodeDefinition(node.type);
         if (definition?.hidePanel || definition?.panelPresentation === "fullscreen" || node.type === CanvasNodeType.Group) return undefined;
         if (sizes.has(node.id)) return sizes.get(node.id);
-        if (!definition?.useBuiltinPanel || !(isGenerationPanelPinned(node, useCanvasPreferencesStore.getState().alwaysShowPanels) || node.id === openNodeId)) return undefined;
+        if (!isGenerationPanelPinned(node, useCanvasPreferencesStore.getState().alwaysShowPanels) && node.id !== openNodeId) return undefined;
+        if (node.type === CanvasNodeType.Config) return { width: node.width, height: 264 };
+        if (!definition?.useBuiltinPanel) return undefined;
         return reservedGenerationPanel(node.type);
     } };
 }

@@ -11,6 +11,7 @@ import { GripHorizontal, Puzzle } from "lucide-react";
 
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { getNodeDefinition, getNodePluginId, readNodeResource, useNodeRegistryVersion } from "@workbench/lib/canvas/node-registry";
+import { GENERATION_PANEL_WIDTH } from "@workbench/lib/canvas/canvas-generation-placement";
 import { buildNodeContext } from "@workbench/lib/canvas/plugin-node-context";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import { CanvasNodeType, type CanvasNodeData, type Position } from "@infinite-canvas/shared/canvas/schema/canvas";
@@ -88,6 +89,7 @@ export const CanvasNode = React.memo(function CanvasNode({
     const [isEditingTitle, setIsEditingTitle] = useState(false);
     const [titleDraft, setTitleDraft] = useState(data.title || "");
     const isGroup = data.type === CanvasNodeType.Group;
+    const scalesWithCanvas = data.type === CanvasNodeType.Config || definition?.useBuiltinPanel;
     // Nodes with the interaction/move toggle ignore content pointer events in move mode and allow interaction in interactive mode.
     // forceInteractive states such as editing stay interactive, as do empty nodes so their upload and generation actions remain usable.
     const supportsInteractionToggle = Boolean(definition?.interactionToggle);
@@ -361,7 +363,12 @@ export const CanvasNode = React.memo(function CanvasNode({
 
             {/* Builtin panels follow canvas zoom; custom plugin panels keep their screen size. */}
             {showPanel && !isGroup && renderPanel ? (
-                <div className="absolute left-1/2 top-full z-[70] pt-4" style={{ width: definition?.useBuiltinPanel ? 400 : 600, maxWidth: definition?.useBuiltinPanel ? undefined : "calc(100vw - 16px)", transform: definition?.useBuiltinPanel ? "translateX(-50%)" : `translateX(-50%) scale(${1 / scale})`, transformOrigin: "top center" }} data-node-panel={data.id}>
+                <div className="absolute left-1/2 top-full z-[70] pt-4" style={{
+                    width: data.type === CanvasNodeType.Config ? data.width : scalesWithCanvas ? GENERATION_PANEL_WIDTH : 600,
+                    maxWidth: scalesWithCanvas ? undefined : "calc(100vw - 16px)",
+                    transform: scalesWithCanvas ? "translateX(-50%)" : `translateX(-50%) scale(${1 / scale})`,
+                    transformOrigin: "top center",
+                }} data-node-panel={data.id}>
                     {renderPanel(data)}
                 </div>
             ) : null}

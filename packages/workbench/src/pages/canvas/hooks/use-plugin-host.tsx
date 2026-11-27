@@ -6,6 +6,8 @@ import { canvasNeighbors } from "@workbench/lib/canvas/graph-index";
 import { buildNodeContext } from "@workbench/lib/canvas/plugin-node-context";
 import { getNodeDefinition, getNodePluginId, resolveNodeTools } from "@workbench/lib/canvas/node-registry";
 import { setPluginCanvas } from "@workbench/lib/plugins/runtime";
+import { isGenerationPanelPinned } from "@workbench/lib/canvas/canvas-generation-placement";
+import { useCanvasPreferencesStore } from "@workbench/stores/use-canvas-preferences-store";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import type { CanvasNodeDefinition, CanvasNodeToolbarItem, CanvasPluginHost } from "@infinite-canvas/plugin-sdk";
 import type { CanvasNodeData } from "@infinite-canvas/shared/canvas/schema/canvas";
@@ -70,13 +72,14 @@ export function usePluginHost({ session, theme, dialogPanel, setDialogNodeId, is
     }, [session]);
     const renderPluginPanel = useCallback((panelNode: CanvasNodeData) => {
         const definition = getNodeDefinition(panelNode.type);
-        const pinned = panelNode.metadata?.panelPinned && definition?.useBuiltinPanel && definition.panelPresentation !== "fullscreen";
-        if ((!pinned && dialogPanel?.nodeId !== panelNode.id) || !definition || (!definition.Panel && !definition.useBuiltinPanel)) return null;
-        const record = pinned ? { nodeId: panelNode.id, signal: session.signal, close: () => setDialogNodeId((current) => current === panelNode.id ? null : current) } : dialogPanel!;
+        const pinned = isGenerationPanelPinned(panelNode, useCanvasPreferencesStore.getState().alwaysShowPanels) && definition?.panelPresentation !== "fullscreen";
+        const activePanel = dialogPanel?.nodeId === panelNode.id ? dialogPanel : null;
+        if ((!pinned && !activePanel) || !definition || (!definition.Panel && !definition.useBuiltinPanel)) return null;
+        const record = activePanel ?? { nodeId: panelNode.id, signal: session.signal, close: () => {} };
         return <PluginBoundary key={panelNode.id} remountOnReset resetKey={definition} pluginId={getNodePluginId(panelNode.type)} contributionId={panelNode.type} callbackName="Panel">
-            <NodePanel node={panelNode} definition={definition} record={record} host={pluginHost} theme={theme} onImageSettingsOpenChange={onImageSettingsOpenChange} />
+            <NodePanel key={activePanel ? "active" : "pinned"} node={panelNode} definition={definition} record={record} host={pluginHost} theme={theme} onImageSettingsOpenChange={onImageSettingsOpenChange} />
         </PluginBoundary>;
-    }, [dialogPanel, pluginHost, theme, onImageSettingsOpenChange, session, setDialogNodeId]);
+    }, [dialogPanel, pluginHost, theme, onImageSettingsOpenChange, session]);
     const buildNodeToolbarItems = useCallback((node: CanvasNodeData): CanvasNodeToolbarItem[] => {
         const ctx = buildNodeContext(pluginHost, node, theme, session.getSnapshot().viewport.k);
         return resolveNodeTools(ctx);

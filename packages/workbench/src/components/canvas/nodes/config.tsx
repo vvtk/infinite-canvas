@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { Image as ImageIcon, MessageSquare, Music2, Play, Settings2, Square, Video, X } from "lucide-react";
+import { Image as ImageIcon, MessageSquare, Music2, Pin, PinOff, Play, Settings2, Square, Video } from "lucide-react";
 import type { CanvasNodeContentProps, CanvasNodePanelProps } from "@infinite-canvas/plugin-sdk";
 import { nodeGenerate, nodeStop } from "@infinite-canvas/plugin-sdk/builtin";
 import { type CanvasGenerationMode, type CanvasNodeMetadata } from "@infinite-canvas/shared/canvas/schema/canvas";
@@ -18,6 +18,8 @@ import { nodeContentScale } from "@workbench/lib/canvas/canvas-node-size";
 import { CanvasImageSettingsPopover } from "../canvas-image-settings-popover";
 import { CanvasVideoSettingsPopover } from "../canvas-video-settings-popover";
 import { CanvasAudioSettingsPopover } from "../canvas-audio-settings-popover";
+import { CanvasPromptChipInput, type PromptChipReference } from "../canvas-prompt-chip-input";
+import { imageReferenceLabel } from "@workbench/lib/image-reference-prompt";
 import { CanvasNodeReferenceBar } from "../canvas-node-reference-bar";
 import { isNodeGenerationStopped } from "@workbench/lib/canvas/confirm-node-stop";
 import { hostActions } from "@workbench/lib/canvas/host-actions";
@@ -55,7 +57,7 @@ export function ConfigContent({ ctx }: CanvasNodeContentProps) {
             : ctx.commands.execute(nodeGenerate, { nodeId: node.id, mode, prompt }, { scope: ctx.scope });
         void request.catch(error => { if (!isNodeGenerationStopped(error)) report(error); });
     };
-    const settingsClass = "!h-8 !max-w-full !rounded-lg !px-2";
+    const settingsClass = "!h-8 !max-w-full !rounded-full !px-2";
     return <div className="flex h-full w-full flex-col px-3 pb-3 pt-7 text-sm" style={{ color: theme.node.text, zoom: nodeContentScale(node.width, node.height) }} onWheel={event => event.stopPropagation()}>
         <div className="mb-2 flex items-center justify-between gap-2">
             <span className="shrink-0 font-semibold">生成配置</span>
@@ -68,26 +70,56 @@ export function ConfigContent({ ctx }: CanvasNodeContentProps) {
             <button type="button" className="flex items-center gap-1 rounded-md border px-1.5 py-1" style={{ borderColor: theme.node.stroke }} onMouseDown={event => event.stopPropagation()} onClick={ctx.openPanel}><Settings2 className="size-3" />组装提示词</button>
         </div>
         <div className="mb-2 grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2" onMouseDown={event => event.stopPropagation()}>
-            <ModelPicker className="min-w-0" config={config} value={config.model} capability={mode} onChange={model => update({ model })} onMissingConfig={() => openConfigDialog(true)} fullWidth />
+            <ModelPicker className="h-8 min-w-0 rounded-full" config={config} value={config.model} capability={mode} onChange={model => update({ model })} onMissingConfig={() => openConfigDialog(true)} fullWidth />
             {mode === "image" ? <CanvasImageSettingsPopover config={config} buttonClassName={settingsClass} onConfigChange={(key, value) => update(key === "count" ? { count: Number(value) || 1 } : { [key]: value })} />
                 : mode === "video" ? <CanvasVideoSettingsPopover config={{ ...config, videoSize: config.size }} buttonClassName={settingsClass} onConfigChange={patchVideo} />
                 : mode === "audio" ? <CanvasAudioSettingsPopover config={config} buttonClassName={settingsClass} onConfigChange={(key, value) => update({ [key]: value })} />
                 : <CanvasTextSettingsPopover config={config} count={node.metadata?.textCount || 1} buttonClassName={settingsClass} onConfigChange={(_, reasoningEffort) => update({ reasoningEffort })} onCountChange={textCount => update({ textCount })} />}
         </div>
-        <Button className="mt-auto h-9 w-full rounded-lg" variant={isRunning ? "destructive" : "default"} disabled={!isRunning && !canGenerate} onMouseDown={event => event.stopPropagation()} onClick={run}>{isRunning ? <Square className="size-3.5" /> : <Play className="size-3.5" />}{isRunning ? "停止生成" : append ? "追加生成" : "开始生成"}</Button>
+        <Button className="h-9 w-full rounded-lg" variant={isRunning ? "destructive" : "default"} disabled={!isRunning && !canGenerate} onMouseDown={event => event.stopPropagation()} onClick={run}>{isRunning ? <Square className="size-3.5" /> : <Play className="size-3.5" />}{isRunning ? "停止生成" : append ? "追加生成" : "开始生成"}</Button>
     </div>;
 }
 
 export function ConfigComposer({ ctx, onClose }: CanvasNodePanelProps) {
     const { node, snapshot, inputs, theme, update, report } = useConfigNode(ctx);
     const prompt = node.metadata?.composerContent ?? node.metadata?.prompt ?? "";
-    return <div data-canvas-no-zoom className="rounded-2xl border p-3 shadow-xl" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }} onMouseDown={event => event.stopPropagation()} onPointerDown={event => event.stopPropagation()} onWheel={event => event.stopPropagation()}>
-        <div className="mb-2 flex items-center justify-between text-sm font-medium"><span>组装提示词</span><button type="button" aria-label="关闭组装提示词" onClick={onClose}><X className="size-4" /></button></div>
+    const pinned = Boolean(node.metadata?.panelPinned);
+    const counts = { image: 0, text: 0, video: 0, audio: 0, group: 0 };
+    const labels = { text: "文本", video: "参考视频", audio: "参考音频", group: "组" };
+    const references = inputs.map((input): PromptChipReference => {
+        const index = counts[input.type]++;
+        return {
+            id: input.nodeId,
+            nodeId: input.nodeId,
+            kind: input.type,
+            title: input.title,
+            label: input.type === "image" ? imageReferenceLabel(index) : `${labels[input.type]}${index + 1}`,
+            promptToken: formatConfigReference(input.nodeId),
+            active: true,
+            signal: input.type === "group" ? ctx.scope.signal : input.signal,
+            text: input.type === "text" ? input.text : undefined,
+            storageKey: input.type === "image" ? input.image.storageKey : undefined,
+            sourceUrl: input.type === "image" ? input.image.dataUrl : undefined,
+        };
+    });
+    const pinLabel = pinned ? "取消固定面板" : "固定面板";
+    const togglePin = async () => {
+        await ctx.updateMetadata({ panelPinned: !pinned });
+        if (pinned && !ctx.scope.signal.aborted) onClose();
+    };
+    return <div data-canvas-no-zoom className="relative rounded-2xl border p-3 shadow-2xl backdrop-blur" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }} onMouseDown={event => event.stopPropagation()} onPointerDown={event => event.stopPropagation()} onWheel={event => event.stopPropagation()}>
+        <div data-canvas-panel-heading className="mb-2 flex min-h-5 items-center gap-2">
+            <span className="shrink-0 text-xs font-semibold">组装提示词</span>
+            <span className="min-w-0 flex-1 truncate text-[11px] opacity-55">@ 引用已连接资产，发送前按当前连接重新编号</span>
+            <button type="button" className="shrink-0 rounded p-0.5 opacity-65 hover:opacity-100" aria-label={pinLabel} title={pinLabel} aria-pressed={pinned} onClick={() => void togglePin().catch(report)}>
+                {pinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
+            </button>
+        </div>
         <CanvasNodeReferenceBar nodeId={node.id} scope={ctx.scope} nodes={snapshot.nodes} connectedNodes={ctx.getUpstream()}
             onStartSelection={nodeId => { void hostActions.nodeSelectReferences({ nodeId }, ctx.scope.signal).catch(report); }}
             onDisconnect={(fromNodeId, toNodeId) => { void ctx.transact([{ type: "delete_connections", ids: ctx.getConnections().filter(edge => edge.fromNodeId === fromNodeId && edge.toNodeId === toNodeId).map(edge => edge.id) }]).catch(report); }} />
-        <div className="mb-2 flex flex-wrap gap-1">{inputs.map(input => <button key={input.nodeId} type="button" className="rounded-md border px-2 py-1 text-xs" style={{ borderColor: theme.toolbar.border }} onClick={() => update({ composerContent: prompt + formatConfigReference(input.nodeId) })}>引用 {input.title}</button>)}</div>
-        <textarea aria-label="组装提示词内容" className="thin-scrollbar h-36 w-full resize-y rounded-lg border bg-transparent p-2 text-sm outline-none" style={{ borderColor: theme.toolbar.border }} value={prompt} placeholder="输入提示词；点击上方连线输入插入引用，按引用顺序组装。" onChange={event => update({ composerContent: event.target.value })} />
-        <p className="mt-1 text-xs opacity-60">未插入引用时使用全部连线输入；手动上传参考始终参与生成。</p>
+        <CanvasPromptChipInput value={prompt} references={references} onChange={composerContent => update({ composerContent })}
+            ariaLabel="组装提示词内容" placeholder="输入提示词，按 @ 引用连接的图片、文本或组"
+            className="thin-scrollbar min-h-28 max-h-72 w-full overscroll-contain rounded-xl px-3 py-2 text-sm leading-5" />
     </div>;
 }
