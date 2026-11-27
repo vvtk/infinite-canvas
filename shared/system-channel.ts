@@ -1,4 +1,8 @@
 export type SystemCapability = "image" | "video" | "text" | "audio";
+export const generationOptionCategories = ["quality", "imageScale", "imageRatio", "imageCount", "videoResolution", "videoRatio", "audioVoice", "audioFormat", "audioSpeed"] as const;
+export type GenerationOptionCategory = typeof generationOptionCategories[number];
+export type GenerationOption = { value: string; label: string; enabled: boolean };
+export type SystemGenerationOptions = Partial<Record<GenerationOptionCategory, GenerationOption[]>>;
 export type SystemModel = { name: string; capability: SystemCapability; script?: string; scriptName?: string };
 export type SystemPreferences = {
     imageModel: string; videoModel: string; textModel: string; audioModel: string;
@@ -9,6 +13,8 @@ export type SystemPreferences = {
     nodeRegenerateBehavior: "new-node" | "overwrite";
     streamText: boolean; returnBase64: boolean;
     imageSystemPrompt: string; videoSystemPrompt: string; textSystemPrompt: string;
+    generationOptions?: SystemGenerationOptions;
+    systemPrompt?: string;
 };
 export type SystemChannelConfig = { models: SystemModel[]; enabledModels: string[]; defaults: SystemPreferences };
 export type SystemChannelSnapshot = { data: SystemChannelConfig; revision: number };
