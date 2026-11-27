@@ -20,7 +20,7 @@ const viewportSchema = z.object({ x: z.number().finite(), y: z.number().finite()
 export class CanvasSession implements PublicCanvasSession {
     readonly projectId: string;
     readonly signal: AbortSignal;
-    private id = nanoid();
+    readonly id = nanoid();
     private controller = new AbortController();
     private document: CanvasGraph;
     private snapshot: CanvasSessionSnapshot;
@@ -55,6 +55,19 @@ export class CanvasSession implements PublicCanvasSession {
     }
 
     getSnapshot = () => { this.assertActive(); return this.snapshot; };
+
+    // React can read the external store again while the closed view is being unmounted.
+    getViewSnapshot = () => this.signal.aborted ? null : this.snapshot;
+
+    subscribeView = (listener: () => void) => {
+        if (this.signal.aborted) return () => {};
+        this.listeners.add(listener);
+        this.signal.addEventListener("abort", listener, { once: true });
+        return () => {
+            this.listeners.delete(listener);
+            this.signal.removeEventListener("abort", listener);
+        };
+    };
 
     async commitMediaResult(source: { input: Blob | string } | { external: UploadedFile }, signal: AbortSignal, apply: (file: UploadedFile) => boolean, options?: { onAccepted?: () => void }) {
         const file = "external" in source ? source.external : await uploadMediaFile(source.input, "file", signal);

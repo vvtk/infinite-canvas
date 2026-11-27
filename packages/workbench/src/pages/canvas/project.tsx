@@ -38,7 +38,7 @@ import { CanvasHoverPreview } from "@workbench/components/canvas/canvas-hover-pr
 import { CanvasChrome } from "@workbench/components/canvas/canvas-chrome";
 import { useCanvasStore, type CanvasProject } from "@workbench/stores/canvas/use-canvas-store";
 import { useCanvasProjectActions } from "@workbench/hooks/use-canvas-project-actions";
-import { CanvasSession } from "@workbench/lib/canvas/canvas-session";
+import { CanvasSession, type CanvasSessionSnapshot } from "@workbench/lib/canvas/canvas-session";
 import { canvasApply, canvasUndo, canvasRedo, canvasSelect, canvasViewport, canvasFocusNode, canvasDeleteNodes, canvasGroupNodes, canvasUngroupNodes, commands, nodePreviewImage, canvasImportMedia, canvasInsertAsset } from "@infinite-canvas/plugin-sdk/builtin";
 import type { CanvasAssetInput, CommandContext, PluginCommand } from "@infinite-canvas/plugin-sdk";
 import { executeCommand } from "@workbench/lib/plugins/commands";
@@ -134,11 +134,16 @@ export default function CanvasPage() {
             </div>
         </main>
     );
-    if (!exists || !opened || opened.project.id !== projectId || opened.reloadVersion !== reloadVersion || opened.session.signal.aborted) return <CanvasRefreshShell />;
-    return <InfiniteCanvasPage key={`${projectId}:${reloadVersion}`} project={opened.project} session={opened.session} />;
+    if (!exists || !opened || opened.project.id !== projectId || opened.reloadVersion !== reloadVersion) return <CanvasRefreshShell />;
+    return <CanvasSessionView key={opened.session.id} project={opened.project} session={opened.session} />;
 }
 
-function InfiniteCanvasPage({ project, session }: { project: CanvasProject; session: CanvasSession }) {
+function CanvasSessionView({ project, session }: { project: CanvasProject; session: CanvasSession }) {
+    const snapshot = useSyncExternalStore(session.subscribeView, session.getViewSnapshot);
+    return snapshot ? <InfiniteCanvasPage project={project} session={session} snapshot={snapshot} /> : <CanvasRefreshShell />;
+}
+
+function InfiniteCanvasPage({ project, session, snapshot }: { project: CanvasProject; session: CanvasSession; snapshot: CanvasSessionSnapshot }) {
     const commandOptions = useMemo(() => ({ session, scope: Object.freeze({ ...workspaceBinding, kind: "project" as const, projectId: session.projectId, signal: session.signal }), source: { kind: "ui" as const } }), [session]);
     const commitCanvas = useCallback((ops: CanvasDocumentOp[], nodeIds?: string[]) => {
         const pending = executeCommand(canvasApply, { ops, ...(nodeIds ? { selection: { nodeIds, connectionId: null } } : {}) }, commandOptions);
@@ -174,7 +179,6 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
     const currentProject = useCanvasStore((state) => state.projects.find((project) => project.id === projectId));
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const alwaysShowPanels = useCanvasPreferencesStore(state => state.alwaysShowPanels);
-    const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
     const { nodes, connections, viewport } = snapshot;
     const setNodes = useCallback((value: SetStateAction<CanvasNodeData[]>) => {
         const document = session.getSnapshot();
