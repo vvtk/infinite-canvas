@@ -1,30 +1,69 @@
-import {useState} from "react";
-import {adminRequest} from "../../services/cloud/admin";
-import {getCloudWeb} from "../../services/cloud/runtime";
-import {pruneSystemModels,type SystemChannelConfig,type SystemChannelSnapshot,type SystemPreferences,type SystemModel} from "../../services/cloud/system-channel-types";
-import {Button,Field,Input,Status,fieldClass,useAction,useCloudQuery} from "./ui";
-const labels:Record<keyof SystemPreferences,string>={imageModel:"默认图片模型",videoModel:"默认视频模型",textModel:"默认文本模型",audioModel:"默认音频模型",quality:"图片质量",size:"图片比例",background:"背景",count:"图片数量",canvasImageCount:"画布图片数量",videoSeconds:"视频时长",vquality:"视频分辨率",videoGenerateAudio:"视频生成音频",videoWatermark:"视频水印",videoMode:"视频模式",audioVoice:"音色",audioFormat:"音频格式",audioSpeed:"语速",audioInstructions:"音频指令",reasoningEffort:"推理强度",nodeRegenerateBehavior:"节点重新生成行为",streamText:"流式文本",returnBase64:"返回 Base64",imageSystemPrompt:"图片系统提示词",videoSystemPrompt:"视频系统提示词",textSystemPrompt:"文本系统提示词"};
-export function SystemChannelPage({modelsOnly=false}:{modelsOnly?:boolean}){
-    const query=useCloudQuery<SystemChannelSnapshot>("/admin/system-channel");
-    return <section className="space-y-4"><h1>{modelsOnly?"系统渠道模型":"系统渠道配置"}</h1><Status {...query}/><Button variant="outline" onClick={query.refresh}>重新加载</Button>{query.data?<ChannelEditor key={query.data.revision} snapshot={query.data} modelsOnly={modelsOnly} refresh={query.refresh}/>:null}</section>;
-}
-function ChannelEditor({snapshot,modelsOnly,refresh}:{snapshot:SystemChannelSnapshot;modelsOnly:boolean;refresh:()=>void}){
-    const [draft,setDraft]=useState<SystemChannelConfig>(snapshot.data),[name,setName]=useState("");
-    const {busy,run}=useAction(refresh);
-    const updateModels=(models:SystemModel[])=>setDraft(current=>pruneSystemModels({...current,models}));
-    return <form className="space-y-4" onSubmit={e=>{e.preventDefault();void run(async()=>{await adminRequest("/system-channel",{data:pruneSystemModels(draft),revision:snapshot.revision},"PATCH");await getCloudWeb()?.systemChannelChanged?.();});}}><fieldset disabled={busy} className="space-y-4">
-        {modelsOnly?<><div className="flex items-end gap-2"><Field label="模型名称"><Input value={name} onChange={e=>setName(e.target.value)}/></Field><Button type="button" disabled={!name.trim()||draft.models.some(model=>model.name===name.trim())} onClick={()=>{updateModels([...draft.models,{name:name.trim(),capability:"text"}]);setName("");}}>添加模型</Button></div>
-            {draft.models.map(model=><details key={model.name} className="space-y-3 rounded-xl border border-border p-4"><summary>{model.name} · {model.capability}</summary><Field label="模型能力"><select className={fieldClass} value={model.capability} onChange={e=>updateModels(draft.models.map(item=>item.name===model.name?{...item,capability:e.target.value as SystemModel["capability"]}:item))}>{[["text","文本"],["image","图片"],["video","视频"],["audio","音频"]].map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></Field><Field label="调用脚本"><textarea spellCheck={false} rows={16} className={`${fieldClass} font-mono`} value={model.script||""} onChange={e=>updateModels(draft.models.map(item=>item.name===model.name?{...item,script:e.target.value||undefined}:item))}/></Field><Button type="button" variant="destructive" onClick={()=>updateModels(draft.models.filter(item=>item.name!==model.name))}>移除模型</Button></details>)}<p className="text-sm text-muted-foreground">移除模型或更改能力会清除无效的开放项与默认模型；保存后生效。</p></>:<>
-            <h2>开放模型</h2><div className="flex flex-wrap gap-4">{draft.models.map(model=><label key={model.name}><input type="checkbox" checked={draft.enabledModels.includes(model.name)} onChange={e=>setDraft(pruneSystemModels({...draft,enabledModels:e.target.checked?[...draft.enabledModels,model.name]:draft.enabledModels.filter(name=>name!==model.name)}))}/> {model.name}</label>)}</div>
-            <div className="grid gap-4 md:grid-cols-2">{(Object.keys(draft.defaults) as (keyof SystemPreferences)[]).map(key=>{
-                const value=draft.defaults[key];
-                const set=(value:string|boolean)=>setDraft(current=>({...current,defaults:{...current.defaults,[key]:value}}));
-                if(typeof value==="boolean")return <label key={key}><input type="checkbox" checked={value} onChange={e=>set(e.target.checked)}/> {labels[key]}</label>;
-                if(key.endsWith("Model"))return <Field key={key} label={labels[key]}><select className={fieldClass} value={value} onChange={e=>set(e.target.value)}><option value="">未指定</option>{draft.models.filter(model=>`${model.capability}Model`===key&&draft.enabledModels.includes(model.name)).map(model=><option key={model.name}>{model.name}</option>)}</select></Field>;
-                if(key==="reasoningEffort"||key==="nodeRegenerateBehavior")return <Field key={key} label={labels[key]}><select className={fieldClass} value={value} onChange={e=>set(e.target.value)}>{(key==="reasoningEffort"?["auto","low","medium","high","xhigh"]:["new-node","overwrite"]).map(value=><option key={value}>{value}</option>)}</select></Field>;
-                return <Field key={key} label={labels[key]}>{key.endsWith("Prompt")||key==="audioInstructions"?<textarea className={fieldClass} rows={4} value={value} onChange={e=>set(e.target.value)}/>:<Input value={value} onChange={e=>set(e.target.value)}/>}</Field>;
-            })}</div>
+import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import {toast as message} from "sonner";
+import {Button,Status} from "./ui";
+import {ListPagination} from "../../components/ui/list-pagination";
+import {ChannelSegments} from "../../components/layout/channel-segments";
+import {cloudSessionKey,getCloudWeb,useCloudSession} from "../../services/cloud/runtime";
+import {accountChannelPrefix} from "../../features/llmroam/credentials";
+import {modelCapabilityLabels} from "../../constant/labels";
+import { ListPlus, Trash2 } from "lucide-react";
+import { adminRequest } from "../../services/cloud/admin";
+import {useConfigStore} from "../../stores/use-config-store";
+import {guessCapability} from "../../lib/model-utils";
+import { AdminModelSelect } from "./system-model-select";
+import { AdminModelScriptEditor } from "./system-model-script-editor";
+import { SystemPreferencesForm } from "./system-preferences-form";
+import { pruneSystemModels, type SystemChannelConfig, type SystemChannelSnapshot, type SystemModel } from "../../../../../shared/system-channel";
+
+export function SystemChannelPage({ modelsOnly = false }: { modelsOnly?: boolean }) {
+    const [draft, setDraft] = useState<SystemChannelConfig | null>(null);
+    const [saving, setSaving] = useState(false);
+    const [selectOpen, setSelectOpen] = useState(false);
+    const [scriptTarget, setScriptTarget] = useState<SystemModel | null>(null);
+    const [page, setPage] = useState(1);
+    const [pageSize, setPageSize] = useState(10);
+    const session=useCloudSession();
+    const channel=useConfigStore(state=>state.config.channels.find(item=>item.id===`${accountChannelPrefix}${session?.userId}`));
+    const query = useQuery({ queryKey: ["admin", "system-channel",cloudSessionKey()], queryFn: ({signal}) => adminRequest<SystemChannelSnapshot>("/system-channel",undefined,"GET",signal), refetchOnWindowFocus: false,refetchOnReconnect:false });
+    useEffect(() => { if (query.data) { setDraft(query.data.data); setPage(1); } }, [query.data]);
+    const updateModels = (models: SystemModel[]) => {
+        setDraft(current => current && pruneSystemModels({ ...current, models }));
+        setPage(current => Math.min(current, Math.max(1, Math.ceil(models.length / pageSize))));
+    };
+    const save = async () => {
+        if (!draft || !query.data || saving) return;
+        setSaving(true);
+        try {
+            await adminRequest("/system-channel", { data: draft, revision: query.data.revision }, "PATCH");
+            await query.refetch();
+            void getCloudWeb()?.systemChannelChanged?.()?.catch(()=>message.warning("配置已保存，当前账号的模型配置刷新失败"));
+            message.success("系统渠道已保存");
+        } catch (error) { message.error(error instanceof Error ? error.message : "保存失败"); }
+        finally { setSaving(false); }
+    };
+    if (query.isPending) return <Status loading/>;
+    if (!draft) return <div><Status loading={false} error={query.error?.message??"配置加载失败"}/><Button onClick={()=>void query.refetch()}>重试</Button></div>;
+    return <section className="space-y-6 rounded-2xl bg-card p-5 md:p-7">
+        <div className="flex flex-wrap items-start justify-between gap-3"><div><h1 className="text-lg font-semibold">{modelsOnly ? "系统渠道模型" : "系统渠道配置"}</h1><p className="mt-1 text-sm text-muted-foreground">{modelsOnly ? "选择登录渠道模型，为每个模型指定能力和调用脚本。" : "管理开放模型与默认参数，用户的本地个性化配置优先。"}</p></div><div className="flex gap-2"><Button variant="outline" disabled={saving||query.isFetching} onClick={()=>void query.refetch()}>重新加载</Button><Button disabled={saving||query.isFetching} onClick={()=>void save()}>保存配置</Button></div></div>
+        {query.error&&<Status loading={false} error={query.error.message}/>}
+        <fieldset disabled={saving} className="space-y-6">
+        {modelsOnly ? <>
+            <div className="flex items-center justify-between"><span className="text-sm text-muted-foreground">已选 {draft.models.length} 个模型</span><Button variant="outline" onClick={()=>setSelectOpen(true)}><ListPlus/>选择模型</Button></div>
+            <div className="divide-y divide-border rounded-xl border border-border px-3">{draft.models.length ? draft.models.slice((page - 1) * pageSize, page * pageSize).map(model => <div key={model.name} className="flex flex-wrap items-center gap-3 py-3"><span className="min-w-0 flex-1 break-all text-sm font-medium">{model.name}</span><ChannelSegments label={`${model.name} 的模型能力`} value={model.capability} options={["image","video","text","audio"] as const} labels={modelCapabilityLabels} onChange={capability => updateModels(draft.models.map(item => item.name === model.name ? { ...item, capability: capability as SystemModel["capability"] } : item))} /><Button size="sm" variant="outline" onClick={()=>setScriptTarget(model)}>{model.script ? "已配置脚本" : "调用脚本"}</Button><Button size="icon-sm" variant="ghost" aria-label={`移除 ${model.name}`} onClick={()=>updateModels(draft.models.filter(item=>item.name!==model.name))}><Trash2/></Button></div>) : <p className="py-10 text-center text-sm text-muted-foreground">暂无模型，请从登录渠道读取或手动添加。</p>}</div>
+            {draft.models.length ? <ListPagination current={page} pageSize={pageSize} total={draft.models.length} onChange={(next, size) => { setPage(next); setPageSize(size); }} /> : null}
+            <p className="text-xs text-muted-foreground">移除模型或调整能力会清除不再有效的开放项和默认模型；保存后生效。</p>
+            {selectOpen&&<AdminModelSelect channel={channel || null} selectedNames={draft.models.map(model => model.name)} onConfirm={names => updateModels(names.map(name => draft.models.find(model => model.name === name) || { name, capability: guessCapability(name) }))} onClose={()=>setSelectOpen(false)}/>}
+            {scriptTarget&&<AdminModelScriptEditor capability={scriptTarget.capability} modelName={scriptTarget.name} value={scriptTarget.script??""} onSave={script => updateModels(draft.models.map(model => model.name === scriptTarget?.name ? { ...model, script: script || undefined } : model))} onClose={()=>setScriptTarget(null)}/>}
+        </> : <>
+            <fieldset className="space-y-2"><legend className="mb-2 text-sm font-medium">系统可用模型</legend>
+                {draft.models.length?<div className="flex flex-wrap gap-3">{draft.models.map(model=><label key={model.name} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.enabledModels.includes(model.name)} onChange={event=>{
+                    const checked=event.target.checked;
+                    setDraft(current=>current&&pruneSystemModels({...current,enabledModels:checked?[...current.enabledModels,model.name]:current.enabledModels.filter(name=>name!==model.name)}));
+                }}/>{model.name}</label>)}</div>:<p className="text-sm text-muted-foreground">请先在系统渠道模型中配置模型。</p>}
+            </fieldset>
+            <SystemPreferencesForm value={draft.defaults} models={draft.models.filter(model => draft.enabledModels.includes(model.name))} onChange={(key, value) => setDraft({ ...draft, defaults: { ...draft.defaults, [key]: value } })} />
         </>}
-        <Button type="submit">保存系统渠道</Button>
-    </fieldset></form>;
+        </fieldset>
+    </section>;
 }
