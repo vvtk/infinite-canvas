@@ -1,8 +1,10 @@
+import { useCanvasShortcutStore } from "@workbench/stores/canvas/use-canvas-shortcut-store";
 import { Puzzle, X } from "lucide-react";
 import type { PluginMenuItem, PluginMenuTarget } from "@infinite-canvas/plugin-sdk";
 import { usePluginMenu } from "@workbench/hooks/use-plugin-menu";
 
 export function CanvasMenuContent({ target, items: defaults, title, onClose }: { target: PluginMenuTarget; items: PluginMenuItem[]; title?: string; onClose: () => void }) {
+    useCanvasShortcutStore((state) => state.bindings);
     const { items, theme, execute, renderItemContent } = usePluginMenu(target, defaults, onClose);
     return <>
         {title ? <div className="mb-1 flex min-h-8 items-center justify-between pl-2.5 pr-1">

@@ -1,3 +1,5 @@
+import { canvasShortcutLabel } from "@workbench/lib/canvas/keyboard-shortcuts";
+import { useCanvasShortcutStore } from "@workbench/stores/canvas/use-canvas-shortcut-store";
 import { useLayoutEffect } from "react";
 import { useNavigate, type NavigateFunction } from "react-router-dom";
 import { toast } from "sonner";
@@ -31,14 +33,14 @@ export function registerCanvasProjectMenu(session: CanvasSession, navigate: Navi
                     { id: "builtin:project:separator", type: "separator" },
                     { id: "builtin:history:separator", type: "separator" },
                     {
-                        id: "builtin:undo", type: "action", disabled: !snapshot.canUndo || !ctx.commands.canExecute(canvasUndo, undefined, options), icon: <Undo2 />, title: "撤销", shortcut: "⌘ Z",
+                        id: "builtin:undo", type: "action", disabled: !snapshot.canUndo || !ctx.commands.canExecute(canvasUndo, undefined, options), icon: <Undo2 />, title: "撤销", shortcut: canvasShortcutLabel(useCanvasShortcutStore.getState().bindings, "undo"),
                         run: async () => {
                             try { await ctx.commands.execute(canvasUndo, undefined, options); }
                             catch (error) { report(error, "暂时无法撤销，请重试。"); }
                         },
                     },
                     {
-                        id: "builtin:redo", type: "action", disabled: !snapshot.canRedo || !ctx.commands.canExecute(canvasRedo, undefined, options), icon: <Redo2 />, title: "重做", shortcut: "⌘ ⇧ Z / ⌘ Y",
+                        id: "builtin:redo", type: "action", disabled: !snapshot.canRedo || !ctx.commands.canExecute(canvasRedo, undefined, options), icon: <Redo2 />, title: "重做", shortcut: canvasShortcutLabel(useCanvasShortcutStore.getState().bindings, "redo"),
                         run: async () => {
                             try { await ctx.commands.execute(canvasRedo, undefined, options); }
                             catch (error) { report(error, "暂时无法重做，请重试。"); }

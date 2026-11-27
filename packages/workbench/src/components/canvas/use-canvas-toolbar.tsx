@@ -1,3 +1,5 @@
+import { canvasShortcutLabel } from "@workbench/lib/canvas/keyboard-shortcuts";
+import { useCanvasShortcutStore } from "@workbench/stores/canvas/use-canvas-shortcut-store";
 import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
@@ -43,8 +45,8 @@ export function registerCanvasToolbar(session: CanvasSession, view: CanvasViewCo
             };
             const defaults: PluginMenuItem[] = [
                 { id: "builtin:tool", type: "action", title: tool === "select" ? "选择" : "移动", active: true, icon: tool === "select" ? <MousePointer2 /> : <Hand />, run: () => view.setTool(view.getSnapshot().tool === "select" ? "pan" : "select") },
-                { id: "builtin:undo", type: "action", title: "撤销", disabled: !snapshot.canUndo, icon: <Undo2 />, run: () => ctx.commands.execute(canvasUndo, undefined, options).catch((error) => failed(error, "暂时无法撤销，请重试。")) },
-                { id: "builtin:redo", type: "action", title: "重做", disabled: !snapshot.canRedo, icon: <Redo2 />, run: () => ctx.commands.execute(canvasRedo, undefined, options).catch((error) => failed(error, "暂时无法重做，请重试。")) },
+                { id: "builtin:undo", type: "action", title: "撤销", shortcut: canvasShortcutLabel(useCanvasShortcutStore.getState().bindings, "undo"), disabled: !snapshot.canUndo, icon: <Undo2 />, run: () => ctx.commands.execute(canvasUndo, undefined, options).catch((error) => failed(error, "暂时无法撤销，请重试。")) },
+                { id: "builtin:redo", type: "action", title: "重做", shortcut: canvasShortcutLabel(useCanvasShortcutStore.getState().bindings, "redo"), disabled: !snapshot.canRedo, icon: <Redo2 />, run: () => ctx.commands.execute(canvasRedo, undefined, options).catch((error) => failed(error, "暂时无法重做，请重试。")) },
                 { id: "builtin:focus", type: "action", title: "居中聚焦", disabled: !snapshot.selection.nodeIds.length, icon: <LocateFixed />, run: () => {
                     const nodeId = canvas.getSelectedIds()[0];
                     if (nodeId) return ctx.commands.execute(canvasFocusNode, { nodeId }, options).catch((error) => failed(error, "暂时无法定位节点，请重试。"));
@@ -57,7 +59,7 @@ export function registerCanvasToolbar(session: CanvasSession, view: CanvasViewCo
                 { id: "builtin:appearance:separator", type: "separator" },
                 { id: "builtin:appearance", type: "action", title: "画布外观", icon: <Palette />, active: panel === "appearance", run: () => setPanel(getPanel() === "appearance" ? null : "appearance") },
                 { id: "builtin:selection:separator", type: "separator", hidden: !snapshot.selection.nodeIds.length },
-                { id: "builtin:delete", type: "action", title: "删除选中", icon: <Trash2 />, hidden: !snapshot.selection.nodeIds.length, disabled: !snapshot.selection.nodeIds.length, danger: true, run: () => ctx.commands.execute(canvasDeleteNodes, { nodeIds: [...canvas.getSelectedIds()] }, options).catch((error) => failed(error, "暂时无法删除选中内容，请重试。")) },
+                { id: "builtin:delete", type: "action", title: "删除选中", shortcut: canvasShortcutLabel(useCanvasShortcutStore.getState().bindings, "delete"), icon: <Trash2 />, hidden: !snapshot.selection.nodeIds.length, disabled: !snapshot.selection.nodeIds.length, danger: true, run: () => ctx.commands.execute(canvasDeleteNodes, { nodeIds: [...canvas.getSelectedIds()] }, options).catch((error) => failed(error, "暂时无法删除选中内容，请重试。")) },
             ];
             return [...defaults, ...items, ...trailing];
         },
