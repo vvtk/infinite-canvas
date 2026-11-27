@@ -159,7 +159,7 @@ export function applySystemPreferences(force = false) {
         const name = overrides[field] ?? snapshot.data.defaults[field];
         const model = snapshot.data.models.find(item => item.name === name && item.capability === capability && snapshot.data.enabledModels.includes(item.name));
         // An unavailable override stays persisted, but cannot silently generate with a different model.
-        const selection = model && group.models.some(item => item.name === model.name) ? encodeGroupModel(group.id, model.name) : "";
+        const selection = model ? encodeGroupModel(group.id, model.name) : "";
         patch[field] = selection;
     }
     if (!Object.entries(patch).some(([field, value]) => config[field as keyof AiConfig] !== value)) return;

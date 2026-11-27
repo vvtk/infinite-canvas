@@ -140,14 +140,13 @@ function accountModel(groupId: string, name: string) {
 
 function effectiveChannelModels(group: ModelGroup) {
     if (!group.id.startsWith(accountChannelPrefix)) return group.models;
-    return group.models.flatMap((model) => {
-        const managed = accountModel(group.id, model.name);
-        return managed ? [{ ...model, capability: managed.capability }] : [];
-    });
+    if (accountModels?.groupId !== group.id) return [];
+    return Array.from(accountModels.byName.values(), ({ name, capability }) => ({ name, capability }));
 }
 
 export function findGroupModel(config: AiConfig, value: string, includeUnavailableAccountModel = false) {
-    const getModels = includeUnavailableAccountModel ? (group: ModelGroup) => group.models : effectiveChannelModels;
+    const getModels = (group: ModelGroup) => includeUnavailableAccountModel && group.id.startsWith(accountChannelPrefix) && accountModels?.groupId !== group.id
+        ? group.models : effectiveChannelModels(group);
     const decoded = decodeGroupModel(value);
     if (decoded) {
         const target = findModelGroup(config.channels, decoded.groupId);
