@@ -10,8 +10,8 @@ import {channels} from "../../services/channels/runtime";
 import type {ModelChannel} from "@infinite-canvas/shared/channels";
 
 // Channel model selector: fetch upstream models or add them manually, then include checked models in the channel list.
-export function AdminModelSelect({ channel, selectedNames, onConfirm, onClose }: { channel: ModelChannel | null; selectedNames: string[]; onConfirm: (names: string[]) => void; onClose: () => void }) {
-    const [existing] = useState(selectedNames);
+export function AdminModelSelect({ channel, selectedNames, onConfirm, onClose, catalog }: { catalog?: string[]; channel: ModelChannel | null; selectedNames: string[]; onConfirm: (names: string[]) => void; onClose: () => void }) {
+    const [existing] = useState(catalog ?? selectedNames);
     const [fetched, setFetched] = useState<string[]>([]);
     const [selected, setSelected] = useState(()=>new Set(selectedNames));
     const [activeTab, setActiveTab] = useState(selectedNames.length?"existing":"new");
@@ -22,7 +22,7 @@ export function AdminModelSelect({ channel, selectedNames, onConfirm, onClose }:
     const pending=useRef<AbortController|null>(null);
     useEffect(()=>()=>pending.current?.abort(),[]);
 
-    const currentList = activeTab === "new" ? fetched : existing;
+    const currentList = catalog ?? (activeTab === "new" ? fetched : existing);
     const visibleList = useMemo(() => {
         const keyword = search.trim().toLowerCase();
         return keyword ? currentList.filter((name) => name.toLowerCase().includes(keyword)) : currentList;
@@ -76,20 +76,20 @@ export function AdminModelSelect({ channel, selectedNames, onConfirm, onClose }:
     };
 
     return (
-        <AdminDrawer title="选择渠道模型" open wide onClose={onClose}>
+        <AdminDrawer title={catalog ? "管理系统可用模型" : "选择渠道模型"} open wide onClose={onClose}>
             <div className="flex flex-wrap items-center gap-3">
                 <Input className="w-auto min-w-40 flex-1" aria-label="搜索模型" value={search} onChange={event=>setSearch(event.target.value)} placeholder="搜索模型"/>
-                <Input className="w-auto min-w-40 flex-1" aria-label="输入模型名称" value={manual} onChange={event=>setManual(event.target.value)} onKeyDown={event=>{if(event.key==="Enter")addManual();}} placeholder="输入模型名称"/>
+                {!catalog && <><Input className="w-auto min-w-40 flex-1" aria-label="输入模型名称" value={manual} onChange={event=>setManual(event.target.value)} onKeyDown={event=>{if(event.key==="Enter")addManual();}} placeholder="输入模型名称"/>
                 <Button onClick={addManual}>增加模型</Button>
                 <Button variant="outline" disabled={loading||!channel?.groups.length} onClick={() => void fetchModels()}><RefreshCw/>
                     {loading?"正在拉取…":"拉取模型列表"}
-                </Button>
+                </Button></>}
             </div>
-            <div className="mt-2 text-xs text-muted-foreground">{channel?"如果上游不提供模型列表，可以手动增加模型名称。":"当前账号暂无登录渠道，可以手动增加模型名称。"}</div>
+            {!catalog && <><div className="mt-2 text-xs text-muted-foreground">{channel?"如果上游不提供模型列表，可以手动增加模型名称。":"当前账号暂无登录渠道，可以手动增加模型名称。"}</div>
 
             <Tabs className="my-3" value={activeTab} onValueChange={setActiveTab}>
                 <TabsList><TabsTrigger value="new">新获取的模型 ({fetched.length})</TabsTrigger><TabsTrigger value="existing">已有的模型 ({existing.length})</TabsTrigger></TabsList>
-            </Tabs>
+            </Tabs></>}
 
             <div className="mb-3 flex items-center justify-between gap-2">
                 <span className="text-xs text-muted-foreground">当前列表已选择 {visibleSelectedCount} / {visibleList.length}</span>
@@ -114,7 +114,7 @@ export function AdminModelSelect({ channel, selectedNames, onConfirm, onClose }:
                     ))}
                 </div>
             ) : (
-                <div className="py-8 text-center text-sm text-muted-foreground">{activeTab==="new"?"拉取模型列表或手动增加模型名称。":"暂无已选择的模型。"}</div>
+                <div className="py-8 text-center text-sm text-muted-foreground">{catalog ? "没有匹配的目录模型。" : activeTab==="new"?"拉取模型列表或手动增加模型名称。":"暂无已选择的模型。"}</div>
             )}
             <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4">
                 <p className="text-xs text-muted-foreground">已选择 {selected.size} / {new Set([...existing,...fetched]).size}</p>

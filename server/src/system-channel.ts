@@ -20,7 +20,7 @@ export const systemPreferencesSchema = z.object({
     streamText: z.boolean(), returnBase64: z.boolean(), imageSystemPrompt: z.string(), videoSystemPrompt: z.string(), textSystemPrompt: z.string(),
 }).strict();
 export const systemChannelSchema = z.object({
-    models: z.array(z.object({ name: z.string().trim().min(1), capability: z.enum(["image", "video", "text", "audio"]), script: z.string().optional() }).strict()),
+    models: z.array(z.object({ name: z.string().trim().min(1), capability: z.enum(["image", "video", "text", "audio"]), script: z.string().optional(), scriptName: z.string().optional() }).strict()),
     enabledModels: z.array(z.string().trim().min(1)), defaults: systemPreferencesSchema,
 }).strict().superRefine((data, ctx) => {
     const names = new Set(data.models.map(model => model.name));

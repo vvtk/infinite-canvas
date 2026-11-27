@@ -211,7 +211,7 @@ export function AccountSystemChannel() {
 }
 
 const preferenceLabels: Record<SystemPreferenceKey, string> = {
-    imageModel: "图片模型", videoModel: "视频模型", textModel: "文本模型", audioModel: "音频模型",
+    imageModel: "默认生图模型", videoModel: "默认视频模型", textModel: "默认文本模型", audioModel: "默认音频模型",
     quality: "图片质量", size: "图片比例", background: "图片背景", count: "图片数量", canvasImageCount: "画布图片数量",
     videoSize: "视频尺寸", videoSeconds: "视频时长", vquality: "视频质量", videoGenerateAudio: "视频生成音频", videoWatermark: "视频水印", videoMode: "视频模式",
     audioVoice: "音色", audioFormat: "音频格式", audioSpeed: "语速", audioInstructions: "音频指令", reasoningEffort: "推理强度",
@@ -231,13 +231,13 @@ function SystemPreferencesForm() {
         const fieldId = `${id}-${field}`;
         const update = (next: string | undefined) => void updateSystemPreference(field, next).catch(report);
         return <div key={field} className="min-w-0 space-y-2 text-sm">
-            <label htmlFor={fieldId} className="block">{preferenceLabels[field]} {developerMode && <span className="text-xs text-muted-foreground">{overridden ? "个人覆盖" : "跟随系统"}</span>}</label>
+            <label htmlFor={fieldId} className="mb-2 block w-fit leading-[22px]">{preferenceLabels[field]} {developerMode && <span className="text-xs text-muted-foreground">{overridden ? "个人覆盖" : "跟随系统"}</span>}</label>
             {modelField ? (
                 <Select disabled={!preferencesReady} value={value ? `model:${value}` : "none"} onValueChange={next => update(next === "none" ? "" : next.slice("model:".length))}>
                     <SelectTrigger id={fieldId} className="w-full min-w-0"><SelectValue /></SelectTrigger>
                     <SelectContent>
                         <SelectItem value="none">不选择模型</SelectItem>
-                        {value && !models.some(model => model.name === value) && <SelectItem value={`model:${value}`}>{value}（当前不可用）</SelectItem>}
+                        {value && !models.some(model => model.name === value) && <SelectItem disabled value={`model:${value}`}>{value}（当前不可用）</SelectItem>}
                         {models.map(model => <SelectItem key={model.name} value={`model:${model.name}`}>{model.name}</SelectItem>)}
                     </SelectContent>
                 </Select>
@@ -251,17 +251,17 @@ function SystemPreferencesForm() {
         </div>;
     };
 
-    return <section aria-labelledby={`${id}-heading`} className="space-y-6 border-t border-border pt-5">
+    return <section aria-labelledby={`${id}-heading`} className="generation-workspace-controls space-y-8 border-t border-border pt-6">
         <div className="space-y-1">
             <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 id={`${id}-heading`} className="text-sm font-semibold">账号个人设置</h3>
+                <h3 id={`${id}-heading`} className="text-base font-semibold">生成偏好</h3>
                 <Button variant="ghost" disabled={!preferencesReady} onClick={() => void resetSystemPreferences().catch(report)}>全部恢复系统默认</Button>
             </div>
             <p className="text-sm text-muted-foreground">设置保存在当前账号的本机浏览器。未覆盖项跟随系统默认值，自动应用时跳过私人渠道。</p>
         </div>
         <div className="space-y-3">
             <h4 className="text-sm font-semibold">默认模型</h4>
-            <div className="grid gap-4 md:grid-cols-2">{systemSelectionKeys.map(renderField)}</div>
+            <div className="grid gap-x-4 gap-y-8 md:grid-cols-2">{systemSelectionKeys.map(renderField)}</div>
         </div>
         <div className="space-y-3">
             <h4 className="text-sm font-semibold">生成参数</h4>

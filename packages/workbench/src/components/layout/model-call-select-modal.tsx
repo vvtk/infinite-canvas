@@ -22,7 +22,37 @@ import { ListEmpty } from "@workbench/components/ui/list-empty";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import styles from "./app-config-modal.module.css";
 
-export function ModelCallSelectModal({ model, trigger, onSelect, onClose }: { model: ChannelModel; trigger: HTMLButtonElement; onSelect: (model: ChannelModel) => void; onClose: () => void }) {
+export type SystemCallScriptSnapshot = { name?: string; source: string };
+type PickerModel = Pick<ChannelModel, "name" | "capability">;
+export type ModelCallSelectModalProps = {
+    trigger: HTMLButtonElement;
+    onClose: () => void;
+} & ({
+    mode?: "private";
+    model: ChannelModel;
+    onSelect: (model: ChannelModel) => void;
+} | {
+    mode: "system";
+    model: PickerModel;
+    currentScript?: SystemCallScriptSnapshot;
+    onSelect: (model: ChannelModel, script: CallScript) => void;
+    onReset: () => void;
+});
+
+/** 系统配置保存源码副本；默认方式不受管理员本机目录隐藏或修改影响。 */
+export function resolveSystemCallScript(model: PickerModel, snapshot?: SystemCallScriptSnapshot): CallScript | undefined {
+    if (snapshot?.source) return {
+        id: "system-saved-snapshot",
+        name: snapshot.name || "自定义脚本",
+        capability: model.capability,
+        source: snapshot.source,
+        description: "系统配置中已保存的调用方式",
+    };
+    return builtinCallScripts.find((script) => script.id === defaultCallScriptId(model.name, model.capability) && script.capability === model.capability);
+}
+
+export function ModelCallSelectModal(props: ModelCallSelectModalProps) {
+    const { model, trigger, onClose } = props;
     const saved = useCallScriptStore((state) => state.scripts);
     const removedBuiltinIds = useCallScriptStore((state) => state.removedBuiltinIds);
     const pluginScripts = useCallScriptStore((state) => state.pluginScripts);
@@ -56,10 +86,15 @@ export function ModelCallSelectModal({ model, trigger, onSelect, onClose }: { mo
             (origin.isConnected ? origin : searchRef.current)?.focus({ preventScroll: true });
         }
     }, [editing, panel]);
-    const options = listCallScripts(saved, removedBuiltinIds, pluginScripts);
+    const catalog = listCallScripts(saved, removedBuiltinIds, pluginScripts);
+    const resolved = props.mode === "system" ? resolveSystemCallScript(model, props.currentScript) : undefined;
+    const selected = props.mode === "system" ? resolved?.id : props.model.scriptId ?? defaultCallScriptId(model.name, model.capability);
+    const current = props.mode === "system"
+        ? catalog.find((option) => option.capability === resolved?.capability && option.source === resolved?.source && (!props.currentScript?.name || option.name === resolved?.name)) ?? resolved
+        : catalog.find((option) => option.id === selected && option.capability === model.capability);
+    const fallback = props.mode === "system" && current && !catalog.includes(current) ? current : undefined;
+    const options = fallback ? [fallback, ...catalog] : catalog;
     const sourceOf = (id: string) => builtinCallScripts.some((item) => item.id === id) ? "builtin" : pluginScripts.some((item) => item.id === id) ? "plugin" : "custom";
-    const selected = model.scriptId ?? defaultCallScriptId(model.name, model.capability);
-    const current = options.find((option) => option.id === selected && option.capability === model.capability);
     const visible = options.filter((option) => option.capability === capability && (category === "all" || sourceOf(option.id) === category) && `${option.name} ${option.description}`.toLowerCase().includes(search.toLowerCase()));
 
     const exportScripts = async (scripts: CallScript[]) => {
@@ -166,10 +201,15 @@ export function ModelCallSelectModal({ model, trigger, onSelect, onClose }: { mo
                                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                                     {visible.map((option) => {
                                         const active = option.id === current?.id;
-                                        const source = sourceOf(option.id), readonly = source !== "custom";
+                                        const source = sourceOf(option.id), readonly = source !== "custom" || option === fallback;
                                         const inUse = option.id === selected || channels.some((channel) => channel.groups.some((group) => group.models.some((item) => (item.scriptId ?? defaultCallScriptId(item.name, item.capability)) === option.id)));
                                         return <article key={option.id} data-active={active} className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-(--channel-line) transition-colors duration-150 hover:bg-(--call-option-hover) data-[active=true]:bg-(--call-option-hover) motion-reduce:transition-none">
-                                            <button type="button" aria-label={`使用${option.name}`} aria-pressed={active} disabled={!option.source} className="flex min-h-36 min-w-0 flex-1 cursor-pointer flex-col gap-3 rounded-t-xl p-4 text-left outline-(--channel-secondary) focus-visible:outline-1 focus-visible:outline-offset-[-2px] disabled:cursor-not-allowed disabled:opacity-50" onClick={() => { onSelect({ ...model, capability: option.capability, scriptId: option.id }); dismiss(); }}>
+                                            <button type="button" aria-label={`使用${option.name}`} aria-pressed={active} disabled={!option.source} className="flex min-h-36 min-w-0 flex-1 cursor-pointer flex-col gap-3 rounded-t-xl p-4 text-left outline-(--channel-secondary) focus-visible:outline-1 focus-visible:outline-offset-[-2px] disabled:cursor-not-allowed disabled:opacity-50" onClick={() => {
+                                                const next = { ...model, capability: option.capability, scriptId: option.id };
+                                                if (props.mode === "system") props.onSelect(next, option);
+                                                else props.onSelect(next);
+                                                dismiss();
+                                            }}>
                                                 <span className="flex w-full items-start gap-3">
                                                     {option.logo ? <img src={option.logo} alt="" className={`mt-0.5 size-6 shrink-0 object-contain ${option.invertInDark ? "dark:invert" : ""}`} /> : <CodeXml aria-hidden="true" className="mt-0.5 size-6 shrink-0" />}
                                                     <span className="min-w-0 flex-1">
@@ -189,7 +229,7 @@ export function ModelCallSelectModal({ model, trigger, onSelect, onClose }: { mo
                                                         setEditing(readonly ? { ...option, id: nanoid(), name: `${option.name}（自定义）` } : option);
                                                     }}><Pencil aria-hidden className="size-3.5" />{readonly ? "另存修改" : "编辑"}</Button>
                                                     <Button type="button" size="xs" variant="ghost" className="w-6 px-0!" title="导出脚本" aria-label={`导出${option.name}`} disabled={transferring} onClick={() => void exportScripts([option])}><Download aria-hidden className="size-3.5" /></Button>
-                                                    {source !== "plugin" && <ChannelRemoveConfirmation question={`删除「${option.name}」？`} description={inUse ? "有模型正在使用此脚本。删除后需要重新选择调用方式才能继续生成。" : undefined} fallbackFocus={searchRef} onConfirm={() => changeVisibility(option.id, false)}>
+                                                    {source !== "plugin" && option !== fallback && <ChannelRemoveConfirmation question={`删除「${option.name}」？`} description={inUse ? "有模型正在使用此脚本。删除后需要重新选择调用方式才能继续生成。" : undefined} fallbackFocus={searchRef} onConfirm={() => changeVisibility(option.id, false)}>
                                                         <Button type="button" size="xs" variant="ghost" className="w-6 px-0!" title="删除" aria-label="删除"><Trash2 aria-hidden className="size-3.5" /></Button>
                                                     </ChannelRemoveConfirmation>}
                                                 </div>
@@ -206,7 +246,7 @@ export function ModelCallSelectModal({ model, trigger, onSelect, onClose }: { mo
                                 </div>
                             </div>
                         </div>
-                        <footer className="mt-3 flex justify-end"><Dialog.Close asChild><Button type="button" variant="outline" aria-label="取消">取 消</Button></Dialog.Close></footer>
+                        <footer className="mt-3 flex justify-end gap-2">{props.mode === "system" && <Button type="button" variant="outline" onClick={() => { props.onReset(); dismiss(); }}><RotateCcw aria-hidden className="size-4" />恢复默认调用方式</Button>}<Dialog.Close asChild><Button type="button" variant="outline" aria-label="取消">取 消</Button></Dialog.Close></footer>
                         {editing && panel && <ModelScriptEditor value={editing} modelName={model.name} container={panel} onSave={(script) => {
                             setEditing(null);
                             setCategory(builtinCallScripts.some((item) => item.id === script.id) ? "builtin" : "custom");

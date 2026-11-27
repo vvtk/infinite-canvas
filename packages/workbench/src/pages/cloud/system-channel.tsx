@@ -7,12 +7,12 @@ import {ChannelSegments} from "../../components/layout/channel-segments";
 import {cloudSessionKey,getCloudWeb,useCloudSession} from "../../services/cloud/runtime";
 import {accountChannelPrefix} from "../../features/llmroam/credentials";
 import {modelCapabilityLabels} from "../../constant/labels";
-import { ListPlus, Trash2 } from "lucide-react";
+import { ChevronRight, CodeXml, ListPlus, Trash2 } from "lucide-react";
 import { adminRequest } from "../../services/cloud/admin";
 import {useConfigStore} from "../../stores/use-config-store";
 import {guessCapability} from "../../lib/model-utils";
 import { AdminModelSelect } from "./system-model-select";
-import { AdminModelScriptEditor } from "./system-model-script-editor";
+import { ModelCallSelectModal, resolveSystemCallScript } from "../../components/layout/model-call-select-modal";
 import { SystemPreferencesForm } from "./system-preferences-form";
 import { pruneSystemModels, type SystemChannelConfig, type SystemChannelSnapshot, type SystemModel } from "../../../../../shared/system-channel";
 
@@ -20,7 +20,7 @@ export function SystemChannelPage({ modelsOnly = false }: { modelsOnly?: boolean
     const [draft, setDraft] = useState<SystemChannelConfig | null>(null);
     const [saving, setSaving] = useState(false);
     const [selectOpen, setSelectOpen] = useState(false);
-    const [scriptTarget, setScriptTarget] = useState<SystemModel | null>(null);
+    const [scriptTarget, setScriptTarget] = useState<{ name: string; trigger: HTMLButtonElement } | null>(null);
     const [page, setPage] = useState(1);
     const [pageSize, setPageSize] = useState(10);
     const session=useCloudSession();
@@ -42,6 +42,11 @@ export function SystemChannelPage({ modelsOnly = false }: { modelsOnly?: boolean
         } catch (error) { message.error(error instanceof Error ? error.message : "保存失败"); }
         finally { setSaving(false); }
     };
+    const targetModel = draft?.models.find((model) => model.name === scriptTarget?.name);
+    const updateModel = (name: string, patch: Partial<SystemModel>) => setDraft(current => current && pruneSystemModels({
+        ...current,
+        models: current.models.map(model => model.name === name ? { ...model, ...patch } : model),
+    }));
     if (query.isPending) return <Status loading/>;
     if (!draft) return <div><Status loading={false} error={query.error?.message??"配置加载失败"}/><Button onClick={()=>void query.refetch()}>重试</Button></div>;
     return <section className="space-y-6 rounded-2xl bg-card p-5 md:p-7">
@@ -50,18 +55,37 @@ export function SystemChannelPage({ modelsOnly = false }: { modelsOnly?: boolean
         <fieldset disabled={saving} className="space-y-6">
         {modelsOnly ? <>
             <div className="flex items-center justify-between"><span className="text-sm text-muted-foreground">已选 {draft.models.length} 个模型</span><Button variant="outline" onClick={()=>setSelectOpen(true)}><ListPlus/>选择模型</Button></div>
-            <div className="divide-y divide-border rounded-xl border border-border px-3">{draft.models.length ? draft.models.slice((page - 1) * pageSize, page * pageSize).map(model => <div key={model.name} className="flex flex-wrap items-center gap-3 py-3"><span className="min-w-0 flex-1 break-all text-sm font-medium">{model.name}</span><ChannelSegments label={`${model.name} 的模型能力`} value={model.capability} options={["image","video","text","audio"] as const} labels={modelCapabilityLabels} onChange={capability => updateModels(draft.models.map(item => item.name === model.name ? { ...item, capability: capability as SystemModel["capability"] } : item))} /><Button size="sm" variant="outline" onClick={()=>setScriptTarget(model)}>{model.script ? "已配置脚本" : "调用脚本"}</Button><Button size="icon-sm" variant="ghost" aria-label={`移除 ${model.name}`} onClick={()=>updateModels(draft.models.filter(item=>item.name!==model.name))}><Trash2/></Button></div>) : <p className="py-10 text-center text-sm text-muted-foreground">暂无模型，请从登录渠道读取或手动添加。</p>}</div>
+            <div className="divide-y divide-border rounded-xl border border-border px-3">
+                {draft.models.length ? draft.models.slice((page - 1) * pageSize, page * pageSize).map(model => {
+                    const script = resolveSystemCallScript(model, model.script ? { name: model.scriptName, source: model.script } : undefined);
+                    return <div key={model.name} className="flex flex-wrap items-center gap-3 py-3">
+                        <span className="min-w-0 flex-1 break-all text-sm font-medium">{model.name}</span>
+                        <ChannelSegments label={`${model.name} 的模型能力`} value={model.capability} options={["image", "video", "text", "audio"] as const} labels={modelCapabilityLabels} onChange={capability => {
+                            if (capability !== model.capability) updateModel(model.name, { capability, script: undefined, scriptName: undefined });
+                        }} />
+                        <Button type="button" size="sm" variant="outline" className="min-w-0 max-w-full justify-start" aria-haspopup="dialog" aria-label={`${model.name} 选择调用方式`} title={script?.name} onClick={event => setScriptTarget({ name: model.name, trigger: event.currentTarget })}>
+                            {script?.logo ? <img alt="" src={script.logo} className={`size-4 object-contain ${script.invertInDark ? "dark:invert" : ""}`} /> : <CodeXml aria-hidden="true" />}
+                            <span className="max-w-40 truncate">{script?.name ?? "选择调用方式"}</span><ChevronRight aria-hidden="true" />
+                        </Button>
+                        <Button size="icon-sm" variant="ghost" aria-label={`移除 ${model.name}`} onClick={() => updateModels(draft.models.filter(item => item.name !== model.name))}><Trash2 /></Button>
+                    </div>;
+                }) : <p className="py-10 text-center text-sm text-muted-foreground">暂无模型，请从登录渠道读取或手动添加。</p>}
+            </div>
             {draft.models.length ? <ListPagination current={page} pageSize={pageSize} total={draft.models.length} onChange={(next, size) => { setPage(next); setPageSize(size); }} /> : null}
             <p className="text-xs text-muted-foreground">移除模型或调整能力会清除不再有效的开放项和默认模型；保存后生效。</p>
             {selectOpen&&<AdminModelSelect channel={channel || null} selectedNames={draft.models.map(model => model.name)} onConfirm={names => updateModels(names.map(name => draft.models.find(model => model.name === name) || { name, capability: guessCapability(name) }))} onClose={()=>setSelectOpen(false)}/>}
-            {scriptTarget&&<AdminModelScriptEditor capability={scriptTarget.capability} modelName={scriptTarget.name} value={scriptTarget.script??""} onSave={script => updateModels(draft.models.map(model => model.name === scriptTarget?.name ? { ...model, script: script || undefined } : model))} onClose={()=>setScriptTarget(null)}/>}
+            {scriptTarget && targetModel && <ModelCallSelectModal mode="system" model={targetModel} trigger={scriptTarget.trigger}
+                currentScript={targetModel.script ? { name: targetModel.scriptName, source: targetModel.script } : undefined}
+                onSelect={(model, script) => updateModel(targetModel.name, { capability: model.capability, script: script.source, scriptName: script.name })}
+                onReset={() => updateModel(targetModel.name, { script: undefined, scriptName: undefined })}
+                onClose={() => setScriptTarget(null)} />}
         </> : <>
-            <fieldset className="space-y-2"><legend className="mb-2 text-sm font-medium">系统可用模型</legend>
-                {draft.models.length?<div className="flex flex-wrap gap-3">{draft.models.map(model=><label key={model.name} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.enabledModels.includes(model.name)} onChange={event=>{
-                    const checked=event.target.checked;
-                    setDraft(current=>current&&pruneSystemModels({...current,enabledModels:checked?[...current.enabledModels,model.name]:current.enabledModels.filter(name=>name!==model.name)}));
-                }}/>{model.name}</label>)}</div>:<p className="text-sm text-muted-foreground">请先在系统渠道模型中配置模型。</p>}
-            </fieldset>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <div><h2 className="text-sm font-semibold">系统可用模型</h2><p className="mt-1 text-sm text-muted-foreground">已开放 {draft.enabledModels.length} / {draft.models.length} 个模型</p></div>
+                <Button variant="outline" disabled={!draft.models.length} onClick={() => setSelectOpen(true)}><ListPlus/>管理可用模型</Button>
+            </div>
+            {!draft.models.length && <p className="text-sm text-muted-foreground">请先在系统渠道模型中配置模型。</p>}
+            {selectOpen && <AdminModelSelect channel={null} catalog={draft.models.map(model => model.name)} selectedNames={draft.enabledModels} onConfirm={enabledModels => setDraft(current => current && pruneSystemModels({ ...current, enabledModels }))} onClose={() => setSelectOpen(false)} />}
             <SystemPreferencesForm value={draft.defaults} models={draft.models.filter(model => draft.enabledModels.includes(model.name))} onChange={(key, value) => setDraft({ ...draft, defaults: { ...draft.defaults, [key]: value } })} />
         </>}
         </fieldset>

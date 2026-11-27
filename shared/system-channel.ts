@@ -1,5 +1,5 @@
 export type SystemCapability = "image" | "video" | "text" | "audio";
-export type SystemModel = { name: string; capability: SystemCapability; script?: string };
+export type SystemModel = { name: string; capability: SystemCapability; script?: string; scriptName?: string };
 export type SystemPreferences = {
     imageModel: string; videoModel: string; textModel: string; audioModel: string;
     quality: string; size: string; background: string; count: string; canvasImageCount: string;
