@@ -1,6 +1,6 @@
 import { useCanvasPreferencesStore } from "@workbench/stores/use-canvas-preferences-store";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { ArrowUp, LoaderCircle, Maximize2, Pin, PinOff, Play, Square } from "lucide-react";
+import { LoaderCircle, Maximize2, Pin, PinOff, Play, Square } from "lucide-react";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@infinite-canvas/plugin-sdk/ui/tooltip";
 import { toast } from "sonner";
@@ -53,7 +53,7 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
     const nodeConfig = buildNodeConfig(globalConfig, node, mode);
     // 固定宽高比的节点只保留分辨率选择，尺寸统一按该比例换算，一次生成一张。
     const config = fixedRatio ? { ...nodeConfig, size: computeMediaSize(inferMediaScale(nodeConfig.size) === "auto" ? "2k" : inferMediaScale(nodeConfig.size), fixedRatio), count: "1" } : nodeConfig;
-    const compact = mode === "image";
+    const settingsClass = "!h-8 !w-full !min-w-0 !justify-start !rounded-full !px-2.5";
     const generationLabel = mode === "image" && !fixedRatio && hasImageResult(node) ? "追加图片" : "生成";
     const hasTextContent = mode === "text" && Boolean(node.metadata?.content);
     const hasImageContent = mode === "image" && Boolean(node.metadata?.storageKey || node.metadata?.content);
@@ -125,41 +125,30 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
             />
 
             <div className="mt-2 grid min-w-0 grid-cols-2 items-center gap-2">
-                <div className={compact ? "col-span-full grid min-w-0 grid-cols-[auto_minmax(0,1fr)_minmax(0,1.15fr)] items-center gap-2" : "col-span-full flex min-w-0 flex-wrap items-center gap-2"}>
+                <div className="col-span-full grid min-w-0 grid-cols-[auto_minmax(0,1fr)_minmax(0,1.15fr)] items-center gap-2">
                     <div className="flex shrink-0 items-center gap-1">
                         <Tooltip><TooltipTrigger asChild>
                             <Button type="button" variant="ghost" size="icon-sm" className="shrink-0 rounded-full" style={{ color: theme.node.text }} onClick={openExpandedEditor} aria-label="放大编辑"><Maximize2 className="size-3.5" /></Button>
                         </TooltipTrigger><TooltipContent>放大编辑</TooltipContent></Tooltip>
                         <CanvasPromptLibrary onSelect={updatePrompt} />
                     </div>
+                    <ModelPicker config={config} value={config.model} onChange={(model) => onConfigChange(node.id, { model })} capability={mode} onMissingConfig={() => openConfigDialog(true)} fullWidth className="h-8 min-w-0 rounded-full" />
                     {mode === "image" ? (
-                        <>
-                            <ModelPicker config={config} value={config.model} onChange={(model) => onConfigChange(node.id, { model })} capability="image" onMissingConfig={() => openConfigDialog(true)} fullWidth className="h-8 min-w-0 rounded-full" />
-                            <CanvasImageSettingsPopover
-                                config={config}
-                                fixedRatio={fixedRatio}
-                                placement="topLeft"
-                                buttonClassName="!h-8 !w-full !min-w-0 !justify-start !rounded-full !px-2.5"
-                                onConfigChange={(key, value) => onConfigChange(node.id, key === "count" ? { count: Number(value) || 1 } : { [key]: value })}
-                                onMissingConfig={() => openConfigDialog(true)}
-                                onOpenChange={onImageSettingsOpenChange}
-                            />
-                        </>
+                        <CanvasImageSettingsPopover
+                            config={config}
+                            fixedRatio={fixedRatio}
+                            placement="topLeft"
+                            buttonClassName={settingsClass}
+                            onConfigChange={(key, value) => onConfigChange(node.id, key === "count" ? { count: Number(value) || 1 } : { [key]: value })}
+                            onMissingConfig={() => openConfigDialog(true)}
+                            onOpenChange={onImageSettingsOpenChange}
+                        />
                     ) : mode === "video" ? (
-                        <>
-                            <ModelPicker config={config} value={config.model} onChange={(model) => onConfigChange(node.id, { model })} capability="video" onMissingConfig={() => openConfigDialog(true)} fullWidth className="min-w-0 flex-[1_1_10rem]" />
-                            <CanvasVideoSettingsPopover config={config} buttonClassName="!h-10 !max-w-full !justify-start !rounded-full !px-3" onConfigChange={(key, value) => onConfigChange(node.id, videoConfigPatch(key, value))} />
-                        </>
+                        <CanvasVideoSettingsPopover config={config} buttonClassName={settingsClass} onConfigChange={(key, value) => onConfigChange(node.id, videoConfigPatch(key, value))} />
                     ) : mode === "audio" ? (
-                        <>
-                            <ModelPicker config={config} value={config.model} onChange={(model) => onConfigChange(node.id, { model })} capability="audio" onMissingConfig={() => openConfigDialog(true)} fullWidth className="min-w-0 flex-[1_1_10rem]" />
-                            <CanvasAudioSettingsPopover config={config} buttonClassName="!h-10 !max-w-full !justify-start !rounded-full !px-3" onConfigChange={(key, value) => onConfigChange(node.id, audioConfigPatch(key, value))} />
-                        </>
+                        <CanvasAudioSettingsPopover config={config} buttonClassName={settingsClass} onConfigChange={(key, value) => onConfigChange(node.id, audioConfigPatch(key, value))} />
                     ) : (
-                        <>
-                            <ModelPicker config={config} value={config.model} onChange={(model) => onConfigChange(node.id, { model })} capability="text" onMissingConfig={() => openConfigDialog(true)} fullWidth className="min-w-0 flex-[1_1_10rem]" />
-                            <CanvasTextSettingsPopover config={config} count={node.metadata?.textCount || 1} onConfigChange={(_, value) => onConfigChange(node.id, { reasoningEffort: value })} onCountChange={(textCount) => onConfigChange(node.id, { textCount })} />
-                        </>
+                        <CanvasTextSettingsPopover config={config} buttonClassName={settingsClass} count={node.metadata?.textCount || 1} onConfigChange={(_, value) => onConfigChange(node.id, { reasoningEffort: value })} onCountChange={(textCount) => onConfigChange(node.id, { textCount })} />
                     )}
                 </div>
                 <Button
@@ -177,7 +166,7 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
                                 <span className="text-xs font-medium">停止</span>
                             </>
                         ) : (
-                            <>{compact ? <Play className="size-4" /> : <ArrowUp className="size-4" />}<span>{generationLabel}</span></>
+                            <><Play className="size-4" /><span>{generationLabel}</span></>
                         )}
                     </span>
                 </Button>
