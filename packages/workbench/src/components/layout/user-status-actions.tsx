@@ -37,7 +37,7 @@ export function UserStatusActions({ showConfig = true, variant = "default", regi
     const actions = binding ? resolveApplicationActions({ variant, region, showConfig, canvasScope }, binding) : [];
 
     return <div data-slot="user-status-actions" data-region={region} className={region === "canvas-leading" ? "flex min-w-0 items-center gap-2" : "inline-flex shrink-0 items-center gap-1"}>
-        {actions.filter(({ item }) => !(variant === "default" && pathname === "/" && (item.id === "builtin:docs" || item.id === "builtin:version"))).map(({ item, ctx, entry, assertActive }) => {
+        {actions.filter(({ item }) => !(variant === "default" && pathname === "/" && ["builtin:docs", "builtin:version", "builtin:github"].includes(item.id)) && !(variant === "canvas" && item.id === "builtin:docs")).map(({ item, ctx, entry, assertActive }) => {
             const failed = (error: unknown) => {
                 console.error(`[plugins] ${entry.pluginId} ${entry.point}/${entry.id}/${item.id} action`, error);
                 if (!binding!.signal.aborted && !ctx.scope.signal.aborted) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error);
