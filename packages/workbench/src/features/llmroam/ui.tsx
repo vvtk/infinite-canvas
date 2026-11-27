@@ -1,3 +1,4 @@
+import { useCanvasPreferencesStore } from "@workbench/stores/use-canvas-preferences-store";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { Dialog, DropdownMenu } from "radix-ui";
@@ -218,6 +219,7 @@ const preferenceLabels: Record<SystemPreferenceKey, string> = {
 };
 function SystemPreferencesForm() {
     const { snapshot, overrides, preferencesReady } = useSystemChannelStore();
+    const developerMode = useCanvasPreferencesStore(state => state.developerMode);
     if (!snapshot) return null;
     return <div className="space-y-3 border-t border-border pt-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -234,7 +236,7 @@ function SystemPreferencesForm() {
                 const overridden = Object.hasOwn(overrides, field);
                 return <div key={field} className="space-y-1 text-sm">
                     <label className="grid gap-1">
-                        <span>{preferenceLabels[field]} <span className="text-xs text-muted-foreground">{overridden ? "个人覆盖" : "跟随系统"}</span></span>
+                        <span>{preferenceLabels[field]} {developerMode && <span className="text-xs text-muted-foreground">{overridden ? "个人覆盖" : "跟随系统"}</span>}</span>
                         {modelField ? <select className="h-9 rounded-md border border-input bg-background px-2 text-foreground" disabled={!preferencesReady} value={String(value)} onChange={event => void updateSystemPreference(field, event.target.value).catch(report)}>
                             <option value="">不选择模型</option>
                             {value && !options.some(model => model.name === value) && <option value={String(value)}>{String(value)}（当前不可用）</option>}

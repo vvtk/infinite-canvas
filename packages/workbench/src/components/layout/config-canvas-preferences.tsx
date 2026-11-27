@@ -10,7 +10,7 @@ const switches: { key: keyof CanvasPreferences; label: string; description: stri
     { key: "matchNodePanelWidth", label: "面板匹配节点宽度", description: "节点面板宽度跟随节点。" },
     { key: "hideImageBackground", label: "隐藏图片背景", description: "图片节点使用透明背景。" },
     { key: "showAgent", label: "显示 Canvas Agent", description: "显示画布智能助手入口。" },
-    { key: "developerMode", label: "开发者模式", description: "显示画布开发调试入口。" },
+    { key: "developerMode", label: "开发者模式", description: "在系统渠道设置中标记个人覆盖项和跟随系统的默认值。" },
 ];
 
 export function ConfigCanvasPreferences() {
