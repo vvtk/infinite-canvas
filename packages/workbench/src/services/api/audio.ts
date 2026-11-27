@@ -1,3 +1,4 @@
+import { generationSystemPrompt } from "@workbench/features/llmroam/system-channel";
 import { audioMimeType } from "@infinite-canvas/model-runtime/media";
 import { channelWrites, resolveModelRequestConfig, type AiConfig } from "@workbench/stores/use-config-store";
 import { callScriptsReady } from "@workbench/stores/use-call-script-store";
@@ -7,6 +8,7 @@ import type { ModelRequestOptions } from "./models/types";
 export async function requestAudioGeneration(config: AiConfig, prompt: string, options?: ModelRequestOptions): Promise<Blob | string> {
     await Promise.all([callScriptsReady, channelWrites.flush()]);
     const requestConfig = resolveModelRequestConfig(config, config.model || config.audioModel);
+    requestConfig.systemPrompt = generationSystemPrompt(config, config.model || config.audioModel, "audio");
     const result = await models.generateAudio({
         call: requestConfig, prompt,
         options: { voice: config.audioVoice, format: config.audioFormat, speed: config.audioSpeed, instructions: config.audioInstructions },

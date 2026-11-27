@@ -526,8 +526,8 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
                                 check();
                                 signal.throwIfAborted();
                                 const image = referenceImages.length
-                                    ? await requestEdit({ ...generationConfig, count: "1" }, effectivePrompt, referenceImages, options).then((items) => items[0])
-                                    : await requestGeneration({ ...generationConfig, count: "1" }, effectivePrompt, options).then((items) => items[0]);
+                                    ? await requestEdit({ ...generationConfig, count: "1" }, effectivePrompt, referenceImages, { ...options, savedSystemPrompt: generationConfig.systemPrompt }).then((items) => items[0])
+                                    : await requestGeneration({ ...generationConfig, count: "1" }, effectivePrompt, { ...options, savedSystemPrompt: generationConfig.systemPrompt }).then((items) => items[0]);
                                 const applied = await applyImageResult({ nodeId: rootId, signal, taskId: options.taskId }, image.dataUrl, (prev, uploaded) => {
                                     const imageSize = fitNodeSize(uploaded.width, uploaded.height, imageConfig.width, imageConfig.height);
                                     const item: CanvasNodeImage = { id: imageId, generation, status: NODE_STATUS_SUCCESS, content: uploaded.url ?? "", storageKey: uploaded.storageKey, naturalWidth: uploaded.width, naturalHeight: uploaded.height, bytes: uploaded.bytes, mimeType: uploaded.mimeType };
@@ -813,7 +813,10 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
                     return;
                 }
 
-                const options = task.options(node.id, node.id, controller.signal, imageId);
+                const options = {
+                    ...task.options(node.id, node.id, controller.signal, imageId),
+                    savedSystemPrompt: hasSavedImageMetadata ? savedImageMetadata?.systemPrompt : undefined,
+                };
                 const image = useReferenceImages
                     ? await requestEdit(generationConfig, prompt, retryImages, options).then((items) => items[0])
                     : await requestGeneration(generationConfig, prompt, options).then((items) => items[0]);

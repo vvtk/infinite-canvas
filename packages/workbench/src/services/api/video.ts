@@ -1,3 +1,4 @@
+import { generationSystemPrompt } from "@workbench/features/llmroam/system-channel";
 import { nanoid } from "nanoid";
 import { limitModelVideoSeconds } from "@infinite-canvas/model-runtime/video-duration";
 import { modelAssetUrl, type ModelAsset, ModelExecutionError } from "@infinite-canvas/shared/model-http";
@@ -55,6 +56,7 @@ export async function createVideoGenerationTask(config: AiConfig, prompt: string
     await Promise.all([callScriptsReady, channelWrites.flush()]);
     const model = config.model || config.videoModel;
     const requestConfig = resolveModelRequestConfig(config, model);
+    requestConfig.systemPrompt = generationSystemPrompt(config, model, "video");
     const ratio = inferVideoRatio(config.size);
     const result = await models.createVideoTask({
         call: requestConfig, prompt,

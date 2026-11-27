@@ -1,3 +1,4 @@
+import { generationDefaults, generationSystemPrompt } from "@workbench/features/llmroam/system-channel";
 import { defaultConfig, resolveModelForCapability, type AiConfig } from "@workbench/stores/use-config-store";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { ModelExecutionError } from "@infinite-canvas/shared/model-http";
@@ -49,13 +50,17 @@ export function getGenerationCount(count: string) {
     return Math.max(1, Math.min(15, Math.floor(Math.abs(Number(count)) || 1)));
 }
 
-export function buildGenerationConfig(config: AiConfig, node: ReadonlyCanvasNode | undefined, mode: CanvasNodeGenerationMode): AiConfig {
+export function buildGenerationConfig(base: AiConfig, node: ReadonlyCanvasNode | undefined, mode: CanvasNodeGenerationMode): AiConfig {
+    const model = resolveModelForCapability(base, node?.metadata?.model, mode);
+    const config = generationDefaults(base, model, mode);
     return {
         ...config,
-        model: resolveModelForCapability(config, node?.metadata?.model, mode),
+        model,
+        systemPrompt: generationSystemPrompt(config, model, mode),
         reasoningEffort: node?.metadata?.reasoningEffort || config.reasoningEffort || defaultConfig.reasoningEffort,
         quality: node?.metadata?.quality || config.quality || defaultConfig.quality,
         size: node?.metadata?.size || (mode === "video" ? config.videoSize : config.size) || defaultConfig.size,
+        videoSize: node?.metadata?.size || config.videoSize || defaultConfig.videoSize,
         background: node?.metadata?.background ?? config.background ?? defaultConfig.background,
         videoSeconds: node?.metadata?.seconds || config.videoSeconds || defaultConfig.videoSeconds,
         vquality: node?.metadata?.vquality || config.vquality || defaultConfig.vquality,

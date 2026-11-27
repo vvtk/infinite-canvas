@@ -1,3 +1,4 @@
+import { generationDefaults, generationSystemPrompt } from "@workbench/features/llmroam/system-channel";
 import { nanoid } from "nanoid";
 import type { ModelMessage } from "ai";
 import { formatChatImagePrompt } from "@infinite-canvas/shared/chat";
@@ -121,8 +122,10 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
     try {
         await channelWrites.flush();
         signal.throwIfAborted();
-        const config = useConfigStore.getState().config;
+        const base = useConfigStore.getState().config;
+        const config = generationDefaults(base, base.textModel, "text");
         const requestConfig = resolveModelRequestConfig(config, config.textModel);
+        requestConfig.systemPrompt = generationSystemPrompt(config, config.textModel, "text");
         requestConfig.reasoningEffort = requestConfig.agentSettings?.reasoningEffort ?? config.reasoningEffort;
         failureMessage = "本次回复未完成，请稍后重试，或在渠道设置中检查模型与调用方式。";
         const result = await runModelCall<TextAgentResult>({
@@ -130,7 +133,7 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
             script: requestConfig.script,
             config: requestConfig,
             tools: await createCanvasTools(projectId, signal),
-            messages: [{ role: "system", content: `${instructions}\n当前项目：${projectId}\n${config.systemPrompt}` }, ...contextMessages],
+            messages: [{ role: "system", content: `${instructions}\n当前项目：${projectId}\n${requestConfig.systemPrompt}` }, ...contextMessages],
             signal,
             contextTokens,
             compactContext: options.compact,

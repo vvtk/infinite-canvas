@@ -1,3 +1,5 @@
+import { useSystemChannelStore } from "@workbench/features/llmroam/system-channel";
+import { buildGenerationConfig } from "@workbench/lib/canvas/canvas-generation-helpers";
 import { useCanvasPreferencesStore } from "@workbench/stores/use-canvas-preferences-store";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { LoaderCircle, Maximize2, Pin, PinOff, Play, Square } from "lucide-react";
@@ -8,7 +10,7 @@ import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { CanvasDialog } from "./canvas-dialog";
 
 import { ModelPicker } from "@workbench/components/model-picker";
-import { defaultConfig, resolveModelForCapability, useConfigStore, useEffectiveConfig, type AiConfig } from "@workbench/stores/use-config-store";
+import { useConfigStore, useEffectiveConfig, type AiConfig } from "@workbench/stores/use-config-store";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { computeMediaSize, inferMediaScale } from "@workbench/lib/media-size";
 import { getNodeDefinition } from "@workbench/lib/canvas/node-registry";
@@ -50,7 +52,8 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const fixedRatio = mode === "image" ? getNodeDefinition(node.type)?.useBuiltinPanel?.imageAspectRatio : undefined;
-    const nodeConfig = buildNodeConfig(globalConfig, node, mode);
+    useSystemChannelStore();
+    const nodeConfig = buildGenerationConfig(globalConfig, node, mode);
     // 固定宽高比的节点只保留分辨率选择，尺寸统一按该比例换算，一次生成一张。
     const config = fixedRatio ? { ...nodeConfig, size: computeMediaSize(inferMediaScale(nodeConfig.size) === "auto" ? "2k" : inferMediaScale(nodeConfig.size), fixedRatio), count: "1" } : nodeConfig;
     const settingsClass = "!h-8 !w-full !min-w-0 !justify-start !rounded-full !px-2.5";
@@ -189,28 +192,6 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
             </CanvasDialog>
         </div>
     );
-}
-
-function buildNodeConfig(globalConfig: AiConfig, node: ReadonlyCanvasNode, mode: CanvasNodeGenerationMode): AiConfig {
-    return {
-        ...globalConfig,
-        model: resolveModelForCapability(globalConfig, node.metadata?.model, mode),
-        reasoningEffort: node.metadata?.reasoningEffort || globalConfig.reasoningEffort || defaultConfig.reasoningEffort,
-        quality: node.metadata?.quality || globalConfig.quality || defaultConfig.quality,
-        size: node.metadata?.size || (mode === "video" ? globalConfig.videoSize : globalConfig.size) || defaultConfig.size,
-        videoSize: node.metadata?.size || globalConfig.videoSize || defaultConfig.videoSize,
-        background: node.metadata?.background ?? globalConfig.background ?? defaultConfig.background,
-        videoSeconds: node.metadata?.seconds || globalConfig.videoSeconds || defaultConfig.videoSeconds,
-        vquality: node.metadata?.vquality || globalConfig.vquality || defaultConfig.vquality,
-        videoGenerateAudio: node.metadata?.generateAudio || globalConfig.videoGenerateAudio || defaultConfig.videoGenerateAudio,
-        videoWatermark: node.metadata?.watermark || globalConfig.videoWatermark || defaultConfig.videoWatermark,
-        videoMode: node.metadata?.videoMode || globalConfig.videoMode || defaultConfig.videoMode,
-        audioVoice: node.metadata?.audioVoice || globalConfig.audioVoice || defaultConfig.audioVoice,
-        audioFormat: node.metadata?.audioFormat || globalConfig.audioFormat || defaultConfig.audioFormat,
-        audioSpeed: node.metadata?.audioSpeed || globalConfig.audioSpeed || defaultConfig.audioSpeed,
-        audioInstructions: node.metadata?.audioInstructions || globalConfig.audioInstructions || defaultConfig.audioInstructions,
-        count: String(node.metadata?.count || (mode === "image" ? globalConfig.canvasImageCount || globalConfig.count : globalConfig.count) || defaultConfig.count),
-    };
 }
 
 function videoConfigPatch(key: keyof AiConfig, value: string) {

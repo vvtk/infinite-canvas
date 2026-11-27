@@ -1,9 +1,10 @@
+import { useGenerationOptions } from "@workbench/features/llmroam/system-channel";
 import { generationLevelLabels } from "@workbench/constant/labels";
 import { type ReactNode, useState } from "react";
 import { Switch } from "@infinite-canvas/plugin-sdk/ui/switch";
 
 import { type CanvasTheme } from "@workbench/lib/canvas-theme";
-import { normalizeGenerationOptions, visibleOptions } from "@workbench/lib/generation-options";
+import { visibleOptions } from "@workbench/lib/generation-options";
 import { computeMediaSize, inferMediaRatio, inferMediaScale, mediaRatioOptions, mediaScaleOptions, parseAspectRatio, readMediaDimensions } from "@workbench/lib/media-size";
 import { ArrowLeftRight } from "lucide-react";
 import type { AiConfig } from "@workbench/stores/use-config-store";
@@ -40,7 +41,7 @@ export function ImageSettingsPanel({ config, onConfigChange, theme, showTitle = 
     const selectedScale = inferMediaScale(activeSize);
     const selectedRatio = inferMediaRatio(activeSize);
     const dimensions = readMediaDimensions(activeSize, selectedScale, selectedRatio);
-    const options = normalizeGenerationOptions(config.generationOptions);
+    const options = useGenerationOptions(config, config.model || config.imageModel);
     const qualityList = visibleOptions(options.quality.filter((option) => option.enabled), quality);
     const scaleList = visibleOptions(options.imageScale.filter((option) => option.enabled), selectedScale);
     const ratioEntries = options.imageRatio.map((option) => ({ ...option, ...(parseAspectRatio(option.value) ?? { width: 0, height: 0 }) }));

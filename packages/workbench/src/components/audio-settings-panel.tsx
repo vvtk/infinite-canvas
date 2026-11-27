@@ -1,7 +1,8 @@
+import { useGenerationOptions } from "@workbench/features/llmroam/system-channel";
 import { type ReactNode } from "react";
 
 import { normalizeAudioFormatValue, normalizeAudioSpeedValue, normalizeAudioVoiceValue } from "@workbench/lib/audio-generation";
-import { normalizeGenerationOptions, visibleOptions } from "@workbench/lib/generation-options";
+import { visibleOptions } from "@workbench/lib/generation-options";
 import { type CanvasTheme } from "@workbench/lib/canvas-theme";
 import type { AiConfig } from "@workbench/stores/use-config-store";
 
@@ -19,7 +20,7 @@ export function AudioSettingsPanel({ config, onConfigChange, theme, showTitle = 
     const voice = normalizeAudioVoiceValue(config.audioVoice);
     const format = normalizeAudioFormatValue(config.audioFormat);
     const speed = normalizeAudioSpeedValue(config.audioSpeed);
-    const options = normalizeGenerationOptions(config.generationOptions);
+    const options = useGenerationOptions(config, config.model || config.audioModel);
     const voiceList = visibleOptions(options.audioVoice.filter((option) => option.enabled), voice);
     const formatList = visibleOptions(options.audioFormat.filter((option) => option.enabled), format);
     const speedList = visibleOptions(options.audioSpeed.filter((option) => option.enabled), speed);

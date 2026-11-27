@@ -1,3 +1,4 @@
+import { generationDefaults, useSystemChannelStore } from "@workbench/features/llmroam/system-channel";
 import { subscribeCreateSessionsChanged } from "@workbench/lib/create-sessions-events";
 import { History, Plus } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -76,12 +77,21 @@ export default function CreatePage() {
     const upsert = useCallback((log: CreateLog) => setLogs((items) => [log, ...items.filter((item) => item.id !== log.id)]), []);
     const update = useCallback((id: string, updater: (log: CreateLog) => CreateLog) => setLogs((items) => items.map((item) => item.id === id ? updater(item) : item)), []);
     const remove = useCallback((ids: string[]) => setLogs((items) => items.filter((item) => !ids.includes(item.id))), []);
-    const [runtimeOptions, setRuntimeOptions] = useState<RuntimeOptions>({});
-    const generationConfig = useMemo(() => ({ ...effectiveConfig, ...runtimeOptions }), [effectiveConfig, runtimeOptions]);
+    const systemPreferences = useSystemChannelStore();
+    const [runtimeOptions, setRuntimeOptions] = useState<Record<string, RuntimeOptions>>({});
+    const runtimeModel = (type === "agent" ? effectiveConfig.textModel : effectiveConfig[`${type}Model`]) || effectiveConfig.model;
+    const generationConfig = useMemo(() => {
+        let config = effectiveConfig;
+        for (const capability of ["image", "video", "text", "audio"] as const) {
+            const model = effectiveConfig[`${capability}Model`] || effectiveConfig.model;
+            config = generationDefaults(config, model, capability);
+        }
+        return { ...config, ...runtimeOptions[runtimeModel] };
+    }, [effectiveConfig, runtimeOptions, runtimeModel, systemPreferences]);
     const updateCreateConfig = useCallback(<K extends Exclude<keyof AiConfig, "channels">>(key: K, value: AiConfig[K]) => {
-        if (isRuntimeOptionKey(key)) setRuntimeOptions((current) => ({ ...current, [key]: value }));
+        if (isRuntimeOptionKey(key)) setRuntimeOptions((current) => ({ ...current, [runtimeModel]: { ...current[runtimeModel], [key]: value } }));
         else updateConfig(key, value);
-    }, [updateConfig]);
+    }, [runtimeModel, updateConfig]);
     const generation = useCreateGeneration({ upsert, update, remove }, pageSignal, generationConfig);
     const agent = useCreateAgent({ config: generationConfig, openConfigDialog });
     const agentThread = agent.threads.find((thread) => thread.id === activeSessionId);

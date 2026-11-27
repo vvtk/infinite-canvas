@@ -1,3 +1,4 @@
+import { generationSystemPrompt } from "@workbench/features/llmroam/system-channel";
 import { nanoid } from "nanoid";
 
 import { channelWrites, resolveModelRequestConfig, type AiConfig } from "@workbench/stores/use-config-store";
@@ -59,19 +60,22 @@ function resolveRequestSize(size: string) {
     throw new Error("图像尺寸格式不支持，请使用 auto、9:16 或 1024x1024");
 }
 
-export async function requestEdit(config: AiConfig, prompt: string, references: ReferenceImage[], options?: ModelRequestOptions) {
+type ImageRequestOptions = ModelRequestOptions & { savedSystemPrompt?: string };
+
+export async function requestEdit(config: AiConfig, prompt: string, references: ReferenceImage[], options?: ImageRequestOptions) {
     return requestGeneration(config, buildImageReferencePromptText(prompt, references), options, references);
 }
 
-export async function requestGeneration(config: AiConfig, prompt: string, options?: ModelRequestOptions, references: ReferenceImage[] = []) {
+export async function requestGeneration(config: AiConfig, prompt: string, options?: ImageRequestOptions, references: ReferenceImage[] = []) {
     await Promise.all([callScriptsReady, channelWrites.flush()]);
     const requestConfig = resolveModelRequestConfig(config, config.model || config.imageModel);
+    requestConfig.systemPrompt = options?.savedSystemPrompt ?? generationSystemPrompt(config, config.model || config.imageModel, "image");
     const dimensions = parseImageDimensions(config.size);
     const ratio = dimensions ? `${dimensions.width}:${dimensions.height}` : config.size === "auto" ? undefined : config.size;
     const resolution = dimensions ? Object.keys(imageSizePresets).find((scale) => Object.values(imageSizePresets[scale]).includes(config.size))?.toUpperCase() : undefined;
     const result = await models.generateImages({
         call: requestConfig,
-        prompt: config.systemPrompt ? `${config.systemPrompt}\n\n${prompt}` : prompt,
+        prompt: requestConfig.systemPrompt ? `${requestConfig.systemPrompt}\n\n${prompt}` : prompt,
         images: references.map((image) => ({ url: image.url || image.dataUrl, storageKey: image.storageKey })),
         options: {
             size: resolveRequestSize(config.size),
@@ -88,9 +92,10 @@ export async function requestGeneration(config: AiConfig, prompt: string, option
 export async function requestImageQuestion(config: AiConfig, messages: AiTextMessage[], onDelta: (text: string) => void, options?: ModelRequestOptions) {
     await Promise.all([callScriptsReady, channelWrites.flush()]);
     const requestConfig = resolveModelRequestConfig(config, config.model || config.textModel);
+    requestConfig.systemPrompt = generationSystemPrompt(config, config.model || config.textModel, "text");
     return models.generateText({
         call: requestConfig,
-        messages: config.systemPrompt ? [{ role: "system", content: config.systemPrompt }, ...messages] : messages,
+        messages: requestConfig.systemPrompt ? [{ role: "system", content: requestConfig.systemPrompt }, ...messages] : messages,
     }, { ...options, onEvent: (event) => onDelta(event.text) });
 }
 

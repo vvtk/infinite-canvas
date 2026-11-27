@@ -1,3 +1,4 @@
+import { generationSystemPrompt } from "@workbench/features/llmroam/system-channel";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { nanoid } from "nanoid";
 import { channelWrites, getModelConfigIssue, resolveModelRequestConfig, type AiConfig } from "@workbench/stores/use-config-store";
@@ -117,6 +118,7 @@ export function useCreateAgent({ config, openConfigDialog }: {
                 throw new Error("TEXT_CONFIG_MISSING");
             }
             const requestConfig = resolveModelRequestConfig(config, config.textModel);
+            requestConfig.systemPrompt = generationSystemPrompt(config, config.textModel, "text");
             requestConfig.reasoningEffort = requestConfig.agentSettings?.reasoningEffort ?? config.reasoningEffort;
             const result = await runModelCall<TextAgentResult>({
                 capability: "text",
@@ -124,7 +126,7 @@ export function useCreateAgent({ config, openConfigDialog }: {
                 config: requestConfig,
                 tools: createCreateAgentTools(),
                 stopWhen: hasToolCall("generate_image", "generate_video", "generate_audio"),
-                messages: [{ role: "system", content: createAgentSystemPrompt }, ...messages],
+                messages: [{ role: "system", content: [createAgentSystemPrompt, requestConfig.systemPrompt].filter(Boolean).join("\n\n") }, ...messages],
                 contextTokens: latest.contextTokens,
                 signal,
                 onAgentCompacting: (value) => setCompacting(value),

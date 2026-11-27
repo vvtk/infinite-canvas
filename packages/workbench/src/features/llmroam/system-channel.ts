@@ -98,6 +98,39 @@ function accountGroupId() {
 function isAccountSelection(value: string) {
     return decodeGroupModel(value)?.groupId === accountGroupId();
 }
+function isSystemModel(model: string) {
+    const group = decodeGroupModel(model)?.groupId;
+    return Boolean(getSession().userId && group === accountGroupId());
+}
+
+export function useGenerationOptions(config: AiConfig, model: string) {
+    const system = useSystemChannelStore(state => state.snapshot?.data.defaults.generationOptions);
+    const personal = useSystemChannelStore(state => state.overrides.generationOptions);
+    return normalizeGenerationOptions(isSystemModel(model) ? { ...system, ...personal } : config.generationOptions);
+}
+
+export function generationSystemPrompt(config: AiConfig, model: string, capability: ModelCapability) {
+    const { snapshot, overrides } = useSystemChannelStore.getState();
+    if (!snapshot || !isSystemModel(model)) return config.systemPrompt;
+    const defaults = snapshot.data.defaults;
+    const legacy = capability === "image" ? defaults.imageSystemPrompt : capability === "text" ? defaults.textSystemPrompt : capability === "video" ? defaults.videoSystemPrompt : "";
+    return overrides.systemPrompt ?? defaults.systemPrompt ?? legacy;
+}
+
+export function generationDefaults(config: AiConfig, model: string, capability: ModelCapability): AiConfig {
+    if (!isSystemModel(model)) return config;
+    const { snapshot, overrides } = useSystemChannelStore.getState();
+    const defaults = snapshot?.data.defaults;
+    const next = { ...config };
+    for (const field of capabilitySettings[capability]) {
+        const value = overrides[field] ?? defaults?.[field] ?? defaultConfig[field];
+        if (valid(field, value)) Object.assign(next, { [field]: value });
+    }
+    const behavior = overrides.nodeRegenerateBehavior ?? defaults?.nodeRegenerateBehavior;
+    next.nodeRegenerateBehavior = behavior === "new-node" || behavior === "overwrite" ? behavior : defaultConfig.nodeRegenerateBehavior;
+    return next;
+}
+
 export async function updateSystemGenerationOptions(category: GenerationOptionCategory, options?: GenerationOption[]) {
     const key = getSession().key;
     await loadSystemPreferences();
@@ -128,18 +161,13 @@ export function applySystemPreferences(force = false) {
         // An unavailable override stays persisted, but cannot silently generate with a different model.
         const selection = model && group.models.some(item => item.name === model.name) ? encodeGroupModel(group.id, model.name) : "";
         patch[field] = selection;
-        if (!selection) continue;
-        for (const setting of capabilitySettings[capability]) {
-            const value = overrides[setting] ?? snapshot.data.defaults[setting] ?? defaultConfig[setting];
-            if (valid(setting, value)) Object.assign(patch, { [setting]: value });
-        }
     }
     if (!Object.entries(patch).some(([field, value]) => config[field as keyof AiConfig] !== value)) return;
     applying = true;
     try { useConfigStore.setState({ config: { ...config, ...patch } }); }
     finally { applying = false; }
 }
-/** Tracks workbench edits only while their capability uses the current account channel. */
+/** Stores account model selections made in the workbench. */
 export function observeSystemPreferences() {
     return useConfigStore.subscribe((state, previous) => {
         if (applying || !getSession().userId || !useSystemChannelStore.getState().preferencesReady) return;
@@ -160,13 +188,6 @@ export function observeSystemPreferences() {
             if (config.channels === before.channels && config[field] !== before[field]) {
                 overrides[field] = decodeGroupModel(config[field])!.model;
                 changed = true;
-            }
-            if (config[field] !== before[field]) continue;
-            for (const setting of capabilitySettings[capability]) {
-                if (config[setting] !== before[setting]) {
-                    overrides[setting] = config[setting];
-                    changed = true;
-                }
             }
         }
         if (changed) {

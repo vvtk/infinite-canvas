@@ -1,3 +1,4 @@
+import { useSystemChannelStore } from "@workbench/features/llmroam/system-channel";
 import { useSyncExternalStore } from "react";
 import { Image as ImageIcon, MessageSquare, Music2, Pin, PinOff, Play, Settings2, Square, Video } from "lucide-react";
 import type { CanvasNodeContentProps, CanvasNodePanelProps } from "@infinite-canvas/plugin-sdk";
@@ -43,6 +44,7 @@ export function ConfigContent({ ctx }: CanvasNodeContentProps) {
     const globalConfig = useEffectiveConfig();
     const openConfigDialog = useConfigStore(state => state.openConfigDialog);
     const mode = node.metadata?.generationMode ?? "image";
+    useSystemChannelStore();
     const config = buildGenerationConfig(globalConfig, node, mode);
     const prompt = node.metadata?.composerContent ?? node.metadata?.prompt ?? "";
     const counts = { text: 0, image: 0, video: 0, audio: 0 };
