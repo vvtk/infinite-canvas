@@ -1,8 +1,10 @@
 import { PluginPageView } from "@infinite-canvas/workbench/components/plugins/plugin-contributions";
 import { useEffect, useState } from "react";
-import { createBrowserRouter, Link, Outlet, useLocation, useOutletContext } from "react-router-dom";
+import { createBrowserRouter, Link, Outlet, useLocation, useNavigate, useOutletContext } from "react-router-dom";
+import { toast } from "sonner";
 
 import { AnalyticsTracker } from "@/components/layout/analytics-tracker";
+import { workbenchMessageOptions } from "@infinite-canvas/workbench/components/ui/sonner";
 import UserLayout from "@infinite-canvas/workbench/layouts/user-layout";
 import AssetsPage from "@infinite-canvas/workbench/pages/assets";
 import CanvasPage from "@infinite-canvas/workbench/pages/canvas";
@@ -25,10 +27,29 @@ import { CANVAS_CLOUD_ENABLED } from "./constant/runtime-config";
 
 type SiteOptions = { hidePrivateChannels?: boolean; syncDisabled?: boolean };
 
+const loginErrors = new Map([
+    ["access_denied", "已取消授权，请重新登录并允许授权"],
+    ["invalid_grant", "授权已失效，请重新发起登录"],
+    ["rate_limited", "授权请求过于频繁，请稍后重试"],
+    ["service_unavailable", "授权服务暂时不可用，请联系管理员检查后端授权日志"],
+    ["provider_incompatible", "授权服务版本不兼容，请联系管理员更新配套 LLMRoam 授权服务"],
+    ["callback_failed", "登录状态校验失败或流程已过期，请重新发起登录"],
+]);
+
 function WebLayout() {
-    const { pathname } = useLocation();
+    const { pathname, search, hash, state } = useLocation();
+    const navigate = useNavigate();
     const session = useCloudSession();
     const [settings, setSettings] = useState<PublicSettings>();
+    useEffect(() => {
+        if (!CANVAS_CLOUD_ENABLED) return;
+        const params = new URLSearchParams(search);
+        const error = params.get("auth_error");
+        if (error === null) return;
+        params.delete("auth_error");
+        void navigate({ pathname, search: params.toString(), hash }, { replace: true, state });
+        toast.error(loginErrors.get(error) ?? "授权未完成，请重试", { ...workbenchMessageOptions.error, id: "llmroam-login-error" });
+    }, [pathname, search, hash, state, navigate]);
     useEffect(() => {
         if (!CANVAS_CLOUD_ENABLED) return;
         const controller = new AbortController();
