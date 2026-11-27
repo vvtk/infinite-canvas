@@ -5,7 +5,7 @@ import { Dialog, DropdownMenu } from "radix-ui";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { toast } from "sonner";
-import { ChartNoAxesColumn, Cloud, KeyRound, LogIn, LogOut, RefreshCw, ShieldCheck, UserRound, X } from "lucide-react";
+import { ChartNoAxesColumn, Cloud, KeyRound, LogOut, RefreshCw, ShieldCheck, UserRound, X } from "lucide-react";
 import { useConfigStore, createModelChannel, createModelGroup, updateChannels, defaultConfig } from "@workbench/stores/use-config-store";
 import { channels } from "@workbench/services/channels/runtime";
 import { guessCapability } from "@workbench/lib/model-utils";
@@ -79,7 +79,7 @@ export function AccountActions({ style }: { style?: CSSProperties }) {
                 </DropdownMenu.Content>
             </DropdownMenu.Portal>
         </DropdownMenu.Root> : <Dialog.Root open={loginOpen} onOpenChange={setLoginOpen}>
-            <Dialog.Trigger asChild><button type="button" className={triggerClass} disabled={status === "loading"}><LogIn className="size-4" />{status === "loading" ? "检查登录中" : "登录 LLMRoam"}</button></Dialog.Trigger>
+            <Dialog.Trigger asChild><button type="button" className={triggerClass} disabled={status === "loading"}>{status === "loading" ? "检查登录中" : "登录"}</button></Dialog.Trigger>
             <Dialog.Portal>
                 <Dialog.Overlay className="fixed inset-0 z-[1100] bg-black/40" />
                 <Dialog.Content className="workbench-dialog fixed left-1/2 top-1/2 z-[1101] w-80 max-w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 space-y-5 rounded-xl border border-border bg-popover p-6 text-popover-foreground shadow-lg">
