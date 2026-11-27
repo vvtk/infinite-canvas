@@ -32,13 +32,6 @@ export function CanvasShortcutsDialogContent({ open }: { open: boolean }) {
             <button type="button" aria-label={`设置${canvasShortcutActionLabels[action]}快捷键`} aria-pressed={recording === action} className="flex shrink-0 items-center gap-2 rounded px-2 py-1.5 hover:bg-muted" onClick={() => { setRecording(recording === action ? null : action); setError(""); }}><Keyboard className="size-4" />{recording === action ? "请按下快捷键…" : canvasShortcutLabel(bindings, action)}</button>
         </div>)}
         {error && <p role="alert" className="px-1 text-xs text-destructive">{error}</p>}
-        <div className="mt-3 space-y-1 border-t pt-3">
-            <p className="px-1 text-sm font-medium">固定鼠标操作</p>
-            <div className="flex min-h-11 items-center justify-between gap-3 px-1">
-                <span>打开「选择节点」弹窗</span>
-                <span className="shrink-0 text-muted-foreground">双击画布空白处</span>
-            </div>
-        </div>
         <p className="px-1 pt-2 text-xs opacity-55">点击快捷键即可修改；Ctrl 与 Cmd 通用。固定手势不可修改。遮罩与拆图中的撤销、重做及删除使用相同配置，只作用于当前编辑器。</p>
     </div>;
 }
