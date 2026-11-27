@@ -1,3 +1,5 @@
+import { canvasShortcutLabel, isCanvasShortcut } from "@workbench/lib/canvas/keyboard-shortcuts";
+import { useCanvasShortcutStore } from "@workbench/stores/canvas/use-canvas-shortcut-store";
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { Slider } from "radix-ui";
@@ -22,6 +24,7 @@ const maskOverlayColor = "#2563eb";
 const maskOverlayAlpha = 0.4;
 
 export function CanvasNodeMaskEditDialog({ nodeId, scope, dataUrl, loadingPreview, open, onClose, onLoadPreview }: ImageNodeEditorProps) {
+    const shortcutBindings = useCanvasShortcutStore((state) => state.bindings);
     const maskCanvasRef = useRef<HTMLCanvasElement>(null);
     const previewCanvasRef = useRef<HTMLCanvasElement>(null);
     const imageRef = useRef<HTMLImageElement>(null);
@@ -187,11 +190,11 @@ export function CanvasNodeMaskEditDialog({ nodeId, scope, dataUrl, loadingPrevie
         if (!open) return;
         const handleKeyDown = (event: KeyboardEvent) => {
             const target = event.target instanceof Element ? event.target : null;
-            if (target?.closest("input,textarea,[contenteditable='true']")) return;
-            const key = event.key.toLowerCase();
-            const modifier = (event.metaKey || event.ctrlKey) && !event.altKey;
-            const isUndo = modifier && !event.shiftKey && key === "z";
-            const isRedo = modifier && ((event.shiftKey && key === "z") || (!event.shiftKey && key === "y"));
+            if (event.defaultPrevented || event.isComposing || scope.signal.aborted || target?.closest("input,textarea,select,[contenteditable]:not([contenteditable='false'])")) return;
+            const editorDialog = viewport.stageRef.current?.closest('[role="dialog"], [role="alertdialog"]');
+            if (!editorDialog || target?.closest('[role="dialog"], [role="alertdialog"]') !== editorDialog) return;
+            const isUndo = isCanvasShortcut(event, shortcutBindings, "undo");
+            const isRedo = isCanvasShortcut(event, shortcutBindings, "redo");
             if (!isUndo && !isRedo) return;
             event.preventDefault();
             event.stopPropagation();
@@ -201,7 +204,7 @@ export function CanvasNodeMaskEditDialog({ nodeId, scope, dataUrl, loadingPrevie
         };
         window.addEventListener("keydown", handleKeyDown, true);
         return () => window.removeEventListener("keydown", handleKeyDown, true);
-    }, [open, redoMask, undoMask]);
+    }, [open, redoMask, undoMask, shortcutBindings, scope, viewport.stageRef]);
 
     const submit = async (generate: boolean) => {
         const canvas = maskCanvasRef.current;
@@ -272,7 +275,7 @@ export function CanvasNodeMaskEditDialog({ nodeId, scope, dataUrl, loadingPrevie
                     <div>
                         <h2 className="text-xl font-semibold">局部遮罩编辑</h2>
                         <div className="mt-2 text-sm opacity-60">{image ? `${image.width} x ${image.height}px` : loadingPreview || hasPreview ? "读取中" : "未加载预览"}</div>
-                        <div className="mt-2 text-xs leading-5 opacity-55">滚轮缩放 · 中键或空格+左键拖动画面 · Alt+左/右键横拖调笔刷 · Ctrl/Cmd+Z 撤回 · Ctrl/Cmd+Shift+Z 重做</div>
+                        <div className="mt-2 text-xs leading-5 opacity-55">滚轮缩放 · 中键或空格+左键拖动画面 · Alt+左/右键横拖调笔刷 · {canvasShortcutLabel(shortcutBindings, "undo")} 撤回 · {canvasShortcutLabel(shortcutBindings, "redo")} 重做</div>
                     </div>
 
                     <div className="grid grid-cols-2 gap-2">
@@ -285,8 +288,8 @@ export function CanvasNodeMaskEditDialog({ nodeId, scope, dataUrl, loadingPrevie
                     </div>
 
                     <div className="flex items-center justify-between rounded-lg border border-black/10 px-2 py-1 dark:border-white/10">
-                        <ImageEditorAction label="撤回局部涂抹" hint="撤回局部涂抹 (Ctrl/Cmd+Z)" disabled={!historySize} onClick={undoMask}><Undo2 className="size-4" /></ImageEditorAction>
-                        <ImageEditorAction label="重做局部涂抹" hint="重做局部涂抹 (Ctrl/Cmd+Shift+Z)" disabled={!redoSize} onClick={redoMask}><Redo2 className="size-4" /></ImageEditorAction>
+                        <ImageEditorAction label="撤回局部涂抹" hint={`撤回局部涂抹 (${canvasShortcutLabel(shortcutBindings, "undo")})`} disabled={!historySize} onClick={undoMask}><Undo2 className="size-4" /></ImageEditorAction>
+                        <ImageEditorAction label="重做局部涂抹" hint={`重做局部涂抹 (${canvasShortcutLabel(shortcutBindings, "redo")})`} disabled={!redoSize} onClick={redoMask}><Redo2 className="size-4" /></ImageEditorAction>
                         <div className="flex items-center gap-1">
                             <ImageEditorAction label="缩小" disabled={!viewport.canZoomOut} onClick={viewport.zoomOut}><ZoomOut className="size-4" /></ImageEditorAction>
                             <button type="button" className="min-w-14 text-center text-xs font-semibold tabular-nums opacity-70" onClick={viewport.resetZoom}>

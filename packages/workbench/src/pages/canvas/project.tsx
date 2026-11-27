@@ -1,3 +1,5 @@
+import { isCanvasShortcut, isCanvasShortcutInput } from "@workbench/lib/canvas/keyboard-shortcuts";
+import { useCanvasShortcutStore } from "@workbench/stores/canvas/use-canvas-shortcut-store";
 import { WORKFLOW_DRAG_TYPE } from "@workbench/lib/canvas/tutorial-workflow";
 import { prepareCanvasTutorialInsert } from "@workbench/lib/canvas/tutorial-library";
 import { CANVAS_ASSET_DRAG_TYPE, parseCanvasAssetDrag, resolveCanvasAssetDrag } from "@workbench/lib/canvas/canvas-asset-transfer";
@@ -929,25 +931,19 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
             const target = event.target instanceof Element ? event.target : null;
             if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement || target?.closest("[contenteditable='true'],[data-canvas-no-zoom],[data-canvas-shortcuts-ignore],[role='dialog'][aria-modal='true']")) return;
 
-            const key = event.key.toLowerCase();
-            const isModifierShortcut = event.metaKey || event.ctrlKey;
+            if (event.defaultPrevented || session.signal.aborted || isCanvasShortcutInput(event) || document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]') || target?.closest("[role='menu'],[role='listbox']")) return;
+            const bindings = useCanvasShortcutStore.getState().bindings;
+            const isShortcut = (action: keyof typeof bindings) => isCanvasShortcut(event, bindings, action);
+            if (isShortcut("copy") && window.getSelection()?.toString()) return;
 
-            if (isModifierShortcut && key === "c" && window.getSelection()?.toString()) return;
-
-            if (isModifierShortcut && !event.altKey && key === "z") {
+            if (isShortcut("undo") || isShortcut("redo")) {
                 event.preventDefault();
-                if (event.shiftKey) redoCanvas();
+                if (isShortcut("redo")) redoCanvas();
                 else undoCanvas();
                 return;
             }
 
-            if (isModifierShortcut && !event.altKey && key === "y") {
-                event.preventDefault();
-                redoCanvas();
-                return;
-            }
-
-            if (isModifierShortcut && !event.altKey && key === "a") {
+            if (isShortcut("selectAll")) {
                 event.preventDefault();
                 setSelectedNodeIds(new Set(nodesRef.current.map((node) => node.id)));
                 setSelectedConnectionId(null);
@@ -956,8 +952,8 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                 return;
             }
 
-            if (isModifierShortcut && !event.altKey && key === "g") {
-                if (event.shiftKey) {
+            if (isShortcut("group") || isShortcut("ungroup")) {
+                if (isShortcut("ungroup")) {
                     if (canUngroupSelectedNodes(selectedNodeIdsRef.current, nodesRef.current)) {
                         event.preventDefault();
                         void executeCommand(canvasUngroupNodes, { nodeIds: [...selectedNodeIdsRef.current] }, commandOptions).catch((error) => { if (!session.signal.aborted) void toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); });
@@ -971,19 +967,20 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                 return;
             }
 
-            if (isModifierShortcut && !event.altKey && key === "c") {
+            if (isShortcut("copy")) {
                 event.preventDefault();
                 void copySelectedNodes();
                 return;
             }
 
-            if (isModifierShortcut && !event.altKey && key === "v") {
+            if (isShortcut("paste")) {
                 event.preventDefault();
                 if (!event.repeat) void pasteClipboard();
                 return;
             }
 
-            if (event.key === "Delete" || event.key === "Backspace") {
+            if (isShortcut("delete")) {
+                event.preventDefault();
                 if (selectedNodeIdsRef.current.size) {
                     void executeCommand(canvasDeleteNodes, { nodeIds: [...selectedNodeIdsRef.current] }, commandOptions).catch((error) => { if (!session.signal.aborted) void toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); });
                 } else if (selectedConnectionId) {
@@ -991,7 +988,8 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                 }
             }
 
-            if (event.key === "Escape") {
+            if (isShortcut("escape")) {
+                event.preventDefault();
                 setSelectedNodeIds(new Set());
                 setSelectedConnectionId(null);
                 setContextMenu(null);
