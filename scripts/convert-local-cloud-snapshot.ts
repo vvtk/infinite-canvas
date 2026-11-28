@@ -2,16 +2,10 @@ import { execFileSync } from 'node:child_process';
 import { archiveResourceId } from '../packages/shared/src/work-archive';
 import { portableRecord, recordResources } from '../packages/workbench/src/features/cloud-data/records';
 
-const [container, database] = process.argv.slice(2);
-if (process.argv.length !== 4 || !/^canvas-[a-z0-9-]+-pg(?:-1)?$|^canvas-[a-z0-9-]+-postgres-1$/.test(container) || !/^canvas_v1(?:_[a-z0-9_]+)?$/.test(database)) {
-    console.error('用法：node --import tsx scripts/convert-local-cloud-snapshot.ts <本地 Canvas PostgreSQL 容器> <canvas_v1 目标库>');
-    process.exit(1);
-}
-
 function query(sql: string) {
     return execFileSync('docker', [
-        'exec', '-i', container, 'psql', '-XAt',
-        '-v', 'ON_ERROR_STOP=1', '-U', 'canvas', '-d', database,
+        'exec', '-i', 'canvas-v1-migration-pg', 'psql', '-XAt',
+        '-v', 'ON_ERROR_STOP=1', '-U', 'canvas', '-d', 'canvas_v1',
     ], { input: sql, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'] });
 }
 
