@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } 
 import { Switch } from "@infinite-canvas/plugin-sdk/ui/switch";
 import { Textarea } from "@infinite-canvas/plugin-sdk/ui/textarea";
 import type { WorkArchive } from "@infinite-canvas/shared/work-archive";
-import { adminRequest, fetchAdminTutorial, uploadPublicFile } from "@workbench/services/cloud/admin";
+import { adminRequest, fetchAdminTutorial, uploadPublicFile, type LibraryItem } from "@workbench/services/cloud/admin";
 import { cloudSessionKey, useCloudSession } from "@workbench/services/cloud/runtime";
 import { graphFromArchive, graphFromWorkflow, readTutorialArchive, saveTutorial, workflowFromGraph } from "@workbench/services/cloud/tutorial-workflow-editor";
 import type { CanvasGraph } from "@infinite-canvas/shared/canvas/schema/canvas";
@@ -22,6 +22,11 @@ import { newWorkflowDraft, openWorkflowDraft, workflowDraftKey, type WorkflowDet
 const adminPath = "/admin/tutorials";
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : "操作失败";
 const errorStatus = (error: unknown) => typeof error === "object" && error && "status" in error ? error.status : undefined;
+
+async function draftFromTutorial(item: LibraryItem | undefined, signal: AbortSignal) {
+    const source = item?.data.workflow ? await graphFromWorkflow(item.data.workflow, signal) : undefined;
+    return newWorkflowDraft(source?.graph ?? { nodes: [], connections: [] }, source?.media ?? [], item);
+}
 
 export default function CanvasWorkflowPage() {
     const session = useCloudSession();
@@ -43,6 +48,7 @@ function WorkflowEditor({ userId, id }: { userId: string; id?: string }) {
     const [title, setTitle] = useState("");
     const [busy, setBusy] = useState(false);
     const [reload, setReload] = useState(0);
+    const replacement = useRef<WorkflowDraft>(undefined);
     const [fitRequest, requestFit] = useState<number>();
     const [settingsOpen, setSettingsOpen] = useState(false);
     const [importOpen, setImportOpen] = useState(false);
@@ -73,20 +79,27 @@ function WorkflowEditor({ userId, id }: { userId: string; id?: string }) {
             setLocalError(failure ?? "");
         };
         void (async () => {
-            const permission = await adminRequest<{ userId: string }>("/session", undefined, "GET", signal);
-            if (permission.userId !== userId) throw new Error("当前管理员账号已变化，请重新打开编辑页");
-            const [item, cached] = await Promise.all([
-                id ? fetchAdminTutorial(id, signal) : undefined,
-                storage.preferences.getItem<WorkflowDraft>(draftKey),
-            ]);
+            let draft = replacement.current;
+            if (!draft) {
+                const permission = await adminRequest<{ userId: string }>("/session", undefined, "GET", signal);
+                if (permission.userId !== userId) throw new Error("当前管理员账号已变化，请重新打开编辑页");
+                const [item, cached] = await Promise.all([
+                    id ? fetchAdminTutorial(id, signal) : undefined,
+                    storage.preferences.getItem<WorkflowDraft>(draftKey),
+                ]);
+                signal.throwIfAborted();
+                if (item && item.data.format !== "workflow" && !handoff.current && !cached?.dirty) throw new Error("这条教程尚未设置为节点流程，请从教程表单进入");
+                if (cached?.dirty) {
+                    draft = { ...cached, project: { ...cached.project, nodes: resetWorkflowDraftNodes(cached.project.nodes) } };
+                    if (item && cached.base?.revision !== item.revision) setConflict(true);
+                } else {
+                    draft = await draftFromTutorial(item, signal);
+                }
+            }
             signal.throwIfAborted();
-            if (item && item.data.format !== "workflow" && !handoff.current && !cached?.dirty) throw new Error("这条教程尚未设置为节点流程，请从教程表单进入");
-            const hasDraft = cached?.dirty === true;
-            const source = !hasDraft && item?.data.workflow ? await graphFromWorkflow(item.data.workflow, signal) : undefined;
-            let draft = hasDraft ? { ...cached, project: { ...cached.project, nodes: resetWorkflowDraftNodes(cached.project.nodes) } } : newWorkflowDraft(source?.graph ?? { nodes: [], connections: [] }, source?.media ?? [], item);
+            const restoringDraft = draft.dirty;
             const transferred = handoff.current;
             if (transferred) draft = { ...draft, ...transferred, dirty: true };
-            if (hasDraft && item && cached.base?.revision !== item.revision) setConflict(true);
             editor = openWorkflowDraft(draftKey, draft, signal, notify);
             notify(draft);
             if (transferred) {
@@ -95,8 +108,9 @@ function WorkflowEditor({ userId, id }: { userId: string; id?: string }) {
                 handoff.current = undefined;
                 void navigate(location.pathname, { replace: true, state: null });
             }
-            requestFit(hasDraft ? undefined : 0);
+            requestFit(restoringDraft ? undefined : 0);
             setOpened({ editor, project: draft.project, signal });
+            replacement.current = undefined;
         })().catch(reason => {
             if (signal.aborted) return;
             if ([401, 403].includes(Number(errorStatus(reason)))) void navigate("/", { replace: true });
@@ -222,8 +236,13 @@ function WorkflowEditor({ userId, id }: { userId: string; id?: string }) {
             catch { blocker.reset?.(); setError("浏览器草稿保存失败，当前内容仍保留在编辑页"); }
         }} />
         <AdminConfirm title="重新读取后台教程？" description="当前浏览器草稿将被替换。" open={resetOpen} busy={busy} onClose={() => setResetOpen(false)} onConfirm={() => run(async () => {
-            await editor.remove();
             setResetOpen(false);
+            const item = id ? await fetchAdminTutorial(id, signal) : undefined;
+            const draft = await draftFromTutorial(item, signal);
+            signal.throwIfAborted();
+            await editor.remove();
+            signal.throwIfAborted();
+            replacement.current = draft;
             setOpened(undefined);
             setReload(value => value + 1);
         })} />
