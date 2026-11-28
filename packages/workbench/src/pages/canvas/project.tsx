@@ -137,12 +137,12 @@ export default function CanvasPage() {
     return <CanvasSessionView key={opened.session.id} project={opened.project} session={opened.session} />;
 }
 
-export function CanvasSessionView({ project, session, fitOnLoad }: { project: CanvasProject; session: CanvasSession; fitOnLoad?: boolean }) {
+export function CanvasSessionView({ project, session, fitRequest }: { project: CanvasProject; session: CanvasSession; fitRequest?: number }) {
     const snapshot = useSyncExternalStore(session.subscribeView, session.getViewSnapshot);
-    return snapshot ? <InfiniteCanvasPage project={project} session={session} snapshot={snapshot} fitOnLoad={fitOnLoad} /> : <CanvasRefreshShell />;
+    return snapshot ? <InfiniteCanvasPage project={project} session={session} snapshot={snapshot} fitRequest={fitRequest} /> : <CanvasRefreshShell />;
 }
 
-function InfiniteCanvasPage({ project, session, snapshot, fitOnLoad }: { project: CanvasProject; session: CanvasSession; snapshot: CanvasSessionSnapshot; fitOnLoad?: boolean }) {
+function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { project: CanvasProject; session: CanvasSession; snapshot: CanvasSessionSnapshot; fitRequest?: number }) {
     const commandOptions = useMemo(() => ({ session, scope: Object.freeze({ ...workspaceBinding, kind: "project" as const, projectId: session.projectId, signal: session.signal }), source: { kind: "ui" as const } }), [session]);
     const commitCanvas = useCallback((ops: CanvasDocumentOp[], nodeIds?: string[]) => {
         const pending = executeCommand(canvasApply, { ops, ...(nodeIds ? { selection: { nodeIds, connectionId: null } } : {}) }, commandOptions);
@@ -354,21 +354,25 @@ function InfiniteCanvasPage({ project, session, snapshot, fitOnLoad }: { project
         };
 
         updateSize();
-        if (fitOnLoad && project.nodes.length) {
-            const { width, height } = el.getBoundingClientRect();
-            const left = Math.min(...project.nodes.map(node => node.position.x));
-            const top = Math.min(...project.nodes.map(node => node.position.y));
-            const right = Math.max(...project.nodes.map(node => node.position.x + node.width));
-            const bottom = Math.max(...project.nodes.map(node => node.position.y + node.height));
-            if (width > 0 && height > 0) {
-                const k = Math.min(1, width * .8 / (right - left), height * .7 / (bottom - top));
-                session.setViewport({ x: (width - (left + right) * k) / 2, y: (height - (top + bottom) * k) / 2, k }, { kind: "system" });
-            }
-        }
         const resizeObserver = new ResizeObserver(updateSize);
         resizeObserver.observe(el);
         return () => resizeObserver.disconnect();
-    }, [fitOnLoad, project, session]);
+    }, []);
+
+    useLayoutEffect(() => {
+        if (fitRequest === undefined || !containerRef.current || session.signal.aborted) return;
+        const nodes = session.getSnapshot().nodes;
+        if (!nodes.length) return;
+        const { width, height } = containerRef.current.getBoundingClientRect();
+        if (!width || !height) return;
+        const bounds = nodes.reduce((box, { position, width, height }) => ({
+            left: Math.min(box.left, position.x), top: Math.min(box.top, position.y),
+            right: Math.max(box.right, position.x + width), bottom: Math.max(box.bottom, position.y + height),
+        }), { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity });
+        const k = Math.min(1, width * .8 / (bounds.right - bounds.left), height * .7 / (bounds.bottom - bounds.top));
+        session.setViewport({ x: (width - (bounds.left + bounds.right) * k) / 2, y: (height - (bounds.top + bounds.bottom) * k) / 2, k }, { kind: "system" });
+        void session.flush().catch(() => {});
+    }, [fitRequest, session]);
 
     const screenToCanvas = useCallback((clientX: number, clientY: number) => {
         const rect = containerRef.current?.getBoundingClientRect();

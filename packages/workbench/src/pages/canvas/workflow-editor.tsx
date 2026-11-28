@@ -35,7 +35,7 @@ function WorkflowEditor({ userId, id }: { userId: string; id?: string }) {
     const location = useLocation();
     const client = useQueryClient();
     const handoff = useRef((location.state as { workflow?: WorkflowDetails } | null)?.workflow);
-    const [opened, setOpened] = useState<{ editor: ReturnType<typeof openWorkflowDraft>; project: WorkflowDraft["project"]; fit: boolean; signal: AbortSignal }>();
+    const [opened, setOpened] = useState<{ editor: ReturnType<typeof openWorkflowDraft>; project: WorkflowDraft["project"]; signal: AbortSignal }>();
     const [error, setError] = useState("");
     const [localError, setLocalError] = useState("");
     const [conflict, setConflict] = useState(false);
@@ -43,9 +43,11 @@ function WorkflowEditor({ userId, id }: { userId: string; id?: string }) {
     const [title, setTitle] = useState("");
     const [busy, setBusy] = useState(false);
     const [reload, setReload] = useState(0);
+    const [fitRequest, requestFit] = useState<number>();
     const [settingsOpen, setSettingsOpen] = useState(false);
     const [importOpen, setImportOpen] = useState(false);
     const [archive, setArchive] = useState<WorkArchive>();
+    const [jsonFile, setJsonFile] = useState<File>();
     const [documentId, setDocumentId] = useState("");
     const [resetOpen, setResetOpen] = useState(false);
     const allowLeave = useRef(false);
@@ -93,7 +95,8 @@ function WorkflowEditor({ userId, id }: { userId: string; id?: string }) {
                 handoff.current = undefined;
                 void navigate(location.pathname, { replace: true, state: null });
             }
-            setOpened({ editor, project: draft.project, fit: !hasDraft, signal });
+            requestFit(hasDraft ? undefined : 0);
+            setOpened({ editor, project: draft.project, signal });
         })().catch(reason => {
             if (signal.aborted) return;
             if ([401, 403].includes(Number(errorStatus(reason)))) void navigate("/", { replace: true });
@@ -125,23 +128,23 @@ function WorkflowEditor({ userId, id }: { userId: string; id?: string }) {
         {error ? <><p role="alert" className="text-destructive">{error}</p><Button variant="outline" onClick={() => setReload(value => value + 1)}>重试</Button> <Button variant="ghost" onClick={() => void navigate(adminPath)}>返回教程管理</Button></> : <p role="status" className="text-muted-foreground">正在读取教程流程…</p>}
     </div></div>;
 
-    const { editor, project, fit, signal } = opened;
+    const { editor, project, signal } = opened;
     const applyImport = async (graph: CanvasGraph, media: WorkflowDraft["media"], suggestedTitle?: string) => {
         signal.throwIfAborted();
         editor.session.transact([{ type: "replace_graph", graph }], { source: { kind: "ui" }, selection: { nodeIds: [], connectionId: null } });
         const known = new Map([...editor.draft.media, ...media].map(item => [item.storageKey, item]));
         await editor.write({ ...editor.draft, media: [...known.values()], data: { ...editor.draft.data, title: editor.draft.data.title || suggestedTitle || "" } });
         await editor.session.flush();
+        requestFit(value => (value ?? 0) + 1);
         setImportOpen(false);
         setArchive(undefined);
         toast.success("流程已导入");
     };
     const readFile = (file: File) => run(async () => {
         setArchive(undefined);
+        setJsonFile(undefined);
         if (file.name.toLowerCase().endsWith(".json")) {
-            if (editor.draft.dirty && !window.confirm("替换当前流程和未保存的节点、连线？")) return;
-            const result = await graphFromWorkflow(JSON.parse(await file.text()), signal, editor.draft.media);
-            await applyImport(result.graph, result.media);
+            setJsonFile(file);
             return;
         }
         const next = await readTutorialArchive(file);
@@ -170,16 +173,20 @@ function WorkflowEditor({ userId, id }: { userId: string; id?: string }) {
         <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-2">
             <Button variant="ghost" size="sm" disabled={busy} onClick={() => void navigate(adminPath)}><ArrowLeft />返回教程管理</Button>
             <div className="min-w-24 flex-1 truncate px-2 text-sm font-medium">{title || "新教程流程"}{dirty && <span className="ml-2 font-normal text-muted-foreground">未保存</span>}</div>
-            <Dialog open={importOpen} onOpenChange={open => { if (!pending.current) { setImportOpen(open); setArchive(undefined); setError(""); } }}>
+            <Dialog open={importOpen} onOpenChange={open => { if (!pending.current) { setImportOpen(open); setArchive(undefined); setJsonFile(undefined); setError(""); } }}>
                 <DialogTrigger asChild><Button variant="ghost" size="sm" disabled={busy}><Upload />导入</Button></DialogTrigger>
                 <DialogContent data-canvas-shortcuts-ignore>
                     <DialogTitle>导入节点流程</DialogTitle>
                     <DialogDescription>导入会替换当前画布{dirty ? "，包括未保存的节点和连线" : ""}。新增媒体随流程保存上传。</DialogDescription>
                     <Field label="流程 JSON 或 v1 画布 ZIP"><Input type="file" accept=".json,.zip,application/json,application/zip" disabled={busy} onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void readFile(file); }} /></Field>
+                    {jsonFile && <Button type="button" disabled={busy} onClick={() => void run(async () => {
+                        const result = await graphFromWorkflow(JSON.parse(await jsonFile.text()), signal, editor.draft.media);
+                        await applyImport(result.graph, result.media);
+                        setJsonFile(undefined);
+                    })}>替换为所选流程</Button>}
                     {archive && <>
                         <Field label="画布"><select className={fieldClass} value={documentId} disabled={busy} onChange={event => setDocumentId(event.target.value)}>{archive.entries.flatMap(entry => entry.kind === "canvas" ? [<option key={entry.document.id} value={entry.document.id}>{entry.document.title || "未命名画布"}</option>] : [])}</select></Field>
                         <Button type="button" disabled={busy || !documentId} onClick={() => void run(async () => {
-                            if (editor.draft.dirty && !window.confirm("替换当前流程和未保存的节点、连线？")) return;
                             const result = await graphFromArchive(archive, documentId, signal);
                             await applyImport(result.graph, [], result.title);
                         })}>替换为所选画布</Button>
@@ -208,7 +215,7 @@ function WorkflowEditor({ userId, id }: { userId: string; id?: string }) {
         {!importOpen && error && <p role="alert" className="px-4 py-2 text-sm text-destructive">{error}</p>}
         {localError && <p role="alert" className="px-4 py-2 text-sm text-destructive">{localError}</p>}
         <div className="relative min-h-0 flex-1" inert={busy || undefined}>
-            <div className="absolute inset-0"><CanvasSessionView key={editor.session.id} session={editor.session} project={project} fitOnLoad={fit} /></div>
+            <div className="absolute inset-0"><CanvasSessionView key={editor.session.id} session={editor.session} project={project} fitRequest={fitRequest} /></div>
         </div>
         <AdminConfirm title="离开流程编辑？" description="浏览器草稿会保留。" open={blocker.state === "blocked"} busy={busy} onClose={() => blocker.reset?.()} onConfirm={async () => {
             try { await editor.session.flush(); blocker.proceed?.(); }
