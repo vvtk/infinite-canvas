@@ -33,7 +33,10 @@ export function createBrowserPlugins(): PluginAdapter {
             }
         }
     };
-    const config = async () => (await collection.getItem<PluginRegistryConfig>("config")) ?? { registry: DEFAULT_PLUGIN_REGISTRY };
+    const bundledRegistry = import.meta.env?.VITE_PLUGIN_REGISTRY_PATH;
+    const config = async () => (await collection.getItem<PluginRegistryConfig>("config")) ?? {
+        registry: bundledRegistry ? new URL(bundledRegistry, window.location.origin).href : DEFAULT_PLUGIN_REGISTRY,
+    };
     const fetchResource = async (url: string, signal?: AbortSignal) => {
         const response = await fetch(network.url(url), { signal });
         if (!response.ok) throw new PluginError("PLUGIN_DOWNLOAD_FAILED");

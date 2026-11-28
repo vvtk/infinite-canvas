@@ -12,6 +12,8 @@ apps/docs/out
 apps/web/.next
 apps/web/node_modules
 apps/web/out
+.playwright-cli
+output
 *.log
 .env*
 !.env.example
