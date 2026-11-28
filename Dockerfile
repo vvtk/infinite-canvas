@@ -12,13 +12,14 @@ RUN mkdir -p /tmp/plugin-artifacts && \
         pnpm --dir "plugins/$plugin" pack --pack-destination /tmp/plugin-artifacts || exit 1; \
         set -- "$@" "plugins/$plugin"; \
     done && \
-    node scripts/publish-plugin-index.mjs /tmp/plugin-artifacts apps/web/public/__official-plugins "$@"
+    node scripts/publish-plugin-index.mjs /tmp/plugin-artifacts /tmp/official-plugins "$@"
 RUN VITE_PLUGIN_REGISTRY_PATH=/__official-plugins/index.json pnpm --filter @infinite-canvas/web build
 
 # 运行镜像：只启动静态前端，AI 请求由浏览器前台直连用户自己的接口。
 FROM nginx:1.27-alpine
 
 COPY --from=web-build /app/apps/web/dist /usr/share/nginx/html
+COPY --from=web-build /tmp/official-plugins /usr/share/nginx/html/__official-plugins
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY apps/web/docker-entrypoint.sh /docker-entrypoint.d/40-runtime-config.sh
 RUN chmod +x /docker-entrypoint.d/40-runtime-config.sh
