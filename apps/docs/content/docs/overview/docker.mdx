@@ -5,7 +5,7 @@ description: 使用 Docker Compose 部署无限画布
 
 # Docker 部署
 
-默认 Docker Compose 配置运行纯 Web 版，由 nginx 托管静态页面，数据保存在访问者的浏览器。纯 Web 版不支持外部 Agent 连接。需要完整功能请在自己电脑上使用 [CLI 本地版](/docs/overview/quick-start)；CLI 本地版仅供个人在本机使用，请不要部署到服务器。
+Docker Web 镜像默认开启云端模式。要使用登录和云同步，请按下文配置同源云 API。只部署静态前端时，在容器环境中设置 `CANVAS_CLOUD_ENABLED=0`，画布数据保存在访问者的浏览器。
 
 > v1 使用新的浏览器存储。云 Web 用户可以登录后打开「个人中心 → 数据管理」，预览并确认导入同源的旧工作区。更换域名或端口前请先备份旧版数据，浏览器会隔离不同源的存储。
 
@@ -43,7 +43,7 @@ docker compose -p canvas-v1-cloud -f docker-compose.cloud.yml up -d --build
 
 Web 和对象存储仅映射到回环地址。用 `CANVAS_WEB_PORT` 或 `CANVAS_S3_PORT` 调整宿主机端口。对外访问由反向代理提供 HTTPS，把 `S3_PUBLIC_ENDPOINT` 设为浏览器可访问的对象存储地址。首次部署需要创建 `S3_BUCKET`，并为 `PUBLIC_URL` 对应的站点源配置 `GET`、`POST` 和 `HEAD` 的跨域访问。升级前先备份 PostgreSQL、媒体和旧浏览器数据，并为演练使用独立卷。
 
-本地前端开发可设置 `VITE_CANVAS_CLOUD_ENABLED=1`，并通过 `CANVAS_CLOUD_DEV_API` 指向本机云 API。`PUBLIC_URL` 应与 Vite 页面的访问地址相同。
+本地前端开发默认开启云端模式，可通过 `CANVAS_CLOUD_DEV_API` 指向本机云 API。`PUBLIC_URL` 应与 Vite 页面的访问地址相同。需要使用纯 Web 模式时，设置 `VITE_CANVAS_CLOUD_ENABLED=0`。
 
 ## 文档站镜像
 

@@ -25,4 +25,4 @@ function read(key: keyof RuntimeConfig, buildTime: string | undefined, fallback 
 export const ANALYTICS_GA4_ID = read("ANALYTICS_GA4_ID", import.meta.env.VITE_ANALYTICS_GA4_ID);
 export const ANALYTICS_BAIDU_ID = read("ANALYTICS_BAIDU_ID", import.meta.env.VITE_ANALYTICS_BAIDU_ID);
 
-export const CANVAS_CLOUD_ENABLED = runtime.CANVAS_CLOUD_ENABLED ?? (import.meta.env.VITE_CANVAS_CLOUD_ENABLED === "1");
+export const CANVAS_CLOUD_ENABLED = runtime.CANVAS_CLOUD_ENABLED ?? ((import.meta.env.VITE_CANVAS_CLOUD_ENABLED || "1") === "1");

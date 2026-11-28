@@ -15,7 +15,7 @@ GA4_ID=$(sanitize_id "${ANALYTICS_GA4_ID:-}")
 BAIDU_ID=$(sanitize_id "${ANALYTICS_BAIDU_ID:-}")
 
 CLOUD_ENABLED=false
-if [ "${CANVAS_CLOUD_ENABLED:-0}" = 1 ]; then CLOUD_ENABLED=true; fi
+if [ "${CANVAS_CLOUD_ENABLED:-1}" = 1 ]; then CLOUD_ENABLED=true; fi
 
 cat > /usr/share/nginx/html/config.js <<EOF
 window.__RUNTIME_CONFIG__ = {
