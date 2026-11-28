@@ -12,7 +12,7 @@ import { NODE_DEFAULT_SIZE } from "@infinite-canvas/shared/canvas/schema/node-sp
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
 import { prepareImage } from "@workbench/lib/canvas/canvas-session-media";
 import { buildAngleLabel, buildAnglePrompt, buildGenerationConfig, isGenerationCanceled } from "@workbench/lib/canvas/canvas-generation-helpers";
-import { buildImageGenerationMetadata, imageMetadata } from "@workbench/lib/canvas/canvas-node-factory";
+import { buildImageGenerationMetadata, getCanvasNodeCreationSpec, imageMetadata } from "@workbench/lib/canvas/canvas-node-factory";
 import { fitNodeSize, resizeMediaFrame } from "@workbench/lib/canvas/canvas-node-size";
 import { readNodeResource } from "@workbench/lib/canvas/node-registry";
 import { executeCommand } from "@workbench/lib/plugins/commands";
@@ -116,14 +116,14 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
                 const maskY = anchor.position.y + anchor.height + 96;
                 nodes.push({ id: maskId, type: CanvasNodeType.Image, title: "遮罩标注", position: { x: anchor.position.x, y: maskY }, ...size, metadata: imageMetadata(image) });
                 references.push({ id: maskId, name: "mask.png", type: image.mimeType, dataUrl: image.url, storageKey: image.storageKey });
-                const { width: referenceWidth, height: referenceHeight } = NODE_DEFAULT_SIZE[CanvasNodeType.Image];
+                const referenceSpec = getCanvasNodeCreationSpec(CanvasNodeType.Image);
                 let referenceY = maskY + size.height + 24;
                 for (const file of mask.referenceFiles) {
                     const reference = await prepareImage(file, saveSignal);
                     const id = nanoid();
-                    nodes.push({ id, type: CanvasNodeType.Image, title: file.name, position: { x: anchor.position.x, y: referenceY }, width: referenceWidth, height: referenceHeight, metadata: imageMetadata(reference) });
+                    nodes.push({ ...referenceSpec, id, type: CanvasNodeType.Image, title: file.name, position: { x: anchor.position.x, y: referenceY }, metadata: { ...referenceSpec.metadata, ...imageMetadata(reference) } });
                     references.push({ id, name: file.name, type: reference.mimeType, dataUrl: reference.url, storageKey: reference.storageKey });
-                    referenceY += referenceHeight + 24;
+                    referenceY += referenceSpec.height + 24;
                 }
                 saveSignal.throwIfAborted();
             }

@@ -8,10 +8,14 @@ import type { UploadedFile } from "@workbench/services/file-storage";
 import type { ReferenceImage } from "@workbench/types/image";
 import { CanvasNodeType, type CanvasImageGenerationType, type CanvasMediaReference, type CanvasNodeData, type CanvasNodeMetadata, type CanvasNodeTypeId, type Position } from "@infinite-canvas/shared/canvas/schema/canvas";
 
-export function createCanvasNode(type: CanvasNodeTypeId, position: Position, metadata?: CanvasNodeMetadata): CanvasNodeData {
+export function getCanvasNodeCreationSpec(type: CanvasNodeTypeId) {
     const original = getNodeSpec(type);
     const matches = [CanvasNodeType.Image, CanvasNodeType.Video, CanvasNodeType.Text, CanvasNodeType.Audio].some(kind => kind === type) && useCanvasPreferencesStore.getState().matchNodePanelWidth;
-    const spec = matches ? { ...original, ...MATCHED_NODE_SIZE, metadata: { ...original.metadata, ...([CanvasNodeType.Image, CanvasNodeType.Video].some(kind => kind === type) ? { keepMediaFrame: true } : {}) } } : original;
+    return matches ? { ...original, ...MATCHED_NODE_SIZE, metadata: { ...original.metadata, ...([CanvasNodeType.Image, CanvasNodeType.Video].some(kind => kind === type) ? { keepMediaFrame: true } : {}) } } : original;
+}
+
+export function createCanvasNode(type: CanvasNodeTypeId, position: Position, metadata?: CanvasNodeMetadata): CanvasNodeData {
+    const spec = getCanvasNodeCreationSpec(type);
     const id = `${type}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
     return {

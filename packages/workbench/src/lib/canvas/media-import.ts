@@ -10,7 +10,7 @@ import { uploadMediaFile } from "@workbench/services/file-storage";
 import { executeCommand } from "@workbench/lib/plugins/commands";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
 import { isAudioFile } from "./canvas-generation-helpers";
-import { audioMetadata, imageMetadata, videoMetadata } from "./canvas-node-factory";
+import { audioMetadata, getCanvasNodeCreationSpec, imageMetadata, videoMetadata } from "./canvas-node-factory";
 import { fitNodeSize } from "./canvas-node-size";
 import type { CanvasSession } from "./canvas-session";
 import { prepareImage } from "./canvas-session-media";
@@ -52,11 +52,12 @@ export function registerCanvasMediaImport(session: CanvasSession, requests: Map<
                 signal.throwIfAborted();
                 if (nodeId !== undefined) requests.get(nodeId)?.controller.abort();
                 signal.throwIfAborted();
+                const imageSpec = getCanvasNodeCreationSpec(CanvasNodeType.Image);
                 const results = await Promise.allSettled(files.map(async ({ file, type }) => {
                     try {
                         if (type === CanvasNodeType.Image) {
                             const image = await prepareImage(file, signal);
-                            return { type: CanvasNodeType.Image, title: file.name, ...fitNodeSize(image.width, image.height), metadata: imageMetadata(image) };
+                            return { ...imageSpec, type: CanvasNodeType.Image, title: file.name, metadata: { ...imageSpec.metadata, ...imageMetadata(image) } };
                         }
                         const media = await uploadMediaFile(file, "media", signal);
                         if (type === CanvasNodeType.Audio) {
