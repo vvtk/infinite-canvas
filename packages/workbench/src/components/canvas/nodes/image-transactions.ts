@@ -24,7 +24,6 @@ export function buildImageSlotRemoval(node: ReadonlyCanvasNode, slotId: string):
     return { type: "update_node", id: node.id, metadata: {
         images,
         tasks: node.metadata?.tasks?.filter((binding) => binding.slotId !== slotId),
-        count: images.length,
         ...(removedPrimary ? { ...canvasImagePrimaryMetadata(images.find((image) => image.status === "success" && (image.storageKey || image.content)) ?? images[0]), composerContent: node.metadata?.composerContent ?? node.metadata?.prompt ?? "" } : {}),
     } };
 }
