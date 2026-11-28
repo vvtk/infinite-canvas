@@ -113,7 +113,12 @@ export function setPluginCanvas(canvas: WorkbenchCanvasSession | null) {
     currentCanvas = canvas;
     pluginProjectBinding = canvas ? canvasBinding(canvas) : null;
     if (canvas) {
-        const listeners = [canvas.subscribe(notifyPluginCanvas), ...(canvas.tutorial ? [] : (["document.committed", "document.saved", "document.saveFailed", "selection.changed", "viewport.changed"] as const).map(event => canvas.on(event, payload => emitPluginEvent(event, payload)))];
+        const listeners = [canvas.subscribe(notifyPluginCanvas)];
+        if (!canvas.tutorial) {
+            for (const event of ["document.committed", "document.saved", "document.saveFailed", "selection.changed", "viewport.changed"] as const) {
+                listeners.push(canvas.on(event, payload => emitPluginEvent(event, payload)));
+            }
+        }
         releaseCanvas = () => { for (const unsubscribe of listeners) unsubscribe(); };
     } else releaseCanvas = undefined;
     usePluginStore.setState((state) => ({ canvasRevision: state.canvasRevision + 1 }));
