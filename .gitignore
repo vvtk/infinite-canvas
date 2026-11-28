@@ -19,3 +19,4 @@ apps/cli/agent-instructions.md
 /.playwright-cli/
 /output/.playwright-cli/
 /output/playwright/
+/test/
