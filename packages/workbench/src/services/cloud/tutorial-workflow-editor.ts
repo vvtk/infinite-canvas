@@ -1,9 +1,14 @@
+import { prepareImage } from "@workbench/lib/canvas/canvas-session-media";
+import { readMediaBlob, uploadMediaFile } from "@workbench/services/file-storage";
+import { readImageBlob } from "@workbench/services/image-storage";
+import { modelOptionName } from "@workbench/stores/use-config-store";
+import { resolveTutorialModel } from "@workbench/services/cloud-library-actions";
 import {archiveResourceId, decodeWorkArchive, type WorkArchive} from "@infinite-canvas/shared/work-archive";
-import type {CanvasDocument} from "@infinite-canvas/shared/canvas/schema/canvas";
+import type {CanvasDocument, CanvasGraph, CanvasMediaReference} from "@infinite-canvas/shared/canvas/schema/canvas";
 import {adminRequest, uploadPublicFile, type LibraryData, type LibraryItem} from "./admin";
 import {assertCloudSession} from "./runtime";
 import {parseWorkflowDocument, workflowMetadataKeys} from "./tutorial-workflow-schema";
-import {workflowMediaKey, workflowMediaUrl, type WorkflowCapability, type WorkflowDocument, type WorkflowMetadata} from "./tutorial-workflow-types";
+import {workflowMediaKey, workflowMediaUrl, workflowNodeTypes, type WorkflowCapability, type WorkflowDocument, type WorkflowMedia, type WorkflowMetadata} from "./tutorial-workflow-types";
 
 export function tutorialDataForSave(data: LibraryData): LibraryData {
     const {workflow, workflowSummary: _summary, ...rest} = data;
@@ -23,11 +28,11 @@ export function tutorialDataForSave(data: LibraryData): LibraryData {
     return rest;
 }
 
-export function saveTutorial(data: LibraryData, published: boolean, position: number, item?: Pick<LibraryItem, "id" | "revision"> | null) {
+export function saveTutorial(data: LibraryData, published: boolean, position: number, item?: Pick<LibraryItem, "id" | "revision"> | null, signal?: AbortSignal) {
     if (!Number.isFinite(position)) throw new Error("排序值必须是有限数字");
     return adminRequest<{id?: string}>(item ? `/tutorials/${encodeURIComponent(item.id)}` : "/tutorials", {
         data: tutorialDataForSave(data), published, position, ...(item ? {revision: item.revision} : {}),
-    }, item ? "PATCH" : "POST");
+    }, item ? "PATCH" : "POST", signal);
 }
 
 /** 读取与画布“导出当前画布”相同的作品包，仅在内存解码，不写入私人工作区。 */
@@ -37,80 +42,164 @@ export async function readTutorialArchive(file: File) {
     return archive;
 }
 
-/** 明确将选中的画布转为旧教程协议；公共媒体上传与教程保存是两个独立步骤。 */
-export async function workflowFromArchive(archive: WorkArchive, documentId: string) {
-    const session = assertCloudSession(undefined, true);
+type MediaKind = CanvasMediaReference["kind"];
+const mediaKinds = new Set<string>(["image", "video", "audio"]);
+
+type MediaValue = { content?: string; storageKey?: string; mimeType?: string; bytes?: number };
+
+export type WorkflowEditorMedia = WorkflowMedia & { storageKey: string };
+
+/** 为现有画布组件准备本地预览，保存时通过映射复用原公共素材。 */
+export async function graphFromWorkflow(input: unknown, signal: AbortSignal, known: WorkflowEditorMedia[] = []) {
+    const workflow = parseWorkflowDocument(input);
+    const media = new Map<string, WorkflowEditorMedia>();
+    const knownById = new Map(known.map(item => [item.mediaId, item]));
+    for (const item of workflow.media) {
+        signal.throwIfAborted();
+        const url = workflowMediaUrl(item.mediaId);
+        const saved = knownById.get(item.mediaId);
+        if (saved?.sha256 === item.sha256) { media.set(url, saved); continue; }
+        const response = await fetch(url, { credentials: "same-origin", cache: "no-store", signal });
+        if (!response.ok) throw new Error(`教程媒体下载失败（${response.status}）`);
+        const blob = await response.blob();
+        const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer())), byte => byte.toString(16).padStart(2, "0")).join("");
+        if (blob.size !== item.bytes || digest !== item.sha256 || blob.type && blob.type !== item.mimeType) throw new Error("教程媒体校验失败");
+        signal.throwIfAborted();
+        const original = blob.type ? blob : new Blob([blob], { type: item.mimeType });
+        const local = item.mimeType.startsWith("image/") ? await prepareImage(original, signal) : await uploadMediaFile(original, "tutorial", signal);
+        if (!local.storageKey) throw new Error("教程素材未保存到本机");
+        media.set(url, { ...item, storageKey: local.storageKey });
+    }
+    const localMedia = (url?: string) => url && media.has(url) ? { storageKey: media.get(url)!.storageKey, content: "" } : {};
+    const graph: CanvasGraph = {
+        nodes: workflow.nodes.map(node => {
+            const { references, images, storageKey, ...metadata } = node.metadata ?? {};
+            const model = workflow.models[node.id];
+            return {
+                ...node,
+                metadata: {
+                    ...metadata,
+                    ...(mediaKinds.has(node.type) ? localMedia(metadata.content) : {}),
+                    ...(images && { images: images.map(({ storageKey, ...image }) => ({ ...image, ...localMedia(image.content) })) }),
+                    ...(references && { references: references.map(url => {
+                        const item = media.get(url)!;
+                        return { storageKey: item.storageKey, kind: item.mimeType.split("/")[0] as MediaKind };
+                    }) }),
+                    ...(model && { model: resolveTutorialModel(model) }),
+                },
+            };
+        }),
+        connections: workflow.connections,
+    };
+    return { graph, media: [...media.values()] };
+}
+
+export async function graphFromArchive(archive: WorkArchive, documentId: string, signal: AbortSignal) {
     const entry = archive.entries.find(entry => entry.kind === "canvas" && entry.document.id === documentId);
     if (!entry || entry.kind !== "canvas") throw new Error("请选择导出包中的画布");
     const document = entry.document;
     preflight(document);
     const files = new Map(archive.files.map(file => [archiveResourceId(file.resource), file.blob]));
-    const uploaded = new Map<string, Awaited<ReturnType<typeof uploadPublicFile>>>();
-    const media = new Map<string, WorkflowDocument["media"][number]>();
-    const resolveMedia = async (kind: string, storageKey?: string, content?: string) => {
+    const saved = new Map<string, MediaValue>();
+    const local = async (kind: MediaKind, { storageKey, content }: MediaValue): Promise<MediaValue> => {
+        signal.throwIfAborted();
         if (!storageKey) {
             if (content) throw new Error("请将画布的外部媒体保存为本地文件后重新导出");
-            return undefined;
+            return {};
         }
-        const resourceId = archiveResourceId({collection: kind === "image" ? "images" : "media", key: storageKey});
+        const resourceId = archiveResourceId({ collection: kind === "image" ? "images" : "media", key: storageKey });
+        const cached = saved.get(resourceId);
+        if (cached) return cached;
         const blob = files.get(resourceId);
-        if (!blob || !blob.type.startsWith(`${kind}/`)) throw new Error("画布导出包缺少匹配的媒体文件");
-        let result = uploaded.get(resourceId);
-        if (!result) {
-            assertCloudSession(session, true);
-            result = await uploadPublicFile(new File([blob], "tutorial-media", {type: blob.type}));
-            assertCloudSession(session, true);
-            uploaded.set(resourceId, result);
-        }
-        media.set(result.id, {mediaId: result.id, mimeType: result.mimeType, bytes: result.bytes, sha256: result.sha256});
-        return {content: workflowMediaUrl(result.id), storageKey: workflowMediaKey(result.id), bytes: result.bytes, mimeType: result.mimeType};
+        if (!blob?.type.startsWith(`${kind}/`)) throw new Error("画布导出包缺少匹配的媒体文件");
+        const value = kind === "image" ? await prepareImage(blob, signal) : await uploadMediaFile(blob, "tutorial", signal);
+        const result = { storageKey: value.storageKey, content: "", bytes: value.bytes, mimeType: value.mimeType };
+        saved.set(resourceId, result);
+        return result;
     };
-    const workflow: WorkflowDocument = {version: 1, nodes: [], connections: document.connections.map(edge => ({id: edge.id, fromNodeId: edge.fromNodeId, toNodeId: edge.toNodeId})), models: {}, media: []};
+    const nodes: CanvasGraph["nodes"] = [];
     for (const node of document.nodes) {
-        const original = node.metadata || {};
-        const metadata = Object.fromEntries(workflowMetadataKeys.filter(key => key in original).map(key => [key, original[key]])) as WorkflowMetadata;
-        delete metadata.references;
-        if (original.texts) metadata.texts = original.texts.map(item => ({id: item.id, status: item.status as "idle" | "success", content: item.content}));
-        if (["image", "video", "audio"].includes(node.type)) {
-            const value = await resolveMedia(node.type, original.storageKey, original.content);
-            if (value) Object.assign(metadata, value);
-        }
-        if (original.images) {
-            metadata.images = [];
-            for (const image of original.images) {
-                const value = await resolveMedia("image", image.storageKey, image.content);
-                if (!value) throw new Error("图片子项缺少可发布的文件");
-                metadata.images.push({id: image.id, naturalWidth: image.naturalWidth, naturalHeight: image.naturalHeight, ...value, status: image.status as "idle" | "success"});
+        const source = node.metadata;
+        if (!source) { nodes.push(node); continue; }
+        const metadata = { ...source };
+        if (mediaKinds.has(node.type)) Object.assign(metadata, await local(node.type as MediaKind, source));
+        if (source.images) metadata.images = await Promise.all(source.images.map(async image => ({ ...image, ...await local("image", image) })));
+        if (source.references) {
+            metadata.references = [];
+            for (const reference of source.references) {
+                const value = await local(reference.kind, "storageKey" in reference ? reference : { content: reference.url });
+                if (value.storageKey) metadata.references.push({ kind: reference.kind, storageKey: value.storageKey });
             }
         }
-        if (original.references?.length) {
+        nodes.push({ ...node, metadata });
+    }
+    return { title: document.title, graph: { nodes, connections: document.connections } };
+}
+
+export async function workflowFromGraph(graph: CanvasGraph, known: WorkflowEditorMedia[], signal: AbortSignal, upload: boolean) {
+    preflight(graph);
+    const session = assertCloudSession(undefined, true);
+    const existing = new Map(known.map(({ storageKey, ...item }) => [storageKey, item]));
+    const uploaded = new Map<string, WorkflowMedia>();
+    const media = new Map<string, WorkflowMedia>();
+    const resolve = async (kind: MediaKind, { storageKey, content }: MediaValue) => {
+        signal.throwIfAborted();
+        if (!storageKey && !content) return undefined;
+        const source = storageKey || content!;
+        let item = storageKey ? existing.get(storageKey) : undefined;
+        item ??= uploaded.get(source);
+        if (!item) {
+            if (!upload) throw new Error("请先保存流程中的新媒体，再导出 JSON");
+            const blob = kind === "image" ? await readImageBlob(storageKey, content, { signal }) : await readMediaBlob(storageKey, content, { signal });
+            if (!blob.type.startsWith(`${kind}/`)) throw new Error("流程媒体类型与节点不匹配");
+            assertCloudSession(session, true);
+            const { id, mimeType, bytes, sha256 } = await uploadPublicFile(new File([blob], "tutorial-media", { type: blob.type }), signal);
+            item = { mediaId: id, mimeType, bytes, sha256 };
+            uploaded.set(source, item);
+        }
+        media.set(item.mediaId, item);
+        return { content: workflowMediaUrl(item.mediaId), storageKey: workflowMediaKey(item.mediaId), bytes: item.bytes, mimeType: item.mimeType };
+    };
+    const workflow: WorkflowDocument = { version: 1, nodes: [], connections: graph.connections.map(({ id, fromNodeId, toNodeId }) => ({ id, fromNodeId, toNodeId })), models: {}, media: [] };
+    for (const { id, type, title, position, width, height, metadata: source = {} } of graph.nodes) {
+        const metadata = Object.fromEntries(workflowMetadataKeys.filter(key => key in source).map(key => [key, source[key]])) as WorkflowMetadata;
+        delete metadata.storageKey;
+        if (mediaKinds.has(type)) {
+            delete metadata.content;
+            Object.assign(metadata, await resolve(type as MediaKind, source));
+        }
+        if (source.texts) metadata.texts = source.texts.map(({ id, content, status }) => ({ id, content, status: status as "idle" | "success" }));
+        if (source.images) {
+            metadata.images = [];
+            for (const image of source.images) {
+                const value = await resolve("image", image);
+                metadata.images.push({ id: image.id, naturalWidth: image.naturalWidth, naturalHeight: image.naturalHeight, status: image.status as "idle" | "success", ...(value ?? { content: "", bytes: 0, mimeType: "" }) });
+            }
+        }
+        if (source.references) {
             metadata.references = [];
-            for (const reference of original.references) {
-                const value = await resolveMedia(reference.kind, "storageKey" in reference ? reference.storageKey : undefined, "url" in reference ? reference.url : undefined);
+            for (const reference of source.references) {
+                const value = await resolve(reference.kind, "storageKey" in reference ? reference : { content: reference.url });
                 if (value) metadata.references.push(value.content);
             }
         }
-        if (typeof original.model === "string" && original.model && node.type !== "group") {
-            const separator = original.model.indexOf("::");
-            const name = separator >= 0 ? original.model.slice(separator + 2) : original.model;
-            workflow.models[node.id] = {name, capability: node.type as WorkflowCapability};
-        }
-        workflow.nodes.push({id: node.id, type: node.type as WorkflowDocument["nodes"][number]["type"], title: node.title, position: node.position, width: node.width, height: node.height, metadata});
+        if (source.model && type !== "group") workflow.models[id] = { name: modelOptionName(source.model), capability: source.generationMode ?? (type === "config" ? "image" : type as WorkflowCapability) };
+        workflow.nodes.push({ id, type: type as WorkflowDocument["nodes"][number]["type"], title, position, width, height, metadata });
     }
     workflow.media = [...media.values()];
     assertCloudSession(session, true);
-    return {title: document.title, workflow: parseWorkflowDocument(workflow)};
+    signal.throwIfAborted();
+    return parseWorkflowDocument(workflow);
 }
 
-function preflight(document: CanvasDocument) {
-    if (document.pluginDomains?.length || document.nodes.some(node => !["text", "image", "video", "audio", "group"].includes(node.type))) {
-        throw new Error("旧教程格式不能承载插件节点或插件数据，请先导出仅含内置节点的画布");
+function preflight(document: CanvasGraph & Pick<CanvasDocument, "pluginDomains">) {
+    if (!document.nodes.length) throw new Error("请至少添加一个流程节点");
+    if (document.pluginDomains?.length || document.nodes.some(node => !workflowNodeTypes.some(type => type === node.type) || node.metadata?.attachments?.length)) {
+        throw new Error("教程流程仅支持内置节点，不能包含插件数据或附件槽位");
     }
-    for (const node of document.nodes) {
-        const metadata = node.metadata;
-        if (metadata?.attachments?.length) throw new Error("旧教程格式不能承载附件槽位，请先整理画布附件");
-        if ([metadata?.status, ...(metadata?.images?.map(item => item.status) || []), ...(metadata?.texts?.map(item => item.status) || [])].some(status => status && status !== "idle" && status !== "success")) {
-            throw new Error("请先完成或清理生成中、失败的节点和子项，再导出画布");
+    for (const { metadata } of document.nodes) {
+        if ([metadata?.status, ...(metadata?.images?.map(item => item.status) || []), ...(metadata?.texts?.map(item => item.status) || [])].some(status => status === "loading" || status === "error")) {
+            throw new Error("请先完成或清理生成中、失败的节点和子项");
         }
     }
 }

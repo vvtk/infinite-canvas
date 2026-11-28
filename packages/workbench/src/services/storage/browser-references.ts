@@ -1,9 +1,10 @@
 import { appDatabase, pluginDataDatabase } from "@workbench/utils/indexed-db";
-import { collectStorageReferences, referenceCollections, type StorageReference } from "@infinite-canvas/shared/resource-references";
+import { collectStorageReferences, projectMediaResources, referenceCollections, type StorageReference } from "@infinite-canvas/shared/resource-references";
 import { chatSyncRecordSchema, StorageError } from "@infinite-canvas/shared/storage-data";
 import { pluginSyncStoragePrefix } from "@infinite-canvas/shared/sync-data";
 import { assetLibraryKey } from "@infinite-canvas/shared/sync-records";
-import type { ArchiveResource } from "@infinite-canvas/shared/work-archive";
+import { archiveResourceId, type ArchiveResource } from "@infinite-canvas/shared/work-archive";
+import type { CanvasDocument } from "@infinite-canvas/shared/canvas/schema/canvas";
 import localforage from "localforage";
 import { browserStores, pluginOwnerStore } from "./browser-stores";
 
@@ -40,6 +41,16 @@ export async function browserResourceReferences(resource: ArchiveResource, signa
         signal?.throwIfAborted();
         const store = id.startsWith("plugin:") ? open(pluginDataDatabase, pluginOwnerStore(id.slice(7))) : open(appDatabase, browserStores[id === "library" ? "state" : id]);
         rows.push(...await scan(resource, id, store, signal));
+    }
+    if (resource.collection === "images" || resource.collection === "media") {
+        const key = archiveResourceId(resource);
+        await open(appDatabase, browserStores.preferences).iterate<{ project?: CanvasDocument }, void>((value, id) => {
+            signal?.throwIfAborted();
+            if (!id.startsWith("tutorial-workflow-draft:") || !value?.project) return;
+            if (projectMediaResources(value.project).some(item => archiveResourceId(item) === key)) {
+                rows.push({ kind: "project", id: value.project.id, title: value.project.title || "教程流程草稿" });
+            }
+        });
     }
     return rows;
 }

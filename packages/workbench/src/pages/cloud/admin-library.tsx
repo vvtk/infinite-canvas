@@ -1,4 +1,5 @@
 import {useState} from "react";
+import {useNavigate} from "react-router-dom";
 import {toast as message} from "sonner";
 import {Badge} from "@infinite-canvas/plugin-sdk/ui/badge";
 import {AdminConfirm,AdminDrawer,AdminTable} from "./admin-controls";
@@ -16,10 +17,11 @@ import {SourceManager} from "./sources";
 const names:Record<ResourceKind,string>={prompts:"提示词",tutorials:"教程",skills:"Skill",assets:"素材"};
 export default function AdminLibraryPage({kind}:{kind:ResourceKind}){
     const client=useQueryClient();
+    const navigate=useNavigate();
     const queryKey=["admin","library",kind,cloudSessionKey()];
     const [keyword,setKeyword]=useState("");const [category,setCategory]=useState<string>();const [tag,setTag]=useState<string>();
     const [filters,setFilters]=useState({keyword:"",category:"",tag:""});const [page,setPage]=useState(1);const [pageSize,setPageSize]=useState(10);
-    const [editor,setEditor]=useState<{item:LibraryItem|null;format?:"workflow"}|null>(null);const [view,setView]=useState<LibraryItem|null>(null);const [sources,setSources]=useState(false);const [selected,setSelected]=useState<string[]>([]);
+    const [editor,setEditor]=useState<{item:LibraryItem|null}|null>(null);const [view,setView]=useState<LibraryItem|null>(null);const [sources,setSources]=useState(false);const [selected,setSelected]=useState<string[]>([]);
     const [removing,setRemoving]=useState<string[]>([]);
     const query=useQuery({queryKey:[...queryKey,filters,page,pageSize],queryFn:({signal})=>adminRequest<LibraryList>(queryPath(`/${kind}`,{...filters,page,pageSize}),undefined,"GET",signal)});
     const refresh=async()=>{await Promise.all([client.invalidateQueries({queryKey}),client.invalidateQueries({queryKey:["library"]}),client.invalidateQueries({queryKey:["prompts"]}),client.invalidateQueries({queryKey:["side-panel-prompts"]})]);};
@@ -27,6 +29,7 @@ export default function AdminLibraryPage({kind}:{kind:ResourceKind}){
     const remove=(ids:string[])=>setRemoving(ids);
     const fullItem=(item:LibraryItem)=>kind==="tutorials"?adminRequest<LibraryItem>(`/tutorials/${encodeURIComponent(item.id)}`):Promise.resolve(item);
     const open=async(item:LibraryItem,intent:"view"|"edit")=>{
+        if(kind==="tutorials"&&intent==="edit"&&item.data.format==="workflow"){void navigate(`/canvas/workflow/${encodeURIComponent(item.id)}`);return;}
         try{const full=await fullItem(item);if(intent==="edit")setEditor({item:full});else setView(full);}
         catch(error){message.error(error instanceof Error?error.message:"加载失败");}
     };
@@ -54,7 +57,7 @@ export default function AdminLibraryPage({kind}:{kind:ResourceKind}){
             <Button variant="destructive" disabled={busy||!selected.length} onClick={()=>remove(selected)}><Trash2/>批量删除</Button>
             {kind==="prompts"&&<><Button variant="outline" onClick={()=>setSources(true)}>来源与同步</Button><Button variant="outline" disabled={busy} onClick={()=>void syncAll()}>全部同步</Button></>}
             <Button onClick={()=>setEditor({item:null})}><Plus/>新增</Button>
-            {kind==="tutorials"&&<Button variant="outline" onClick={()=>setEditor({item:null,format:"workflow"})}><Workflow/>新增节点流程</Button>}
+            {kind==="tutorials"&&<Button variant="outline" onClick={()=>void navigate("/canvas/workflow/new")}><Workflow/>新增节点流程</Button>}
             <Button variant="ghost" size="icon" onClick={()=>void refresh()} aria-label="刷新列表"><RefreshCw/></Button>
         </div>
     </div><Status loading={query.isFetching} error={query.error?.message}/>
@@ -71,7 +74,7 @@ export default function AdminLibraryPage({kind}:{kind:ResourceKind}){
             <Button variant="ghost" size="icon" aria-label="删除" disabled={busy} onClick={()=>remove([item.id])}><Trash2/></Button>
         </div>},
     ]}/></section>
-    {editor&&<ContentEditor key={editor.item?.id??editor.format??"new"} kind={kind} item={editor.item} initialFormat={editor.format} onClose={()=>setEditor(null)} onSaved={()=>void refresh()}/>}
+    {editor&&<ContentEditor key={editor.item?.id??"new"} kind={kind} item={editor.item} onClose={()=>setEditor(null)} onSaved={()=>void refresh()}/>}
     {sources&&<AdminDrawer title="来源与同步" open wide onClose={()=>setSources(false)}><SourceManager/></AdminDrawer>}
     <AdminConfirm title={`删除选中的 ${removing.length} 条${names[kind]}？`} description={kind==="prompts"?"人工删除的远程条目不会在后续同步中重新出现。":"已收藏的独立副本保留。"} open={!!removing.length} busy={busy} onClose={()=>setRemoving([])} onConfirm={async()=>{
         if(await run(()=>adminRequest(`/${kind}/delete`,{ids:removing}))){setSelected([]);setRemoving([]);}

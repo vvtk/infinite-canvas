@@ -14,7 +14,7 @@ async function readTutorialMedia(file: TutorialWorkflow["media"][number], signal
     return response.blob();
 }
 
-const resolveTutorialModel: WorkflowModelResolver = ({ name, capability }) => {
+export const resolveTutorialModel: WorkflowModelResolver = ({ name, capability }) => {
     const config = useConfigStore.getState().config;
     const matches = selectableModelsByCapability(config, capability).filter((model) => modelOptionName(model) === name);
     return matches.length === 1 ? matches[0] : encodeGroupModel("workflow-unresolved", name);

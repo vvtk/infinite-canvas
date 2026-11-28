@@ -1,23 +1,24 @@
-import {useState,type ComponentProps} from "react";
+import {useRef,useState,type ComponentProps} from "react";
+import {useNavigate} from "react-router-dom";
+import {Dialog,DialogContent,DialogTitle} from "@infinite-canvas/plugin-sdk/ui/dialog";
+import {tutorialSettings} from "../canvas/workflow-draft";
 import {Streamdown} from "streamdown";
 import {Switch} from "@infinite-canvas/plugin-sdk/ui/switch";
 import {Textarea} from "@infinite-canvas/plugin-sdk/ui/textarea";
 import {adminRequest,uploadPublicFile,type LibraryItem,type LibraryData,type ResourceKind} from "../../services/cloud/admin";
 import {saveTutorial} from "../../services/cloud/tutorial-workflow-editor";
-import {parseWorkflowDocument} from "../../services/cloud/tutorial-workflow-schema";
-import {WorkflowDocumentEditor,initialWorkflowText} from "./workflow-document-editor";
 import {AdminDrawer} from "./admin-controls";
 import {Button,Field,Input,fieldClass,useAction} from "./ui";
 
 const names:Record<ResourceKind,string>={prompts:"提示词",tutorials:"教程",skills:"Skill",assets:"素材"};
-export function ContentEditor({kind,item,initialFormat,onClose,onSaved}:{kind:ResourceKind;item:LibraryItem|null;initialFormat?:LibraryData["format"];onClose:()=>void;onSaved:()=>void}) {
-    const [data,setData]=useState<LibraryData>(item?.data||{title:"",description:"",coverUrl:"",tags:[],category:"",format:initialFormat||"markdown",assetKind:"text"});
+export function ContentEditor({kind,item,onClose,onSaved}:{kind:ResourceKind;item:LibraryItem|null;onClose:()=>void;onSaved:()=>void}) {
+    const [data,setData]=useState<LibraryData>(item?.data||{title:"",description:"",coverUrl:"",tags:[],category:"",format:"markdown",assetKind:"text"});
     const [published,setPublished]=useState(item?.published??false),[position,setPosition]=useState(item?.position??0);
     const {busy,run}=useAction(onSaved);
-    const [workflowText,setWorkflowText]=useState(()=>item?.data.workflow?JSON.stringify(item.data.workflow,null,2):initialWorkflowText());
+    const navigate=useNavigate();
+    const opener=useRef(document.activeElement instanceof HTMLElement ? document.activeElement : null);
     const [tags,setTags]=useState(data.tags.join("，"));
     const [preview,setPreview]=useState(false);
-    const [importing,setImporting]=useState(false);
     const set=(key:keyof LibraryData,value:unknown)=>setData(current=>({...current,[key]:value}));
     const text=(key:keyof LibraryData,label:string,required=false,rows=0,attributes:ComponentProps<typeof Input>={})=><Field key={key} label={label}>{rows?<Textarea required={required} maxLength={attributes.maxLength} rows={rows} value={String(data[key]||"")} onChange={e=>set(key,e.target.value)}/>:<Input {...attributes} required={required} value={String(data[key]||"")} onChange={e=>set(key,e.target.value)}/>}</Field>;
     const upload=(file:File,cover:boolean)=>run(async()=>{
@@ -34,20 +35,26 @@ export function ContentEditor({kind,item,initialFormat,onClose,onSaved}:{kind:Re
             setData(current=>({...current,mediaId:media.id,width,height,bytes:media.bytes,mimeType:media.mimeType}));
         }
     },false);
-    return <AdminDrawer title={`${item?"编辑":"新增"}${names[kind]}`} open wide onClose={onClose}>
-        <form onSubmit={event=>{event.preventDefault();if(!importing)void run(async()=>{
+    const title=`${item?"编辑":"新增"}${names[kind]}`;
+    const form=<form onSubmit={event=>{
+            event.preventDefault();
             const values={...data,tags:tags.split(/[,，\n]/).map(value=>value.trim()).filter(Boolean),title:data.title.trim(),referenceImageUrls:data.referenceImageUrls?.map(url=>url.trim()).filter(Boolean)};
+            if(kind==="tutorials"&&values.format==="workflow"){
+                void navigate(`/canvas/workflow/${item?encodeURIComponent(item.id):"new"}`,{state:{workflow:{data:tutorialSettings(values),published,position}}});
+                return;
+            }
+            void run(async()=>{
             if(!values.title)throw new Error("请输入标题");
             if(kind==="skills"&&(!values.description.trim()||/[<>]/.test(values.description)))throw new Error("技能说明不能为空或包含尖括号");
             if(kind==="assets"&&values.assetKind!=="text"&&!values.mediaId)throw new Error("请先上传媒体文件");
             if(kind==="tutorials"){
-                await saveTutorial(values.format==="workflow"?{...values,workflow:parseWorkflowDocument(JSON.parse(workflowText))}:values,published,position,item);
+                await saveTutorial(values,published,position,item);
             }else{
                 await adminRequest(item?`/${kind}/${encodeURIComponent(item.id)}`:`/${kind}`,{data:values,published,position,...(item?{revision:item.revision}:{})},item?"PATCH":"POST");
             }
             onClose();
         },false).then(saved=>{if(saved)onSaved();});}}>
-            <fieldset disabled={busy||importing} className="space-y-4">
+            <fieldset disabled={busy} className="space-y-4">
                 {text("title","标题",true,0,{maxLength:kind==="skills"?64:undefined})}
                 {text("description","说明",kind==="skills",2,{maxLength:kind==="skills"?1024:undefined})}
                 <div className="grid gap-4 sm:grid-cols-2">{text("category","分类")}<Field label="标签"><Input value={tags} placeholder="以逗号分隔" onChange={event=>setTags(event.target.value)}/></Field></div>
@@ -60,7 +67,7 @@ export function ContentEditor({kind,item,initialFormat,onClose,onSaved}:{kind:Re
                 </>}
                 {kind==="tutorials"&&<>
                     <Field label="教程形式"><select className={fieldClass} value={data.format??"markdown"} onChange={event=>set("format",event.target.value)}><option value="markdown">Markdown 正文</option><option value="link">教程链接</option><option value="workflow">节点流程</option></select></Field>
-                    {data.format==="workflow"?<WorkflowDocumentEditor value={workflowText} onChange={setWorkflowText} onTitle={title=>setData(current=>current.title?current:{...current,title})} onBusyChange={setImporting}/>:data.format==="link"?text("href","跳转地址",true,0,{placeholder:"站内路径或 HTTP(S) 地址"}):<>
+                    {data.format==="workflow"?<p className="text-sm text-muted-foreground">在画布编辑节点、连线和示例媒体，保存后返回教程管理。</p>:data.format==="link"?text("href","跳转地址",true,0,{placeholder:"站内路径或 HTTP(S) 地址"}):<>
                         {text("content","Markdown 正文",true,12)}<Button type="button" variant="ghost" onClick={()=>setPreview(!preview)}>{preview?"收起预览":"预览正文"}</Button>
                         {preview&&<div className="rounded-xl border border-border p-4"><Streamdown>{data.content??""}</Streamdown></div>}
                     </>}
@@ -82,8 +89,16 @@ export function ContentEditor({kind,item,initialFormat,onClose,onSaved}:{kind:Re
                     <Field label="排序"><Input type="number" required value={position} onChange={event=>setPosition(event.target.valueAsNumber)}/></Field>
                     <label className="flex items-center gap-2"><Switch checked={published} onCheckedChange={setPublished}/>发布到公共库</label>
                 </div>
-                <Button>保存</Button>
+                <div className="flex justify-end gap-2">{kind==="tutorials"&&<Button type="button" variant="outline" onClick={onClose}>取消</Button>}<Button>{kind==="tutorials"&&data.format==="workflow"?"编辑节点流程":"保存"}</Button></div>
             </fieldset>
-        </form>
-    </AdminDrawer>;
+        </form>;
+    if(kind!=="tutorials")return <AdminDrawer title={title} open wide onClose={onClose}>{form}</AdminDrawer>;
+    return <Dialog open onOpenChange={open=>{if(!open&&!busy)onClose();}}>
+        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl" aria-describedby={undefined} onCloseAutoFocus={event=>{
+            event.preventDefault();opener.current?.focus();
+        }}>
+            <DialogTitle className="pr-8">{title}</DialogTitle>
+            {form}
+        </DialogContent>
+    </Dialog>;
 }

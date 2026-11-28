@@ -8,6 +8,7 @@ import { workbenchMessageOptions } from "@infinite-canvas/workbench/components/u
 import UserLayout, { type UserLayoutSiteProps } from "@infinite-canvas/workbench/layouts/user-layout";
 import AssetsPage from "@infinite-canvas/workbench/pages/assets";
 import CanvasPage from "@infinite-canvas/workbench/pages/canvas";
+import CanvasWorkflowPage from "@infinite-canvas/workbench/pages/canvas/workflow-editor";
 import CanvasProjectPage from "@infinite-canvas/workbench/pages/canvas/project";
 import CreatePage from "@infinite-canvas/workbench/pages/create";
 import CreateHistoryPage from "@infinite-canvas/workbench/pages/create/history";
@@ -38,6 +39,7 @@ const loginErrors = new Map([
 function WebLayout() {
     const { pathname, search, hash, state } = useLocation();
     const adminRoute = useMatch("/admin/*");
+    const workflowRoute = useMatch("/canvas/workflow/:id");
     const navigate = useNavigate();
     const session = useCloudSession();
     const settings = useSiteSettings((state) => state.settings);
@@ -63,7 +65,7 @@ function WebLayout() {
     };
     const content = <><AnalyticsTracker /><Outlet context={options} /></>;
     return <NavigationContext.Provider value={siteNavigationTools(settings?.publicLibraryNavigationVisible === true)}>
-        {CANVAS_CLOUD_ENABLED && adminRoute ? content : <UserLayout brand={brand} notice={options.notice} hidePrivateChannels={options.hidePrivateChannels}>{content}</UserLayout>}
+        {CANVAS_CLOUD_ENABLED && (adminRoute || workflowRoute) ? content : <UserLayout brand={brand} notice={options.notice} hidePrivateChannels={options.hidePrivateChannels}>{content}</UserLayout>}
     </NavigationContext.Provider>;
 }
 
@@ -98,6 +100,8 @@ export const router = createBrowserRouter([
             ...(CANVAS_CLOUD_ENABLED ? [
                 { path: "/account", element: <AccountRedirect /> },
                 { path: "/account/data", element: <AccountDataPage /> },
+                { path: "/canvas/workflow/new", element: <CanvasWorkflowPage /> },
+                { path: "/canvas/workflow/:id", element: <CanvasWorkflowPage /> },
                 { path: "/admin/*", element: <AdminRoute /> },
                 { path: "/library/*", element: <div className="h-full overflow-auto"><CloudPublicFeature /></div> },
             ] : []),

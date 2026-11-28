@@ -82,7 +82,7 @@ const dispose = initializeCloudWeb({
 
 ## 教程管理文档编辑单元
 
-管理 `/admin/tutorials` 的「新增节点流程」和 workflow「编辑」直接使用独立 `WorkflowDocumentEditor`，无需 createWorkflow/openWorkflow 编辑桥接。编辑前 GET `/admin/tutorials/:id` 读取完整 workflow 与 revision；保存通过 `saveTutorial` POST/PATCH，列表发布/下架也读取完整文档后提交，不会用 workflowSummary 覆盖流程。修订冲突保留编辑草稿，只有真实保存成功才关闭编辑器。
+管理 `/admin/tutorials` 的「新增节点流程」和流程「编辑」进入云 Web 的 `/canvas/workflow/new` 或 `/canvas/workflow/:id`。编辑页向后台确认管理员权限，通过详情接口读取完整流程和修订号。独立 `CanvasSession` 的草稿存于账号浏览器偏好，已有媒体在保存时沿用公共 ID。保存通过 `saveTutorial` 提交，遇到修订冲突时保留草稿。列表发布和下架仍使用完整详情提交。
 
 可直接编辑或导入旧教程 WorkflowDocument JSON；严格按旧服务端 schema 校验（包括节点、连线、模型、公共媒体清单与 SHA256），不静默忽略未知字段。导出 JSON 供继续编辑。也可导入 v1 画布 ZIP：复用 shared 的 decodeWorkArchive 及其资源校验，选择一个画布，明确确认后只上传该画布引用的媒体并转换为旧流程。聊天、私人渠道、任务运行状态不发布；插件节点/插件域/附件槽位无法无损表达时拒绝转换，未完成/失败生成应先整理；外部媒体应保存本地后再导出。转换和教程保存是分开的，上传完成仍需点「保存草稿」或「保存并发布」。如果上传或后续保存中断，已经上传的公共媒体不会自动回滚删除，以免误删服务端去重或已有引用的对象。
 
