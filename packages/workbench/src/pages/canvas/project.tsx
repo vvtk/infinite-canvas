@@ -60,7 +60,7 @@ import { useNodeInfo } from "@workbench/pages/canvas/hooks/use-node-info";
 import { useCanvasClearConfirmation } from "@workbench/pages/canvas/hooks/use-canvas-clear-confirmation";
 import { useCanvasProjectExport } from "@workbench/pages/canvas/hooks/use-canvas-project-export";
 import { useCanvasProjectMenu } from "@workbench/pages/canvas/hooks/use-canvas-project-menu";
-import { registerCanvasMediaImport } from "@workbench/lib/canvas/media-import";
+import { canvasMediaFileType, registerCanvasMediaImport } from "@workbench/lib/canvas/media-import";
 import { registerCanvasAssetInsert } from "@workbench/lib/canvas/asset-insert";
 import { registerCanvasNodeActions } from "@workbench/lib/canvas/node-actions";
 import { registerCanvasNodeMenus } from "@workbench/lib/canvas/node-menus";
@@ -77,7 +77,6 @@ import { getConnectionTargetAnchor, normalizeConnection } from "@workbench/lib/c
 import {
     audioExtension,
     imageExtension,
-    isAudioFile,
     resetInterruptedGeneration,
 } from "@workbench/lib/canvas/canvas-generation-helpers";
 import { getNodeDefinition, useNodeRegistryVersion } from "@workbench/lib/canvas/node-registry";
@@ -1072,14 +1071,15 @@ function InfiniteCanvasPage({ project, session, snapshot }: { project: CanvasPro
                     .catch((error) => { if (!commandOptions.scope.signal.aborted) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); });
                 return;
             }
-            const files = Array.from(event.dataTransfer.files).filter(
-                (item) => item.type.startsWith("image/") || item.type.startsWith("video/") || isAudioFile(item),
-            );
+            const files = Array.from(event.dataTransfer.files).filter(canvasMediaFileType);
             if (!files.length) return;
 
             const position = screenToCanvas(event.clientX, event.clientY);
             const before = session.getSnapshot().nodes;
-            void executeCommand(canvasImportMedia, { files, position }, commandOptions).then((snapshot) => {
+            const targetId = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-node-id]")?.dataset.nodeId : undefined;
+            const targetType = canvasMediaFileType(files[0]);
+            const target = before.find((node) => node.id === targetId && node.type === targetType);
+            void executeCommand(canvasImportMedia, { files, position, nodeId: target?.id }, commandOptions).then((snapshot) => {
                 if (!commandOptions.scope.signal.aborted) registerChangedCanvasAssets(before, snapshot.nodes);
             }).catch((error) => {
                 if (!commandOptions.scope.signal.aborted) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error);

@@ -17,6 +17,12 @@ import { prepareImage } from "./canvas-session-media";
 
 type MediaImportInput = { files: File[] } & ({ position: Position; nodeId?: string; sourceNodeId?: never } | { sourceNodeId: string; nodeId?: never; position?: never });
 
+export function canvasMediaFileType(file: File) {
+    if (isAudioFile(file)) return CanvasNodeType.Audio;
+    if (file.type.startsWith("image/")) return CanvasNodeType.Image;
+    if (file.type.startsWith("video/")) return CanvasNodeType.Video;
+}
+
 export function registerCanvasMediaImport(session: CanvasSession, requests: Map<string, CanvasGenerationRequest>) {
     const target = (nodeId: string | undefined, context: CommandContext) => {
         context.signal.throwIfAborted();
@@ -31,7 +37,10 @@ export function registerCanvasMediaImport(session: CanvasSession, requests: Map<
         run: async ({ position, nodeId, sourceNodeId, files: input }, context) => {
             const anchorId = sourceNodeId ?? nodeId;
             const original = target(anchorId, context);
-            const files = input.filter((file) => file.type.startsWith("image/") || file.type.startsWith("video/") || isAudioFile(file));
+            const files = input.flatMap((file) => {
+                const type = canvasMediaFileType(file);
+                return type ? [{ file, type }] : [];
+            });
             if (!files.length) throw new PluginError("PLUGIN_NOT_FOUND");
             const canvas = context.canvas!;
             const controller = new AbortController();
@@ -43,15 +52,14 @@ export function registerCanvasMediaImport(session: CanvasSession, requests: Map<
                 signal.throwIfAborted();
                 if (nodeId !== undefined) requests.get(nodeId)?.controller.abort();
                 signal.throwIfAborted();
-                const results = await Promise.allSettled(files.map(async (file) => {
+                const results = await Promise.allSettled(files.map(async ({ file, type }) => {
                     try {
-                        const audio = isAudioFile(file);
-                        if (!audio && file.type.startsWith("image/")) {
+                        if (type === CanvasNodeType.Image) {
                             const image = await prepareImage(file, signal);
                             return { type: CanvasNodeType.Image, title: file.name, ...fitNodeSize(image.width, image.height), metadata: imageMetadata(image) };
                         }
                         const media = await uploadMediaFile(file, "media", signal);
-                        if (audio) {
+                        if (type === CanvasNodeType.Audio) {
                             const { width, height } = NODE_DEFAULT_SIZE[CanvasNodeType.Audio];
                             return { type: CanvasNodeType.Audio, title: file.name, width, height, metadata: audioMetadata(media) };
                         }
@@ -79,7 +87,14 @@ export function registerCanvasMediaImport(session: CanvasSession, requests: Map<
                         width: replaced.width,
                         height: replaced.height,
                         position: { ...replaced.position },
-                        metadata: { ...media.metadata, ...(replaced.metadata?.groupId === undefined ? {} : { groupId: replaced.metadata.groupId }) },
+                        metadata: {
+                            ...media.metadata,
+                            groupId: replaced.metadata?.groupId,
+                            ...(media.type === replaced.type && {
+                                keepMediaFrame: replaced.metadata?.keepMediaFrame,
+                                freeResize: replaced.metadata?.freeResize,
+                            }),
+                        },
                     };
                     if (source) {
                         const output = { ...media, id: nanoid(), position: { x: source.position.x + source.width + 32, y: outputY! } };
