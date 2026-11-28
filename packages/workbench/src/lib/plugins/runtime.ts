@@ -113,7 +113,7 @@ export function setPluginCanvas(canvas: WorkbenchCanvasSession | null) {
     currentCanvas = canvas;
     pluginProjectBinding = canvas ? canvasBinding(canvas) : null;
     if (canvas) {
-        const listeners = [canvas.subscribe(notifyPluginCanvas), ...(["document.committed", "document.saved", "document.saveFailed", "selection.changed", "viewport.changed"] as const).map(event => canvas.on(event, payload => emitPluginEvent(event, payload)))];
+        const listeners = [canvas.subscribe(notifyPluginCanvas), ...(canvas.tutorial ? [] : (["document.committed", "document.saved", "document.saveFailed", "selection.changed", "viewport.changed"] as const).map(event => canvas.on(event, payload => emitPluginEvent(event, payload)))];
         releaseCanvas = () => { for (const unsubscribe of listeners) unsubscribe(); };
     } else releaseCanvas = undefined;
     usePluginStore.setState((state) => ({ canvasRevision: state.canvasRevision + 1 }));
@@ -162,7 +162,7 @@ function listen(scope: PluginScope, id: string, event: string, handler: Handler,
 
 export function canvasFor(scope: PluginScope, source: CanvasChangeSource, canvas: CanvasSession | null = currentCanvas, binding?: ScopeBinding, producer?: RegisteredContribution<unknown>): PluginCanvas {
     scope.assertActive();
-    if (!canvas) throw new PluginError("PLUGIN_PROJECT_CHANGED");
+    if (!canvas || canvas.tutorial && source.kind === "plugin") throw new PluginError("PLUGIN_PROJECT_CHANGED");
     if (binding?.projectId && binding.projectId !== canvas.projectId) throw new PluginError("PLUGIN_PROJECT_CHANGED");
     if (binding) bindCanvasScope(binding, canvas.signal);
     const signal = AbortSignal.any([scope.signal, canvas.signal, ...(binding ? [binding.signal] : [])]);
@@ -458,7 +458,9 @@ function bindPluginContext(instance: Instance, key: object, binding: ScopeBindin
 export function getPluginContributions<T>(point: ExtensionPoint<T>, binding?: ScopeBinding, viewScope?: PluginScope) {
     if (binding?.signal.aborted) return [];
     const entries = binding ? pluginRegistry.query(point, binding) : pluginRegistry.getSnapshot(point);
+    const builtinOnly = currentCanvas?.tutorial && binding && canvasScopeRoots.get(binding.signal) === currentCanvas.signal;
     return entries.flatMap((entry) => {
+        if (builtinOnly && entry.pluginId !== "builtin") return [];
         const instance = instances.get(entry.pluginId);
         if (!instance || instance.scope.signal.aborted) return [];
         if (!binding) return [{ ctx: instance.ctx, item: entry.value, entry }];
@@ -489,6 +491,7 @@ export function getPluginNodeContext(type: string, canvas: CanvasSession, bindin
 }
 
 function capabilityCanvas(context: CapabilityCallContext) {
+    if (currentCanvas?.tutorial && context.callerId !== "builtin") throw new PluginError("PLUGIN_PROJECT_CHANGED");
     const caller = capabilityCallers.get(context.callerSignal);
     if (!caller || caller.pluginId !== context.callerId) throw new PluginError("PLUGIN_INACTIVE");
     caller.assertActive();

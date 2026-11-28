@@ -56,5 +56,5 @@ export function registerCanvasProjectMenu(session: CanvasSession, navigate: Navi
 
 export function useCanvasProjectMenu(session: CanvasSession) {
     const navigate = useNavigate();
-    useLayoutEffect(() => registerCanvasProjectMenu(session, navigate), [session, navigate]);
+    useLayoutEffect(() => session.tutorial ? undefined : registerCanvasProjectMenu(session, navigate), [session, navigate]);
 }

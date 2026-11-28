@@ -44,5 +44,5 @@ export function registerCanvasProjectExportView(session: CanvasSession, feedback
 }
 
 export function useCanvasProjectExport(session: CanvasSession) {
-    useLayoutEffect(() => registerCanvasProjectExportView(session), [session]);
+    useLayoutEffect(() => session.tutorial ? undefined : registerCanvasProjectExportView(session), [session]);
 }

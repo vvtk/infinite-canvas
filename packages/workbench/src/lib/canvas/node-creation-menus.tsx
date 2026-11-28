@@ -34,6 +34,7 @@ export function registerCanvasCreationMenus(session: CanvasSession, getCanvasCen
                 else if (target.location === "canvas.create") choices = listNodeDefinitions().filter((definition) => (getNodePluginId(definition.type) !== "builtin") === Boolean(target.extensions));
                 else if (target.location === "canvas.extensions") choices = listNodeDefinitions().filter((definition) => getNodePluginId(definition.type) !== "builtin");
                 else return items;
+                if (session.tutorial) choices = choices.filter(choice => getNodePluginId(choice.type) === "builtin");
                 const position = target.location === "canvas.create" || target.location === "canvas.connectionCreate" ? { ...target.position } : null;
                 const connection = target.location === "canvas.connectionCreate" ? { nodeId: target.nodeId, handleType: target.handleType } : undefined;
                 const actions: PluginMenuItem[] = choices.flatMap((choice) => {

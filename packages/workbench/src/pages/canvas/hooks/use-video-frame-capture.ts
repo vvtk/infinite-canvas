@@ -40,7 +40,7 @@ export function registerVideoFrameCapture(session: CanvasSession, getCurrentTime
                             const before = registerAssets ? canvas.getNodes() : undefined;
                             const snapshot = await hostActions.nodeCaptureVideoFrame(input, resource.signal);
                             requireVideoFrameSource(resource);
-                            if (before) registerChangedCanvasAssets(before, snapshot.nodes);
+                            if (!session.tutorial && before) registerChangedCanvasAssets(before, snapshot.nodes);
                             reportSuccess();
                         },
                     })),

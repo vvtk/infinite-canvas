@@ -3,7 +3,7 @@ import { ModelExecutionError } from "@infinite-canvas/shared/model-http";
 import { nanoid } from "nanoid";
 import { z } from "zod";
 import { applyOps, canvasDocumentOpSchema, type CanvasDocumentOp } from "@infinite-canvas/shared/canvas/ops/apply";
-import type { CanvasGraph } from "@infinite-canvas/shared/canvas/schema/canvas";
+import { CanvasNodeType, type CanvasGraph } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { readonlySnapshot } from "@infinite-canvas/plugin-sdk/readonly-snapshot";
 import type { CanvasChangeSource, CanvasSelection, CanvasSnapshot, CanvasViewport, CanvasSessionEvents, CanvasTransactionOptions, CanvasSession as PublicCanvasSession } from "@infinite-canvas/plugin-sdk";
@@ -12,13 +12,14 @@ import type { CanvasProject, CanvasSaveReceipt, CanvasStore } from "@workbench/s
 export type CanvasSessionSnapshot = CanvasGraph & { projectId: string; revision: number; selection: { nodeIds: string[]; connectionId: string | null }; viewport: CanvasViewport; canUndo: boolean; canRedo: boolean };
 type History = { past: CanvasGraph[]; future: CanvasGraph[] };
 type TransactionOptions = CanvasTransactionOptions & { source: CanvasChangeSource };
-type SessionOptions = { project: Pick<CanvasProject, "id" | "nodes" | "connections" | "viewport">; store: Pick<CanvasStore, "openProject" | "updateProject" | "flush" | "subscribeSaves">; signal?: AbortSignal };
+type SessionOptions = { project: Pick<CanvasProject, "id" | "nodes" | "connections" | "viewport">; store: Pick<CanvasStore, "openProject" | "updateProject" | "flush" | "subscribeSaves">; signal?: AbortSignal; tutorial?: boolean };
 const selectionSchema = z.object({ nodeIds: z.array(z.string()), connectionId: z.string().nullable() }).strict();
 const viewportSchema = z.object({ x: z.number().finite(), y: z.number().finite(), k: z.number().finite().positive() }).strict();
 
 /** 网页的实时图权威；存储只接收已提交快照，预览与图历史分开。 */
 export class CanvasSession implements PublicCanvasSession {
     readonly projectId: string;
+    readonly tutorial: boolean;
     readonly signal: AbortSignal;
     readonly id = nanoid();
     private controller = new AbortController();
@@ -38,8 +39,10 @@ export class CanvasSession implements PublicCanvasSession {
 
     constructor(private options: SessionOptions) {
         this.projectId = options.project.id;
+        this.tutorial = options.tutorial ?? false;
         this.signal = this.controller.signal;
         this.document = readonlySnapshot(applyOps<CanvasGraph>({ nodes: [], connections: [] }, [{ type: "replace_graph", graph: { nodes: options.project.nodes, connections: options.project.connections } }])) as CanvasGraph;
+        this.validateGraph(this.document);
         this.snapshot = readonlySnapshot<CanvasSessionSnapshot>({ ...this.document, projectId: this.projectId, revision: 0, selection: { nodeIds: [], connectionId: null }, viewport: viewportSchema.parse(options.project.viewport), canUndo: false, canRedo: false }) as CanvasSessionSnapshot;
         this.unsubscribeSaves = options.store.subscribeSaves((receipt) => this.saved(receipt));
         if (options.signal) {
@@ -47,6 +50,12 @@ export class CanvasSession implements PublicCanvasSession {
             options.signal.addEventListener("abort", close, { once: true });
             this.removeAbort = () => options.signal!.removeEventListener("abort", close);
             if (options.signal.aborted) close();
+        }
+    }
+
+    private validateGraph(graph: CanvasGraph) {
+        if (this.tutorial && graph.nodes.some(node => !Object.values(CanvasNodeType).some(type => type === node.type) || node.metadata?.attachments?.length)) {
+            throw new Error("教程流程仅支持内置节点，不能包含插件节点或附件槽位");
         }
     }
 
@@ -131,6 +140,7 @@ export class CanvasSession implements PublicCanvasSession {
         this.assertActive();
         const before = this.snapshot;
         const changed = graph.nodes !== this.document.nodes || graph.connections !== this.document.connections;
+        if (changed) this.validateGraph(graph);
         const visualGraph = !changed && this.preview ? this.preview.graph : graph;
         const selection = this.selected(visualGraph, options.selection);
         const candidateViewport = options.viewport ? viewportSchema.parse(options.viewport) : before.viewport;

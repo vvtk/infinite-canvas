@@ -53,11 +53,11 @@ export function registerCanvasToolbar(session: CanvasSession, view: CanvasViewCo
                 } },
                 { id: "builtin:upload", type: "action", title: "上传资产", icon: <Upload />, run: () => hostActions.canvasOpenMediaPicker({ position: view.getCenter() }).catch((error) => failed(error, "暂时无法选择媒体文件，请重试。")) },
                 { id: "builtin:create:separator", type: "separator" },
-                { id: "builtin:extensions", type: "action", title: "扩展节点与工具", icon: <Puzzle />, hidden: !hasExtensions, active: panel === "extensions", run: () => setPanel(getPanel() === "extensions" ? null : "extensions") },
+                { id: "builtin:extensions", type: "action", title: "扩展节点与工具", icon: <Puzzle />, hidden: session.tutorial || !hasExtensions, active: panel === "extensions", run: () => setPanel(getPanel() === "extensions" ? null : "extensions") },
             ];
             const trailing: PluginMenuItem[] = [
-                { id: "builtin:appearance:separator", type: "separator" },
-                { id: "builtin:appearance", type: "action", title: "画布外观", icon: <Palette />, active: panel === "appearance", run: () => setPanel(getPanel() === "appearance" ? null : "appearance") },
+                { id: "builtin:appearance:separator", type: "separator", hidden: session.tutorial },
+                { id: "builtin:appearance", type: "action", title: "画布外观", hidden: session.tutorial, icon: <Palette />, active: panel === "appearance", run: () => setPanel(getPanel() === "appearance" ? null : "appearance") },
                 { id: "builtin:selection:separator", type: "separator", hidden: !snapshot.selection.nodeIds.length },
                 { id: "builtin:delete", type: "action", title: "删除选中", shortcut: canvasShortcutLabel(useCanvasShortcutStore.getState().bindings, "delete"), icon: <Trash2 />, hidden: !snapshot.selection.nodeIds.length, disabled: !snapshot.selection.nodeIds.length, danger: true, run: () => ctx.commands.execute(canvasDeleteNodes, { nodeIds: [...canvas.getSelectedIds()] }, options).catch((error) => failed(error, "暂时无法删除选中内容，请重试。")) },
             ];

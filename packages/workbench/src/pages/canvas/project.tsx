@@ -137,12 +137,12 @@ export default function CanvasPage() {
     return <CanvasSessionView key={opened.session.id} project={opened.project} session={opened.session} />;
 }
 
-function CanvasSessionView({ project, session }: { project: CanvasProject; session: CanvasSession }) {
+export function CanvasSessionView({ project, session, fitOnLoad }: { project: CanvasProject; session: CanvasSession; fitOnLoad?: boolean }) {
     const snapshot = useSyncExternalStore(session.subscribeView, session.getViewSnapshot);
-    return snapshot ? <InfiniteCanvasPage project={project} session={session} snapshot={snapshot} /> : <CanvasRefreshShell />;
+    return snapshot ? <InfiniteCanvasPage project={project} session={session} snapshot={snapshot} fitOnLoad={fitOnLoad} /> : <CanvasRefreshShell />;
 }
 
-function InfiniteCanvasPage({ project, session, snapshot }: { project: CanvasProject; session: CanvasSession; snapshot: CanvasSessionSnapshot }) {
+function InfiniteCanvasPage({ project, session, snapshot, fitOnLoad }: { project: CanvasProject; session: CanvasSession; snapshot: CanvasSessionSnapshot; fitOnLoad?: boolean }) {
     const commandOptions = useMemo(() => ({ session, scope: Object.freeze({ ...workspaceBinding, kind: "project" as const, projectId: session.projectId, signal: session.signal }), source: { kind: "ui" as const } }), [session]);
     const commitCanvas = useCallback((ops: CanvasDocumentOp[], nodeIds?: string[]) => {
         const pending = executeCommand(canvasApply, { ops, ...(nodeIds ? { selection: { nodeIds, connectionId: null } } : {}) }, commandOptions);
@@ -175,7 +175,7 @@ function InfiniteCanvasPage({ project, session, snapshot }: { project: CanvasPro
         movedIds: new Set(),
     });
 
-    const currentProject = useCanvasStore((state) => state.projects.find((project) => project.id === projectId));
+    const currentProject = useCanvasStore((state) => state.projects.find((project) => project.id === projectId)) ?? project;
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const alwaysShowPanels = useCanvasPreferencesStore(state => state.alwaysShowPanels);
     const { nodes, connections, viewport } = snapshot;
@@ -354,10 +354,21 @@ function InfiniteCanvasPage({ project, session, snapshot }: { project: CanvasPro
         };
 
         updateSize();
+        if (fitOnLoad && project.nodes.length) {
+            const { width, height } = el.getBoundingClientRect();
+            const left = Math.min(...project.nodes.map(node => node.position.x));
+            const top = Math.min(...project.nodes.map(node => node.position.y));
+            const right = Math.max(...project.nodes.map(node => node.position.x + node.width));
+            const bottom = Math.max(...project.nodes.map(node => node.position.y + node.height));
+            if (width > 0 && height > 0) {
+                const k = Math.min(1, width * .8 / (right - left), height * .7 / (bottom - top));
+                session.setViewport({ x: (width - (left + right) * k) / 2, y: (height - (top + bottom) * k) / 2, k }, { kind: "system" });
+            }
+        }
         const resizeObserver = new ResizeObserver(updateSize);
         resizeObserver.observe(el);
         return () => resizeObserver.disconnect();
-    }, []);
+    }, [fitOnLoad, project, session]);
 
     const screenToCanvas = useCallback((clientX: number, clientY: number) => {
         const rect = containerRef.current?.getBoundingClientRect();
@@ -1054,7 +1065,7 @@ function InfiniteCanvasPage({ project, session, snapshot }: { project: CanvasPro
         (event: ReactDragEvent<HTMLDivElement>) => {
             event.preventDefault();
             const tutorialId = event.dataTransfer.getData(WORKFLOW_DRAG_TYPE).trim();
-            if (tutorialId) {
+            if (tutorialId && !session.tutorial) {
                 const position = screenToCanvas(event.clientX, event.clientY);
                 void prepareCanvasTutorialInsert(tutorialId, position, commandOptions.scope.signal)
                     .then((prepared) => executeCommand(canvasApply, prepared.transaction, { ...commandOptions, signal: prepared.signal }))
@@ -1062,7 +1073,7 @@ function InfiniteCanvasPage({ project, session, snapshot }: { project: CanvasPro
                 return;
             }
             const dragData = event.dataTransfer.getData(CANVAS_ASSET_DRAG_TYPE);
-            if (dragData) {
+            if (dragData && !session.tutorial) {
                 const drag = parseCanvasAssetDrag(dragData);
                 if (!drag) return;
                 const position = screenToCanvas(event.clientX, event.clientY);
@@ -1080,12 +1091,12 @@ function InfiniteCanvasPage({ project, session, snapshot }: { project: CanvasPro
             const targetType = canvasMediaFileType(files[0]);
             const target = before.find((node) => node.id === targetId && node.type === targetType);
             void executeCommand(canvasImportMedia, { files, position, nodeId: target?.id }, commandOptions).then((snapshot) => {
-                if (!commandOptions.scope.signal.aborted) registerChangedCanvasAssets(before, snapshot.nodes);
+                if (!session.tutorial && !commandOptions.scope.signal.aborted) registerChangedCanvasAssets(before, snapshot.nodes);
             }).catch((error) => {
                 if (!commandOptions.scope.signal.aborted) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error);
             });
         },
-        [commandOptions, screenToCanvas],
+        [commandOptions, screenToCanvas, session],
     );
 
     const handleAssetInsert = useCallback(async (asset: CanvasAssetInput, signal: AbortSignal) => {
@@ -1113,7 +1124,7 @@ function InfiniteCanvasPage({ project, session, snapshot }: { project: CanvasPro
 
     return (
         <main className="relative isolate flex h-full min-h-0 overflow-hidden" style={{ background: theme.canvas.background, color: theme.node.text }}>
-            {view ? <CanvasSidePanel view={view} session={session} /> : null}
+            {view && !session.tutorial ? <CanvasSidePanel view={view} session={session} /> : null}
             <section className="relative min-w-0 flex-1 overflow-hidden">
                 {view ? <CanvasChrome session={session} view={view} /> : null}
 
@@ -1121,7 +1132,7 @@ function InfiniteCanvasPage({ project, session, snapshot }: { project: CanvasPro
                     containerRef={containerRef}
                     viewport={viewport}
                     tool={canvasTool}
-                    backgroundMode={currentProject!.backgroundMode}
+                    backgroundMode={currentProject.backgroundMode}
                     onViewportChange={(next) => {
                         setViewport(next);
                         setContextMenu(null);
@@ -1235,7 +1246,7 @@ function InfiniteCanvasPage({ project, session, snapshot }: { project: CanvasPro
                 ) : null}
 
                 {fullscreenNode && renderPluginPanel(fullscreenNode)}
-                <PluginPanels />
+                {!session.tutorial && <PluginPanels />}
                 {view ? <CanvasToolbar session={session} view={view} /> : null}
 
                 {isMiniMapOpen ? <Minimap nodes={nodes} viewport={viewport} viewportSize={size} onViewportChange={setViewport} /> : null}
@@ -1278,7 +1289,7 @@ function InfiniteCanvasPage({ project, session, snapshot }: { project: CanvasPro
                     </footer>
                 </CanvasDialog>
 
-                <AssetPickerModal parentSignal={commandOptions.scope.signal} open={assetPickerOpen} onInsert={handleAssetInsert} onClose={() => setAssetPickerOpen(false)} />
+                {!session.tutorial && <AssetPickerModal parentSignal={commandOptions.scope.signal} open={assetPickerOpen} onInsert={handleAssetInsert} onClose={() => setAssetPickerOpen(false)} />}
             </section>
         </main>
     );

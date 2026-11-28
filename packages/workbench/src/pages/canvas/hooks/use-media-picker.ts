@@ -45,7 +45,7 @@ export function registerMediaPicker(session: CanvasSession, reportError: (messag
                 removeInput();
                 const before = session.getSnapshot().nodes;
                 void executeCommand(canvasImportMedia, { nodeId, position, files }, { scope, session }).then((snapshot) => {
-                    if (!signal.aborted) registerChangedCanvasAssets(before, snapshot.nodes);
+                    if (!session.tutorial && !signal.aborted) registerChangedCanvasAssets(before, snapshot.nodes);
                 }).catch((error) => {
                     if (!signal.aborted) {
                         console.error("[canvas] media picker import", nodeId, error);
