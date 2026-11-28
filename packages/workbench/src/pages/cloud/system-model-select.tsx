@@ -1,6 +1,5 @@
 import {toast as message} from "sonner";
 import {Tabs,TabsList,TabsTrigger} from "@infinite-canvas/plugin-sdk/ui/tabs";
-import {AdminDrawer} from "./admin-controls";
 import {Button,Input} from "./ui";
 import {RefreshCw,X} from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -100,7 +99,7 @@ export function AdminModelSelect({ channel, selectedNames, onConfirm, onClose, c
                 <TabsList><TabsTrigger value="new">新获取的模型 ({fetched.length})</TabsTrigger><TabsTrigger value="existing">已有的模型 ({existing.length})</TabsTrigger></TabsList>
             </Tabs></>}
 
-            <div className="mb-3 flex items-center justify-between gap-2">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs text-muted-foreground">当前列表已选择 {visibleSelectedCount} / {visibleList.length}</span>
                 <div className="flex gap-2">
                     <Button size="sm" variant="outline" disabled={!visibleList.length} onClick={() => selectVisible(true)}>
@@ -130,8 +129,6 @@ export function AdminModelSelect({ channel, selectedNames, onConfirm, onClose, c
                 <p className="text-xs text-muted-foreground">已选择 {selected.size} / {new Set([...existing,...fetched]).size}</p>
                 <div className="flex gap-2"><Button variant="outline" onClick={close}>取消</Button><Button onClick={confirm}>确定</Button></div>
             </div>;
-
-    if (!catalog) return <AdminDrawer title="选择渠道模型" open wide onClose={onClose}>{body}{actions}</AdminDrawer>;
 
     return (
         <Dialog.Root open onOpenChange={(open)=>{if(!open)close();}}>
