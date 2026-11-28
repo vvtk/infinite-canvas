@@ -1,7 +1,9 @@
-import { useId } from "react";
+import { useId, useState } from "react";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
+import { toast } from "sonner";
+import { isSystemModel, updateSystemPreference, useSystemChannelStore } from "@workbench/features/llmroam/system-channel";
 import { useCanvasPreferencesStore, type CanvasPreferences } from "@workbench/stores/use-canvas-preferences-store";
-import { useConfigStore } from "@workbench/stores/use-config-store";
+import { defaultConfig, resolveModelForCapability, useConfigStore } from "@workbench/stores/use-config-store";
 import { SettingsNetworkSwitch } from "./settings-network-controls";
 
 const switches: { key: keyof CanvasPreferences; label: string; description: string }[] = [
@@ -17,6 +19,14 @@ export function ConfigCanvasPreferences() {
     const preferences = useCanvasPreferencesStore();
     const config = useConfigStore(state => state.config);
     const updateConfig = useConfigStore(state => state.updateConfig);
+    const systemModel = isSystemModel(resolveModelForCapability(config, undefined, "image"));
+    const systemCount = useSystemChannelStore(state => state.overrides.canvasImageCount ?? state.snapshot?.data.defaults.canvasImageCount ?? defaultConfig.canvasImageCount);
+    const count = systemModel ? systemCount : config.canvasImageCount;
+    const [draftCount, setDraftCount] = useState<string>();
+    const saveCount = (value: string) => {
+        if (systemModel) void updateSystemPreference("canvasImageCount", value).catch(() => toast.error("画布默认生图张数保存失败"));
+        else updateConfig("canvasImageCount", value);
+    };
     return <div className="settings-network generation-workspace-controls space-y-6">
         {switches.map(({ key, label, description }) => <div key={key} className="flex items-center justify-between gap-6">
             <div><label htmlFor={`${id}-${key}`} className="text-sm font-medium">{label}</label><p className="mt-1 text-xs text-muted-foreground">{description}</p></div>
@@ -28,8 +38,17 @@ export function ConfigCanvasPreferences() {
         </div>
         <div className="max-w-[420px]">
             <label htmlFor={`${id}-count`} className="mb-2 block text-sm font-medium">画布默认生图张数</label>
-            <Input id={`${id}-count`} type="number" min={1} max={15} value={config.canvasImageCount} onChange={event => updateConfig("canvasImageCount", event.target.value)} onBlur={event => updateConfig("canvasImageCount", String(Math.max(1, Math.min(15, Math.floor(Math.abs(Number(event.target.value)) || 3)))))} />
-            <p className="mt-1 text-xs text-muted-foreground">新建画布图片节点时使用。</p>
+            <Input id={`${id}-count`} type="number" min={1} max={15} value={draftCount ?? count} onChange={event => {
+                const { value, validity } = event.currentTarget;
+                setDraftCount(value);
+                if (value && validity.valid) saveCount(String(Number(value)));
+            }} onBlur={event => {
+                setDraftCount(undefined);
+                if (draftCount === undefined || (event.currentTarget.value && event.currentTarget.validity.valid)) return;
+                const value = Math.floor(Math.abs(Number(event.currentTarget.value))) || Number(defaultConfig.canvasImageCount);
+                saveCount(String(Math.max(1, Math.min(15, value))));
+            }} />
+            <p className="mt-1 text-xs text-muted-foreground">{systemModel ? "新建图片节点使用当前账号的默认张数。" : "新建图片节点使用本机的默认张数。"}</p>
         </div>
     </div>;
 }

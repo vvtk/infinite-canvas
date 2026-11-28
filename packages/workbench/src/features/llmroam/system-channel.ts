@@ -98,7 +98,7 @@ function accountGroupId() {
 function isAccountSelection(value: string) {
     return decodeGroupModel(value)?.groupId === accountGroupId();
 }
-function isSystemModel(model: string) {
+export function isSystemModel(model: string) {
     const group = decodeGroupModel(model)?.groupId;
     return Boolean(getSession().userId && group === accountGroupId());
 }
