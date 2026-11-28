@@ -24,7 +24,7 @@ export const workflowMediaKey = (id: string) => `workflow:${id}`;
 export function resetWorkflowDraftNodes(nodes: CanvasNodeData[]): CanvasNodeData[] {
     return nodes.map((node) => {
         if (!node.metadata) return node;
-        const { tasks: _tasks, webVideoTask: _webTask, webVideoSubmissionId: _submission, errorDetails: _error, ...metadata } = node.metadata;
+        const { tasks: _tasks, webImageWrites: _imageWrites, webVideoTask: _webTask, webVideoSubmissionId: _submission, errorDetails: _error, ...metadata } = node.metadata;
         const media = node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Audio;
         return { ...node, metadata: { ...metadata, status: (media ? metadata.storageKey || metadata.content : metadata.content) ? "success" : "idle",
             images: metadata.images?.map(({ errorDetails: _error, ...image }) => ({ ...image, status: image.storageKey || image.content ? "success" : "idle" })),

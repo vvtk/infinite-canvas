@@ -7,9 +7,10 @@ import type { CanvasSnapshot, CommandContext, ImageAngleParams } from "@infinite
 import { canvasFocusNode, nodeOpenPanel } from "@infinite-canvas/plugin-sdk/builtin";
 import { getPluginErrorMessage, PluginError } from "@infinite-canvas/shared/plugins";
 import { ModelExecutionError } from "@infinite-canvas/shared/model-http";
-import { CanvasNodeType, type CanvasNodeData } from "@infinite-canvas/shared/canvas/schema/canvas";
+import { CanvasNodeType, type CanvasNodeData, type CanvasWebImageWrite } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { NODE_DEFAULT_SIZE } from "@infinite-canvas/shared/canvas/schema/node-specs";
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
+import { reserveWebImageWrite } from "@workbench/lib/canvas/web-image-writes";
 import { prepareImage } from "@workbench/lib/canvas/canvas-session-media";
 import { buildAngleLabel, buildAnglePrompt, buildGenerationConfig, isGenerationCanceled } from "@workbench/lib/canvas/canvas-generation-helpers";
 import { buildImageGenerationMetadata, getCanvasNodeCreationSpec, imageMetadata } from "@workbench/lib/canvas/canvas-node-factory";
@@ -23,7 +24,7 @@ import { useConfigStore, type AiConfig } from "@workbench/stores/use-config-stor
 import type { useCanvasTasks } from "../use-canvas-tasks";
 
 type PreparedImage = Awaited<ReturnType<typeof prepareImage>>;
-export type ApplyCanvasImageResult = (target: { nodeId: string; signal: AbortSignal; taskId?: string }, url: string, update: (nodes: CanvasNodeData[], image: PreparedImage) => CanvasNodeData[], onAccepted: () => void) => Promise<boolean>;
+export type ApplyCanvasImageResult = (target: { nodeId: string; signal: AbortSignal; taskId?: string; write?: CanvasWebImageWrite }, url: string, update: (nodes: CanvasNodeData[], image: PreparedImage) => CanvasNodeData[], onAccepted: () => void) => Promise<boolean>;
 
 type ImageEditGeneration = {
     session: CanvasSession;
@@ -78,6 +79,7 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
         ].filter(Boolean).join("\n\n") : buildAnglePrompt((input as AngleInput).params);
         const childId = nanoid();
         const imageId = nanoid();
+        const write = generate ? reserveWebImageWrite(session, childId, "generate", imageId) : undefined;
         const size = mask ? { width: anchor.width, height: anchor.height } : NODE_DEFAULT_SIZE[CanvasNodeType.Image];
         const controller = new AbortController();
         const { signal } = controller;
@@ -132,7 +134,7 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
             {
                 generationMetadata = buildImageGenerationMetadata("edit", config, 1, references);
                 const snapshot = { generationType: "edit" as const, prompt, model: config.model, size: config.size, quality: config.quality, background: config.background, systemPrompt: config.systemPrompt, references: generationMetadata.references || [] };
-                nodes.push({ id: childId, type: CanvasNodeType.Image, title: mask ? instructions?.slice(0, 32) || "局部编辑结果" : buildAngleLabel((input as AngleInput).params), position: { x: anchor.position.x + anchor.width + 96, y: anchor.position.y }, width: size.width, height: size.height, metadata: { prompt, composerContent: prompt, status: generate ? "loading" : "idle", ...generationMetadata, images: [{ id: imageId, status: generate ? "loading" : "idle", content: "", naturalWidth: 0, naturalHeight: 0, bytes: 0, mimeType: "", generation: snapshot }] } });
+                nodes.push({ id: childId, type: CanvasNodeType.Image, title: mask ? instructions?.slice(0, 32) || "局部编辑结果" : buildAngleLabel((input as AngleInput).params), position: { x: anchor.position.x + anchor.width + 96, y: anchor.position.y }, width: size.width, height: size.height, metadata: { prompt, composerContent: prompt, status: generate ? "loading" : "idle", ...generationMetadata, ...(write && { webImageWrites: [write] }), images: [{ id: imageId, status: generate ? "loading" : "idle", content: "", naturalWidth: 0, naturalHeight: 0, bytes: 0, mimeType: "", generation: snapshot }] } });
                 signal.throwIfAborted();
                 if (generate) {
                     generation.startGenerationRequest(childId, node.id, childId, controller, context.signal);
@@ -145,6 +147,7 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
                 ], { selection: { nodeIds: [childId], connectionId: null } });
                 created = true;
             }
+            if (write) await session.flush();
             // 保存回执后关闭编辑器，已提交的生成请求由画布会话管理。
             mask?.onCommitted();
             checkNodes();
@@ -155,7 +158,7 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
                 const options = generation.task.options(childId, node.id, signal, imageId);
                 const image = (await requestEdit(config, prompt, references, options))[0];
                 signal.throwIfAborted();
-                const applied = await generation.applyImageResult({ nodeId: childId, signal, taskId: options.taskId }, image.dataUrl, (nodes, uploaded) => {
+                const applied = await generation.applyImageResult({ nodeId: childId, signal, taskId: options.taskId, write }, image.dataUrl, (nodes, uploaded) => {
                     checkNodes();
                     signal.throwIfAborted();
                     const imageSize = fitNodeSize(uploaded.width, uploaded.height, size.width, size.height);
@@ -169,7 +172,7 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
             canceled = signal.aborted || isGenerationCanceled(error);
             if (generate && created && !resultAccepted && !canceled && !session.signal.aborted) {
                 const errorDetails = error instanceof ModelExecutionError ? error.message : getPluginErrorMessage(error);
-                session.updateDocument((document) => ({ ...document, nodes: document.nodes.map((item) => item.id === childId ? { ...item, metadata: { ...item.metadata, status: "error", errorDetails, images: item.metadata?.images?.map((slot) => slot.id === imageId ? { ...slot, status: "error", errorDetails } : slot) } } : item) }), { source: { kind: "system", id: "generation" }, history: false });
+                session.updateDocument((document) => ({ ...document, nodes: document.nodes.map((item) => item.id === childId ? { ...item, metadata: { ...item.metadata, status: "error", errorDetails, webImageWrites: undefined, images: item.metadata?.images?.map((slot) => slot.id === imageId ? { ...slot, status: "error", errorDetails } : slot) } } : item) }), { source: { kind: "system", id: "generation" }, history: false });
             }
             throw error;
         } finally {
@@ -182,7 +185,7 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
                 generation.setRunningNodeId((value) => value === childId ? null : value);
                 if (canceled && !targetLost && !session.signal.aborted) {
                     const pending = session.getSnapshot().nodes.find((item) => item.id === childId);
-                    if (pending?.metadata?.status === "loading" && !pending.metadata.tasks?.length) session.updateDocument((document) => ({ ...document, nodes: document.nodes.map((item) => item.id === childId ? { ...item, metadata: { ...item.metadata, status: "idle", errorDetails: undefined, images: item.metadata?.images?.map((slot) => slot.id === imageId && slot.status === "loading" ? { ...slot, status: "error", errorDetails: "生成已中断，请重试。" } : slot) } } : item) }), { source: { kind: "system", id: "generation" }, history: false });
+                    if (pending?.metadata?.status === "loading" && !pending.metadata.tasks?.length) session.updateDocument((document) => ({ ...document, nodes: document.nodes.map((item) => item.id === childId ? { ...item, metadata: { ...item.metadata, status: "idle", errorDetails: undefined, webImageWrites: undefined, images: item.metadata?.images?.map((slot) => slot.id === imageId && slot.status === "loading" ? { ...slot, status: "error", errorDetails: "生成已中断，请重试。" } : slot) } } : item) }), { source: { kind: "system", id: "generation" }, history: false });
                 }
             }
         }

@@ -31,7 +31,7 @@ function canvasData(data: Record<string, unknown>) {
         const node = input as Record<string, unknown>;
         const raw = (node.metadata ?? {}) as Record<string, unknown>;
         const metadata = { ...raw };
-        for (const key of ["tasks", "webVideoTask", "webVideoSubmissionId", "errorDetails"]) delete metadata[key];
+        for (const key of ["tasks", "webImageWrites", "webVideoTask", "webVideoSubmissionId", "errorDetails"]) delete metadata[key];
         if (metadata.status === "loading") metadata.status = "idle";
         if (["image", "video", "audio"].includes(String(node.type)) && metadata.storageKey) metadata.content = "";
         if (Array.isArray(metadata.images)) metadata.images = metadata.images.map((image) => {

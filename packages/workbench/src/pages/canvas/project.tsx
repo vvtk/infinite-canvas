@@ -38,6 +38,7 @@ import { CanvasHoverPreview } from "@workbench/components/canvas/canvas-hover-pr
 import { CanvasChrome } from "@workbench/components/canvas/canvas-chrome";
 import { useCanvasStore, type CanvasProject } from "@workbench/stores/canvas/use-canvas-store";
 import { useCanvasProjectActions } from "@workbench/hooks/use-canvas-project-actions";
+import { restoreWebImageWrites } from "@workbench/lib/canvas/web-image-writes";
 import { CanvasSession, type CanvasSessionSnapshot } from "@workbench/lib/canvas/canvas-session";
 import { canvasApply, canvasUndo, canvasRedo, canvasSelect, canvasViewport, canvasFocusNode, canvasDeleteNodes, canvasGroupNodes, canvasUngroupNodes, commands, nodePreviewImage, canvasImportMedia, canvasInsertAsset } from "@infinite-canvas/plugin-sdk/builtin";
 import type { CanvasAssetInput, CommandContext, PluginCommand } from "@infinite-canvas/plugin-sdk";
@@ -113,16 +114,37 @@ export default function CanvasPage() {
         if (!hydrated || deletionStatus) return;
         const project = useCanvasStore.getState().openProject(projectId);
         if (!project) { navigate("/canvas", { replace: true }); return; }
-        const nodes = resetInterruptedGeneration(project.nodes, projectId, Boolean(models.tasks));
-        const restored = { ...project, nodes };
-        if (nodes.some((node, i) => node !== project.nodes[i])) useCanvasStore.getState().updateProject(projectId, { nodes });
-        const session = new CanvasSession({ project: restored, store: useCanvasStore.getState() });
-        const unregisterCloudSession = registerCloudCanvasSession(session);
-        const unsubscribe = useCanvasStore.subscribe((state) => {
-            if (state.projectDeletions[projectId]) void session.close().catch((error) => console.error("画布退出保存失败", error));
-        });
-        setOpened({ project: restored, session, reloadVersion });
-        return () => { unregisterCloudSession(); unsubscribe(); void session.close().catch((error) => console.error("画布退出保存失败", error)); };
+        const controller = new AbortController();
+        let close: (() => void) | undefined;
+        const open = (current: CanvasProject, recovered = current.nodes) => {
+            const nodes = resetInterruptedGeneration(recovered, projectId, Boolean(models.tasks));
+            const restored = { ...current, nodes };
+            const changed = nodes.some((node, i) => node !== current.nodes[i]);
+            if (changed) useCanvasStore.getState().updateProject(projectId, { nodes });
+            const session = new CanvasSession({ project: restored, store: useCanvasStore.getState() });
+            if (changed && recovered !== current.nodes) void session.flush().catch((error) => console.error("画布图片恢复保存失败", error));
+            const unregisterCloudSession = registerCloudCanvasSession(session);
+            const unsubscribe = useCanvasStore.subscribe((state) => {
+                if (state.projectDeletions[projectId]) void session.close().catch((error) => console.error("画布退出保存失败", error));
+            });
+            setOpened({ project: restored, session, reloadVersion });
+            close = () => { unregisterCloudSession(); unsubscribe(); void session.close().catch((error) => console.error("画布退出保存失败", error)); };
+        };
+        const recover = async (current: CanvasProject) => {
+            while (!controller.signal.aborted) {
+                const recovered = await restoreWebImageWrites(projectId, current.nodes, controller.signal);
+                const latest = useCanvasStore.getState().openProject(projectId);
+                if (controller.signal.aborted || !latest) return;
+                if (latest.nodes === current.nodes) { open(latest, recovered); return; }
+                current = latest;
+            }
+        };
+        if (!models.tasks && project.nodes.some((node) => node.metadata?.webImageWrites?.length)) {
+            void recover(project).catch((error) => {
+                if (!controller.signal.aborted) console.error("画布图片恢复失败", error);
+            });
+        } else open(project);
+        return () => { controller.abort(); close?.(); };
     }, [deletionStatus, exists, hydrated, navigate, projectId, reloadVersion]);
     if (deletionStatus) return (
         <main className="flex h-full flex-col items-center justify-center gap-4 bg-background text-foreground">

@@ -89,6 +89,10 @@ export const nodeMetadataSchema = z.object({
     bytes: z.number().optional(),
     durationMs: z.number().optional(),
     tasks: z.array(z.object({ taskId: z.string(), projectId: z.string(), nodeId: z.string(), slotId: z.string().optional(), sourceId: z.string() })).optional(),
+    webImageWrites: z.array(z.object({
+        projectId: z.string(), nodeId: z.string(), storageKey: z.string().startsWith("image:"),
+        slotId: z.string().optional(), kind: z.enum(["generate", "retry", "self"]),
+    })).optional(),
     webVideoSubmissionId: z.string().min(1).optional(),
     webVideoTask: webVideoTaskSchema.optional(),
     groupId: z.string().optional(),
@@ -98,6 +102,7 @@ export const nodeMetadataSchema = z.object({
     imageGenerationSourceId: z.string().optional(),
 }).passthrough();
 export type CanvasNodeMetadata = z.infer<typeof nodeMetadataSchema>;
+export type CanvasWebImageWrite = NonNullable<CanvasNodeMetadata["webImageWrites"]>[number];
 export type CanvasTaskBinding = NonNullable<CanvasNodeMetadata["tasks"]>[number];
 
 export function isCanvasTaskBinding(projectId: string | undefined, node: { id: string; metadata?: { images?: readonly { id: string }[]; texts?: readonly { id: string }[] } }, binding: CanvasTaskBinding): boolean {
