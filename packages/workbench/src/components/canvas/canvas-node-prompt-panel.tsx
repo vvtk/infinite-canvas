@@ -1,0 +1,217 @@
+import { useSystemChannelStore } from "@workbench/features/llmroam/system-channel";
+import { buildGenerationConfig } from "@workbench/lib/canvas/canvas-generation-helpers";
+import { useCanvasPreferencesStore } from "@workbench/stores/use-canvas-preferences-store";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { LoaderCircle, Maximize2, Pin, PinOff, Play, Square } from "lucide-react";
+import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@infinite-canvas/plugin-sdk/ui/tooltip";
+import { toast } from "sonner";
+import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
+import { CanvasDialog } from "./canvas-dialog";
+
+import { ModelPicker } from "@workbench/components/model-picker";
+import { useConfigStore, useEffectiveConfig, type AiConfig } from "@workbench/stores/use-config-store";
+import { canvasThemes } from "@workbench/lib/canvas-theme";
+import { computeMediaSize, inferMediaScale } from "@workbench/lib/media-size";
+import { getNodeDefinition } from "@workbench/lib/canvas/node-registry";
+import { useThemeStore } from "@workbench/stores/use-theme-store";
+import { CanvasImageSettingsPopover } from "./canvas-image-settings-popover";
+import { CanvasPromptLibrary } from "./canvas-prompt-library";
+import { CanvasAudioSettingsPopover, type CanvasAudioSettingKey } from "./canvas-audio-settings-popover";
+import { CanvasPromptChipInput } from "./canvas-prompt-chip-input";
+import { CanvasVideoSettingsPopover } from "./canvas-video-settings-popover";
+import { CanvasTextSettingsPopover } from "./canvas-text-settings-popover";
+import { type CanvasGenerationMode, type CanvasNodeData } from "@infinite-canvas/shared/canvas/schema/canvas";
+import type { CanvasNodeContext, ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
+import { canvasApply, nodeGenerate, nodeStop } from "@infinite-canvas/plugin-sdk/builtin";
+import { executeNodeGeneration, hostActions } from "@workbench/lib/canvas/host-actions";
+import { getPluginErrorMessage } from "@infinite-canvas/shared/plugins";
+import { buildNodeMentionReferences } from "@workbench/lib/canvas/canvas-resource-references";
+import { applyNodeConfigPatch } from "@workbench/lib/canvas/canvas-node-factory";
+import { isNodeGenerationStopped } from "@workbench/lib/canvas/confirm-node-stop";
+import { CanvasNodeReferenceBar } from "./canvas-node-reference-bar";
+
+export type CanvasNodeGenerationMode = CanvasGenerationMode;
+
+type CanvasNodePromptPanelProps = {
+    ctx: CanvasNodeContext;
+    mode: CanvasNodeGenerationMode;
+    onImageSettingsOpenChange?: (open: boolean) => void;
+};
+
+export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: CanvasNodePromptPanelProps) {
+    const { node, isGenerating: isRunning } = ctx;
+    const alwaysShowPanels = useCanvasPreferencesStore(state => state.alwaysShowPanels);
+    const panelPinned = node.metadata?.panelPinned ?? alwaysShowPanels;
+    // 连线与上游资源变化不一定修改当前节点，面板独立订阅画布以刷新参考内容。
+    const snapshot = useSyncExternalStore(ctx.subscribe, ctx.getSnapshot);
+    const nodes = snapshot.nodes;
+    const connectedNodes = ctx.getUpstream();
+    const mentionReferences = buildNodeMentionReferences(node, nodes, snapshot.connections, ctx.scope);
+    const globalConfig = useEffectiveConfig();
+    const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
+    const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const fixedRatio = mode === "image" ? getNodeDefinition(node.type)?.useBuiltinPanel?.imageAspectRatio : undefined;
+    useSystemChannelStore();
+    const nodeConfig = buildGenerationConfig(globalConfig, node, mode);
+    // 固定宽高比的节点只保留分辨率选择，尺寸统一按该比例换算，一次生成一张。
+    const config = fixedRatio ? { ...nodeConfig, size: computeMediaSize(inferMediaScale(nodeConfig.size) === "auto" ? "2k" : inferMediaScale(nodeConfig.size), fixedRatio), count: "1" } : nodeConfig;
+    const settingsClass = "!h-8 !w-full !min-w-0 !justify-start !rounded-full !px-2.5";
+    const generationLabel = mode === "image" && !fixedRatio && hasImageResult(node) ? "追加图片" : "生成";
+    const hasTextContent = mode === "text" && Boolean(node.metadata?.content);
+    const hasImageContent = mode === "image" && Boolean(node.metadata?.storageKey || node.metadata?.content);
+    const canUseReferences = mentionReferences.some((reference) => reference.nodeId !== node.id && (mode === "audio" ? reference.kind === "text" : mode !== "text" || reference.kind === "text" || reference.kind === "image"));
+    const [prompt, setPrompt] = useState(node.metadata?.composerContent ?? node.metadata?.prompt ?? "");
+    const [expanded, setExpanded] = useState(false);
+    const report = (error: unknown) => { if (!ctx.scope.signal.aborted) void toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); };
+    const onConfigChange = (nodeId: string, patch: Partial<CanvasNodeData["metadata"]>) => {
+        const current = ctx.getNode(nodeId);
+        if (!current) return;
+        const next = applyNodeConfigPatch(structuredClone(current) as CanvasNodeData, patch);
+        const size = next.width !== current.width || next.height !== current.height ? { width: next.width, height: next.height, position: next.position } : undefined;
+        void ctx.commands.execute(canvasApply, { ops: [{ type: "update_node", id: nodeId, metadata: patch, patch: size }] }, { scope: ctx.scope }).catch(report);
+    };
+    const onStartReferenceSelection = (nodeId: string) => { void hostActions.nodeSelectReferences({ nodeId }, ctx.scope.signal).catch(report); };
+    const onDisconnectReference = (fromNodeId: string, toNodeId: string) => {
+        const ids = ctx.getConnections().filter((edge) => edge.fromNodeId === fromNodeId && edge.toNodeId === toNodeId).map((edge) => edge.id);
+        void ctx.commands.execute(canvasApply, { ops: [{ type: "delete_connections", ids }] }, { scope: ctx.scope }).catch(report);
+    };
+
+    // Restore prompts only when switching nodes; preserve the current input after generation on the same node.
+    useEffect(() => {
+        setPrompt(node.metadata?.composerContent ?? node.metadata?.prompt ?? "");
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [node.id]);
+
+    const updatePrompt = (value: string) => {
+        setPrompt(value);
+        onConfigChange(node.id, { composerContent: value });
+    };
+
+    const submit = () => {
+        const text = prompt;
+        if ((!text && !canUseReferences) || isRunning) return;
+        void executeNodeGeneration(ctx, nodeGenerate, { nodeId: node.id, mode, prompt: text }).catch((error) => {
+            if (!isNodeGenerationStopped(error)) report(error);
+        });
+    };
+
+    const generationDisabled = !isRunning && !prompt && !canUseReferences;
+
+    const openExpandedEditor = () => {
+        setExpanded(true);
+    };
+
+    const promptPlaceholder = ({ "image": "描述要生成的图片内容", "video": "描述要生成的视频内容", "audio": "描述要生成的音频内容", "text": "请输入你想要生成的文本内容", "editImage": "请输入你想要把这张图修改成什么", "editText": "请输入你想要将本段文本修改成什么" } as Record<string, string>)[mode === "image" && hasImageContent ? "editImage" : mode === "text" && hasTextContent ? "editText" : mode];
+
+    return (
+        <div
+            data-canvas-no-zoom
+            className="relative rounded-2xl border p-3 shadow-2xl backdrop-blur"
+            style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}
+            onMouseDown={(event) => event.stopPropagation()}
+            onPointerDown={(event) => event.stopPropagation()}
+            onWheel={(event) => event.stopPropagation()}
+        >
+            <div className="absolute right-2 top-2 z-10 flex justify-end">
+                <button type="button" className="rounded p-1 hover:bg-black/5 dark:hover:bg-white/10" aria-label={panelPinned ? "取消固定面板" : "固定面板"} title={panelPinned ? "取消固定面板" : "固定面板"} aria-pressed={Boolean(panelPinned)} onClick={() => { onConfigChange(node.id, { panelPinned: !panelPinned }); if (panelPinned) ctx.closePanel(); }}>
+                    {panelPinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
+                </button>
+            </div>
+            <CanvasNodeReferenceBar nodeId={node.id} scope={ctx.scope} nodes={nodes} connectedNodes={connectedNodes} onDisconnect={onDisconnectReference} onStartSelection={onStartReferenceSelection} />
+            <CanvasPromptChipInput
+                value={prompt}
+                references={mentionReferences}
+                onChange={updatePrompt}
+                onSubmit={submit}
+                className="thin-scrollbar min-h-[80px] max-h-[200px] w-full cursor-text resize-none overscroll-contain rounded-xl px-3 py-2 text-sm leading-5 outline-none"
+                style={{ background: "transparent", color: theme.node.text }}
+                placeholder={promptPlaceholder}
+            />
+
+            <div className="mt-2 grid min-w-0 grid-cols-2 items-center gap-2">
+                <div className="col-span-full grid min-w-0 grid-cols-[auto_minmax(0,1fr)_minmax(0,1.15fr)] items-center gap-2">
+                    <div className="flex shrink-0 items-center gap-1">
+                        <Tooltip><TooltipTrigger asChild>
+                            <Button type="button" variant="ghost" size="icon-sm" className="shrink-0 rounded-full" style={{ color: theme.node.text }} onClick={openExpandedEditor} aria-label="放大编辑"><Maximize2 className="size-3.5" /></Button>
+                        </TooltipTrigger><TooltipContent>放大编辑</TooltipContent></Tooltip>
+                        <CanvasPromptLibrary onSelect={updatePrompt} />
+                    </div>
+                    <ModelPicker config={config} value={config.model} onChange={(model) => onConfigChange(node.id, { model })} capability={mode} onMissingConfig={() => openConfigDialog(true)} fullWidth className="h-8 min-w-0 rounded-full" />
+                    {mode === "image" ? (
+                        <CanvasImageSettingsPopover
+                            config={config}
+                            fixedRatio={fixedRatio}
+                            placement="topLeft"
+                            buttonClassName={settingsClass}
+                            onConfigChange={(key, value) => onConfigChange(node.id, key === "count" ? { count: Number(value) || 1 } : { [key]: value })}
+                            onMissingConfig={() => openConfigDialog(true)}
+                            onOpenChange={onImageSettingsOpenChange}
+                        />
+                    ) : mode === "video" ? (
+                        <CanvasVideoSettingsPopover config={config} buttonClassName={settingsClass} onConfigChange={(key, value) => onConfigChange(node.id, videoConfigPatch(key, value))} />
+                    ) : mode === "audio" ? (
+                        <CanvasAudioSettingsPopover config={config} buttonClassName={settingsClass} onConfigChange={(key, value) => onConfigChange(node.id, audioConfigPatch(key, value))} />
+                    ) : (
+                        <CanvasTextSettingsPopover config={config} buttonClassName={settingsClass} count={node.metadata?.textCount || 1} onConfigChange={(_, value) => onConfigChange(node.id, { reasoningEffort: value })} onCountChange={(textCount) => onConfigChange(node.id, { textCount })} />
+                    )}
+                </div>
+                <Button
+                    type="button" variant={isRunning ? "destructive" : "default"}
+                    className="col-span-full h-9 w-full rounded-lg px-3 disabled:border disabled:opacity-100"
+                    style={generationDisabled ? { background: theme.toolbar.activeBg, borderColor: theme.node.stroke, color: theme.node.faint } : undefined}
+                    disabled={generationDisabled}
+                    onClick={() => (isRunning ? void executeNodeGeneration(ctx, nodeStop, { nodeId: node.id, confirm: true }).catch(report) : submit())}
+                    aria-label={isRunning ? "停止生成" : generationLabel}
+                >
+                    <span className="flex items-center gap-1.5">
+                        {isRunning ? (
+                            <>
+                                <LoaderCircle className="size-4 animate-spin" />
+                                <Square className="size-3.5 fill-current" />
+                                <span className="text-xs font-medium">停止</span>
+                            </>
+                        ) : (
+                            <><Play className="size-4" /><span>{generationLabel}</span></>
+                        )}
+                    </span>
+                </Button>
+            </div>
+            <CanvasDialog title="编辑提示词" open={expanded} width={760} onClose={() => setExpanded(false)}>
+                <div data-canvas-no-zoom className="pt-2" onWheelCapture={(event) => event.stopPropagation()}>
+                    <CanvasNodeReferenceBar nodeId={node.id} scope={ctx.scope} nodes={nodes} connectedNodes={connectedNodes} onDisconnect={onDisconnectReference} onStartSelection={(nodeId) => { setExpanded(false); onStartReferenceSelection?.(nodeId); }} />
+                    <CanvasPromptChipInput
+                        value={prompt}
+                        references={mentionReferences}
+                        onChange={updatePrompt}
+                        className="thin-scrollbar h-[52dvh] min-h-80 w-full cursor-text overflow-y-auto rounded-xl border p-4 text-[15px] leading-6 outline-none"
+                        style={{ background: "transparent", borderColor: theme.toolbar.border, color: theme.node.text }}
+                        placeholder={promptPlaceholder}
+                    />
+                </div>
+            </CanvasDialog>
+        </div>
+    );
+}
+
+function videoConfigPatch(key: keyof AiConfig, value: string) {
+    if (key === "videoSize") return { size: value };
+    if (key === "videoSeconds") return { seconds: value };
+    if (key === "videoGenerateAudio") return { generateAudio: value };
+    if (key === "videoWatermark") return { watermark: value };
+    if (key === "videoMode") return { videoMode: value };
+    return { [key]: value };
+}
+
+function audioConfigPatch(key: CanvasAudioSettingKey, value: string) {
+    if (key === "audioVoice") return { audioVoice: value };
+    if (key === "audioFormat") return { audioFormat: value };
+    if (key === "audioSpeed") return { audioSpeed: value };
+    return { audioInstructions: value };
+}
+
+function hasImageResult(node: ReadonlyCanvasNode) {
+    return node.type === "image"
+        && Boolean(node.metadata?.generationType || node.metadata?.images?.length)
+        && Boolean(node.metadata?.storageKey || node.metadata?.content || node.metadata?.images?.some((image) => image.storageKey || image.content));
+}

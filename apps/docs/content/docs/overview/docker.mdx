@@ -1,0 +1,107 @@
+---
+title: Docker 部署
+description: 使用 Docker Compose 部署无限画布
+---
+
+# Docker 部署
+
+默认 Docker Compose 配置运行纯 Web 版，由 nginx 托管静态页面，数据保存在访问者的浏览器。纯 Web 版不支持外部 Agent 连接。需要完整功能请在自己电脑上使用 [CLI 本地版](/docs/overview/quick-start)；CLI 本地版仅供个人在本机使用，请不要部署到服务器。
+
+> v1 使用新的浏览器存储。云 Web 用户可以登录后打开「个人中心 → 数据管理」，预览并确认导入同源的旧工作区。更换域名或端口前请先备份旧版数据，浏览器会隔离不同源的存储。
+
+## 使用发布镜像
+
+```bash
+git clone git@github.com:basketikun/infinite-canvas.git
+cd infinite-canvas
+docker compose up -d
+```
+
+启动后访问：
+
+```text
+http://localhost:3000
+```
+
+## 本地构建镜像
+
+如果需要基于当前源码构建镜像：
+
+```bash
+docker compose -f docker-compose.local.yml up -d --build
+```
+
+## 云 Web 部署
+
+云 Web 使用同一个域名提供静态页面与 `/api`，另由云 API 连接 PostgreSQL 和对象存储。以 `server/.env.example` 为模板创建 `server/.env`，填入本次部署的公开地址、LLMRoam OAuth 应用配置、加密密钥和对象存储配置。`PUBLIC_URL` 必须与浏览器访问的站点源一致，授权回调使用该站点的 `/api/auth/callback`。
+
+为 Compose 设置 `POSTGRES_PASSWORD`、`S3_ACCESS_KEY` 和 `S3_SECRET_KEY`，然后启动独立项目：
+
+```bash
+docker compose -p canvas-v1-cloud -f docker-compose.cloud.yml up -d --build
+```
+
+Web 和对象存储仅映射到回环地址。用 `CANVAS_WEB_PORT` 或 `CANVAS_S3_PORT` 调整宿主机端口。对外访问由反向代理提供 HTTPS，把 `S3_PUBLIC_ENDPOINT` 设为浏览器可访问的对象存储地址。首次部署需要创建 `S3_BUCKET`，并为 `PUBLIC_URL` 对应的站点源配置 `GET`、`POST` 和 `HEAD` 的跨域访问。升级前先备份 PostgreSQL、媒体和旧浏览器数据，并为演练使用独立卷。
+
+本地前端开发可设置 `VITE_CANVAS_CLOUD_ENABLED=1`，并通过 `CANVAS_CLOUD_DEV_API` 指向本机云 API。`PUBLIC_URL` 应与 Vite 页面的访问地址相同。
+
+## 文档站镜像
+
+文档站位于 `apps/docs/` 目录，按 Next.js standalone 应用单独构建，不打进主应用镜像。
+
+使用发布镜像：
+
+```bash
+cd apps/docs
+docker compose up -d
+```
+
+基于当前源码本地构建：
+
+```bash
+cd apps/docs
+docker compose -f docker-compose.local.yml up -d --build
+```
+
+## 数据说明
+
+纯 Web 模式的画布、素材、生成记录和用户渠道配置保存在浏览器。启用云 Web 后，云同步记录和公共库由云 API 管理，PostgreSQL 和对象存储需要分别备份。
+
+## 统计分析（可选）
+
+项目**默认不接入任何统计**：不设置下列环境变量时，页面不会加载任何统计脚本，也不会发送任何外部请求。你在自己的部署上想查看流量时，设置对应环境变量即可，无需修改代码或重新构建镜像——镜像启动时会据此生成运行期配置。
+
+统计按「每家一个独立变量」配置：**填了谁就启用谁，可同时启用多家**（例如 GA4 + 百度一起开）。仅支持 GA4 与百度，两者都只接受 ID，脚本地址由代码固定拼接，不接受任意脚本地址或内联 JS。
+
+| 变量 | 说明 |
+| --- | --- |
+| `ANALYTICS_GA4_ID` | Google Analytics 4 衡量 ID（`G-XXXX`） |
+| `ANALYTICS_BAIDU_ID` | 百度统计站点 ID（`hm.js?` 后面那串 hash） |
+
+在 `docker-compose.yml` 的 `environment` 中配置（文件内已附注释示例），下例同时启用 GA4 与百度：
+
+```yaml
+services:
+  app:
+    image: ghcr.io/basketikun/infinite-canvas:latest
+    ports:
+      - "3000:3000"
+    environment:
+      ANALYTICS_GA4_ID: G-XXXXXXXXXX
+      ANALYTICS_BAIDU_ID: e8263761cc5c32f5f7a855b8203b965a
+```
+
+或使用 `docker run`：
+
+```bash
+docker run -d -p 3000:3000 \
+  -e ANALYTICS_GA4_ID=G-XXXXXXXXXX \
+  -e ANALYTICS_BAIDU_ID=e8263761cc5c32f5f7a855b8203b965a \
+  ghcr.io/basketikun/infinite-canvas:latest
+```
+
+单页应用的路由切换会自动向所有已启用的统计上报 pageview。
+
+<Callout type="warn">
+请只在你自己的站点上配置统计 ID，不要把 ID 提交进仓库；fork 或自托管本项目的用户默认不会产生任何统计。
+</Callout>

@@ -1,33 +1,26 @@
-# 构建随 Web 镜像发布的官方插件清单与插件包。
-FROM node:22-alpine AS official-plugins-build
-
-WORKDIR /app/plugins/canvas/registry
-COPY plugins/canvas/registry/package*.json ./
-COPY plugins/canvas/sdk /app/plugins/canvas/sdk
-RUN npm ci
-COPY plugins/canvas /app/plugins/canvas
-RUN npm run build
-
 # 构建 Vite 前端产物。
-FROM oven/bun:1.3.13 AS web-build
+FROM node:24-bookworm-slim AS web-build
 
-WORKDIR /app/web
-COPY web/package.json web/bun.lock ./
-RUN --mount=type=cache,target=/root/.bun/install/cache bun install --cache-dir=/root/.bun/install/cache
-COPY VERSION /app/VERSION
-COPY CHANGELOG.md /app/CHANGELOG.md
-COPY shared /app/shared
-COPY web ./
-COPY --from=official-plugins-build /app/plugins/canvas/registry/dist ./public/__official-plugins
-ARG VITE_PLUGIN_REGISTRY_URL=/__official-plugins/official-plugins.json
-RUN bun run build
+RUN npm install --global pnpm@12.6.0
+
+WORKDIR /app
+COPY . .
+RUN --mount=type=cache,target=/pnpm/store pnpm install --frozen-lockfile --ignore-scripts --store-dir=/pnpm/store
+RUN mkdir -p /tmp/plugin-artifacts && \
+    for plugin in multi-format-renderer panorama themes api-stats director-desk webdav-sync video-edit; do \
+        pnpm --dir "plugins/$plugin" run build && \
+        pnpm --dir "plugins/$plugin" pack --pack-destination /tmp/plugin-artifacts || exit 1; \
+        set -- "$@" "plugins/$plugin"; \
+    done && \
+    node scripts/publish-plugin-index.mjs /tmp/plugin-artifacts apps/web/public/__official-plugins "$@"
+RUN VITE_PLUGIN_REGISTRY_PATH=/__official-plugins/index.json pnpm --filter @infinite-canvas/web build
 
 # 运行镜像：只启动静态前端，AI 请求由浏览器前台直连用户自己的接口。
 FROM nginx:1.27-alpine
 
-COPY --from=web-build /app/web/dist /usr/share/nginx/html
+COPY --from=web-build /app/apps/web/dist /usr/share/nginx/html
 COPY nginx.conf /etc/nginx/conf.d/default.conf
-COPY web/docker-entrypoint.sh /docker-entrypoint.d/40-runtime-config.sh
+COPY apps/web/docker-entrypoint.sh /docker-entrypoint.d/40-runtime-config.sh
 RUN chmod +x /docker-entrypoint.d/40-runtime-config.sh
 
 EXPOSE 3000

@@ -20,6 +20,7 @@ export const contentSchemas = {
 };
 export const settingsSchema = z.object({
     siteName: title, description: z.string(), logoUrl: mediaUrl, announcement: z.string(),
+    publicLibraryNavigationVisible: z.boolean().default(false),
     hidePrivateChannels: z.boolean().default(false),
     userCloudStorageEnabled: z.boolean().default(true),
     publicContent: z.object({ prompts: z.boolean(), tutorials: z.boolean(), skills: z.boolean(), assets: z.boolean() }),
@@ -30,7 +31,7 @@ export type SiteSettings = z.infer<typeof settingsSchema>;
 export const fail = (statusCode: number, message: string): never => { throw Object.assign(new Error(message), { statusCode }); };
 export async function readSettings(db: Database, config: Config): Promise<SiteSettings> {
     const row = (await db.query("SELECT data FROM canvas_site_settings WHERE id=true")).rows[0];
-    return row?.data ? settingsSchema.parse(row.data) : { siteName: "无限画布", description: "开源 AI 创作工作台", logoUrl: "", announcement: "", hidePrivateChannels: false, userCloudStorageEnabled: true, publicContent: {prompts:true,tutorials:true,skills:true,assets:true}, defaultStorageBytes: config.USER_STORAGE_BYTES, promptSyncMinutes: 30 };
+    return row?.data ? settingsSchema.parse(row.data) : { siteName: "无限画布", description: "开源 AI 创作工作台", logoUrl: "", announcement: "", publicLibraryNavigationVisible: false, hidePrivateChannels: false, userCloudStorageEnabled: true, publicContent: {prompts:true,tutorials:true,skills:true,assets:true}, defaultStorageBytes: config.USER_STORAGE_BYTES, promptSyncMinutes: 30 };
 }
 export async function requireCloudStorage(db: Database, config: Config) {
     await db.query("SELECT id FROM canvas_site_settings WHERE id=true FOR SHARE");

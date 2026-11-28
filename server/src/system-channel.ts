@@ -1,26 +1,37 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
-import { emptySystemChannel, systemModelKeys } from "../../shared/system-channel.js";
+import { emptySystemChannel, generationOptionCategories, systemModelKeys } from "../../shared/system-channel.js";
 import { transaction } from "./db.js";
 import { audit, fail } from "./management.js";
 import type { Session } from "./auth.js";
 
 const numeric = z.string().refine(value => value.trim() !== "" && Number.isFinite(Number(value)));
+const generationOptionsShape = Object.fromEntries(generationOptionCategories.map(category => [category, z.array(z.object({ value: z.string().trim().min(1), label: z.string(), enabled: z.boolean() }).strict()).optional()]));
+const generationOptionsSchema = z.object(generationOptionsShape).strict().superRefine((options, ctx) => {
+    for (const category of generationOptionCategories) {
+        const entries = options[category];
+        if (!entries) continue;
+        if (new Set(entries.map(option => option.value)).size !== entries.length) ctx.addIssue({ code: "custom", path: [category], message: "选项值不能重复" });
+        if (!entries.some(option => option.enabled)) ctx.addIssue({ code: "custom", path: [category], message: "每个已配置分类至少启用一个选项" });
+    }
+});
 export const systemPreferencesSchema = z.object({
     imageModel: z.string(), videoModel: z.string(), textModel: z.string(), audioModel: z.string(),
-    quality: z.enum(["auto", "low", "medium", "high", "xhigh", "max"]), size: z.string().trim().min(1), background: z.string(),
+    quality: z.string().trim().min(1), size: z.string().trim().min(1), background: z.string(),
     count: numeric.refine(value => Number.isInteger(Number(value)) && Number(value) >= 1 && Number(value) <= 15),
     canvasImageCount: numeric.refine(value => Number.isInteger(Number(value)) && Number(value) >= 1 && Number(value) <= 15),
     videoSeconds: numeric.refine(value => Number(value) >= 4 && Number(value) <= 30), vquality: z.string().trim().min(1),
     videoGenerateAudio: z.enum(["true", "false"]), videoWatermark: z.enum(["true", "false"]), videoMode: z.enum(["frames", "reference"]),
-    audioVoice: z.string().trim().min(1), audioFormat: z.enum(["mp3", "opus", "aac", "flac", "wav", "pcm"]),
+    audioVoice: z.string().trim().min(1), audioFormat: z.string().trim().min(1),
     audioSpeed: numeric.refine(value => Number(value) >= 0.25 && Number(value) <= 4), audioInstructions: z.string(),
     reasoningEffort: z.enum(["auto", "low", "medium", "high", "xhigh"]), nodeRegenerateBehavior: z.enum(["new-node", "overwrite"]),
     streamText: z.boolean(), returnBase64: z.boolean(), imageSystemPrompt: z.string(), videoSystemPrompt: z.string(), textSystemPrompt: z.string(),
+    generationOptions: generationOptionsSchema.optional(),
+    systemPrompt: z.string().optional(),
 }).strict();
 export const systemChannelSchema = z.object({
-    models: z.array(z.object({ name: z.string().trim().min(1), capability: z.enum(["image", "video", "text", "audio"]), script: z.string().optional() }).strict()),
+    models: z.array(z.object({ name: z.string().trim().min(1), capability: z.enum(["image", "video", "text", "audio"]), script: z.string().optional(), scriptName: z.string().optional() }).strict()),
     enabledModels: z.array(z.string().trim().min(1)), defaults: systemPreferencesSchema,
 }).strict().superRefine((data, ctx) => {
     const names = new Set(data.models.map(model => model.name));
