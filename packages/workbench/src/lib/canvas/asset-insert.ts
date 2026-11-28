@@ -7,7 +7,7 @@ import { NODE_DEFAULT_SIZE } from "@infinite-canvas/shared/canvas/schema/node-sp
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { executeCommand } from "@workbench/lib/plugins/commands";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
-import { createCanvasNode } from "./canvas-node-factory";
+import { createCanvasNode, getCanvasNodeCreationSpec } from "./canvas-node-factory";
 import { fitNodeSize } from "./canvas-node-size";
 import type { CanvasSession } from "./canvas-session";
 
@@ -27,16 +27,27 @@ export function registerCanvasAssetInsert(session: CanvasSession) {
                     title: asset.title || asset.content.slice(0, 32) || "Assistant Text",
                 };
             } else {
-                const size = asset.kind === "image" ? fitNodeSize(asset.width, asset.height)
-                    : asset.kind === "audio" ? { width: NODE_DEFAULT_SIZE[CanvasNodeType.Audio].width, height: NODE_DEFAULT_SIZE[CanvasNodeType.Audio].height }
-                        : fitNodeSize(asset.width || NODE_DEFAULT_SIZE[CanvasNodeType.Video].width, asset.height || NODE_DEFAULT_SIZE[CanvasNodeType.Video].height, 420, 420);
+                const imageSpec = asset.kind === "image" ? getCanvasNodeCreationSpec(CanvasNodeType.Image) : undefined;
+                const size = imageSpec ?? (asset.kind === "audio" ? NODE_DEFAULT_SIZE[CanvasNodeType.Audio]
+                    : fitNodeSize(asset.width || NODE_DEFAULT_SIZE[CanvasNodeType.Video].width, asset.height || NODE_DEFAULT_SIZE[CanvasNodeType.Video].height, 420, 420));
                 node = {
                     id: nanoid(),
                     type: asset.kind === "image" ? CanvasNodeType.Image : asset.kind === "audio" ? CanvasNodeType.Audio : CanvasNodeType.Video,
                     title: asset.kind === "image" ? asset.title.slice(0, 32) || "Generated Image" : asset.title,
                     position: { x: position.x - size.width / 2, y: position.y - size.height / 2 },
-                    ...size,
-                    metadata: { content: asset.url, storageKey: asset.storageKey, status: "success", naturalWidth: asset.width, naturalHeight: asset.height, bytes: asset.bytes, mimeType: asset.mimeType, ...(asset.kind === "image" ? { prompt: asset.title } : {}) },
+                    width: size.width,
+                    height: size.height,
+                    metadata: {
+                        ...imageSpec?.metadata,
+                        content: asset.url,
+                        storageKey: asset.storageKey,
+                        status: "success",
+                        naturalWidth: asset.width,
+                        naturalHeight: asset.height,
+                        bytes: asset.bytes,
+                        mimeType: asset.mimeType,
+                        ...(asset.kind === "image" ? { prompt: asset.title } : {}),
+                    },
                 };
             }
             const commit = () => commitHostTransaction(canvas, [{ type: "add_node", node }], { selection: { nodeIds: [node.id], connectionId: null } });
