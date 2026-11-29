@@ -24,7 +24,7 @@ export const workflowMediaKey = (id: string) => `workflow:${id}`;
 export function resetWorkflowDraftNodes(nodes: CanvasNodeData[]): CanvasNodeData[] {
     return nodes.map((node) => {
         if (!node.metadata) return node;
-        const { tasks: _tasks, webImageWrites: _imageWrites, webVideoTask: _webTask, webVideoSubmissionId: _submission, errorDetails: _error, ...metadata } = node.metadata;
+        const { tasks: _tasks, webImageWrites: _imageWrites, webVideoTask: _webTask, webVideoSubmissionId: _submission, mediaRegenerate: _mediaRun, textReplaceIds: _textRun, errorDetails: _error, ...metadata } = node.metadata;
         const media = node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Audio;
         return { ...node, metadata: { ...metadata, status: (media ? metadata.storageKey || metadata.content : metadata.content) ? "success" : "idle",
             images: metadata.images?.map(({ errorDetails: _error, ...image }) => ({ ...image, status: image.storageKey || image.content ? "success" : "idle" })),
@@ -68,6 +68,13 @@ export function instantiateWorkflow(input: unknown, media: ReadonlyMap<string, W
             metadata.content = item.url || "";
             metadata.storageKey = item.storageKey;
         }
+        const mediaIds = new Map(metadata.mediaResults?.map((result) => [result.id, newId()]));
+        metadata.mediaResults = metadata.mediaResults?.map((result) => {
+            const item = local(result.content || result.storageKey || "");
+            if (item.kind !== source.type || (item.kind !== "audio" && item.kind !== "video")) throw new Error("教程素材类型不匹配");
+            return { ...result, id: mediaIds.get(result.id)!, content: item.url || "", storageKey: item.storageKey };
+        });
+        if (metadata.primaryMediaId) metadata.primaryMediaId = mediaIds.get(metadata.primaryMediaId);
         const imageIds = new Map(metadata.images?.map((image) => [image.id, newId()]));
         metadata.images = metadata.images?.map((image) => {
             const item = image.content || image.storageKey ? local(image.content || image.storageKey!) : undefined;

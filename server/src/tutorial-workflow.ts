@@ -10,6 +10,8 @@ const metadata = z.object({
     reasoningEffort: z.enum(["auto", "low", "medium", "high", "xhigh"]).optional(),
     size: z.string().optional(), quality: z.string().optional(), background: z.string().optional(), count: number.int().positive().optional(), textCount: number.int().positive().optional(),
     texts: z.array(z.object({ id: z.string().min(1), status, content: z.string() }).strict()).optional(), primaryTextId: z.string().optional(),
+    mediaResults: z.array(z.object({ id: z.string().min(1), content: z.string().min(1), storageKey: z.string().optional(), naturalWidth: nonnegative.optional(), naturalHeight: nonnegative.optional(), bytes: nonnegative.optional(), mimeType: z.string().optional(), durationMs: nonnegative.optional() }).strict()).optional(),
+    primaryMediaId: z.string().optional(),
     seconds: z.string().optional(), vquality: z.string().optional(), generateAudio: z.string().optional(), watermark: z.string().optional(), videoMode: z.string().optional(),
     audioVoice: z.string().optional(), audioFormat: z.string().optional(), audioSpeed: z.string().optional(), audioInstructions: z.string().optional(),
     references: z.array(z.string()).optional(), naturalWidth: nonnegative.optional(), naturalHeight: nonnegative.optional(), freeResize: z.boolean().optional(), keepMediaFrame: z.boolean().optional(),

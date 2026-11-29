@@ -8,6 +8,8 @@ export type WorkflowMetadata = {
     reasoningEffort?: "auto" | "low" | "medium" | "high" | "xhigh";
     size?: string; quality?: string; background?: string; count?: number; textCount?: number;
     texts?: { id: string; status: "idle" | "success"; content: string }[]; primaryTextId?: string;
+    mediaResults?: { id: string; content: string; storageKey?: string; naturalWidth?: number; naturalHeight?: number; bytes?: number; mimeType?: string; durationMs?: number }[];
+    primaryMediaId?: string;
     seconds?: string; vquality?: string; generateAudio?: string; watermark?: string; videoMode?: string;
     audioVoice?: string; audioFormat?: string; audioSpeed?: string; audioInstructions?: string;
     references?: string[]; naturalWidth?: number; naturalHeight?: number; freeResize?: boolean; keepMediaFrame?: boolean;
@@ -52,7 +54,7 @@ function validateWorkflowGraph(flow: WorkflowDocument): string | undefined {
             visited.add(groupId);
             groupId = nodes.get(groupId)?.metadata?.groupId;
         }
-        for (const [items, primary] of [[node.metadata?.images, node.metadata?.primaryImageId], [node.metadata?.texts, node.metadata?.primaryTextId]] as const) {
+        for (const [items, primary] of [[node.metadata?.images, node.metadata?.primaryImageId], [node.metadata?.texts, node.metadata?.primaryTextId], [node.metadata?.mediaResults, node.metadata?.primaryMediaId]] as const) {
             if (items && (!Array.isArray(items) || items.some(item => !item || typeof item.id !== "string" || !item.id))) return "流程节点子项格式无效";
             if (items && new Set(items.map(item => item.id)).size !== items.length) return "流程节点内的子项 ID 重复";
             if (primary && !items?.some(item => item.id === primary)) return "流程节点的主内容引用无效";
@@ -87,6 +89,16 @@ function validateWorkflowGraph(flow: WorkflowDocument): string | undefined {
             const error = mediaError(value.content, value.storageKey, node.type, value.mimeType, value.bytes);
             if (error) return error;
         } else if (value.storageKey) return "非媒体节点不能保存媒体存储键";
+        if (value.mediaResults) {
+            if (node.type !== "video" && node.type !== "audio") return "只有音视频节点可以保存多份媒体结果";
+            const primary = value.mediaResults.find((result) => result.id === value.primaryMediaId);
+            if (!primary || primary.content !== value.content || primary.storageKey !== value.storageKey) return "流程节点的主媒体引用无效";
+            for (const result of value.mediaResults) {
+                if (!result.content) return "流程媒体结果缺少原件";
+                const error = mediaError(result.content, result.storageKey, node.type, result.mimeType, result.bytes);
+                if (error) return error;
+            }
+        }
         for (const image of value.images || []) { const error = mediaError(image.content, image.storageKey, "image", image.mimeType, image.bytes); if (error) return error; }
         for (const url of value.references || []) { const error = mediaError(url); if (error) return error; }
     }

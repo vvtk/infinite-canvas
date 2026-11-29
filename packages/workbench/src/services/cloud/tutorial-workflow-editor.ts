@@ -73,13 +73,14 @@ export async function graphFromWorkflow(input: unknown, signal: AbortSignal, kno
     const localMedia = (url?: string) => url && media.has(url) ? { storageKey: media.get(url)!.storageKey, content: "" } : {};
     const graph: CanvasGraph = {
         nodes: workflow.nodes.map(node => {
-            const { references, images, storageKey, ...metadata } = node.metadata ?? {};
+            const { references, images, mediaResults, storageKey, ...metadata } = node.metadata ?? {};
             const model = workflow.models[node.id];
             return {
                 ...node,
                 metadata: {
                     ...metadata,
                     ...(mediaKinds.has(node.type) ? localMedia(metadata.content) : {}),
+                    ...(mediaResults && { mediaResults: mediaResults.map(({ storageKey, ...result }) => ({ ...result, ...localMedia(result.content) })) }),
                     ...(images && { images: images.map(({ storageKey, ...image }) => ({ ...image, ...localMedia(image.content) })) }),
                     ...(references && { references: references.map(url => {
                         const item = media.get(url)!;
@@ -123,6 +124,11 @@ export async function graphFromArchive(archive: WorkArchive, documentId: string,
         if (!source) { nodes.push(node); continue; }
         const metadata = { ...source };
         if (mediaKinds.has(node.type)) Object.assign(metadata, await local(node.type as MediaKind, source));
+        if (source.mediaResults && (node.type === "video" || node.type === "audio")) {
+            const kind = node.type;
+            metadata.mediaResults = [];
+            for (const result of source.mediaResults) metadata.mediaResults.push({ ...result, ...await local(kind, result) });
+        }
         if (source.images) metadata.images = await Promise.all(source.images.map(async image => ({ ...image, ...await local("image", image) })));
         if (source.references) {
             metadata.references = [];
@@ -167,6 +173,14 @@ export async function workflowFromGraph(graph: CanvasGraph, known: WorkflowEdito
         if (mediaKinds.has(type)) {
             delete metadata.content;
             Object.assign(metadata, await resolve(type as MediaKind, source));
+        }
+        if (source.mediaResults && (type === "video" || type === "audio")) {
+            metadata.mediaResults = [];
+            for (const { id, naturalWidth, naturalHeight, durationMs, ...result } of source.mediaResults) {
+                const value = await resolve(type, result);
+                if (!value) throw new Error("流程媒体结果缺少原件");
+                metadata.mediaResults.push({ id, naturalWidth, naturalHeight, durationMs, ...value });
+            }
         }
         if (source.texts) metadata.texts = source.texts.map(({ id, content, status }) => ({ id, content, status: status as "idle" | "success" }));
         if (source.images) {
