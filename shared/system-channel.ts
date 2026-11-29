@@ -10,7 +10,7 @@ export type SystemPreferences = {
     videoSeconds: string; vquality: string; videoGenerateAudio: string; videoWatermark: string; videoMode: string;
     audioVoice: string; audioFormat: string; audioSpeed: string; audioInstructions: string;
     reasoningEffort: "auto" | "low" | "medium" | "high" | "xhigh";
-    nodeRegenerateBehavior: "new-node" | "overwrite";
+    nodeRegenerateBehavior: "new-node" | "overwrite" | "append";
     streamText: boolean; returnBase64: boolean;
     imageSystemPrompt: string; videoSystemPrompt: string; textSystemPrompt: string;
     generationOptions?: SystemGenerationOptions;

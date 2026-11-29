@@ -22,7 +22,9 @@ export async function registerCanvasNodeAsset(node: ReadonlyCanvasNode, source =
         source,
         metadata: { source: "canvas", nodeId: node.id, ...(metadata.prompt && { prompt: metadata.prompt }) },
     }).catch((error) => console.error("[assets] register canvas media", error));
-    await Promise.all([register(), ...(kind === "image" ? (metadata.images ?? []).filter((image) => image.status === "success") : []).map((image) => register(image))]);
+    const results = kind === "image" ? metadata.images?.filter((image) => image.status === "success")
+        : metadata.mediaResults?.filter((result) => result.id !== metadata.primaryMediaId);
+    await Promise.all([register(), ...(results ?? []).map((result) => register(result))]);
 }
 
 /** 只登记本次命令新增或替换的媒体节点。 */

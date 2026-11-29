@@ -14,6 +14,12 @@ export type CanvasGenerationMode = z.infer<typeof generationModeSchema>;
 export type CanvasImageGenerationType = "generation" | "edit";
 export const nodeTextSchema = z.object({ id: z.string(), status: nodeStatusSchema, errorDetails: z.string().optional(), content: z.string() });
 export type CanvasNodeText = z.infer<typeof nodeTextSchema>;
+export const nodeMediaResultSchema = z.object({
+    id: z.string(), content: z.string().optional(), storageKey: z.string().optional(),
+    naturalWidth: z.number().optional(), naturalHeight: z.number().optional(),
+    bytes: z.number().optional(), mimeType: z.string().optional(), durationMs: z.number().optional(),
+});
+export type CanvasNodeMediaResult = z.infer<typeof nodeMediaResultSchema>;
 const mediaKindSchema = z.enum(["image", "video", "audio"]);
 export const canvasMediaReferenceSchema = z.union([
     z.object({ kind: mediaKindSchema, storageKey: z.string().min(1) }).strict(),
@@ -66,6 +72,10 @@ export const nodeMetadataSchema = z.object({
     textCount: z.number().optional(),
     texts: z.array(nodeTextSchema).optional(),
     primaryTextId: z.string().optional(),
+    textReplaceIds: z.array(z.string()).optional(),
+    mediaResults: z.array(nodeMediaResultSchema).optional(),
+    primaryMediaId: z.string().optional(),
+    mediaRegenerate: z.enum(["append", "overwrite"]).optional(),
     seconds: z.string().optional(),
     vquality: z.string().optional(),
     generateAudio: z.string().optional(),

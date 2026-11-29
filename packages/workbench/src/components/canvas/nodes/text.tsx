@@ -21,6 +21,7 @@ export function TextContent({ ctx }: CanvasNodeContentProps) {
     const primaryId = node.metadata?.primaryTextId ?? texts[0]?.id;
     const primary = texts.find((text) => text.id === primaryId);
     const content = primary?.content || node.metadata?.content || "";
+    const generationStatus = node.metadata?.status === "loading" ? "生成中" : node.metadata?.status === "error" ? node.metadata.errorDetails || "生成失败" : undefined;
     const zoom = nodeContentScale(node.width, node.height);
     const fontSize = (node.metadata?.fontSize || 14) * zoom;
     const textStyle: CSSProperties = { fontSize, lineHeight: `${Math.round(fontSize * 1.65)}px`, color: theme.node.text, boxSizing: "border-box", padding: 16 * zoom, paddingTop: texts.length > 1 ? Math.max(48, 56 * zoom) : 16 * zoom };
@@ -49,7 +50,7 @@ export function TextContent({ ctx }: CanvasNodeContentProps) {
     };
 
     if (!texts.length && !content && node.metadata?.status === "loading") return <TextSlotStatus ctx={ctx} text={{ id: node.id, content: "", status: "loading" }} />;
-    if (!texts.length && node.metadata?.status === "error") return <div className="flex max-w-[260px] flex-col items-center gap-3 px-5 text-center">
+    if (!texts.length && !content && node.metadata?.status === "error") return <div className="flex max-w-[260px] flex-col items-center gap-3 px-5 text-center">
         <div className="text-xs leading-5 text-destructive">{node.metadata.errorDetails || "生成失败"}</div>
         <button type="button" className="inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }} onClick={(event) => { event.stopPropagation(); void executeNodeGeneration(ctx, nodeRetry, { nodeId: node.id }).catch((error) => { if (!ctx.scope.signal.aborted) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); }); }}>
             <RefreshCw className="size-3.5" />重试
@@ -67,6 +68,7 @@ export function TextContent({ ctx }: CanvasNodeContentProps) {
                 onMouseDown={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()} onWheel={(event) => event.stopPropagation()}
             /> : content ? <div className={`thin-scrollbar block h-full w-full overflow-y-auto whitespace-pre-wrap break-words bg-transparent font-mono`} style={textStyle} onWheel={(event) => event.stopPropagation()}>{content}</div>
                 : primary ? <TextSlotStatus ctx={ctx} text={primary} /> : <div className="p-4 font-mono" style={{ color: theme.node.placeholder }}>双击编辑文字</div>}
+            {content && generationStatus && <div role="status" className="shrink-0 truncate px-4 pb-2 text-xs" style={{ color: theme.node.text }} title={generationStatus}>{generationStatus}</div>}
         </div>
         {texts.length > 1 ? <button
             type="button" className="absolute right-2.5 top-2.5 z-30 flex h-8 items-center justify-center gap-1.5 rounded-full border px-3 text-xs font-semibold shadow-[0_6px_18px_rgba(28,25,23,.12)] backdrop-blur-md transition hover:scale-[1.02]"

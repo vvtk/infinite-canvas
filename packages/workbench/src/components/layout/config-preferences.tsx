@@ -93,11 +93,12 @@ export function GenerationPreferences({ value: config, onChange: updateConfig, o
         </section>
         <section aria-labelledby={`${sectionId}-regenerate-label`} className="generation-workspace-controls mb-6 space-y-2">
             <label id={`${sectionId}-regenerate-label`} htmlFor={`${sectionId}-regenerate`} className="block text-sm font-medium">已有文本、视频、音频再次生成</label>
-            <Select value={config.nodeRegenerateBehavior ?? "new-node"} onValueChange={value => { if (value === "new-node" || value === "overwrite") updateConfig("nodeRegenerateBehavior", value); }}>
+            <Select value={config.nodeRegenerateBehavior ?? "new-node"} onValueChange={value => { if (value === "new-node" || value === "overwrite" || value === "append") updateConfig("nodeRegenerateBehavior", value); }}>
                 <SelectTrigger id={`${sectionId}-regenerate`} aria-describedby={`${sectionId}-regenerate-help`}><SelectValue /></SelectTrigger>
                 <SelectContent>
                     <SelectItem value="new-node">新建节点，保留原内容</SelectItem>
                     <SelectItem value="overwrite">覆盖当前节点内容</SelectItem>
+                    <SelectItem value="append">在当前节点追加内容</SelectItem>
                 </SelectContent>
             </Select>
             <p id={`${sectionId}-regenerate-help`} className="text-xs leading-5 text-muted-foreground">仅适用于已有内容的文本、视频、音频节点再次生成。图片继续追加到原节点；逐图重试和其他重试不受此设置影响。</p>

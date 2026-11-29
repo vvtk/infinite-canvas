@@ -2,6 +2,9 @@ import { useEffect, useRef } from "react";
 import { assertModelTaskTarget, ModelExecutionError, modelAssetUrl, type ModelTask, type ModelTaskTarget } from "@infinite-canvas/shared/model-http";
 import { CanvasNodeType, isCanvasTaskBinding, type CanvasNodeData, type CanvasNodeMetadata, type CanvasTaskBinding } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { imageMetadata, audioMetadata, videoMetadata } from "@workbench/lib/canvas/canvas-node-factory";
+import { replaceTextGroup } from "@workbench/lib/canvas/canvas-generation-helpers";
+import { writeMediaResult } from "@workbench/lib/canvas/node-media-results";
+import { registerCanvasNodeAsset } from "@workbench/lib/canvas/register-canvas-asset";
 import { fitNodeSize } from "@workbench/lib/canvas/canvas-node-size";
 import { uploadMediaFile } from "@workbench/services/file-storage";
 import { models } from "@workbench/services/api/models/runtime";
@@ -47,15 +50,27 @@ async function resultMetadata(session: CanvasSession, task: ModelTask, signal: A
 function updateRecovered(node: CanvasNodeData, binding: Binding, patch: CanvasNodeMetadata, keep: boolean) {
     const meta = node.metadata!;
     const tasks = keep ? meta.tasks : meta.tasks?.filter((item) => !sameBinding(item, binding));
+    if (!binding.slotId && (node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Audio)) {
+        const success = patch.status === "success";
+        const metadata = success ? writeMediaResult(meta, patch) : { ...meta, ...patch, mediaRegenerate: keep ? meta.mediaRegenerate : undefined };
+        if (success && !meta.mediaRegenerate && patch.naturalWidth && patch.naturalHeight && !meta.freeResize && node.type === CanvasNodeType.Video) {
+            const size = fitNodeSize(patch.naturalWidth, patch.naturalHeight, node.width, node.height);
+            return { ...node, ...size, position: { x: node.position.x + (node.width - size.width) / 2, y: node.position.y + (node.height - size.height) / 2 }, metadata: { ...metadata, tasks } };
+        }
+        return { ...node, metadata: { ...metadata, tasks } };
+    }
     const images = meta.images?.map((item) => item.id === binding.slotId ? { ...item, ...patch, content: patch.content ?? item.content } : item);
     const texts = meta.texts?.map((item) => item.id === binding.slotId ? { ...item, ...patch, content: patch.content ?? item.content } : item);
     const slots = images ?? texts ?? [];
+    if (texts && binding.slotId && patch.status === "success" && meta.textReplaceIds?.length) {
+        return { ...node, metadata: replaceTextGroup({ ...meta, tasks, texts, status: tasks?.length ? "loading" : "success", errorDetails: undefined }, binding.slotId, patch.content ?? "") };
+    }
     const primaryId = images ? meta.primaryImageId : meta.primaryTextId;
     const selected = slots.find((item) => item.id === primaryId);
     const primary = selected && (selected.status !== "error" || selected.content || ("storageKey" in selected && selected.storageKey)) ? selected : slots.find((item) => item.status === "success");
     const success = patch.status === "success" || slots.some((item) => item.status === "success");
-    const status = tasks?.length && !keep ? "loading" : success ? "success" : "error";
-    const metadata: CanvasNodeMetadata = { ...meta, ...(!binding.slotId ? patch : {}), images, texts, tasks, status, errorDetails: status === "error" ? patch.errorDetails : undefined };
+    const status = tasks?.length && !keep ? "loading" : success && !(texts && patch.status === "error") ? "success" : "error";
+    const metadata: CanvasNodeMetadata = { ...meta, ...(!binding.slotId ? patch : {}), images, texts, tasks, status, textReplaceIds: tasks?.length ? meta.textReplaceIds : undefined, errorDetails: status === "error" ? patch.errorDetails : undefined };
     if (binding.slotId && primary) {
         metadata.content = primary.content;
         const image = images?.find((item) => item.id === primary.id);
@@ -95,7 +110,12 @@ export function useCanvasTasks(session: CanvasSession, cancel: (signal: AbortSig
 
     function removeBinding(binding: Binding) {
         if (!hasBinding(session.getSnapshot().nodes, projectId, binding)) return;
-        setNodes((nodes) => nodes.map((node) => node.id === binding.nodeId ? { ...node, metadata: { ...node.metadata, tasks: node.metadata?.tasks?.filter((entry) => !sameBinding(entry, binding)) } } : node));
+        setNodes((nodes) => nodes.map((node) => {
+            if (node.id !== binding.nodeId || !node.metadata) return node;
+            const tasks = node.metadata.tasks?.filter((entry) => !sameBinding(entry, binding));
+            const failed = node.metadata.status === "error" && !tasks?.length;
+            return { ...node, metadata: { ...node.metadata, tasks, ...(failed && { mediaRegenerate: undefined, textReplaceIds: undefined }) } };
+        }));
     }
 
     function assertOwned(binding: Binding, signal: AbortSignal) {
@@ -109,7 +129,11 @@ export function useCanvasTasks(session: CanvasSession, cancel: (signal: AbortSig
         assertOwned(binding, signal);
         forget(item);
         setNodes((nodes) => nodes.map((node) => node.id === binding.nodeId ? updateRecovered(node, binding, patch, keep) : node));
-        if (kind) emitPluginEvent("result.applied", { projectId, kind, nodeIds: [binding.nodeId], taskId: binding.taskId });
+        if (kind) {
+            emitPluginEvent("result.applied", { projectId, kind, nodeIds: [binding.nodeId], taskId: binding.taskId });
+            const applied = session.getSnapshot().nodes.find((node) => node.id === binding.nodeId);
+            if (!session.tutorial && applied && applied.metadata?.mediaResults) void registerCanvasNodeAsset(applied, "生成");
+        }
     }
 
     function publishFailure(item: LiveTask, signal: AbortSignal, error: unknown, keep: boolean) {
@@ -177,6 +201,18 @@ export function useCanvasTasks(session: CanvasSession, cancel: (signal: AbortSig
     function applied(taskId: string, signal: AbortSignal) {
         const item = live.current.get(taskId);
         if (item?.signal === signal) item.terminal = true;
+    }
+
+    function commitMedia(taskId: string, signal: AbortSignal, commit: () => void) {
+        const item = live.current.get(taskId);
+        if (!item || item.signal !== signal) throw new ModelExecutionError("MODEL_TASK_CONFLICT");
+        // 成功结果和已消费任务必须写在同一份快照中，避免刷新后重复写入。
+        forget(item);
+        try { commit(); }
+        catch (error) {
+            if (hasBinding(session.getSnapshot().nodes, projectId, item.binding)) live.current.set(taskId, item);
+            throw error;
+        }
     }
 
     async function stop(nodeId: string, signal: AbortSignal) {
@@ -271,5 +307,5 @@ export function useCanvasTasks(session: CanvasSession, cancel: (signal: AbortSig
         for (const result of results) if (result.status === "rejected") throw result.reason;
         return results.some((result) => result.status === "fulfilled" && result.value);
     }
-    return { options, finish, restore, stop, canApply, applied };
+    return { options, finish, restore, stop, canApply, applied, commitMedia };
 }

@@ -255,7 +255,7 @@ function SystemPreferencesForm() {
     const { defaults, enabledModels, models } = snapshot.data;
     const value: GenerationPreferencesValue = {
         ...defaultConfig, ...defaults, ...overrides,
-        nodeRegenerateBehavior: overrides.nodeRegenerateBehavior === "overwrite" || overrides.nodeRegenerateBehavior === "new-node"
+        nodeRegenerateBehavior: overrides.nodeRegenerateBehavior === "overwrite" || overrides.nodeRegenerateBehavior === "new-node" || overrides.nodeRegenerateBehavior === "append"
             ? overrides.nodeRegenerateBehavior : defaults.nodeRegenerateBehavior,
         systemPrompt: overrides.systemPrompt ?? defaults.systemPrompt ?? defaults.textSystemPrompt,
         generationOptions: { ...defaults.generationOptions, ...overrides.generationOptions },

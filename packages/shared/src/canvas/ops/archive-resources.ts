@@ -28,6 +28,7 @@ export function visitNodeMedia(node: CanvasNodeData, visit: (resource: NodeMedia
     if (meta.storageKey && (kind === "image" || kind === "video" || kind === "audio")) {
         visit({ collection: kind === "image" ? "images" : "media", key: meta.storageKey }, meta);
     }
+    for (const media of meta.mediaResults ?? []) if (media.storageKey) visit({ collection: "media", key: media.storageKey }, media);
     for (const file of meta.attachments ?? []) visit({ collection: "media", key: file.storageKey }, file);
     for (const image of meta.images ?? []) if (image.storageKey) visit({ collection: "images", key: image.storageKey }, image);
     for (const ref of [...(meta.references ?? []), ...(meta.images ?? []).flatMap((image) => image.generation?.references ?? [])]) if ("storageKey" in ref) visit({ collection: ref.kind === "image" ? "images" : "media", key: ref.storageKey }, ref);
@@ -47,6 +48,9 @@ export function mapCanvasResources<T extends CanvasDocument>(doc: T, map: MapRes
         const kind = builtinTypes.has(node.type) ? node.type : meta.mediaKind;
         if (kind === "image" || kind === "video" || kind === "audio") {
             if (meta.content !== undefined) meta.content = withoutTemporaryUrl(meta.content, !!meta.storageKey, requireFiles);
+        }
+        for (const media of meta.mediaResults ?? []) {
+            if (media.content !== undefined) media.content = withoutTemporaryUrl(media.content, !!media.storageKey, requireFiles);
         }
         for (const image of meta.images ?? []) {
             image.content = withoutTemporaryUrl(image.content, !!image.storageKey, requireFiles);

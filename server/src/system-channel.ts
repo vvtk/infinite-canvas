@@ -25,7 +25,7 @@ export const systemPreferencesSchema = z.object({
     videoGenerateAudio: z.enum(["true", "false"]), videoWatermark: z.enum(["true", "false"]), videoMode: z.enum(["frames", "reference"]),
     audioVoice: z.string().trim().min(1), audioFormat: z.string().trim().min(1),
     audioSpeed: numeric.refine(value => Number(value) >= 0.25 && Number(value) <= 4), audioInstructions: z.string(),
-    reasoningEffort: z.enum(["auto", "low", "medium", "high", "xhigh"]), nodeRegenerateBehavior: z.enum(["new-node", "overwrite"]),
+    reasoningEffort: z.enum(["auto", "low", "medium", "high", "xhigh"]), nodeRegenerateBehavior: z.enum(["new-node", "overwrite", "append"]),
     streamText: z.boolean(), returnBase64: z.boolean(), imageSystemPrompt: z.string(), videoSystemPrompt: z.string(), textSystemPrompt: z.string(),
     generationOptions: generationOptionsSchema.optional(),
     systemPrompt: z.string().optional(),

@@ -50,7 +50,7 @@ function sanitize(value: unknown): Overrides {
 function valid(field: SystemPreferenceKey, value: unknown): value is string {
     if (typeof value !== "string") return false;
     if (field === "reasoningEffort") return ["auto", "low", "medium", "high", "xhigh"].includes(value);
-    if (field === "nodeRegenerateBehavior") return value === "new-node" || value === "overwrite";
+    if (field === "nodeRegenerateBehavior") return value === "new-node" || value === "overwrite" || value === "append";
     return true;
 }
 function preferenceError(error: unknown) {
@@ -127,7 +127,7 @@ export function generationDefaults(config: AiConfig, model: string, capability: 
         if (valid(field, value)) Object.assign(next, { [field]: value });
     }
     const behavior = overrides.nodeRegenerateBehavior ?? defaults?.nodeRegenerateBehavior;
-    next.nodeRegenerateBehavior = behavior === "new-node" || behavior === "overwrite" ? behavior : defaultConfig.nodeRegenerateBehavior;
+    next.nodeRegenerateBehavior = behavior === "new-node" || behavior === "overwrite" || behavior === "append" ? behavior : defaultConfig.nodeRegenerateBehavior;
     return next;
 }
 
