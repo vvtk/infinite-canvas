@@ -3,10 +3,11 @@ import { saveMediaAsset } from "@workbench/services/asset-upload";
 import { nanoid } from "nanoid";
 import { useAgentStore } from "@workbench/stores/use-agent-store";
 import { fitNodeSize } from "@workbench/lib/canvas/canvas-node-size";
-import { audioMetadata, imageMetadata, videoMetadata } from "@workbench/lib/canvas/canvas-node-factory";
+import { audioMetadata, getCanvasNodeCreationSpec, imageMetadata, videoMetadata } from "@workbench/lib/canvas/canvas-node-factory";
 import { toCanvasAssetInput } from "@workbench/lib/asset-utils";
 import { createImageThumbnail } from "@workbench/lib/image-thumbnail";
 import { blobToDataUrl, readImageBlob } from "@workbench/services/image-storage";
+import { CanvasNodeType } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { nextCanvasX } from "@infinite-canvas/shared/canvas/tools/tools";
 import type { CanvasAgentSnapshot } from "@workbench/lib/canvas/canvas-agent-ops";
 import { useAssetStore, type Asset } from "@workbench/stores/use-asset-store";
@@ -67,7 +68,7 @@ export async function runSiteTool(name: SiteToolName, input: SiteToolInput, cont
                 signal.throwIfAborted();
                 const image = useAgentChatStore.getState().threads.filter((thread) => thread.projectId === projectId).flatMap((thread) => thread.items.flatMap((item) => item.images ?? [])).find((image) => image.storageKey === input.storageKey);
                 if (!image) throw new Error("REFERENCE_IMAGE_MISSING");
-                media = { nodeType: "image", title: image.name, ...fitNodeSize(image.width, image.height), metadata: imageMetadata(image) };
+                media = imageNode(image.name, image);
             }
             const current = useAgentStore.getState().canvasContext;
             if (current?.applyOps !== original.applyOps || current.snapshot.projectId !== projectId) throw new Error("CANVAS_CHANGED");
@@ -102,11 +103,16 @@ export async function runSiteTool(name: SiteToolName, input: SiteToolInput, cont
     }
 }
 
+function imageNode(title: string, image: Parameters<typeof imageMetadata>[0]) {
+    const { width, height, metadata } = getCanvasNodeCreationSpec(CanvasNodeType.Image);
+    return { nodeType: CanvasNodeType.Image, title, width, height, metadata: { ...metadata, ...imageMetadata(image) } };
+}
+
 /** 把素材转换为画布新增节点的参数。 */
 function assetNode(asset: Asset) {
     const item = toCanvasAssetInput(asset);
     if (item.kind === "text") return { nodeType: "text" as const, title: item.title, metadata: { content: item.content, status: "success" as const } };
-    if (item.kind === "image") return { nodeType: "image" as const, title: item.title, ...fitNodeSize(item.width, item.height), metadata: imageMetadata(item) };
+    if (item.kind === "image") return imageNode(item.title, item);
     if (item.kind === "video") return { nodeType: "video" as const, title: item.title, ...fitNodeSize(item.width || 640, item.height || 360, 420, 420), metadata: videoMetadata(item) };
     return { nodeType: "audio" as const, title: item.title, metadata: audioMetadata(item) };
 }
