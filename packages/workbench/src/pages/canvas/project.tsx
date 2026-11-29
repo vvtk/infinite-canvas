@@ -1093,9 +1093,11 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
             const tutorialId = event.dataTransfer.getData(WORKFLOW_DRAG_TYPE).trim();
             if (tutorialId && !session.tutorial) {
                 const position = screenToCanvas(event.clientX, event.clientY);
+                const notice = toast.loading("正在插入教程流程…");
                 void prepareCanvasTutorialInsert(tutorialId, position, commandOptions.scope.signal)
                     .then((prepared) => executeCommand(canvasApply, prepared.transaction, { ...commandOptions, signal: prepared.signal }))
-                    .catch((error) => { if (!commandOptions.scope.signal.aborted) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); });
+                    .catch((error) => { if (!commandOptions.scope.signal.aborted) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); })
+                    .finally(() => { toast.dismiss(notice); });
                 return;
             }
             const dragData = event.dataTransfer.getData(CANVAS_ASSET_DRAG_TYPE);
