@@ -2,28 +2,35 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ComponentProps 
 import type { PluginCanvasSideTab } from "@infinite-canvas/plugin-sdk";
 import { canvasInsertAsset } from "@infinite-canvas/plugin-sdk/builtin";
 import { getPluginErrorMessage } from "@infinite-canvas/shared/plugins";
+import { FileText, Image as ImageIcon, Music2, Plus, Video } from "lucide-react";
 import { toast } from "sonner";
+import { ListEmpty } from "@workbench/components/ui/list-empty";
 import { assetKindLabels } from "@workbench/constant/labels";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { resolveCanvasAssetDrag, writeCanvasAssetDrag } from "@workbench/lib/canvas/canvas-asset-transfer";
 import { getPublicCanvasAssetLibrary, subscribePublicCanvasAssetLibrary, type PublicCanvasAssetItem } from "@workbench/lib/canvas/public-asset-library";
+import { canvasThemes } from "@workbench/lib/canvas-theme";
+import { useCloudSession } from "@workbench/services/cloud/runtime";
+import { useThemeStore } from "@workbench/stores/use-theme-store";
 import { SidePanelSearch } from "./search";
 
 export function CanvasPublicAssetsTab({ ctx, view }: ComponentProps<PluginCanvasSideTab["Content"]>) {
+    const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const cloudSession = useCloudSession();
     const adapter = useSyncExternalStore(subscribePublicCanvasAssetLibrary, getPublicCanvasAssetLibrary);
     const [query, setQuery] = useState("");
     const [page, setPage] = useState(1);
     const [retry, setRetry] = useState(0);
     const [items, setItems] = useState<PublicCanvasAssetItem[]>([]);
     const [hasMore, setHasMore] = useState(false);
-    const [loading, setLoading] = useState(false);
-    const [error, setError] = useState("");
+    const [loading, setLoading] = useState(Boolean(adapter));
+    const [failed, setFailed] = useState(false);
     const [insertingId, setInsertingId] = useState<string>();
     const inserting = useRef(false);
     useEffect(() => {
         setItems([]);
         setHasMore(false);
-        setError("");
+        setFailed(false);
         setLoading(Boolean(adapter));
         if (!adapter) return;
         const controller = new AbortController();
@@ -35,8 +42,8 @@ export function CanvasPublicAssetsTab({ ctx, view }: ComponentProps<PluginCanvas
             signal.throwIfAborted();
             setItems(result.items);
             setHasMore(result.hasMore);
-        }).catch((cause) => {
-            if (!signal.aborted) setError(getPluginErrorMessage(cause));
+        }).catch(() => {
+            if (!signal.aborted) setFailed(true);
         }).finally(() => { if (!signal.aborted) setLoading(false); });
         return () => controller.abort();
     }, [adapter, ctx.signal, query, page, retry]);
@@ -61,27 +68,65 @@ export function CanvasPublicAssetsTab({ ctx, view }: ComponentProps<PluginCanvas
         }
     };
 
-    return <div className="flex h-full flex-col gap-2 p-3">
-        <SidePanelSearch placeholder="搜索公共素材" value={query} onChange={(value) => { setQuery(value); setPage(1); }} />
-        <p className="text-xs opacity-60">拖入当前画布或点击插入，将先保存独立私人副本。</p>
-        <div className="min-h-0 flex-1 overflow-y-auto">
-            {!adapter ? <p className="text-xs opacity-60">公共素材库尚未连接</p> : error ? <div role="alert" className="text-xs">
-                {error}<button type="button" className="ml-2 rounded px-2 py-1 hover:bg-black/5 dark:hover:bg-white/10" onClick={() => setRetry((value) => value + 1)}>重试</button>
-            </div> : loading ? <p role="status" className="text-xs opacity-60">正在读取素材…</p> : !items.length ? <p className="text-xs opacity-60">没有找到素材</p> : items.map((item) => <article key={item.id} draggable onDragStart={(event) => {
-                if (adapter.signal.aborted) { event.preventDefault(); return; }
-                writeCanvasAssetDrag(event.dataTransfer, { source: "public", id: item.id });
-            }} className="mb-2 rounded border border-current/10 p-2">
-                {item.coverUrl ? <img src={item.coverUrl} alt="" draggable={false} className="mb-2 max-h-32 w-full rounded object-contain" /> : null}
-                <p className="text-sm font-medium">{item.title}</p>
-                <p className="text-xs opacity-60">{assetKindLabels[item.kind]}</p>
-                {item.description ? <p className="line-clamp-3 text-xs opacity-60">{item.description}</p> : null}
-                <button type="button" disabled={Boolean(insertingId)} onClick={() => void insert(item.id)} className="mt-1 rounded px-2 py-1 text-xs hover:bg-black/5 disabled:opacity-50 dark:hover:bg-white/10">{insertingId === item.id ? "正在准备…" : "插入画布"}</button>
-            </article>)}
+    const emptyText = !adapter
+        ? cloudSession?.userId === null ? "登录后可查看公共素材" : "公共素材库尚未连接"
+        : query.trim() ? "没有找到公共素材" : "暂无公共素材";
+    const pageButtonClass = "rounded px-2 py-1 hover:bg-black/5 disabled:opacity-40 dark:hover:bg-white/10";
+
+    return <div className="flex h-full flex-col">
+        <div className="flex shrink-0 items-center gap-2 px-3 pb-2 pt-1">
+            <SidePanelSearch placeholder="搜索公共素材" value={query} disabled={!adapter}
+                onChange={(value) => { setQuery(value); setPage(1); }} />
         </div>
-        {adapter ? <div className="flex items-center justify-between text-xs">
-            <button type="button" disabled={page === 1 || loading} onClick={() => setPage((value) => value - 1)}>上一页</button>
-            <span>第 {page} 页</span>
-            <button type="button" disabled={!hasMore || loading} onClick={() => setPage((value) => value + 1)}>下一页</button>
+        <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+            {adapter && failed ? <div className="px-1 pt-6 text-center text-xs">
+                <p role="alert">读取公共素材失败</p>
+                <button type="button" className={`${pageButtonClass} mt-2`} onClick={() => setRetry((value) => value + 1)}>重试</button>
+            </div> : adapter && loading ? <p role="status" className="pt-6 text-center text-xs opacity-60">正在读取素材…</p>
+                : !adapter || !items.length ? <ListEmpty text={emptyText} className="pt-16" />
+                : <div className="grid grid-cols-2 gap-2 px-1 pb-2 pt-1">{items.map((item) => <PublicAssetCard
+                    key={item.id} item={item} signal={adapter.signal} insertingId={insertingId}
+                    onInsert={() => void insert(item.id)} />)}</div>}
+        </div>
+        {adapter && (page > 1 || hasMore) ? <div className="flex shrink-0 items-center justify-between border-t px-3 py-1.5 text-xs" style={{ borderColor: theme.node.stroke }}>
+            <button type="button" className={pageButtonClass} disabled={page === 1 || loading} onClick={() => setPage((value) => value - 1)}>上一页</button>
+            <span className="opacity-60">第 {page} 页</span>
+            <button type="button" className={pageButtonClass} disabled={!hasMore || loading} onClick={() => setPage((value) => value + 1)}>下一页</button>
         </div> : null}
     </div>;
+}
+
+const assetIcons = { image: ImageIcon, video: Video, audio: Music2, text: FileText };
+
+function PublicAssetCard({ item, signal, insertingId, onInsert }: {
+    item: PublicCanvasAssetItem; signal: AbortSignal; insertingId?: string; onInsert: () => void;
+}) {
+    const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const [failedCover, setFailedCover] = useState<string>();
+    const cover = item.coverUrl;
+    const Icon = assetIcons[item.kind];
+    return <article draggable onDragStart={(event) => {
+        if (signal.aborted) { event.preventDefault(); return; }
+        writeCanvasAssetDrag(event.dataTransfer, { source: "public", id: item.id });
+    }} className="group min-w-0 overflow-hidden rounded-xl border transition duration-200 hover:-translate-y-0.5 hover:shadow-lg"
+        style={{ borderColor: theme.node.stroke, background: theme.node.panel, color: theme.node.text }}>
+        <div className="relative aspect-square overflow-hidden">
+            {cover && cover !== failedCover ? <img src={cover} alt="" loading="lazy" draggable={false} onError={() => setFailedCover(cover)}
+                className="size-full object-cover transition duration-300 group-hover:scale-[1.04]" />
+                : <div className="grid size-full place-content-center justify-items-center gap-1 text-[11px] opacity-60">
+                    <Icon aria-hidden className="size-6" />
+                    <span>{assetKindLabels[item.kind]}</span>
+                </div>}
+            <button type="button" disabled={Boolean(insertingId)} onClick={onInsert}
+                aria-label={`将「${item.title}」插入画布`} aria-busy={insertingId === item.id} title="插入画布并保存私人副本"
+                className="absolute bottom-2 right-2 grid size-8 place-items-center rounded-full border opacity-0 shadow-sm transition-opacity hover:brightness-110 focus-visible:outline-2 focus-visible:-outline-offset-2 group-hover:opacity-100 group-focus-within:opacity-100 aria-busy:opacity-100 [@media(any-pointer:coarse)]:opacity-100"
+                style={{ background: theme.toolbar.panel, borderColor: theme.node.stroke }}>
+                <Plus aria-hidden className="size-4" />
+            </button>
+        </div>
+        <div className="space-y-0.5 px-2 py-1.5">
+            <p className="truncate text-xs font-semibold" title={item.title}>{item.title}</p>
+            {item.description ? <p className="truncate text-[11px] opacity-70" title={item.description}>{item.description}</p> : null}
+        </div>
+    </article>;
 }
