@@ -34,13 +34,13 @@ async function main(params) {
         const blob = await utils.toBlob(image);
         if (!blob.size || !blob.type.startsWith("image/")) throw new Error("无法读取参考图片");
         const extension = blob.type.split("/")[1].split("+")[0];
-        form.append(frames ? index === 0 ? "first_frame" : "last_frame" : "image[]", blob, "reference-" + (index + 1) + "." + extension);
+        form.append(frames ? index === 0 ? "first_frame" : "last_frame" : "image[]", blob, `reference-${index + 1}.${extension}`);
     }
     for (const [index, video] of videos.entries()) {
-        form.append("video[]", await utils.toBlob(video), "video-" + (index + 1));
+        form.append("video[]", await utils.toBlob(video), `video-${index + 1}`);
     }
     for (const [index, audio] of audios.entries()) {
-        form.append("audio[]", await utils.toBlob(audio), "audio-" + (index + 1));
+        form.append("audio[]", await utils.toBlob(audio), `audio-${index + 1}`);
     }
     const created = await utils.http.post("/videos", form);
     if (typeof created.id !== "string" || !created.id) throw new Error(created.error?.message || "New API 未返回视频任务 ID");

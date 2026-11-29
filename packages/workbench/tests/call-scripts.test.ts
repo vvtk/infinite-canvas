@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { lexer, walkTokens } from "marked";
 import { builtinCallScripts } from "@infinite-canvas/model-runtime/call-scripts/builtin";
 import type { CallScript } from "@infinite-canvas/shared/models";
+import { defaultCallScriptId } from "../src/lib/model-utils";
 
 // 只运行真实脚本 main；网络、流事件与素材转换使用固定样例，不需要账号。
 // 协议依据与测试范围见 apps/docs/content/docs/development/call-scripts.mdx「输入输出测试」。
@@ -15,6 +16,7 @@ const imageData = "data:image/png;base64,AA==";
 const videoData = "data:video/mp4;base64,AA==";
 const audioData = "data:audio/wav;base64,AA==";
 const imageBlob = new Blob(["image"], { type: "image/png" });
+const lastImageBlob = new Blob(["last-image"], { type: "image/png" });
 const videoBlob = new Blob(["video"], { type: "video/mp4" });
 const audioBlob = new Blob(["audio"], { type: "audio/mpeg" });
 const bearer = { Authorization: "Bearer test-key" };
@@ -101,7 +103,9 @@ async function checkCase(script: CallScript, sample: Case) {
                 onDelta: (text: string) => deltas.push(text),
                 toBlob: async (source: string) => {
                     assert.ok([imageUrl, lastImageUrl, videoUrl, audioUrl].includes(source), "未知参考素材");
-                    return source === videoUrl ? videoBlob : source === audioUrl ? audioBlob : imageBlob;
+                    if (source === videoUrl) return videoBlob;
+                    if (source === audioUrl) return audioBlob;
+                    return source === lastImageUrl ? lastImageBlob : imageBlob;
                 },
                 toDataUrl: async (source: string) => {
                     assert.ok([imageUrl, lastImageUrl, imageData, "blob:image", "blob:video", "blob:audio"].includes(source), "未知素材输入");
@@ -884,6 +888,34 @@ for (const response of [{ status: "expired" }, { status: "done", video: { url: v
         result: { status: "failed" },
     });
 }
+
+test("Muse 视频默认脚本沿用旧版首尾帧和多图参考协议", async (context) => {
+    const scriptId = defaultCallScriptId("muse-video", "video");
+    assert.equal(scriptId, "openai-multimodal-video");
+    const script = builtinCallScripts.find((item) => item.id === scriptId);
+    assert.ok(script);
+    const first = { name: "ref.png", type: "image/png", text: "image" };
+    const last = { name: "ref.png", type: "image/png", text: "last-image" };
+    for (const { mode, images, fields } of [
+        { mode: "frames", images: [imageUrl, lastImageUrl], fields: [["first_frame", first], ["images", first], ["last_frame", last], ["images", last]] },
+        { mode: "reference", images: [imageUrl, lastImageUrl, imageUrl], fields: [["image[]", first], ["images", first], ["image[]", last], ["images", last], ["image[]", first], ["images", first]] },
+    ]) {
+        await context.test(mode === "frames" ? "两张图按首尾帧顺序提交" : "多图参考按添加顺序提交", () => checkCase(script, {
+            name: mode,
+            input: { model: "muse-video", images, options: { mode } },
+            steps: [{
+                method: "post", url: root + "/v1/videos", headers: bearer,
+                data: [
+                    ["model", "muse-video"], ["prompt", "测试提示词"], ["seconds", "6"], ["size", "1280x720"],
+                    ["resolution_name", "720p"], ["generate_audio", "true"], ["watermark", "false"], ["mode", mode], ["ratio", "16:9"],
+                    ...fields,
+                ],
+                response: { id: "task-1", status: "queued" },
+            }],
+            result: { id: "task-1" },
+        }));
+    }
+});
 
 test("每个内置脚本都有独立输入输出样例，且 ID 不重复", () => {
     const actual = builtinCallScripts.map((script) => script.id).sort();

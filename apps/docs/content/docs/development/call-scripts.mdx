@@ -26,7 +26,7 @@ description: 从零写一个调用脚本，把任意模型服务接入无限画�
 
 视频脚本首行可写 `// @videoMaxSeconds 10`。整数上限必须在现有 4–30 秒范围内；未声明或声明无效时使用原有 30 秒上限。视频设置面板按所选模型的调用源码限制滑块和输入框，提交请求及共用模型运行时再次限制秒数，不改写已保存的偏好值。切换调用方式后重新读取声明。
 
-[Muse v1 示例源码](/examples/muse-video.js) 与内置「Muse v1 协议视频」一致。系统渠道的 `muse-video` 未指定脚本时默认使用它。私人渠道已保存其他调用方式时，可在模型设置中改选「Muse v1 协议视频」。渠道地址填写 New API 网关地址（包含 `/v1`），密钥由渠道配置提供。创建调用 `utils.http.post("/videos", FormData)` 返回 `{ id }`；宿主带 `taskId` 再次调用时查询任务，完成后使用同一鉴权客户端读取 `/videos/{id}/content` 并返回 Blob。首尾帧、多图、视频和音频均从 `params` 与 `utils.toBlob` 读取，不依赖旧版全局变量或脚本内轮询。
+[Muse v1 示例源码](/examples/muse-video.js) 提供固定 10 秒上限的自定义脚本。系统渠道的 `muse-video` 未指定脚本时使用内置「Videos 扩展协议视频」，沿用旧版首尾帧及多图字段。私人渠道已保存其他调用方式时，可在模型设置中选择「Videos 扩展协议视频」。以下说明适用于自定义脚本。渠道地址填写 New API 网关地址（包含 `/v1`），密钥由渠道配置提供。创建调用 `utils.http.post("/videos", FormData)` 返回 `{ id }`；宿主带 `taskId` 再次调用时查询任务，完成后使用同一鉴权客户端读取 `/videos/{id}/content` 并返回 Blob。首尾帧、多图、视频和音频均从 `params` 与 `utils.toBlob` 读取，不依赖旧版全局变量或脚本内轮询。
 
 该样例需要 New API 已启用 Muse2API 渠道及成品下载；实际网关与模型服务仍需联调验收。
 
