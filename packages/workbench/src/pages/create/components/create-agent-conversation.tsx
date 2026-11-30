@@ -10,6 +10,7 @@ import { collectCreateAgentImages, type CreateAgentImage } from "../create-agent
 import type { ReferenceImage } from "@workbench/types/image";
 import { getAgentUsage } from "@workbench/lib/agent/agent-chat-usage";
 import { CreateEntry, type CreateEntryActions } from "./create-entry";
+import { ImageThumbnail } from "@workbench/components/image-thumbnail";
 import { Shimmer } from "@workbench/components/ai-elements/shimmer";
 import { Message, MessageContent, MessageResponse } from "@workbench/components/ai-elements/message";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "@workbench/components/ai-elements/reasoning";
@@ -96,7 +97,22 @@ function AgentItem({ item, logs, config, actions, referencePicker, onConfirmGene
     onConfirmGeneration: (item: Extract<CreateAgentItem, { role: "tool" }>, overrides: Partial<AiConfig>) => Promise<void>;
     onRejectGeneration: (item: Extract<CreateAgentItem, { role: "tool" }>) => void;
 }) {
-    if (item.role === "user") return <Message from="user" className="max-w-[85%]"><MessageContent className="whitespace-pre-wrap break-words text-[15px] leading-7">{item.text}</MessageContent></Message>;
+    if (item.role === "user") return (
+        <Message from="user" className="max-w-[85%]">
+            {item.references?.length ? (
+                <div role="group" aria-label="消息参考图" className="flex flex-wrap justify-end gap-2">
+                    {item.references.map((reference) => (
+                        <button key={reference.id} type="button" className="size-16 max-w-full cursor-zoom-in overflow-hidden rounded-xl bg-muted transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={`查看参考图 ${reference.name}`} onClick={() => actions.onPreviewReference(reference, item.references)}>
+                            {reference.storageKey
+                                ? <ImageThumbnail storageKey={reference.storageKey} alt={reference.name} className="size-full" />
+                                : <img src={reference.url || reference.dataUrl} alt={reference.name} className="size-full object-cover" />}
+                        </button>
+                    ))}
+                </div>
+            ) : null}
+            <MessageContent className="whitespace-pre-wrap break-words text-[15px] leading-7">{item.text}</MessageContent>
+        </Message>
+    );
     if (item.role === "error") return <p role="status" className="text-sm leading-6 text-muted-foreground">{item.text}</p>;
     if (item.role === "notice") return (
         <div className="rounded-lg border border-dashed px-3 py-2 text-xs leading-5 text-muted-foreground">
