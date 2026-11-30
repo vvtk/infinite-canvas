@@ -5,13 +5,16 @@ import { channelWrites, getModelConfigIssue, resolveModelRequestConfig, type AiC
 import { callScriptsReady } from "@workbench/stores/use-call-script-store";
 import type { AgentTokenUsage } from "@workbench/lib/agent/agent-chat-usage";
 import { runModelCall } from "@workbench/services/api/model-plugin";
-import { hasToolCall, type ModelMessage } from "ai";
+import { hasToolCall, type FilePart, type ModelMessage } from "ai";
 import type { TextAgentResult } from "@workbench/services/api/text-agent";
 import type { ReferenceImage } from "@workbench/types/image";
 import { agentTitle, deleteAgentThread, readAgentThreads, saveAgentThread, type CreateAgentItem, type CreateAgentThread } from "@workbench/services/create/agent-logs";
+import { readImageBlob } from "@workbench/services/image-storage";
+import type { CreateLog } from "@workbench/services/create/logs";
 import { createAgentSystemPrompt, createCreateAgentTools } from "./create-agent-tools";
+import { collectCreateAgentImages, referenceSource } from "./create-agent-images";
 
-type SendOptions = { references: ReferenceImage[] };
+type SendOptions = { references: ReferenceImage[]; logs: CreateLog[] };
 type RunOptions = SendOptions & { visible?: boolean; notice?: string };
 
 function usageOf(usage: { inputTokens?: number; outputTokens?: number; outputTokenDetails?: { reasoningTokens?: number }; inputTokenDetails?: { cacheReadTokens?: number } }): AgentTokenUsage {
@@ -83,14 +86,9 @@ export function useCreateAgent({ config, openConfigDialog }: {
         const current = threadsRef.current.find((item) => item.id === sessionId);
         const entry: CreateAgentItem = options.visible === false
             ? { id: nanoid(), role: "notice", text: options.notice || "继续执行后续步骤。", createdAt: Date.now() }
-            : { id: nanoid(), role: "user", text, createdAt: Date.now() };
-        const items: CreateAgentItem[] = [...(current?.items ?? []), entry];
-        // 参考图沿用画布 Agent 的文件消息格式，由文本 Agent 按存储键读取原图。
-        const attachments = options.references.flatMap((reference) => {
-            const data = reference.storageKey || reference.url || reference.dataUrl;
-            return data ? [{ type: "file" as const, data, mediaType: reference.type || "image/*" }] : [];
-        });
-        const message: ModelMessage = { role: "user", content: attachments.length ? [{ type: "text", text }, ...attachments] : text };
+            : { id: nanoid(), role: "user", text, createdAt: Date.now(), references: options.references };
+        const items = [...(current?.items ?? []), entry];
+        const message: ModelMessage = { role: "user", content: text };
         const messages = [...(current?.messages ?? []), message];
         const now = Date.now();
         const thread: CreateAgentThread = {
@@ -126,11 +124,60 @@ export function useCreateAgent({ config, openConfigDialog }: {
             const requestConfig = resolveModelRequestConfig(config, config.textModel);
             requestConfig.systemPrompt = generationSystemPrompt(config, config.textModel, "text");
             requestConfig.reasoningEffort = requestConfig.agentSettings?.reasoningEffort ?? config.reasoningEffort;
+            const images = collectCreateAgentImages(sessionId, items, options.logs);
+            const attachments = new Map<string, { name: string; part: FilePart }>();
+            const loadImage = async (reference: ReferenceImage, imageSignal = signal) => {
+                const source = referenceSource(reference);
+                if (!source) return null;
+                try {
+                    const blob = await readImageBlob(reference.storageKey, reference.url || reference.dataUrl, { signal: imageSignal });
+                    const data = new Uint8Array(await blob.arrayBuffer());
+                    imageSignal.throwIfAborted();
+                    const part: FilePart = { type: "file", data, mediaType: blob.type.startsWith("image/") ? blob.type : reference.type || "image/*" };
+                    return { name: reference.name, part };
+                } catch {
+                    imageSignal.throwIfAborted();
+                    return null;
+                }
+            };
+            const missing: string[] = [];
+            if (entry.role === "user") {
+                const loaded = await Promise.all(options.references.map((reference) => loadImage(reference)));
+                options.references.forEach((reference, index) => {
+                    const image = images.find((image) => referenceSource(image.reference) === referenceSource(reference));
+                    const attachment = loaded[index];
+                    if (image && attachment) attachments.set(image.reference.id, attachment);
+                    else missing.push(reference.name);
+                });
+                if (missing.length) {
+                    const notice: CreateAgentItem = { id: nanoid(), role: "notice", text: `部分参考图无法读取：${missing.join("、")}。请重新添加或换图。`, createdAt: Date.now() };
+                    update([...latest.items, notice]);
+                }
+            }
             const result = await runModelCall<TextAgentResult>({
                 capability: "text",
                 script: requestConfig.script,
                 config: requestConfig,
-                tools: createCreateAgentTools(),
+                tools: createCreateAgentTools(images, async ({ reference }, abortSignal) => {
+                    if (attachments.has(reference.id)) return true;
+                    const attachment = await loadImage(reference, abortSignal);
+                    if (!attachment) return false;
+                    attachments.set(reference.id, attachment);
+                    return true;
+                }),
+                // Chat Completions 工具响应会转换为文字。图片放在当轮用户消息里，原件不写入消息历史。
+                mapAgentStepMessages: (messages, includeAttachments) => {
+                    if (!attachments.size && !missing.length) return messages;
+                    const index = messages.findLastIndex((entry) => entry.role === "user");
+                    if (index < 0) return messages;
+                    const content = [{ type: "text" as const, text }];
+                    if (includeAttachments && missing.length) content.push({ type: "text", text: `以下参考图没有读到原件：${missing.join("、")}。` });
+                    return messages.map((entry, at) => at !== index ? entry : {
+                        role: "user", content: includeAttachments ? [...content, ...[...attachments.entries()].flatMap(([id, { name, part }]) => [
+                            { type: "text" as const, text: `参考图片 ${name}（ID: ${id}）` }, part,
+                        ])] : text,
+                    });
+                },
                 stopWhen: hasToolCall("generate_image", "generate_video", "generate_audio"),
                 messages: [{ role: "system", content: [createAgentSystemPrompt, requestConfig.systemPrompt].filter(Boolean).join("\n\n") }, ...messages],
                 contextTokens: latest.contextTokens,
@@ -198,7 +245,7 @@ export function useCreateAgent({ config, openConfigDialog }: {
             if (typeof result === "string" || !result.messages) throw new Error("TEXT_TOOLS_UNSUPPORTED");
             signal.throwIfAborted();
             const lastUser = latest.items.findLastIndex((item) => item.role === "user");
-            const responded = latest.items.slice(lastUser + 1).some((item) => item.role === "tool" || item.role === "notice" || item.role === "assistant" && item.text.trim());
+            const responded = latest.items.slice(lastUser + 1).some((item) => item.role === "tool" || item.role === "assistant" && item.text.trim());
             if (!responded) {
                 latest = { ...latest, items: [...latest.items, { id: nanoid(), role: "error", text: "模型本次没有返回内容，请重试或更换文本模型。", createdAt: Date.now() }] };
                 commit(latest, true);

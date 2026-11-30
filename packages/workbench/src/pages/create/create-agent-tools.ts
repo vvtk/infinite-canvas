@@ -2,6 +2,7 @@ import { tool, zodSchema, type ToolSet } from "ai";
 import { z } from "zod";
 import { toolDescriptions, toolInputSchemas } from "@infinite-canvas/shared/canvas/tools/schemas";
 import { runSiteTool } from "@workbench/lib/agent/agent-site-tools";
+import { describeAgentImage, type CreateAgentImage } from "./create-agent-images";
 
 const siteSchemas = {
     canvas_list_models: toolInputSchemas.canvas_list_models,
@@ -40,8 +41,23 @@ const audioParams = {
     speed: z.string().optional().describe("语速，如 1、1.25"),
 };
 
-export function createCreateAgentTools(): ToolSet {
+export function createCreateAgentTools(images: CreateAgentImage[], viewImage: (image: CreateAgentImage, signal?: AbortSignal) => Promise<boolean>): ToolSet {
     return {
+        list_session_images: tool({
+            description: "列出当前会话上传的图片和生成结果的图片 ID、来源、时间及批次内序号。由新到旧排列，生成序号与页面一致。",
+            inputSchema: zodSchema(z.object({})),
+            execute: async () => ({ ok: true, images: images.map(describeAgentImage) }),
+        }),
+        view_session_image: tool({
+            description: "按当前会话的图片 ID 查看实际图片。需要分析历史上传图或生成图时使用。",
+            inputSchema: zodSchema(z.object({ imageId: z.string().min(1) })),
+            execute: async ({ imageId }, { abortSignal }) => {
+                const image = images.find(({ reference }) => reference.id === imageId);
+                if (!image) return { ok: false, error: "找不到该图片，请用 list_session_images 核对编号。" };
+                if (!await viewImage(image, abortSignal)) return { ok: false, error: "原图无法读取，请让用户重新添加或改用其他图片。" };
+                return { ok: true, image: describeAgentImage(image) };
+            },
+        }),
         generate_image: tool({
             description: "准备一次图片生成：只创建待确认的生成卡片，不会立即生成。prompt 写清楚要生成的内容；可以按需求给出 quality、ratio、scale、count 作为卡片默认值（例如九宫格表情包用 1:1、9 张），用户仍可在卡片里修改模型和参数。判断出要生成什么时直接调用，不要为可调细节先追问用户。",
             inputSchema: zodSchema(z.object({ prompt: z.string().min(1), ...imageParams })),
@@ -101,4 +117,4 @@ export function createCreateAgentTools(): ToolSet {
     };
 }
 
-export const createAgentSystemPrompt = "你是创作页的创作助手。用户随消息附带的图片可直接查看。用户只要求分析或描述图片时，直接根据图片回答。用户要求生成时，先判断要图片、视频还是音频，再调用对应工具：generate_image、generate_video、generate_audio。这些工具只创建待确认的生成卡片，不会立即生成；调用时可按需求给出参数作为卡片默认值（图片 quality/ratio/scale/count，视频 ratio/resolution/seconds，音频 voice/format/speed），用户仍可在卡片里修改。调用后请用户确认卡片里的模型和参数，不要声称已经生成或已经提交。能判断出要生成什么时，立即调用对应工具创建卡片，不要先追问再创建——卡片本身就是确认步骤，用户确认并生成完成后会自动继续执行后续步骤，不要要求用户再发消息催你继续。风格、数量、比例、分辨率、参考图等细节都能在卡片里调整，不要为这些可调项反问用户；只有连要画什么或生成什么都不清楚时，才简短追问一句。遇到需要多个步骤完成的任务，先用 update_plan 列出步骤；之后每开始或完成一个步骤就再次调用 update_plan 提交完整的步骤列表，让新的规划卡片出现在当前进度位置，不要回头改写之前的规划。还没完成的步骤不要标成 completed。生成卡片等待确认期间不要再输出文字或调用其他工具，直接结束本次回复；用户确认或拒绝后会自动继续。页面上的参考图会随生成卡片自动带入，不需要让用户重新上传。需要模型列表用 list_models，需要现成提示词用 search_prompts 搜索，需要保存素材用 add_asset。工具生成的内容会自动出现在创作记录中，不要编造没有返回的结果或链接。工具失败时说明下一步建议，不要暴露密钥和内部错误。用中文回答，保持简洁。";
+export const createAgentSystemPrompt = "你是创作页的创作助手。用户随消息附带的图片可直接查看。用 list_session_images 查找当前会话之前上传和生成的图片，需要了解其实际内容时用 view_session_image。用户只要求分析或描述图片时，直接根据图片回答。用户要求生成时，先判断要图片、视频还是音频，再调用对应工具：generate_image、generate_video、generate_audio。这些工具只创建待确认的生成卡片，不会立即生成；调用时可按需求给出参数作为卡片默认值（图片 quality/ratio/scale/count，视频 ratio/resolution/seconds，音频 voice/format/speed），用户仍可在卡片里修改。调用后请用户确认卡片里的模型和参数，不要声称已经生成或已经提交。能判断出要生成什么时，立即调用对应工具创建卡片，不要先追问再创建——卡片本身就是确认步骤，用户确认并生成完成后会自动继续执行后续步骤，不要要求用户再发消息催你继续。风格、数量、比例、分辨率、参考图等细节都能在卡片里调整，不要为这些可调项反问用户；只有连要画什么或生成什么都不清楚时，才简短追问一句。遇到需要多个步骤完成的任务，先用 update_plan 列出步骤；之后每开始或完成一个步骤就再次调用 update_plan 提交完整的步骤列表，让新的规划卡片出现在当前进度位置，不要回头改写之前的规划。还没完成的步骤不要标成 completed。生成卡片等待确认期间不要再输出文字或调用其他工具，直接结束本次回复；用户确认或拒绝后会自动继续。页面上的参考图会随生成卡片自动带入，不需要让用户重新上传。需要模型列表用 list_models，需要现成提示词用 search_prompts 搜索，需要保存素材用 add_asset。工具生成的内容会自动出现在创作记录中，不要编造没有返回的结果或链接。工具失败时说明下一步建议，不要暴露密钥和内部错误。用中文回答，保持简洁。";

@@ -33,6 +33,7 @@ import { greeting } from "@workbench/lib/greeting";
 import { createSessionId, createSessions, mergeSessions, sessionIdOf, sessionLogs, type AudioLog, type CreateKind, type CreateLog, type CreateMode, type ImageLog, type VideoLog } from "@workbench/services/create/logs";
 import { agentSession, type CreateAgentItem } from "@workbench/services/create/agent-logs";
 import { useCreateAgent } from "./use-create-agent";
+import { generationImageId, generationImageNumber } from "./create-agent-images";
 import { CreateAgentConversation } from "./components/create-agent-conversation";
 import { CreateComposer } from "./components/create-composer";
 import { CreateEntry, type CreateEntryActions } from "./components/create-entry";
@@ -244,7 +245,6 @@ export default function CreatePage() {
             const stored = pageSignal.current.signal.aborted ? null : kind === "image" ? await storage.imageRecords.getItem<ImageLog>(logId)
                 : kind === "video" ? await storage.videoRecords.getItem<VideoLog>(logId)
                     : await storage.audioRecords.getItem<AudioLog>(logId);
-            const image = kind === "image" ? (stored as ImageLog | null)?.images?.[0] : undefined;
             const label = kind === "image" ? "图片" : kind === "video" ? "视频" : "音频";
             const imageLog = stored as ImageLog | null;
             const videoLog = stored as VideoLog | null;
@@ -257,11 +257,15 @@ export default function CreatePage() {
             // 先把卡片状态落盘，再启动续跑；续跑会以当前会话为快照，晚到的状态更新会被旧快照覆盖。
             patch((current) => ({ ...current, status: "done" }));
             if (!pageSignal.current.signal.aborted && (completed || failed)) {
-                const references = completed && image ? [{ id: image.id, name: "生成结果.png", type: image.mimeType, storageKey: image.storageKey, ...(image.storageKey ? {} : { dataUrl: image.dataUrl }) }] : item.references ?? [];
+                const results = kind === "image" && imageLog ? imageLog.images.map((image, index) => ({
+                    id: generationImageId(imageLog.id, image.id), number: generationImageNumber(imageLog, image.id, index),
+                })) : [];
+                const resultNote = results.length ? `本批生成图：${JSON.stringify(results)}。需要查看内容时调用 view_session_image。` : "";
                 const note = completed
-                    ? `用户已确认并完成了这次${label}生成，结果已写入创作记录${image ? "，生成结果已作为参考图带入" : ""}。请继续执行规划中的后续步骤；需要继续生成时直接创建新的待确认卡片。`
+                    ? `用户已确认并完成了这次${label}生成，结果已写入创作记录。${resultNote}请继续执行规划中的后续步骤；需要继续生成时直接创建新的待确认卡片。`
                     : `用户确认了这次${label}生成，但生成失败了${failureMessage ? `：${failureMessage}` : ""}。请向用户说明原因并给出可执行的下一步（调整参数、更换模型或重试）；需要重试时重新创建待确认卡片，不要声称已经生成。`;
-                void agent.continueGeneration(agentThread.id, note, { references });
+                const logs = stored ? [...entries.filter((entry) => entry.id !== logId), { ...stored, kind } as CreateLog] : entries;
+                void agent.continueGeneration(agentThread.id, note, { references: [], logs });
             }
         } catch (error) {
             console.error("[create-agent] confirm generation", error);
@@ -275,7 +279,7 @@ export default function CreatePage() {
         const note = "用户拒绝了这个生成卡片，没有生成任何内容。请根据用户意图调整提示词、参数或方式；需要时可以重新创建待确认卡片，或先询问用户。";
         // 先写入拒绝状态，避免续跑用旧快照把卡片覆盖回待确认。
         patch((current) => ({ ...current, status: "rejected" }));
-        void agent.continueGeneration(agentThread.id, note, { references: item.references ?? [] });
+        void agent.continueGeneration(agentThread.id, note, { references: [], logs: entries });
     };
 
     // 发送成功后输入框整体清空；本次生成使用清空前的参考图。
@@ -291,7 +295,7 @@ export default function CreatePage() {
             const text = prompt;
             const sent = references;
             clearComposer();
-            void agent.send(activeSessionId, text, { references: sent });
+            void agent.send(activeSessionId, text, { references: sent, logs: entries });
             return;
         }
         void runGeneration(type, prompt, clearComposer);

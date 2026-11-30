@@ -22,6 +22,7 @@ export type RunPluginArgs = {
     messages?: unknown[];
     tools?: ToolSet;
     stopWhen?: StopCondition<any, any>;
+    mapAgentStepMessages?: (messages: ModelMessage[], includeAttachments: boolean) => ModelMessage[];
     onAgentStepStart?: () => void;
     onAgentStepEnd?: GenerateTextOnStepEndCallback<ToolSet>;
     onAgentEvent?: (event: TextStreamPart<ToolSet>) => void;
