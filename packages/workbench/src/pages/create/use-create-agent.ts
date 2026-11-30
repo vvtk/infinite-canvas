@@ -5,13 +5,13 @@ import { channelWrites, getModelConfigIssue, resolveModelRequestConfig, type AiC
 import { callScriptsReady } from "@workbench/stores/use-call-script-store";
 import type { AgentTokenUsage } from "@workbench/lib/agent/agent-chat-usage";
 import { runModelCall } from "@workbench/services/api/model-plugin";
-import { hasToolCall, type FilePart, type ModelMessage } from "ai";
+import type { FilePart, ModelMessage } from "ai";
 import type { TextAgentResult } from "@workbench/services/api/text-agent";
 import type { ReferenceImage } from "@workbench/types/image";
 import { agentTitle, deleteAgentThread, readAgentThreads, saveAgentThread, type CreateAgentItem, type CreateAgentThread } from "@workbench/services/create/agent-logs";
 import { readImageBlob } from "@workbench/services/image-storage";
 import type { CreateLog } from "@workbench/services/create/logs";
-import { createAgentSystemPrompt, createCreateAgentTools } from "./create-agent-tools";
+import { createAgentSystemPrompt, createCreateAgentTools, isGenerationConfirmation } from "./create-agent-tools";
 import { collectCreateAgentImages, referenceSource } from "./create-agent-images";
 
 type SendOptions = { references: ReferenceImage[]; logs: CreateLog[] };
@@ -164,7 +164,7 @@ export function useCreateAgent({ config, openConfigDialog }: {
                     if (!attachment) return false;
                     attachments.set(reference.id, attachment);
                     return true;
-                }),
+                }, [...attachments.keys()]),
                 // Chat Completions 工具响应会转换为文字。图片放在当轮用户消息里，原件不写入消息历史。
                 mapAgentStepMessages: (messages, includeAttachments) => {
                     if (!attachments.size && !missing.length) return messages;
@@ -178,7 +178,7 @@ export function useCreateAgent({ config, openConfigDialog }: {
                         ])] : text,
                     });
                 },
-                stopWhen: hasToolCall("generate_image", "generate_video", "generate_audio"),
+                stopWhen: ({ steps }) => steps.at(-1)?.toolResults.some(({ output }) => isGenerationConfirmation(output)) ?? false,
                 messages: [{ role: "system", content: [createAgentSystemPrompt, requestConfig.systemPrompt].filter(Boolean).join("\n\n") }, ...messages],
                 contextTokens: latest.contextTokens,
                 signal,
@@ -210,17 +210,22 @@ export function useCreateAgent({ config, openConfigDialog }: {
                     } else if (event.type === "tool-call") {
                         // 每次 update_plan 都在当前时间线位置新增一张规划卡片，不回头改写之前的计划。
                         const id = nanoid();
-                        const draft = event.toolName === "generate_image" || event.toolName === "generate_video" || event.toolName === "generate_audio";
                         toolItemIds.set(event.toolCallId, id);
-                        update([...latest.items, { id, role: "tool", toolName: event.toolName, input: event.input, status: "running", createdAt: Date.now(), references: draft ? options.references : undefined }]);
+                        update([...latest.items, { id, role: "tool", toolName: event.toolName, input: event.input, status: "running", createdAt: Date.now() }]);
                         commit(latest, true);
                     } else if (event.type === "tool-result") {
                         const id = toolItemIds.get(event.toolCallId);
                         if (!id) return;
-                        const output = event.output && typeof event.output === "object" ? event.output as { ok?: boolean; status?: string } : null;
-                        const failed = Boolean(output && output.ok === false);
-                        const waiting = output?.status === "awaiting_confirmation";
-                        update(latest.items.map((item) => item.id === id && item.role === "tool" ? { ...item, status: failed ? "failed" : waiting ? "waiting" : "done", output: safeOutput(event.output) } : item));
+                        const output = event.output;
+                        const failed = output && typeof output === "object" && "ok" in output && output.ok === false;
+                        const waiting = isGenerationConfirmation(output);
+                        const references = waiting ? output.referenceIds?.flatMap((referenceId) => {
+                            const image = images.find(({ reference }) => reference.id === referenceId);
+                            return image ? [image.reference] : [];
+                        }) : undefined;
+                        update(latest.items.map((item) => item.id === id && item.role === "tool"
+                            ? { ...item, status: failed ? "failed" : waiting ? "waiting" : "done", references, output: safeOutput(output) }
+                            : item));
                         commit(latest, true);
                     } else if (event.type === "tool-error") {
                         const id = toolItemIds.get(event.toolCallId);

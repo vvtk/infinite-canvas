@@ -220,8 +220,13 @@ export default function CreatePage() {
         else await generation.generateAudio(options);
     };
 
+    const changeCardReferences = (itemId: string, references: ReferenceImage[]) => {
+        if (!agentThread || agentRunning) return;
+        agent.patchItem(agentThread.id, itemId, (item) => item.role === "tool" && item.status === "waiting" ? { ...item, references } : item);
+    };
+
     const confirmAgentGeneration = async (item: Extract<CreateAgentItem, { role: "tool" }>, overrides: Partial<AiConfig>) => {
-        if (!agentThread) return;
+        if (!agentThread || agentRunning || item.status !== "waiting") return;
         const input = item.input && typeof item.input === "object" && "prompt" in item.input ? (item.input as { prompt?: unknown }).prompt : "";
         const text = typeof input === "string" ? input.trim() : "";
         if (!text) return;
@@ -231,10 +236,23 @@ export default function CreatePage() {
         patch((current) => ({ ...current, status: "generating" }));
         let logId: string | undefined;
         const options = {
-            prompt: text, sessionId: agentThread.id, references: item.references ?? [], overrides,
+            prompt: text, sessionId: agentThread.id, references: kind === "audio" ? [] : item.references ?? [], overrides,
             onLog: (log: CreateLog) => { logId = log.id; patch((current) => ({ ...current, logId: log.id })); },
         };
         try {
+            const signal = pageAbort();
+            const missing = await Promise.all(options.references.map(async (reference) => {
+                if (!reference.storageKey) return null;
+                try { await readReference(reference, signal); return null; }
+                catch { signal.throwIfAborted(); return reference.name; }
+            }));
+            signal.throwIfAborted();
+            const names = missing.filter(Boolean);
+            if (names.length) {
+                patch((current) => ({ ...current, status: "waiting" }));
+                toast.error(`参考图无法读取：${names.join("、")}。请移除后选择其他图片。`, workbenchMessageOptions.error);
+                return;
+            }
             if (kind === "image") await generation.generateImage(options);
             else if (kind === "video") await generation.generateVideo(options);
             else await generation.generateAudio(options);
@@ -521,7 +539,7 @@ export default function CreatePage() {
                                 </div>
                             </div>
                             {agentThread ? (
-                                <CreateAgentConversation thread={agentThread} logs={entries} actions={actions} running={agentRunning} agentMode={type === "agent"} compacting={agent.compacting} contextWindow={contextWindow} config={generationConfig} onConfirmGeneration={confirmAgentGeneration} onRejectGeneration={rejectAgentGeneration} />
+                                <CreateAgentConversation thread={agentThread} logs={entries} actions={actions} running={agentRunning} agentMode={type === "agent"} compacting={agent.compacting} contextWindow={contextWindow} config={generationConfig} onChangeReferences={changeCardReferences} onConfirmGeneration={confirmAgentGeneration} onRejectGeneration={rejectAgentGeneration} />
                             ) : (
                                 <div className="flex flex-col gap-10">
                                     {entries.map((log) => <CreateEntry key={log.id} log={log} actions={actions} />)}

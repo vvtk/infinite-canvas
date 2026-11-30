@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { ArrowDownLeft, ArrowUpRight, Brain, Database, Gauge, CheckCircle2, Circle, CircleDot, Sparkles } from "lucide-react";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import type { CreateLog } from "@workbench/services/create/logs";
@@ -6,6 +6,8 @@ import type { CreateAgentItem, CreateAgentThread } from "@workbench/services/cre
 import type { AiConfig } from "@workbench/stores/use-config-store";
 import { CreateAgentGenerationCard } from "./create-agent-generation-card";
 import { readPlanSteps } from "../create-agent-plan";
+import { collectCreateAgentImages, type CreateAgentImage } from "../create-agent-images";
+import type { ReferenceImage } from "@workbench/types/image";
 import { getAgentUsage } from "@workbench/lib/agent/agent-chat-usage";
 import { CreateEntry, type CreateEntryActions } from "./create-entry";
 import { Shimmer } from "@workbench/components/ai-elements/shimmer";
@@ -27,7 +29,7 @@ const toolLabels: Record<string, string> = {
 
 const numberFormat = new Intl.NumberFormat("zh-CN");
 
-export function CreateAgentConversation({ thread, logs, actions, running, agentMode, compacting, contextWindow, config, onConfirmGeneration, onRejectGeneration }: {
+export function CreateAgentConversation({ thread, logs, actions, running, agentMode, compacting, contextWindow, config, onChangeReferences, onConfirmGeneration, onRejectGeneration }: {
     thread: CreateAgentThread;
     logs: CreateLog[];
     actions: CreateEntryActions;
@@ -38,7 +40,10 @@ export function CreateAgentConversation({ thread, logs, actions, running, agentM
     config: AiConfig;
     onConfirmGeneration: (item: Extract<CreateAgentItem, { role: "tool" }>, overrides: Partial<AiConfig>) => Promise<void>;
     onRejectGeneration: (item: Extract<CreateAgentItem, { role: "tool" }>) => void;
+    onChangeReferences: (itemId: string, references: ReferenceImage[]) => void;
 }) {
+    const images = useMemo(() => collectCreateAgentImages(thread.id, thread.items, logs), [thread.id, thread.items, logs]);
+    const referencePicker = { images, running, onChangeReferences };
     // 生成结果已经挂在发起它的工具卡片里，不再作为独立记录重复插入时间线。
     const attached = new Set(thread.items.flatMap((item) => item.role === "tool" && item.logId ? [item.logId] : []));
     const timeline = [
@@ -60,7 +65,7 @@ export function CreateAgentConversation({ thread, logs, actions, running, agentM
         <div className="flex flex-col gap-5 pb-8">
             {timeline.map((entry) => "log" in entry
                 ? <CreateEntry key={entry.log.id} log={entry.log} actions={actions} />
-                : <AgentItem key={entry.item.id} item={entry.item} logs={logs} config={config} actions={actions} onConfirmGeneration={onConfirmGeneration} onRejectGeneration={onRejectGeneration} />)}
+                : <AgentItem key={entry.item.id} item={entry.item} logs={logs} config={config} actions={actions} referencePicker={referencePicker} onConfirmGeneration={onConfirmGeneration} onRejectGeneration={onRejectGeneration} />)}
             {waiting && !running ? <p role="status" className="text-sm text-muted-foreground">等待你在生成卡片中确认后继续…</p> : null}
             {showStatus ? <AgentStatus label={compacting ? "正在压缩上下文…" : "正在思考…"} /> : null}
             {answered ? <UsageSummary usage={usage} contextTokens={thread.contextTokens} contextWindow={contextWindow} /> : null}
@@ -76,11 +81,18 @@ function AgentStatus({ label }: { label: string }) {
     );
 }
 
-function AgentItem({ item, logs, config, actions, onConfirmGeneration, onRejectGeneration }: {
+type ReferencePicker = {
+    images: CreateAgentImage[];
+    running: boolean;
+    onChangeReferences: (itemId: string, references: ReferenceImage[]) => void;
+};
+
+function AgentItem({ item, logs, config, actions, referencePicker, onConfirmGeneration, onRejectGeneration }: {
     item: CreateAgentItem;
     logs: CreateLog[];
     config: AiConfig;
     actions: CreateEntryActions;
+    referencePicker: ReferencePicker;
     onConfirmGeneration: (item: Extract<CreateAgentItem, { role: "tool" }>, overrides: Partial<AiConfig>) => Promise<void>;
     onRejectGeneration: (item: Extract<CreateAgentItem, { role: "tool" }>) => void;
 }) {
@@ -92,7 +104,7 @@ function AgentItem({ item, logs, config, actions, onConfirmGeneration, onRejectG
             {item.usage ? <UsageLine usage={item.usage} /> : null}
         </div>
     );
-    if (item.role === "tool") return <ToolItem item={item} logs={logs} config={config} actions={actions} onConfirmGeneration={onConfirmGeneration} onRejectGeneration={onRejectGeneration} />;
+    if (item.role === "tool") return <ToolItem item={item} logs={logs} config={config} actions={actions} referencePicker={referencePicker} onConfirmGeneration={onConfirmGeneration} onRejectGeneration={onRejectGeneration} />;
     // 只调用工具、没有文字和思考的步骤不渲染空消息，用量统一累计到本轮汇总。
     if (!item.text && !item.reasoning) return null;
     return (
@@ -107,17 +119,21 @@ const toolStates = { running: "input-available", generating: "input-available", 
 
 const generationTools = new Set(["generate_image", "generate_video", "generate_audio"]);
 
-function ToolItem({ item, logs, config, actions, onConfirmGeneration, onRejectGeneration }: {
+function ToolItem({ item, logs, config, actions, referencePicker, onConfirmGeneration, onRejectGeneration }: {
     item: Extract<CreateAgentItem, { role: "tool" }>;
     logs: CreateLog[];
     config: AiConfig;
     actions: CreateEntryActions;
+    referencePicker: ReferencePicker;
     onConfirmGeneration: (item: Extract<CreateAgentItem, { role: "tool" }>, overrides: Partial<AiConfig>) => Promise<void>;
     onRejectGeneration: (item: Extract<CreateAgentItem, { role: "tool" }>) => void;
 }) {
     if (item.toolName === "update_plan" && readPlanSteps(item.input).length) return <PlanItem item={item} />;
     if (item.toolName === "search_prompts") return <PromptSearchItem item={item} />;
-    if (generationTools.has(item.toolName)) return <CreateAgentGenerationCard item={item} config={config} log={logs.find((log) => log.id === item.logId)} actions={actions} onConfirm={(overrides) => onConfirmGeneration(item, overrides)} onReject={() => onRejectGeneration(item)} />;
+    if (generationTools.has(item.toolName)) return <CreateAgentGenerationCard item={item} config={config}
+        log={logs.find((log) => log.id === item.logId)} actions={actions} running={referencePicker.running} images={referencePicker.images}
+        onChangeReferences={(references) => referencePicker.onChangeReferences(item.id, references)}
+        onConfirm={(overrides) => onConfirmGeneration(item, overrides)} onReject={() => onRejectGeneration(item)} />;
     return (
         <Tool defaultOpen className="mb-0">
             <ToolHeader type={`tool-${item.toolName}`} state={toolStates[item.status]} title={toolLabels[item.toolName] ?? item.toolName} />

@@ -5,7 +5,6 @@ import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
 import type { ModelCapability } from "@infinite-canvas/shared/models";
 import { AudioSettingsPanel } from "@workbench/components/audio-settings-panel";
-import { ImageThumbnail } from "@workbench/components/image-thumbnail";
 import { ImageSettingsPanel, imageQualityLabel, imageSizeLabel } from "@workbench/components/image-settings-panel";
 import { ModelPicker } from "@workbench/components/model-picker";
 import { VideoSettingsPanel, videoResolutionLabel, videoSecondsLabel, videoSizeLabel } from "@workbench/components/video-settings-panel";
@@ -17,6 +16,9 @@ import { useThemeStore } from "@workbench/stores/use-theme-store";
 import type { CreateAgentItem } from "@workbench/services/create/agent-logs";
 import type { CreateLog } from "@workbench/services/create/logs";
 import { CreateEntry, type CreateEntryActions } from "./create-entry";
+import { CreateAgentCardReferences } from "./create-agent-card-references";
+import type { CreateAgentImage } from "../create-agent-images";
+import type { ReferenceImage } from "@workbench/types/image";
 
 type GenerationKind = "image" | "video" | "audio";
 type ToolItem = Extract<CreateAgentItem, { role: "tool" }>;
@@ -82,11 +84,14 @@ function summary(kind: GenerationKind, config: AiConfig) {
     return `${audioVoiceLabel(config.audioVoice)} · ${audioFormatLabel(config.audioFormat)} · ${audioSpeedLabel(config.audioSpeed)}`;
 }
 
-export function CreateAgentGenerationCard({ item, config, log, actions, onConfirm, onReject }: {
+export function CreateAgentGenerationCard({ item, config, log, actions, running, images, onChangeReferences, onConfirm, onReject }: {
     item: ToolItem;
     config: AiConfig;
     log?: CreateLog;
     actions: CreateEntryActions;
+    running: boolean;
+    images: CreateAgentImage[];
+    onChangeReferences: (references: ReferenceImage[]) => void;
     onConfirm: (overrides: Partial<AiConfig>) => Promise<void>;
     onReject: () => void;
 }) {
@@ -108,7 +113,8 @@ export function CreateAgentGenerationCard({ item, config, log, actions, onConfir
     const compact = Boolean(log) || item.status === "rejected";
     const StatusIcon = status.icon;
     const Icon = meta.icon;
-    const disabled = busy || item.status === "running" || item.status === "generating";
+    const disabled = busy || running || item.status !== "waiting";
+    const editableReferences = !disabled && !compact && kind !== "audio";
     const update = (key: keyof AiConfig, value: string) => setValues((current) => ({ ...current, [key]: value }));
 
     return (
@@ -129,11 +135,8 @@ export function CreateAgentGenerationCard({ item, config, log, actions, onConfir
                 {prompt ? (compact
                     ? <div className="rounded-lg bg-muted/40 px-3 py-2"><p className="line-clamp-2 overflow-hidden break-words text-sm leading-6 text-muted-foreground" style={{ maxHeight: "3rem" }} title={prompt}>{prompt.replace(/\s+/g, " ")}</p></div>
                     : <p className="whitespace-pre-wrap break-words rounded-lg bg-muted/40 px-3 py-2 text-sm leading-6">{prompt}</p>) : null}
-                {item.references?.length ? <div className="flex flex-wrap items-center gap-2">
-                    {item.references.map((reference) => <div key={reference.id} className={`${compact ? "size-10" : "size-12"} shrink-0 overflow-hidden rounded-lg border bg-muted`} title={reference.name}>
-                        {reference.storageKey ? <ImageThumbnail storageKey={reference.storageKey} alt={reference.name} className="size-full" /> : reference.url || reference.dataUrl ? <img src={reference.url || reference.dataUrl} alt={reference.name} className="size-full object-cover" /> : null}
-                    </div>)}
-                </div> : null}
+                {kind !== "audio" && (item.references?.length || editableReferences) ? <CreateAgentCardReferences
+                    references={item.references ?? []} images={images} editable={editableReferences} compact={compact} onChange={onChangeReferences} /> : null}
                 {compact ? (item.status === "rejected" ? <p className="text-xs text-muted-foreground">已拒绝这张生成卡片，等 Agent 调整后续操作。</p> : null) : <>
                 <div className="flex flex-wrap items-center gap-2">
                     <ModelPicker config={config} value={model} capability={meta.capability} className="max-w-[220px]"
@@ -154,7 +157,7 @@ export function CreateAgentGenerationCard({ item, config, log, actions, onConfir
                     </Popover>
                     <div className="ml-auto flex items-center gap-2">
                         <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={() => { if (!busy) onReject(); }}>拒绝</Button>
-                        <Button type="button" size="sm" disabled={disabled || !prompt} aria-busy={disabled} onClick={async () => {
+                        <Button type="button" size="sm" disabled={disabled || !prompt} aria-busy={busy || item.status === "generating"} onClick={async () => {
                             if (busy) return;
                             setBusy(true);
                             const { quality, size, count, background, videoSize, vquality, videoSeconds, videoGenerateAudio, videoWatermark, videoMode, audioVoice, audioFormat, audioSpeed, audioInstructions } = panelConfig;
@@ -163,7 +166,7 @@ export function CreateAgentGenerationCard({ item, config, log, actions, onConfir
                                 : { audioVoice, audioFormat, audioSpeed, audioInstructions };
                             try { await onConfirm({ ...parameters, [meta.modelKey]: model }); } finally { setBusy(false); }
                         }}>
-                            {disabled ? <LoaderCircle className="size-4 animate-spin" /> : null}
+                            {(busy || item.status === "running" || item.status === "generating") ? <LoaderCircle className="size-4 animate-spin" /> : null}
                             {item.status === "generating" ? "生成中…" : "确认生成"}
                         </Button>
                     </div>
