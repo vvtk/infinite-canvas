@@ -85,7 +85,13 @@ export function useCreateAgent({ config, openConfigDialog }: {
             ? { id: nanoid(), role: "notice", text: options.notice || "继续执行后续步骤。", createdAt: Date.now() }
             : { id: nanoid(), role: "user", text, createdAt: Date.now() };
         const items: CreateAgentItem[] = [...(current?.items ?? []), entry];
-        const messages: ModelMessage[] = [...(current?.messages ?? []), { role: "user", content: text }];
+        // 参考图沿用画布 Agent 的文件消息格式，由文本 Agent 按存储键读取原图。
+        const attachments = options.references.flatMap((reference) => {
+            const data = reference.storageKey || reference.url || reference.dataUrl;
+            return data ? [{ type: "file" as const, data, mediaType: reference.type || "image/*" }] : [];
+        });
+        const message: ModelMessage = { role: "user", content: attachments.length ? [{ type: "text", text }, ...attachments] : text };
+        const messages = [...(current?.messages ?? []), message];
         const now = Date.now();
         const thread: CreateAgentThread = {
             id: sessionId,
