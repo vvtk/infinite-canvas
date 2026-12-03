@@ -1,0 +1,88 @@
+/**
+ * Gemini Omni 1.2 Flash 视频调用脚本。
+ * 渠道使用 Gemini API 服务地址，API Key 从渠道配置读取。
+ * 支持纯文生视频、首帧、首尾帧和多图参考，提示词描述每张图的用途。
+ */
+async function main(params) {
+    const { model, baseUrl, apiKey, prompt, images, videos, audios, taskId, options, utils } = params;
+    const root = baseUrl.replace(/\/+$/, "").replace(/\/v1(?:beta)?$/, "");
+    const endpoint = `${root}/v1beta/interactions`;
+    const headers = {
+        "x-goog-api-key": apiKey,
+        "Content-Type": "application/json",
+    };
+
+    if (taskId) {
+        const state = await utils.request({
+            method: "get",
+            url: `${endpoint}/${encodeURIComponent(taskId)}`,
+            headers,
+        });
+        if (state.status === "in_progress") {
+            return { status: "pending" };
+        }
+        if (state.status !== "completed") {
+            return {
+                status: "failed",
+                message: state.error?.message || `Gemini Omni 视频任务状态：${state.status || "未知"}`,
+            };
+        }
+        const video = state.steps
+            ?.filter((step) => step.type === "model_output")
+            .flatMap((step) => step.content ?? [])
+            .findLast((part) => part.type === "video" && part.data);
+        if (!video) {
+            return { status: "failed", message: "Gemini Omni 没有返回视频内容" };
+        }
+        return {
+            status: "completed",
+            result: await utils.toBlob(`data:${video.mime_type || "video/mp4"};base64,${video.data}`),
+        };
+    }
+
+    if (videos.length || audios.length) {
+        const message = "此调用脚本支持图片参考，请移除视频和音频参考后重新生成";
+        throw new Error(message, { cause: { data: { message } } });
+    }
+
+    const input = [];
+    for (const image of images) {
+        const dataUrl = await utils.toDataUrl(image);
+        const match = /^data:(image\/[^;,]+);base64,(.+)$/i.exec(dataUrl);
+        if (!match) {
+            throw new Error("MODEL_REFERENCE_MISSING");
+        }
+        input.push({
+            type: "image",
+            mime_type: match[1],
+            data: match[2],
+        });
+    }
+    let text = prompt;
+    if (images.length && options.mode === "frames") {
+        const frameInstructions = images.length === 2
+            ? "Use the first image as the starting frame and the second image as the ending frame."
+            : "Use the image as the starting frame.";
+        text = `${frameInstructions}\n${prompt}`;
+    }
+    input.push({ type: "text", text });
+
+    const created = await utils.request({
+        method: "post",
+        url: endpoint,
+        headers,
+        data: {
+            model: model.replace(/^models\//, ""),
+            input,
+            background: true,
+            store: true,
+            response_format: {
+                type: "video",
+                aspect_ratio: options.ratio,
+                duration: `${options.seconds}s`,
+                resolution: options.resolution,
+            },
+        },
+    });
+    return { id: created.id };
+}
