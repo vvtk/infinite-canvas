@@ -53,10 +53,14 @@ export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activate
     const sky = new Mesh(new SphereGeometry(1, 16, 8), new MeshBasicMaterial({
         color: 0xbbf0ff, side: BackSide, depthWrite: false, toneMapped: false,
     }));
-    sky.renderOrder = -1;
+    sky.renderOrder = -2;
     const floorGeometry = new PlaneGeometry(1, 1);
-    const ground = new Mesh(floorGeometry, new MeshBasicMaterial({ color: 0xd0d1d0, toneMapped: false }));
-    const shadowFloor = new Mesh(floorGeometry, new ShadowMaterial({ opacity: 0.23, depthWrite: false }));
+    // The gray floor is a backdrop. Only the model writes depth before the shadow overlay.
+    const ground = new Mesh(floorGeometry, new MeshBasicMaterial({ color: 0xd0d1d0, toneMapped: false, depthWrite: false }));
+    ground.renderOrder = -1;
+    const shadowFloor = new Mesh(floorGeometry, new ShadowMaterial({
+        opacity: 0.23, depthWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+    }));
     ground.rotation.x = shadowFloor.rotation.x = -Math.PI / 2;
     shadowFloor.receiveShadow = true;
     shadowFloor.visible = false;
@@ -80,6 +84,9 @@ export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activate
     const clay = new MeshStandardMaterial({ color: 0xc7c4bd, side: DoubleSide });
     const bounds = new Box3();
     const center = new Vector3();
+    const halfSize = new Vector3();
+    const cameraForward = new Vector3();
+    const cameraToCenter = new Vector3();
     const raycaster = new Raycaster();
     let model: Object3D | undefined;
     let names = new Map<Object3D, string>();
@@ -99,8 +106,10 @@ export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activate
 
     function updateProjection() {
         const aspect = width / viewportHeight;
-        if (camera instanceof PerspectiveCamera) camera.aspect = aspect;
-        else {
+        if (camera instanceof PerspectiveCamera) {
+            camera.aspect = aspect;
+            if (model) camera.near = fitNearPlane(camera);
+        } else {
             camera.left = -height * aspect / 2;
             camera.right = height * aspect / 2;
             camera.top = height / 2;
@@ -171,10 +180,12 @@ export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activate
         controls.target.fromArray(state.target);
         controls.update();
         controls.addEventListener("change", () => {
+            updateProjection();
             positionGround();
             changeCamera();
         });
         setTool(tool);
+        updateProjection();
         positionGround();
     }
 
@@ -187,6 +198,19 @@ export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activate
             projection: view ? "orthographic" : "perspective",
             position: direction.multiplyScalar(distance).add(center).toArray(), target: center.toArray(), height, zoom: 1,
         });
+    }
+
+    function fitNearPlane(camera: PerspectiveCamera) {
+        cameraForward.set(0, 0, -1).applyQuaternion(camera.quaternion);
+        const centerDepth = cameraToCenter.subVectors(center, camera.position).dot(cameraForward);
+        const extent = Math.abs(cameraForward.x) * halfSize.x + Math.abs(cameraForward.y) * halfSize.y
+            + Math.abs(cameraForward.z) * halfSize.z;
+        const modelNear = (centerDepth - extent) / 2;
+        // Leave room for the visible ground even when the model is far from the camera.
+        const halfFov = camera.getEffectiveFOV() * Math.PI / 360;
+        const maxRayScale = Math.hypot(1, Math.tan(halfFov) * Math.hypot(1, camera.aspect));
+        const groundNear = Math.max(0, camera.position.y - ground.position.y) / maxRayScale;
+        return Math.max(radius / 10000, Math.min(modelNear, groundNear, camera.far / 2));
     }
 
     function positionGround() {
@@ -279,6 +303,7 @@ export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activate
             model = next;
             bounds.copy(box);
             center.copy(size.center);
+            box.getSize(halfSize).multiplyScalar(0.5);
             radius = size.radius;
             names = new Map();
             meshes = new Map();
@@ -300,7 +325,7 @@ export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activate
             axes.scale.setScalar(radius * 12);
             shadowFloor.scale.setScalar(radius * 5);
             ground.position.y = Math.min(bounds.min.y, 0) - radius / 1000;
-            shadowFloor.position.set(center.x, ground.position.y + radius / 10000, center.z);
+            shadowFloor.position.set(center.x, ground.position.y, center.z);
         },
         setCamera,
         getCamera: (): CameraState => ({
