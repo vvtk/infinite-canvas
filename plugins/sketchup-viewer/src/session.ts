@@ -7,11 +7,13 @@ export type CameraState = {
     height: number;
     zoom: number;
 };
+export type ShadowTime = { month: number; minutes: number };
 export type DisplayState = {
     wireframe: boolean;
     materials: boolean;
     background: boolean;
     shadows: boolean;
+    shadowTime?: ShadowTime;
     section: { axis: Axis; offset: number; reversed: boolean } | null;
 };
 export type SavedView = { slot: string; name: string; camera: CameraState; display: DisplayState };

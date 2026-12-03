@@ -35,7 +35,7 @@ header { display: flex; align-items: center; min-width: 0; gap: 12px; padding: 6
 .empty small { max-width: calc(100vw - 32px); text-align: center; }
 .empty button { pointer-events: auto; min-height: 34px; padding: 0 10px; border-radius: 6px; color: var(--viewer-text); }
 .floating-tools { position: absolute; inset: 0; display: flex; align-items: center; gap: 8px; padding: 12px; pointer-events: none; }
-.rail, .section-panel, .notice, .selection, dialog { background: var(--viewer-panel); border: 1px solid var(--viewer-border); border-radius: 10px; }
+.rail, .section-panel, .shadow-panel, .notice, .selection, dialog { background: var(--viewer-panel); border: 1px solid var(--viewer-border); border-radius: 10px; }
 .rail { --tool-size: clamp(20px, calc((100dvh - 104px) / 13), 34px); display: flex; flex-direction: column; gap: 1px; padding: 6px; pointer-events: auto; }
 .rail-item { position: relative; }
 .rail-item button { position: relative; display: grid; place-items: center; width: 34px; height: var(--tool-size); border-radius: 5px; padding: 0; }
@@ -56,6 +56,30 @@ header { display: flex; align-items: center; min-width: 0; gap: 12px; padding: 6
 .section-panel { display: grid; gap: 8px; padding: 12px; pointer-events: auto; }
 .section-panel label { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
 .section-panel input { width: 100%; margin: 0; accent-color: var(--viewer-focus); }
+.shadow-panel {
+    position: absolute; inset: 12px 12px auto 68px; width: auto; max-width: 570px; margin-inline: auto;
+    display: grid; grid-template-columns: auto repeat(2, minmax(0, 1fr)); align-items: center;
+    gap: 12px; padding: 10px 14px; font-size: 12px; font-variant-numeric: tabular-nums;
+}
+.shadow-icon { width: 22px; height: 22px; color: var(--viewer-focus); }
+.shadow-slider { min-width: 0; }
+.shadow-slider label, .shadow-ticks { display: flex; justify-content: space-between; gap: 2px; }
+.shadow-slider output, .shadow-ticks { color: var(--viewer-muted); }
+.shadow-slider input {
+    appearance: none; display: block; width: 100%; height: 20px; margin: 2px 0; cursor: pointer;
+    background: var(--shadow-gradient) center / calc(100% - 8px) 6px no-repeat;
+}
+.shadow-month { --shadow-gradient: linear-gradient(90deg, #ffe9a0, #ffba62, #ed8c92); }
+.shadow-clock { --shadow-gradient: linear-gradient(90deg, #e2ecff, #6389e9, #222d50); }
+.shadow-slider input::-webkit-slider-thumb {
+    appearance: none; width: 10px; height: 16px; border: 1px solid var(--viewer-muted);
+    border-radius: 3px; background: var(--viewer-panel);
+}
+.shadow-slider input::-moz-range-thumb {
+    width: 8px; height: 14px; border: 1px solid var(--viewer-muted);
+    border-radius: 3px; background: var(--viewer-panel);
+}
+.shadow-panel ~ .selection { top: auto; bottom: 12px; left: 68px; right: auto; }
 .selection, .notice { position: absolute; padding: 6px 9px; max-width: calc(100% - 74px); }
 .selection { top: 12px; right: 12px; display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
 .notice { right: 12px; bottom: 12px; }
@@ -66,6 +90,10 @@ dialog::backdrop { background: color-mix(in srgb, var(--viewer-text) 23%, transp
 dialog h2 { margin: 0; font-size: 17px; }
 dialog p { margin: 8px 0 16px; color: var(--viewer-muted); }
 .dialog-actions { flex-wrap: wrap; justify-content: flex-end; }
+@media (max-width: 520px) {
+    .shadow-panel { grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
+    .shadow-icon { grid-row: 1 / span 2; }
+}
 @media (max-width: 600px) {
     header { gap: 5px; padding-inline: 8px; }
     .actions button span { display: none; }

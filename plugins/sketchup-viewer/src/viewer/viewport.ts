@@ -5,10 +5,11 @@ import {
     SphereGeometry, Texture, Vector2, Vector3,
 } from "three";
 import { ClippingGroup } from "three/webgpu";
-import { useViewer } from "@pascal-app/viewer";
+import { setKeyLightDirectionOverride, useViewer } from "@pascal-app/viewer";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { CameraState, DisplayState, Vector } from "../session";
+import { defaultShadowTime, shadowDirection } from "./shadow-time";
 
 export class ExternalModelResourceError extends Error {
     constructor() {
@@ -201,6 +202,7 @@ export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activate
         sky.visible = next.background;
         ground.visible = next.background;
         shadowFloor.visible = next.shadows && !!model;
+        setKeyLightDirectionOverride(next.shadows ? shadowDirection(next.shadowTime ?? defaultShadowTime) : null);
         useViewer.getState().setShadows(next.shadows);
         modelRoot.enabled = Boolean(next.section);
         modelRoot.clipShadows = Boolean(next.section);
@@ -343,6 +345,7 @@ export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activate
             releaseModel();
             screenshot?.reject(new Error("模型视窗已关闭"));
             scene.remove(sky, ground, shadowFloor, axes, modelRoot);
+            setKeyLightDirectionOverride(null);
             useViewer.getState().setShadows(previousShadows);
             clay.dispose();
             sky.geometry.dispose();

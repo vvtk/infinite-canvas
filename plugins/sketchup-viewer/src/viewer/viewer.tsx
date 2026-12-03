@@ -8,6 +8,8 @@ import { ViewportScene, type Viewport } from "./viewport-scene";
 import type { Axis, DisplayState, LoadedView, SavedView, ViewerAction } from "../session";
 import { isGlb, isModelFile, readModel } from "./parse-model";
 import { ExternalModelResourceError, type Tool } from "./viewport";
+import { ShadowPanel } from "./shadow-panel";
+import { defaultShadowTime } from "./shadow-time";
 
 const defaults: DisplayState = { wireframe: false, materials: true, background: true, shadows: false, section: null };
 const tools = [
@@ -257,6 +259,8 @@ export function Viewer({ request, scope }: { request(action: ViewerAction, signa
                     </>}
                 </div>}
             </div>}
+            {source && display.shadows && <ShadowPanel time={display.shadowTime ?? defaultShadowTime} busy={!!busy}
+                onChange={shadowTime => setPresentation({ ...display, shadowTime })} />}
             {selection && <div className="selection" title={selection} role="status"><Box />{selection}</div>}
             {(busy || notice) && <div className={`notice${notice?.error ? " error" : ""}`} role={notice?.error ? "alert" : "status"}>{busy || notice?.text}</div>}
             {dragging && <div className="drop-layer"><FolderOpen />松开以打开模型</div>}
