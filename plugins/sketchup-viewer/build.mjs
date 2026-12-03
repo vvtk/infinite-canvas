@@ -29,6 +29,6 @@ const viewerDocument = {
 };
 
 await buildPlugin(import.meta.url, {
-    publicDir: new URL("../../packages/workbench/public/plugins/", import.meta.url),
+    publicDir: process.argv.includes("--package") ? undefined : new URL("../../packages/workbench/public/plugins/", import.meta.url),
     clientPlugins: [viewerDocument],
 });
