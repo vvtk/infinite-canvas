@@ -1,10 +1,25 @@
 import { nanoid } from "nanoid";
-import type { CanvasNodeMediaResult, CanvasNodeMetadata } from "@infinite-canvas/shared/canvas/schema/canvas";
+import type { CanvasNodeData, CanvasNodeImage, CanvasNodeMediaResult, CanvasNodeMetadata } from "@infinite-canvas/shared/canvas/schema/canvas";
+import { fitNodeSize, resizeMediaFrame } from "./canvas-node-size";
 
 type MediaFields = Omit<CanvasNodeMediaResult, "id">;
 
 export function mediaResultFields({ content, storageKey, naturalWidth, naturalHeight, bytes, mimeType, durationMs }: MediaFields): MediaFields {
     return { content, storageKey, naturalWidth, naturalHeight, bytes, mimeType, durationMs };
+}
+
+/** 第一张新图成功写入时，替换旧图片组，并保留同批生成的其他槽位。 */
+export function replaceImageGroup(node: CanvasNodeData, image: CanvasNodeImage): CanvasNodeData {
+    const metadata = node.metadata!;
+    const previous = new Set(metadata.imageReplaceIds);
+    const images = metadata.images?.filter((item) => !previous.has(item.id)).map((item) => item.id === image.id ? image : item);
+    const { content, storageKey, naturalWidth, naturalHeight, bytes, mimeType } = image;
+    const edge = Math.max(node.width, node.height);
+    return {
+        ...node,
+        ...(!metadata.freeResize && resizeMediaFrame(node, fitNodeSize(naturalWidth, naturalHeight, edge, edge))),
+        metadata: { ...metadata, content, storageKey, naturalWidth, naturalHeight, bytes, mimeType, images, primaryImageId: image.id, imageReplaceIds: undefined },
+    };
 }
 
 export function writeMediaResult(metadata: CanvasNodeMetadata = {}, patch: CanvasNodeMetadata): CanvasNodeMetadata {

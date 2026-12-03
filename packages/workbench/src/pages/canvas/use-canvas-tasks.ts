@@ -3,7 +3,7 @@ import { assertModelTaskTarget, ModelExecutionError, modelAssetUrl, type ModelTa
 import { CanvasNodeType, isCanvasTaskBinding, type CanvasNodeData, type CanvasNodeMetadata, type CanvasTaskBinding } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { imageMetadata, audioMetadata, videoMetadata } from "@workbench/lib/canvas/canvas-node-factory";
 import { replaceTextGroup } from "@workbench/lib/canvas/canvas-generation-helpers";
-import { writeMediaResult } from "@workbench/lib/canvas/node-media-results";
+import { replaceImageGroup, writeMediaResult } from "@workbench/lib/canvas/node-media-results";
 import { registerCanvasNodeAsset } from "@workbench/lib/canvas/register-canvas-asset";
 import { fitNodeSize } from "@workbench/lib/canvas/canvas-node-size";
 import { uploadMediaFile } from "@workbench/services/file-storage";
@@ -59,6 +59,14 @@ function updateRecovered(node: CanvasNodeData, binding: Binding, patch: CanvasNo
         }
         return { ...node, metadata: { ...metadata, tasks } };
     }
+    if (meta.imageReplaceIds?.length && patch.status === "success") {
+        const slot = meta.images?.find((image) => image.id === binding.slotId);
+        if (slot) {
+            return replaceImageGroup({ ...node, metadata: { ...meta, tasks, status: tasks?.length ? "loading" : "success", errorDetails: undefined } }, {
+                ...slot, ...patch, content: patch.content ?? slot.content,
+            });
+        }
+    }
     const images = meta.images?.map((item) => item.id === binding.slotId ? { ...item, ...patch, content: patch.content ?? item.content } : item);
     const texts = meta.texts?.map((item) => item.id === binding.slotId ? { ...item, ...patch, content: patch.content ?? item.content } : item);
     const slots = images ?? texts ?? [];
@@ -70,7 +78,7 @@ function updateRecovered(node: CanvasNodeData, binding: Binding, patch: CanvasNo
     const primary = selected && (selected.status !== "error" || selected.content || ("storageKey" in selected && selected.storageKey)) ? selected : slots.find((item) => item.status === "success");
     const success = patch.status === "success" || slots.some((item) => item.status === "success");
     const status = tasks?.length && !keep ? "loading" : success && !(texts && patch.status === "error") ? "success" : "error";
-    const metadata: CanvasNodeMetadata = { ...meta, ...(!binding.slotId ? patch : {}), images, texts, tasks, status, textReplaceIds: tasks?.length ? meta.textReplaceIds : undefined, errorDetails: status === "error" ? patch.errorDetails : undefined };
+    const metadata: CanvasNodeMetadata = { ...meta, ...(!binding.slotId ? patch : {}), images, texts, tasks, status, textReplaceIds: tasks?.length ? meta.textReplaceIds : undefined, imageReplaceIds: tasks?.length ? meta.imageReplaceIds : undefined, errorDetails: status === "error" ? patch.errorDetails : undefined };
     if (binding.slotId && primary) {
         metadata.content = primary.content;
         const image = images?.find((item) => item.id === primary.id);
@@ -114,7 +122,7 @@ export function useCanvasTasks(session: CanvasSession, cancel: (signal: AbortSig
             if (node.id !== binding.nodeId || !node.metadata) return node;
             const tasks = node.metadata.tasks?.filter((entry) => !sameBinding(entry, binding));
             const failed = node.metadata.status === "error" && !tasks?.length;
-            return { ...node, metadata: { ...node.metadata, tasks, ...(failed && { mediaRegenerate: undefined, textReplaceIds: undefined }) } };
+            return { ...node, metadata: { ...node.metadata, tasks, ...(failed && { mediaRegenerate: undefined, textReplaceIds: undefined, imageReplaceIds: undefined }) } };
         }));
     }
 

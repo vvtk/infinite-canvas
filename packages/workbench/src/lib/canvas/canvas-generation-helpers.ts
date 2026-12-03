@@ -129,6 +129,7 @@ export function resetInterruptedGeneration(nodes: CanvasNodeData[], projectId: s
                 status: hasResult ? "success" : "error",
                 mediaRegenerate: node.metadata.webVideoTask ? node.metadata.mediaRegenerate : undefined,
                 textReplaceIds: undefined,
+                imageReplaceIds: undefined,
                 errorDetails: hasResult ? undefined : "页面刷新后生成已中断，请重新生成。",
                 images: node.metadata.images?.map((image) => (image.status === "loading" ? { ...image, status: "error" as const, errorDetails: "页面刷新后生成已中断，请重新生成。" } : image)),
                 texts: node.metadata.texts?.map((text) => (text.status === "loading" ? { ...text, status: "error" as const, errorDetails: "页面刷新后生成已中断，请重新生成。" } : text)),

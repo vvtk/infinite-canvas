@@ -34,7 +34,7 @@
 
 - `imageSystemPrompt` / `videoSystemPrompt` / `textSystemPrompt`：v1 只有跨能力共用的 `systemPrompt`，无法分别映射且保持其他私人能力不受影响。
 - `streamText`、`returnBase64`：当前 `AiConfig` 无相应可配置字段，不改变模型协议。
-- `nodeRegenerateBehavior`：已有文本、视频、音频再次生成时，可新建节点、覆盖当前节点，或在当前节点内追加独立结果。
+- `nodeRegenerateBehavior`：已有图片、文本、视频、音频再次生成时，可新建节点、覆盖当前节点，或在当前节点内追加独立结果。
 - `models[].script`：旧脚本源码不能等同于 v1 的 `scriptId`，不自动执行旧源码；继续使用现有调用脚本选择。
 
 根 CHANGELOG 和进度文档由主任务统一更新；本模块记录本次实际变更及上述待验收范围。

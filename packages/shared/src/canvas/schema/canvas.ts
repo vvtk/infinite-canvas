@@ -94,6 +94,7 @@ export const nodeMetadataSchema = z.object({
     keepMediaFrame: z.boolean().optional(),
     images: z.array(nodeImageSchema).optional(),
     primaryImageId: z.string().optional(),
+    imageReplaceIds: z.array(z.string()).optional(),
     storageKey: z.string().optional(),
     mimeType: z.string().optional(),
     bytes: z.number().optional(),

@@ -52,7 +52,7 @@ export type AiConfig = {
     proxyEnabled: boolean;
     proxyUrl: string;
     autoFocusOnSelect: boolean;
-    /** 仅已有文本、视频、音频的再次生成；不影响图片追加或重试。 */
+    /** 适用于已有内容的图片、文本、视频、音频节点再次生成。 */
     nodeRegenerateBehavior: "new-node" | "overwrite" | "append";
     generationOptions: GenerationOptions;
 };

@@ -109,7 +109,7 @@ export function GenerationPreferences({ value: config, onChange: updateConfig, o
             </div>
         </section>
         <section aria-labelledby={`${sectionId}-regenerate-label`} className="generation-workspace-controls mb-6 space-y-2">
-            <label id={`${sectionId}-regenerate-label`} htmlFor={`${sectionId}-regenerate`} className="block text-sm font-medium">已有文本、视频、音频再次生成</label>
+            <label id={`${sectionId}-regenerate-label`} htmlFor={`${sectionId}-regenerate`} className="block text-sm font-medium">已有图片、文本、视频、音频再次生成</label>
             <Select value={config.nodeRegenerateBehavior ?? "new-node"} onValueChange={value => { if (value === "new-node" || value === "overwrite" || value === "append") updateConfig("nodeRegenerateBehavior", value); }}>
                 <SelectTrigger id={`${sectionId}-regenerate`} aria-describedby={`${sectionId}-regenerate-help`}><SelectValue /></SelectTrigger>
                 <SelectContent>
@@ -118,7 +118,7 @@ export function GenerationPreferences({ value: config, onChange: updateConfig, o
                     <SelectItem value="append">在当前节点追加内容</SelectItem>
                 </SelectContent>
             </Select>
-            <p id={`${sectionId}-regenerate-help`} className="text-xs leading-5 text-muted-foreground">仅适用于已有内容的文本、视频、音频节点再次生成。图片继续追加到原节点；逐图重试和其他重试不受此设置影响。</p>
+            <p id={`${sectionId}-regenerate-help`} className="text-xs leading-5 text-muted-foreground">对已有内容的节点点击生成时应用此设置。逐图重试只重新生成所选图片。</p>
         </section>
         <div className="generation-workspace-controls mb-6">
             <label htmlFor={`${sectionId}-audio-instructions`} className="mb-2 block text-sm">音频指令</label>

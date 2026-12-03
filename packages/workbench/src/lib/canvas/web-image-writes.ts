@@ -1,10 +1,11 @@
-import { CanvasNodeType, type CanvasNodeData, type CanvasNodeImage, type CanvasWebImageWrite } from "@infinite-canvas/shared/canvas/schema/canvas";
+import { CanvasNodeType, type CanvasNodeData, type CanvasNodeImage, type CanvasNodeMetadata, type CanvasWebImageWrite } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { NODE_DEFAULT_SIZE } from "@infinite-canvas/shared/canvas/schema/node-specs";
 import { nanoid } from "nanoid";
 import { imageBlobDimensions } from "@workbench/services/image-storage";
 import { storage } from "@workbench/services/storage/runtime";
 import { imageMetadata } from "./canvas-node-factory";
 import { fitNodeSize, resizeMediaFrame } from "./canvas-node-size";
+import { replaceImageGroup } from "./node-media-results";
 import type { CanvasSession } from "./canvas-session";
 
 export const missingWebImageResult = "未收到图片结果，可检查渠道记录后再重试。";
@@ -41,7 +42,7 @@ async function restoreNode(projectId: string, node: CanvasNodeData, signal: Abor
         }
     }));
     signal.throwIfAborted();
-    const metadata = { ...node.metadata, webImageWrites: undefined };
+    let metadata: CanvasNodeMetadata = { ...node.metadata, webImageWrites: undefined };
     let next: CanvasNodeData = { ...node, metadata };
     for (const [index, write] of current.entries()) {
         const image = results[index];
@@ -58,6 +59,11 @@ async function restoreNode(projectId: string, node: CanvasNodeData, signal: Abor
             ...slot, id: slot?.id ?? metadata.primaryImageId ?? write.storageKey, content: "", status: "success", errorDetails: undefined,
             storageKey: image.storageKey, naturalWidth: image.width, naturalHeight: image.height, bytes: image.bytes, mimeType: image.mimeType,
         };
+        if (write.kind === "generate" && slot && metadata.imageReplaceIds?.length) {
+            next = replaceImageGroup(next, restored);
+            metadata = next.metadata!;
+            continue;
+        }
         const images = metadata.images ?? [];
         metadata.images = images.some((item) => item.id === restored.id) ? images.map((item) => item.id === restored.id ? restored : item) : [...images, restored];
         if (metadata.storageKey || metadata.content) {
@@ -70,6 +76,7 @@ async function restoreNode(projectId: string, node: CanvasNodeData, signal: Abor
         if (write.kind === "retry" && restored.generation) Object.assign(metadata, restored.generation);
         Object.assign(metadata, imageMetadata(image), { primaryImageId: restored.id, errorDetails: undefined });
     }
+    metadata.imageReplaceIds = undefined;
     if (current.length) {
         const hasResult = Boolean(metadata.storageKey || metadata.content);
         metadata.status = hasResult ? "success" : "error";
