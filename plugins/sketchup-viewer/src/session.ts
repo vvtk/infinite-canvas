@@ -21,8 +21,3 @@ export type ViewerAction =
     | { action: "save"; view: SavedView; file?: Blob }
     | { action: "capture"; image: Blob; name: string }
     | { action: "close" };
-export type HostMessage =
-    | { type: "response"; id: number; ok: true; value?: LoadedView }
-    | { type: "response"; id: number; ok: false; error: string }
-    | { type: "theme"; dark: boolean; variables: Record<string, string> };
-export const viewerHandshake = "sketchup-viewer:open";

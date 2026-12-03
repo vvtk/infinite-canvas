@@ -1,6 +1,4 @@
-declare module "sketchup:document" {
-    const html: string;
-    export default html;
+declare module "sketchup:worker" {
+    const script: string;
+    export default script;
 }
-
-declare const __SKP_WORKER__: string;

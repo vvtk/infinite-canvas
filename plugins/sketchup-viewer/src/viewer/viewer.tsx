@@ -1,13 +1,15 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
     Box, Camera, Focus, FolderOpen, Image, Layers, MousePointer2, Move, Orbit, PanelsTopLeft,
     RotateCcw, Save, ScanLine, Sun, X,
 } from "lucide-react";
+import { Viewer as PascalViewer } from "@pascal-app/viewer";
+import { ViewportScene, type Viewport } from "./viewport-scene";
 import type { Axis, DisplayState, LoadedView, SavedView, ViewerAction } from "../session";
 import { parseModel } from "./parse-model";
-import { createViewport, type Tool } from "./viewport";
+import type { Tool } from "./viewport";
 
-const defaults: DisplayState = { wireframe: false, materials: true, background: true, shadows: true, section: null };
+const defaults: DisplayState = { wireframe: false, materials: true, background: true, shadows: false, section: null };
 const tools = [
     ["select", "选择", MousePointer2], ["orbit", "环绕", Orbit], ["pan", "平移", Move],
 ] as const;
@@ -32,12 +34,21 @@ function RailButton({ label, active, children, onClick, expanded }: {
     </div>;
 }
 
-export function Viewer({ request }: { request(action: ViewerAction): Promise<unknown> }) {
-    const surface = useRef<HTMLDivElement>(null);
+export function Viewer({ request, scope }: { request(action: ViewerAction, signal: AbortSignal): Promise<unknown>; scope: AbortSignal }) {
     const input = useRef<HTMLInputElement>(null);
     const dialog = useRef<HTMLDialogElement>(null);
-    const viewport = useRef<ReturnType<typeof createViewport> | null>(null);
-    const session = useRef<AbortController | null>(null);
+    const viewport = useRef<Viewport | null>(null);
+    const session = useRef<AbortSignal | null>(null);
+    const [ready, setReady] = useState(false);
+    const connect = useCallback((current: Viewport | null) => {
+        viewport.current = current;
+        setReady(Boolean(current));
+    }, []);
+    const onCameraChange = useCallback(() => setDirty(true), []);
+    const onRenderError = useCallback((error: unknown) => {
+        console.error("[sketchup-viewer] 渲染场景失败", error);
+        setNotice({ text: "3D 视窗渲染失败，请重新打开查看器", error: true });
+    }, []);
     const busyLock = useRef(false);
     const [source, setSource] = useState<Source | null>(null);
     const [busy, setBusy] = useState("");
@@ -60,7 +71,7 @@ export function Viewer({ request }: { request(action: ViewerAction): Promise<unk
             if (message) setNotice({ text: message });
             return true;
         } catch (error) {
-            if (!session.current?.signal.aborted) setNotice({ text: error instanceof Error ? error.message : "操作失败，请重试", error: true });
+            if (!session.current?.aborted) setNotice({ text: error instanceof Error ? error.message : "操作失败，请重试", error: true });
             return false;
         } finally {
             busyLock.current = false;
@@ -71,7 +82,7 @@ export function Viewer({ request }: { request(action: ViewerAction): Promise<unk
     async function show(file: Blob, next: Source, saved?: SavedView) {
         const current = viewport.current;
         if (!current) throw new Error("当前环境无法创建 3D 视窗，请检查 WebGL 支持");
-        const signal = session.current!.signal;
+        const signal = session.current!;
         const glb = await parseModel(file, signal);
         try {
             await current.load(glb, signal);
@@ -93,45 +104,31 @@ export function Viewer({ request }: { request(action: ViewerAction): Promise<unk
     }
 
     useEffect(() => {
+        if (!ready) return;
         const controller = new AbortController();
-        session.current = controller;
-        try {
-            viewport.current = createViewport(surface.current!, () => setDirty(true), setSelection);
-        } catch (error) {
-            console.error("[sketchup-viewer] 创建视窗失败", error);
-            setNotice({ text: "当前环境无法创建 3D 视窗，请检查 WebGL 支持", error: true });
-            return () => controller.abort();
-        }
-        const syncTheme = () => viewport.current?.setBackground(getComputedStyle(document.documentElement).getPropertyValue("--background").trim());
-        window.addEventListener("viewer-theme", syncTheme);
-        syncTheme();
-        void run("正在读取节点…", async () => {
-            const { view, file } = await request({ action: "load" }) as LoadedView;
+        const signal = AbortSignal.any([controller.signal, scope]);
+        session.current = signal;
+        void run("正在读取已保存的模型…", async () => {
+            const { view, file } = await request({ action: "load" }, signal) as LoadedView;
             if (!view) return;
             if (!file) throw new Error("节点的 .skp 附件已丢失，请重新打开本地模型");
             await show(file, { name: view.name, slot: view.slot }, view);
         });
-        return () => {
-            controller.abort();
-            window.removeEventListener("viewer-theme", syncTheme);
-            viewport.current?.dispose();
-            viewport.current = null;
-        };
-        // 每个 iframe 绑定一个画布节点，初始化时只恢复一次。
-    }, [request]);
+        return () => controller.abort();
+    }, [ready, request, scope]);
 
     async function save() {
         if (!source || !viewport.current) return;
         const { name, slot, file } = source;
         const camera = viewport.current.getCamera();
-        await request({ action: "save", view: { name, slot, camera, display }, file });
+        await request({ action: "save", view: { name, slot, camera, display }, file }, session.current!);
         setSource({ name, slot });
         setDirty(false);
     }
 
     function proceed(next: Intent) {
         if (next === "close") {
-            void request({ action: "close" });
+            void request({ action: "close" }, scope);
             return;
         }
         const { file } = next;
@@ -168,7 +165,7 @@ export function Viewer({ request }: { request(action: ViewerAction): Promise<unk
         void run("正在写入截图…", async () => {
             const image = await current.capture();
             const name = `${source.name.replace(/\.skp$/i, "")} · 截图.png`;
-            await request({ action: "capture", image, name });
+            await request({ action: "capture", image, name }, session.current!);
         }, "截图已添加到画布并连线");
     }
 
@@ -177,7 +174,7 @@ export function Viewer({ request }: { request(action: ViewerAction): Promise<unk
         setDirty(true);
     }
 
-    return <main className="viewer" onKeyDown={event => {
+    return <main className="sketchup-viewer" onKeyDown={event => {
         if (event.key !== "Escape" || dialog.current?.open) return;
         event.preventDefault();
         if (sectionOpen) setSectionOpen(false);
@@ -194,7 +191,7 @@ export function Viewer({ request }: { request(action: ViewerAction): Promise<unk
                     event.target.value = "";
                     if (file) confirmIntent({ file });
                 }} />
-                <button type="button" title="打开模型" aria-label="打开模型" disabled={!!busy || !viewport.current} onClick={() => input.current?.click()}><FolderOpen /><span>打开模型</span></button>
+                <button type="button" title="打开模型" aria-label="打开模型" disabled={!!busy || !ready} onClick={() => input.current?.click()}><FolderOpen /><span>打开模型</span></button>
                 <button type="button" title="适应模型" aria-label="适应模型" disabled={!source || !!busy} onClick={() => fit()}><Focus /><span>适应模型</span></button>
                 <button type="button" title="保存到节点" aria-label="保存到节点" disabled={!source || !dirty || !!busy} onClick={() => void run("正在保存节点…", save, "模型与视角已保存到节点")}><Save /><span>保存到节点</span></button>
                 <button type="button" title="截图到画布" aria-label="截图到画布" disabled={!source || !!busy} onClick={capture}><Camera /><span>截图到画布</span></button>
@@ -214,9 +211,14 @@ export function Viewer({ request }: { request(action: ViewerAction): Promise<unk
             const file = Array.from(event.dataTransfer.files).find(isSkp) ?? event.dataTransfer.files[0];
             if (file) confirmIntent({ file });
         }}>
-            <div className={`surface tool-${tool}`} ref={surface} inert={!!busy} />
+            <div className={`surface tool-${tool}`} inert={!!busy}>
+                <PascalViewer selectionManager="custom" presentation={null} useBvh={false} daylight={false}
+                    disablePostFx transparent onRenderError={onRenderError}>
+                    <ViewportScene connect={connect} onCameraChange={onCameraChange} onSelection={setSelection} />
+                </PascalViewer>
+            </div>
             {!source && <div className="empty"><Box size={40} aria-hidden="true" />
-                <button type="button" disabled={!!busy || !viewport.current} onClick={() => input.current?.click()}>打开 .skp 文件</button>
+                <button type="button" disabled={!!busy || !ready} onClick={() => input.current?.click()}>打开 .skp 文件</button>
                 <span>也可以拖入模型文件</span>
             </div>}
             {source && <div className="floating-tools">

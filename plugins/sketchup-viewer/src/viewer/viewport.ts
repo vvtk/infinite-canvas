@@ -1,8 +1,11 @@
 import {
-    Box3, BoxHelper, DirectionalLight, DoubleSide, HemisphereLight, Material, Mesh, MeshStandardMaterial,
-    MOUSE, Object3D, OrthographicCamera, PerspectiveCamera, Plane, PlaneGeometry, Raycaster, Scene,
-    ShadowMaterial, Sphere, Texture, Vector2, Vector3, WebGLRenderer,
+    Box3, BoxHelper, BufferGeometry, Color, DoubleSide, Float32BufferAttribute, LineBasicMaterial,
+    LineSegments, Material, Mesh, MeshBasicMaterial, MeshStandardMaterial, MOUSE, Object3D,
+    OrthographicCamera, PerspectiveCamera, Plane, PlaneGeometry, Raycaster, Scene, ShadowMaterial, Sphere,
+    Texture, Vector2, Vector3,
 } from "three";
+import { ClippingGroup } from "three/webgpu";
+import { useViewer } from "@pascal-app/viewer";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { CameraState, DisplayState, Vector } from "../session";
@@ -34,24 +37,37 @@ function disposeModel(root: Object3D) {
     for (const item of geometry) item.dispose();
 }
 
-export function createViewport(host: HTMLElement, changeCamera: () => void, select: (name: string | null) => void) {
-    const renderer = new WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
-    renderer.setPixelRatio(window.devicePixelRatio);
-    renderer.localClippingEnabled = true;
-    renderer.shadowMap.enabled = true;
-    renderer.domElement.setAttribute("aria-label", "模型视窗");
-    host.append(renderer.domElement);
+type Camera = PerspectiveCamera | OrthographicCamera;
 
-    const scene = new Scene();
-    const light = new DirectionalLight(0xffffff, 2);
-    light.castShadow = true;
-    const floor = new Mesh(new PlaneGeometry(1, 1), new ShadowMaterial({ opacity: 0.22 }));
-    floor.rotation.x = -Math.PI / 2;
-    floor.receiveShadow = true;
-    floor.visible = false;
-    scene.add(light, light.target, floor, new HemisphereLight(0xffffff, 0xa6a29a, 2));
-    const clay = new MeshStandardMaterial({ color: 0xc7c4bd, side: DoubleSide });
+export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activateCamera: (camera: Camera) => void,
+    changeCamera: () => void, select: (name: string | null) => void) {
+    canvas.setAttribute("aria-label", "模型视窗");
+    const sky = new Color(0xdaf2fb);
+    const floorGeometry = new PlaneGeometry(1, 1);
+    const ground = new Mesh(floorGeometry, new MeshBasicMaterial({ color: 0xd0d1d0, toneMapped: false }));
+    const shadowFloor = new Mesh(floorGeometry, new ShadowMaterial({ opacity: 0.23, depthWrite: false }));
+    ground.rotation.x = shadowFloor.rotation.x = -Math.PI / 2;
+    shadowFloor.receiveShadow = true;
+    shadowFloor.visible = false;
+    const axesGeometry = new BufferGeometry();
+    const axisColors = [0xca5d58, 0x529861, 0x588ec9].map(color => new Color(color).toArray());
+    axesGeometry.setAttribute("position", new Float32BufferAttribute([
+        -1, 0, 0, 1, 0, 0,
+        0, 0, 1, 0, 0, -1,
+        0, 0, 0, 0, 1, 0,
+    ], 3));
+    axesGeometry.setAttribute("color", new Float32BufferAttribute(axisColors.flatMap(color => [...color, ...color]), 3));
+    const axes = new LineSegments(axesGeometry, new LineBasicMaterial({ vertexColors: true, toneMapped: false }));
+    axes.visible = false;
+    const modelRoot = new ClippingGroup();
     const clip = new Plane();
+    modelRoot.clippingPlanes = [clip];
+    modelRoot.enabled = false;
+    scene.add(ground, shadowFloor, axes, modelRoot);
+    scene.background = sky;
+    const previousShadows = useViewer.getState().shadows;
+    useViewer.getState().setShadows(false);
+    const clay = new MeshStandardMaterial({ color: 0xc7c4bd, side: DoubleSide });
     const bounds = new Box3();
     const center = new Vector3();
     const raycaster = new Raycaster();
@@ -68,20 +84,7 @@ export function createViewport(host: HTMLElement, changeCamera: () => void, sele
     let radius = 1;
     let width = 1;
     let viewportHeight = 1;
-    let background = "#f4f2ed";
-    let scheduledFrame = 0;
-
-    function render() {
-        renderer.render(scene, camera);
-    }
-
-    function redraw() {
-        if (scheduledFrame) return;
-        scheduledFrame = requestAnimationFrame(() => {
-            scheduledFrame = 0;
-            render();
-        });
-    }
+    let screenshot: { resolve: (image: Blob) => void; reject: (error: Error) => void } | undefined;
 
     function updateProjection() {
         const aspect = width / viewportHeight;
@@ -96,15 +99,13 @@ export function createViewport(host: HTMLElement, changeCamera: () => void, sele
     }
 
     function resize() {
-        width = Math.max(host.clientWidth, 1);
-        viewportHeight = Math.max(host.clientHeight, 1);
-        renderer.setSize(width, viewportHeight);
+        width = Math.max(canvas.clientWidth, 1);
+        viewportHeight = Math.max(canvas.clientHeight, 1);
         updateProjection();
-        redraw();
     }
 
     const observer = new ResizeObserver(resize);
-    observer.observe(host);
+    observer.observe(canvas);
     resize();
 
     function setTool(next: Tool) {
@@ -126,15 +127,17 @@ export function createViewport(host: HTMLElement, changeCamera: () => void, sele
         camera.position.fromArray(state.position);
         camera.zoom = state.zoom;
         updateProjection();
-        controls = new OrbitControls(camera, renderer.domElement);
+        Object.assign(camera, { manual: true });
+        activateCamera(camera);
+        controls = new OrbitControls(camera, canvas);
         controls.target.fromArray(state.target);
         controls.update();
         controls.addEventListener("change", () => {
-            redraw();
+            positionGround();
             changeCamera();
         });
         setTool(tool);
-        redraw();
+        positionGround();
     }
 
     function fit(view?: keyof typeof views) {
@@ -148,44 +151,47 @@ export function createViewport(host: HTMLElement, changeCamera: () => void, sele
         });
     }
 
+    function positionGround() {
+        ground.position.x = camera.position.x;
+        ground.position.z = camera.position.z;
+        ground.scale.setScalar(camera.far * 4);
+    }
+
     function setDisplay(next: DisplayState) {
         display = next;
-        renderer.setClearColor(background, next.background ? 1 : 0);
-        if (!model) return;
-        const section = next.section;
-        if (section) {
-            const axis = section.axis;
-            const direction = section.reversed ? -1 : 1;
+        scene.background = next.background ? sky : null;
+        ground.visible = next.background;
+        shadowFloor.visible = next.shadows && !!model;
+        useViewer.getState().setShadows(next.shadows);
+        modelRoot.enabled = Boolean(next.section);
+        modelRoot.clipShadows = Boolean(next.section);
+        if (next.section) {
+            const { axis, offset, reversed } = next.section;
+            const direction = reversed ? -1 : 1;
             clip.normal.set(0, 0, 0)[axis] = direction;
-            clip.constant = -(bounds.min[axis] + (bounds.max[axis] - bounds.min[axis]) * section.offset) * direction;
+            clip.constant = -(bounds.min[axis] + (bounds.max[axis] - bounds.min[axis]) * offset) * direction;
         }
         for (const material of materials) {
-            if (material instanceof MeshStandardMaterial) material.wireframe = next.wireframe;
-            if (Boolean(material.clippingPlanes) !== Boolean(section)) {
-                material.clippingPlanes = section ? [clip] : null;
-                material.clipShadows = Boolean(section);
+            if (material instanceof MeshStandardMaterial && material.wireframe !== next.wireframe) {
+                material.wireframe = next.wireframe;
                 material.needsUpdate = true;
             }
         }
         for (const [mesh, original] of meshes) mesh.material = next.materials ? original : clay;
-        light.castShadow = next.shadows;
-        floor.visible = next.shadows;
-        redraw();
     }
 
     function clearSelection() {
         if (selection) {
-            scene.remove(selection);
+            modelRoot.remove(selection);
             selection.dispose();
             selection = undefined;
         }
         select(null);
-        redraw();
     }
 
     function pick(event: MouseEvent) {
         if (!model || tool !== "select") return;
-        const rect = renderer.domElement.getBoundingClientRect();
+        const rect = canvas.getBoundingClientRect();
         const pointer = new Vector2((event.clientX - rect.left) / rect.width * 2 - 1, 1 - (event.clientY - rect.top) / rect.height * 2);
         raycaster.setFromCamera(pointer, camera);
         const hit = raycaster.intersectObject(model).find(item => item.object instanceof Mesh && (!display?.section || clip.distanceToPoint(item.point) >= 0));
@@ -195,15 +201,15 @@ export function createViewport(host: HTMLElement, changeCamera: () => void, sele
         while (object.parent && object.parent !== model && !names.has(object)) object = object.parent;
         if (object === model) object = hit.object;
         selection = new BoxHelper(object, 0x418cce);
-        scene.add(selection);
+        modelRoot.add(selection);
         select(names.get(object) ?? "未命名对象");
     }
-    renderer.domElement.addEventListener("click", pick);
+    canvas.addEventListener("click", pick);
 
     function releaseModel() {
         if (!model) return;
         for (const [mesh, original] of meshes) mesh.material = original;
-        scene.remove(model);
+        modelRoot.remove(model);
         disposeModel(model);
     }
 
@@ -239,17 +245,12 @@ export function createViewport(host: HTMLElement, changeCamera: () => void, sele
                 meshes.set(object, object.material);
                 for (const material of Array.isArray(object.material) ? object.material : [object.material]) materials.add(material);
             });
-            scene.add(model);
-            floor.scale.setScalar(radius * 5);
-            floor.position.set(center.x, bounds.min.y - radius / 1000, center.z);
-            light.position.copy(center).addScaledVector(new Vector3(0.8, 1.4, 0.9), radius * 2);
-            light.target.position.copy(center);
-            const shadow = light.shadow.camera;
-            shadow.left = shadow.bottom = -radius * 2;
-            shadow.right = shadow.top = radius * 2;
-            shadow.near = radius / 1000;
-            shadow.far = radius * 8;
-            shadow.updateProjectionMatrix();
+            modelRoot.add(model);
+            axes.visible = true;
+            axes.scale.setScalar(radius * 12);
+            shadowFloor.scale.setScalar(radius * 5);
+            ground.position.y = Math.min(bounds.min.y, 0) - radius / 1000;
+            shadowFloor.position.set(center.x, ground.position.y + radius / 10000, center.z);
         },
         setCamera,
         getCamera: (): CameraState => ({
@@ -257,37 +258,48 @@ export function createViewport(host: HTMLElement, changeCamera: () => void, sele
             position: camera.position.toArray(), target: controls!.target.toArray(), zoom: camera.zoom, height,
         }),
         fit, setTool, setDisplay, clearSelection,
-        setBackground(color: string) {
-            background = color;
-            renderer.setClearColor(color, display?.background ? 1 : 0);
-            redraw();
+        capture() {
+            return new Promise<Blob>((resolve, reject) => {
+                screenshot = { resolve, reject };
+            });
         },
-        async capture() {
-            const visible = selection?.visible;
+        beforeFrame() {
+            if (!screenshot) return;
+            axes.visible = false;
             if (selection) selection.visible = false;
+        },
+        afterFrame() {
+            if (!screenshot) return;
+            const pending = screenshot;
+            screenshot = undefined;
             try {
-                render();
-                return await new Promise<Blob>((resolve, reject) => renderer.domElement.toBlob(
-                    blob => blob ? resolve(blob) : reject(new Error("无法读取视窗截图")), "image/png",
-                ));
+                canvas.toBlob(blob => {
+                    if (blob) pending.resolve(blob);
+                    else pending.reject(new Error("无法读取视窗截图"));
+                }, "image/png");
+            } catch {
+                pending.reject(new Error("无法读取视窗截图"));
             } finally {
-                if (selection) selection.visible = visible ?? true;
-                redraw();
+                axes.visible = Boolean(model);
+                if (selection) selection.visible = true;
             }
         },
         dispose() {
             observer.disconnect();
             controls?.dispose();
-            renderer.domElement.removeEventListener("click", pick);
-            if (selection) selection.dispose();
+            canvas.removeEventListener("click", pick);
+            clearSelection();
             releaseModel();
-            cancelAnimationFrame(scheduledFrame);
+            screenshot?.reject(new Error("模型视窗已关闭"));
+            scene.remove(ground, shadowFloor, axes, modelRoot);
+            scene.background = null;
+            useViewer.getState().setShadows(previousShadows);
             clay.dispose();
-            floor.geometry.dispose();
-            floor.material.dispose();
-            light.shadow.dispose();
-            renderer.dispose();
-            renderer.domElement.remove();
+            floorGeometry.dispose();
+            ground.material.dispose();
+            shadowFloor.material.dispose();
+            axesGeometry.dispose();
+            axes.material.dispose();
         },
     };
 }

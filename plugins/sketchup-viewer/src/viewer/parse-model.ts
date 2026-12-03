@@ -1,9 +1,11 @@
+import workerScript from "sketchup:worker";
+
 const loadingError = "无法启动 SketchUp 模型解析器";
 
 export function parseModel(file: Blob, signal: AbortSignal): Promise<ArrayBuffer> {
     return new Promise((resolve, reject) => {
         signal.throwIfAborted();
-        const url = URL.createObjectURL(new Blob([__SKP_WORKER__], { type: "text/javascript" }));
+        const url = URL.createObjectURL(new Blob([workerScript], { type: "text/javascript" }));
         let worker: Worker;
         try {
             worker = new Worker(url);
