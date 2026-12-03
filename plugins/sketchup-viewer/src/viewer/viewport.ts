@@ -1,8 +1,8 @@
 import {
-    Box3, BoxHelper, BufferGeometry, Color, DoubleSide, Float32BufferAttribute, LineBasicMaterial,
+    BackSide, Box3, BoxHelper, BufferGeometry, Color, DoubleSide, Float32BufferAttribute, LineBasicMaterial,
     LineSegments, Material, Mesh, MeshBasicMaterial, MeshStandardMaterial, MOUSE, Object3D,
     OrthographicCamera, PerspectiveCamera, Plane, PlaneGeometry, Raycaster, Scene, ShadowMaterial, Sphere,
-    Texture, Vector2, Vector3,
+    SphereGeometry, Texture, Vector2, Vector3,
 } from "three";
 import { ClippingGroup } from "three/webgpu";
 import { useViewer } from "@pascal-app/viewer";
@@ -42,7 +42,11 @@ type Camera = PerspectiveCamera | OrthographicCamera;
 export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activateCamera: (camera: Camera) => void,
     changeCamera: () => void, select: (name: string | null) => void) {
     canvas.setAttribute("aria-label", "模型视窗");
-    const sky = new Color(0xdaf2fb);
+    // A scene background color would also clear Pascal's overlay pass, erasing the model.
+    const sky = new Mesh(new SphereGeometry(1, 16, 8), new MeshBasicMaterial({
+        color: 0xbbf0ff, side: BackSide, depthWrite: false, toneMapped: false,
+    }));
+    sky.renderOrder = -1;
     const floorGeometry = new PlaneGeometry(1, 1);
     const ground = new Mesh(floorGeometry, new MeshBasicMaterial({ color: 0xd0d1d0, toneMapped: false }));
     const shadowFloor = new Mesh(floorGeometry, new ShadowMaterial({ opacity: 0.23, depthWrite: false }));
@@ -63,8 +67,7 @@ export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activate
     const clip = new Plane();
     modelRoot.clippingPlanes = [clip];
     modelRoot.enabled = false;
-    scene.add(ground, shadowFloor, axes, modelRoot);
-    scene.background = sky;
+    scene.add(sky, ground, shadowFloor, axes, modelRoot);
     const previousShadows = useViewer.getState().shadows;
     useViewer.getState().setShadows(false);
     const clay = new MeshStandardMaterial({ color: 0xc7c4bd, side: DoubleSide });
@@ -141,7 +144,7 @@ export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activate
     }
 
     function fit(view?: keyof typeof views) {
-        const direction = new Vector3().fromArray(view ? views[view] : [1, 0.72, 1]).normalize();
+        const direction = new Vector3().fromArray(view ? views[view] : [1, 0.28, 1]).normalize();
         const aspect = width / viewportHeight;
         const height = radius * 2.2 / Math.min(aspect, 1);
         const distance = view ? radius * 3 : height / (2 * Math.tan(42 * Math.PI / 360)) + radius;
@@ -152,6 +155,8 @@ export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activate
     }
 
     function positionGround() {
+        sky.position.copy(camera.position);
+        sky.scale.setScalar(camera.far / 2);
         ground.position.x = camera.position.x;
         ground.position.z = camera.position.z;
         ground.scale.setScalar(camera.far * 4);
@@ -159,7 +164,7 @@ export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activate
 
     function setDisplay(next: DisplayState) {
         display = next;
-        scene.background = next.background ? sky : null;
+        sky.visible = next.background;
         ground.visible = next.background;
         shadowFloor.visible = next.shadows && !!model;
         useViewer.getState().setShadows(next.shadows);
@@ -291,10 +296,11 @@ export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activate
             clearSelection();
             releaseModel();
             screenshot?.reject(new Error("模型视窗已关闭"));
-            scene.remove(ground, shadowFloor, axes, modelRoot);
-            scene.background = null;
+            scene.remove(sky, ground, shadowFloor, axes, modelRoot);
             useViewer.getState().setShadows(previousShadows);
             clay.dispose();
+            sky.geometry.dispose();
+            sky.material.dispose();
             floorGeometry.dispose();
             ground.material.dispose();
             shadowFloor.material.dispose();
