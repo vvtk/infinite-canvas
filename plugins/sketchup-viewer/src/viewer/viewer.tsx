@@ -265,7 +265,7 @@ export function Viewer({ request }: { request(action: ViewerAction): Promise<unk
             <h2 id="unsaved-title">保存当前模型与视角？</h2>
             <p>{intent === "close" ? "返回画布前，可将当前模型和取景设置保存到节点。" : "打开新模型前，可先将当前模型和取景设置保存到节点。"}</p>
             <div className="dialog-actions">
-                <button type="button" autoFocus onClick={() => dialog.current?.close()}>继续查看</button>
+                <button type="button" onClick={() => dialog.current?.close()}>继续查看</button>
                 <button type="button" onClick={() => { dialog.current?.close(); proceed(intent); }}>放弃修改</button>
                 <button type="button" onClick={async () => {
                     dialog.current?.close();
