@@ -5,11 +5,11 @@ import { Textarea } from "@infinite-canvas/plugin-sdk/ui/textarea";
 import { useId, useState } from "react";
 import { ModelPicker } from "@workbench/components/model-picker";
 import { generationOptionCatalog, normalizeGenerationOptions, type GenerationOptionCategory, type GenerationOption, type GenerationOptions } from "@workbench/lib/generation-options";
-import { useConfigStore, type AiConfig } from "@workbench/stores/use-config-store";
+import { defaultConfig, useConfigStore, type AiConfig } from "@workbench/stores/use-config-store";
 import { DefaultModelFields, PreferenceChip } from "./generation-preference-controls";
 import styles from "./app-config-modal.module.css";
 
-export type PreferenceField = "imageModel" | "videoModel" | "textModel" | "audioModel" | "quality" | "vquality" | "audioVoice" | "audioFormat" | "audioSpeed" | "size" | "nodeRegenerateBehavior" | "audioInstructions" | "systemPrompt";
+export type PreferenceField = "imageModel" | "videoModel" | "textModel" | "audioModel" | "quality" | "vquality" | "audioVoice" | "audioFormat" | "audioSpeed" | "size" | "canvasImageCount" | "nodeRegenerateBehavior" | "audioInstructions" | "systemPrompt";
 export type GenerationPreferencesValue = Pick<AiConfig, PreferenceField> & { generationOptions?: Partial<GenerationOptions> };
 
 export function ConfigPreferences() {
@@ -29,6 +29,7 @@ export function GenerationPreferences({ value: config, onChange: updateConfig, o
     overriddenOptions?: Partial<GenerationOptions>;
 }) {
     const sectionId = useId();
+    const [draftCanvasImageCount, setDraftCanvasImageCount] = useState<string>();
     const options = normalizeGenerationOptions(config.generationOptions);
     const toggleOption = (category: GenerationOptionCategory, value: string) => {
         const current = options[category];
@@ -90,6 +91,22 @@ export function GenerationPreferences({ value: config, onChange: updateConfig, o
                 </div>;
             })}
             <label className="grid gap-2 text-sm" htmlFor={`${sectionId}-size`}>默认图片尺寸或比例<Input id={`${sectionId}-size`} value={config.size} placeholder="1:1 / 1024x1024" onChange={event => updateConfig("size", event.target.value)} /></label>
+            <div className="grid content-start gap-2 text-sm">
+                <label htmlFor={`${sectionId}-canvas-image-count`}>画布默认生图张数</label>
+                <Input id={`${sectionId}-canvas-image-count`} type="number" min={1} max={15} value={draftCanvasImageCount ?? config.canvasImageCount}
+                    onChange={event => {
+                        const { value, validity } = event.currentTarget;
+                        setDraftCanvasImageCount(value);
+                        if (value && validity.valid) updateConfig("canvasImageCount", String(Number(value)));
+                    }}
+                    onBlur={event => {
+                        const { value, validity } = event.currentTarget;
+                        setDraftCanvasImageCount(undefined);
+                        if (draftCanvasImageCount === undefined || (value && validity.valid)) return;
+                        const count = Math.floor(Math.abs(Number(value))) || Number(defaultConfig.canvasImageCount);
+                        updateConfig("canvasImageCount", String(Math.max(1, Math.min(15, count))));
+                    }} />
+            </div>
         </section>
         <section aria-labelledby={`${sectionId}-regenerate-label`} className="generation-workspace-controls mb-6 space-y-2">
             <label id={`${sectionId}-regenerate-label`} htmlFor={`${sectionId}-regenerate`} className="block text-sm font-medium">已有文本、视频、音频再次生成</label>
