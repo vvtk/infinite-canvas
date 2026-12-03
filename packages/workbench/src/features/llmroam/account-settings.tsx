@@ -1,13 +1,13 @@
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Cloud, Database, RefreshCw, UserRound, Wallet } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { useSiteSettings } from "@workbench/services/site-settings";
 import { useConfigStore } from "@workbench/stores/use-config-store";
-import type { AccountUsage, AccountUsagePeriod } from "../../../../../shared/account-usage";
-import { CloudError, fetchAccountOverview, fetchAccountUsage } from "./api";
+import type { AccountUsagePeriod } from "../../../../../shared/account-usage";
+import { fetchAccountOverview, fetchAccountUsage } from "./api";
 import { AccountUsageDashboard, formatAccountAmount, panelClass } from "./account-usage-dashboard";
 import { revokeAccountCredentials } from "./credentials";
 import { initializeAccountSession, loginAccount, useUserStore, type LocalUser } from "./session";
@@ -51,7 +51,6 @@ function SignedInAccount({ user }: { user: LocalUser }) {
     const { key: sessionKey, admin } = getSession();
     const showStorage = useSiteSettings(state => state.cloudStorageEnabled === true);
     const closeSettings = useConfigStore(state => state.setConfigDialogOpen);
-    const queryClient = useQueryClient();
     const [period, setPeriod] = useState<AccountUsagePeriod>("24h");
     const [failedAvatar, setFailedAvatar] = useState("");
     const [confirmRevoke, setConfirmRevoke] = useState(false);
@@ -65,13 +64,10 @@ function SignedInAccount({ user }: { user: LocalUser }) {
             return fetchAccountOverview(signal, refresh);
         },
     });
-    const usageKey = ["account-usage", sessionKey];
     const usage = useQuery({
-        queryKey: [...usageKey, period],
+        queryKey: ["account-usage", sessionKey, period],
         queryFn: ({ signal }) => fetchAccountUsage(period, signal),
     });
-    const days = usage.data?.days ?? queryClient.getQueryData<AccountUsage>([...usageKey, "24h"])?.days
-        ?? queryClient.getQueryData<AccountUsage>([...usageKey, "365d"])?.days ?? 365;
     const overview = profile.data;
     useEffect(() => {
         if (overview && getSession().key === sessionKey) useUserStore.getState().setUser({ ...overview.user, id: user.id });
@@ -94,10 +90,7 @@ function SignedInAccount({ user }: { user: LocalUser }) {
             setRevoking(false);
         }
     };
-    const needsUsageScope = usage.error instanceof CloudError && usage.error.status === 403
-        && (usage.error.body as { code?: string } | undefined)?.code === "USAGE_SCOPE_REQUIRED";
     const points = overview?.user.points ?? user.points;
-    const usedPoints = overview?.user.usedPoints ?? user.usedPoints;
     const rechargeUrl = overview?.links.rechargeUrl;
     const storage = overview?.storage;
     const percent = storage && storage.quotaBytes > 0 ? Math.max(0, Math.min(100, storage.usedBytes / storage.quotaBytes * 100)) : 0;
@@ -140,8 +133,8 @@ function SignedInAccount({ user }: { user: LocalUser }) {
         </div>
         {profile.isError && <p role="alert" className="text-sm text-destructive">{profile.error.message}</p>}
 
-        <AccountUsageDashboard period={period} onPeriodChange={setPeriod} days={days} usage={usage.data} usedPoints={usedPoints} requestCount={overview?.user.requestCount}
-            loading={usage.isPending} error={usage.error?.message} needsScope={needsUsageScope} onRetry={() => void usage.refetch()} />
+        <AccountUsageDashboard period={period} onPeriodChange={setPeriod} usage={usage.data}
+            loading={usage.isPending} error={usage.error?.message} onRetry={() => void usage.refetch()} />
 
         <div className="grid gap-3 @xl:grid-cols-2">
             <section data-account-section="permissions" tabIndex={-1} className={`${panelClass} scroll-mt-4 space-y-2 focus-visible:ring-2 focus-visible:ring-ring`}>

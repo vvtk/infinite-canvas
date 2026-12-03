@@ -6,7 +6,7 @@ export { getSession, subscribe } from "./session-context";
 
 export type LocalUser = {
     id: string; displayId?: string; username: string; displayName: string; avatarUrl: string;
-    role?: number; points?: number; usedPoints?: number; isAdmin?: boolean; authorizationId?: number;
+    role?: number; points?: number; isAdmin?: boolean; authorizationId?: number;
 };
 export type AccountSession = { user: LocalUser | null };
 export const useUserStore = create<{

@@ -27,7 +27,7 @@ export async function cloudRequest<T>(path: string, body?: unknown, method = bod
     return data as T;
 }
 export type AccountOverview = {
-    user: { id: string; displayId: string; username: string; displayName: string; avatarUrl: string; points: number; usedPoints: number; requestCount: number | null; role: number; isAdmin: boolean };
+    user: { id: string; displayId: string; username: string; displayName: string; avatarUrl: string; points: number; role: number; isAdmin: boolean };
     storage: { usedBytes: number; quotaBytes: number };
     links: { rechargeUrl: string };
 };

@@ -13,7 +13,7 @@
 
 `ui.tsx` 提供 `AccountActions` 和 `AccountSystemChannel`，`account-settings.tsx` 提供设置弹窗的个人中心。旧 `/account` 链接打开设置弹窗的「个人中心」。管理员入口使用 `/admin`，权限以会话返回的 `isAdmin` / `role` 为依据；后端仍需执行鉴权。
 
-个人中心使用 `/api/account/overview` 和 `/api/account/usage` 分别读取资料与用量。连接真实 LLMRoam 之前，在隔离环境确认 OAuth 应用允许 `usage:read`、账号授予该权限且用量统计已启用。更改上游 OAuth 应用权限可能撤销现有授权，需安排账号重新登录。
+个人中心通过 `/api/account/overview` 读取账号资料与钱包余额。`/api/account/usage` 按登录账号汇总 Canvas AI 调用日志，跳过视频状态轮询，Token 仅汇总日志中有数值的记录。
 
 系统渠道读取 `/api/system-channel`，模型凭据通过 `/api/auth/credentials` 取得，按现有分组渠道 adapter 保存；私人渠道沿用相同 adapter 和现有渠道编辑器。启动、刷新系统配置、模型列表变化和切回账号渠道时自动应用可表示的默认值与个人覆盖。自动应用只处理空选择或账号渠道选择，保留私人渠道选择和其对应参数。用户明确点击「使用系统渠道」才切换全部能力的模型。后端模型列表中的旧脚本源码不作为 v1 调用脚本执行。
 
