@@ -10,6 +10,12 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { CameraState, DisplayState, Vector } from "../session";
 
+export class ExternalModelResourceError extends Error {
+    constructor() {
+        super("此 GLB 依赖外部资源，请从 SketchUp 导出包含贴图的单个 GLB 文件");
+    }
+}
+
 export type Tool = "select" | "orbit" | "pan";
 export const views = {
     front: [0, 0, 1], back: [0, 0, -1], left: [-1, 0, 0], right: [1, 0, 0], top: [0, 1, 0],
@@ -220,7 +226,16 @@ export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activate
 
     return {
         async load(glb: ArrayBuffer, signal: AbortSignal) {
-            const gltf = await new GLTFLoader().parseAsync(glb, "");
+            const loader = new GLTFLoader().register(({ json }) => ({
+                name: "InfiniteCanvasLocalModel",
+                beforeRoot: async () => {
+                    const resources: { uri?: string }[] = [...(json.buffers ?? []), ...(json.images ?? [])];
+                    if (resources.some(({ uri }) => uri !== undefined && !uri.startsWith("data:"))) {
+                        throw new ExternalModelResourceError();
+                    }
+                },
+            }));
+            const gltf = await loader.parseAsync(glb, "");
             const next = gltf.scene;
             const box = new Box3().setFromObject(next);
             const size = box.getBoundingSphere(new Sphere());

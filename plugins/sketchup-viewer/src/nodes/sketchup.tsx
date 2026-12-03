@@ -15,7 +15,7 @@ export const sketchup: CanvasNodeDefinition = {
         const view = ctx.node.metadata?.sketchupView as SavedView | undefined;
         return <div className="flex h-full w-full min-w-0 flex-col items-center justify-center gap-3 px-4" style={{ color: ctx.theme.node.text }}>
             <Box size={32} aria-hidden style={{ color: ctx.theme.node.muted }} />
-            <p className="m-0 max-w-full truncate text-sm" title={view?.name}>{view?.name ?? "打开 .skp 模型"}</p>
+            <p className="m-0 max-w-full truncate text-sm" title={view?.name}>{view?.name ?? "打开 .skp 或 .glb 模型"}</p>
             <Button type="button" variant="outline" onPointerDown={event => event.stopPropagation()} onMouseDown={event => event.stopPropagation()} onClick={event => {
                 event.stopPropagation();
                 ctx.openPanel();

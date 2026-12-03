@@ -34,6 +34,7 @@ header { display: flex; align-items: center; min-width: 0; gap: 12px; padding: 6
 .tool-orbit, .tool-pan { cursor: grab; }
 .tool-orbit:active, .tool-pan:active { cursor: grabbing; }
 .empty { position: absolute; inset: 0; pointer-events: none; display: grid; place-content: center; justify-items: center; gap: 8px; color: var(--viewer-muted); }
+.empty small { max-width: calc(100vw - 32px); text-align: center; }
 .empty button { pointer-events: auto; min-height: 34px; padding: 0 10px; border-radius: 6px; color: var(--viewer-text); }
 .floating-tools { position: absolute; inset: 0; display: flex; align-items: center; gap: 8px; padding: 12px; pointer-events: none; }
 .rail, .section-panel, .notice, .selection, dialog { background: var(--viewer-panel); border: 1px solid var(--viewer-border); border-radius: 10px; }

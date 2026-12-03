@@ -6,8 +6,8 @@ import {
 import { Viewer as PascalViewer } from "@pascal-app/viewer";
 import { ViewportScene, type Viewport } from "./viewport-scene";
 import type { Axis, DisplayState, LoadedView, SavedView, ViewerAction } from "../session";
-import { parseModel } from "./parse-model";
-import type { Tool } from "./viewport";
+import { isGlb, isModelFile, readModel } from "./parse-model";
+import { ExternalModelResourceError, type Tool } from "./viewport";
 
 const defaults: DisplayState = { wireframe: false, materials: true, background: true, shadows: false, section: null };
 const tools = [
@@ -20,7 +20,6 @@ const displays = [
     ["wireframe", "线框", Box], ["materials", "材质", Layers], ["background", "背景", Image], ["shadows", "阴影", Sun],
 ] as const;
 const axes = [["z", "前后"], ["x", "左右"], ["y", "上下"]] as const;
-const isSkp = (file: File) => /\.skp$/i.test(file.name);
 type Source = Pick<SavedView, "slot" | "name"> & { file?: Blob };
 type Notice = { text: string; error?: boolean };
 type Intent = { file: File } | "close";
@@ -83,11 +82,12 @@ export function Viewer({ request, scope }: { request(action: ViewerAction, signa
         const current = viewport.current;
         if (!current) throw new Error("当前环境无法创建 3D 视窗，请检查 WebGL 支持");
         const signal = session.current!;
-        const glb = await parseModel(file, signal);
+        const glb = await readModel(file, next.name, signal);
         try {
             await current.load(glb, signal);
         } catch (error) {
             signal.throwIfAborted();
+            if (error instanceof ExternalModelResourceError) throw error;
             console.error("[sketchup-viewer] 加载场景失败", error);
             throw new Error("无法显示此模型的几何或贴图");
         }
@@ -111,7 +111,7 @@ export function Viewer({ request, scope }: { request(action: ViewerAction, signa
         void run("正在读取已保存的模型…", async () => {
             const { view, file } = await request({ action: "load" }, signal) as LoadedView;
             if (!view) return;
-            if (!file) throw new Error("节点的 .skp 附件已丢失，请重新打开本地模型");
+            if (!file) throw new Error("节点的模型附件已丢失，请重新打开本地模型");
             await show(file, { name: view.name, slot: view.slot }, view);
         });
         return () => controller.abort();
@@ -138,8 +138,8 @@ export function Viewer({ request, scope }: { request(action: ViewerAction, signa
 
     function confirmIntent(next: Intent) {
         if (busyLock.current) return;
-        if (next !== "close" && !isSkp(next.file)) {
-            setNotice({ text: "请选择 .skp 文件", error: true });
+        if (next !== "close" && !isModelFile(next.file.name)) {
+            setNotice({ text: "请选择 .skp 或 .glb 文件", error: true });
             return;
         }
         if (!dirty) proceed(next);
@@ -164,7 +164,7 @@ export function Viewer({ request, scope }: { request(action: ViewerAction, signa
         const current = viewport.current;
         void run("正在写入截图…", async () => {
             const image = await current.capture();
-            const name = `${source.name.replace(/\.skp$/i, "")} · 截图.png`;
+            const name = `${source.name.replace(/\.(skp|glb)$/i, "")} · 截图.png`;
             await request({ action: "capture", image, name }, session.current!);
         }, "截图已添加到画布并连线");
     }
@@ -183,10 +183,10 @@ export function Viewer({ request, scope }: { request(action: ViewerAction, signa
         <header>
             <div className="heading" title={source?.name}><Box aria-hidden />
                 <div><strong>{source?.name ?? "SketchUp 查看器"}</strong>
-                    {source && <small>{dirty ? "未保存" : "已保存到节点"}</small>}</div>
+                    {source && <small>{isGlb(source.name) ? "高保真 GLB" : "SketchUp 模型"} · {dirty ? "未保存" : "已保存到节点"}</small>}</div>
             </div>
             <div className="actions" role="group" aria-label="模型操作">
-                <input type="file" accept=".skp" ref={input} hidden onChange={event => {
+                <input type="file" accept=".skp,.glb,model/gltf-binary" ref={input} hidden onChange={event => {
                     const file = event.target.files?.[0];
                     event.target.value = "";
                     if (file) confirmIntent({ file });
@@ -208,7 +208,7 @@ export function Viewer({ request, scope }: { request(action: ViewerAction, signa
         }} onDrop={event => {
             event.preventDefault();
             setDragging(false);
-            const file = Array.from(event.dataTransfer.files).find(isSkp) ?? event.dataTransfer.files[0];
+            const file = Array.from(event.dataTransfer.files).find(item => isModelFile(item.name)) ?? event.dataTransfer.files[0];
             if (file) confirmIntent({ file });
         }}>
             <div className={`surface tool-${tool}`} inert={!!busy}>
@@ -218,8 +218,9 @@ export function Viewer({ request, scope }: { request(action: ViewerAction, signa
                 </PascalViewer>
             </div>
             {!source && <div className="empty"><Box size={40} aria-hidden="true" />
-                <button type="button" disabled={!!busy || !ready} onClick={() => input.current?.click()}>打开 .skp 文件</button>
-                <span>也可以拖入模型文件</span>
+                <button type="button" disabled={!!busy || !ready} onClick={() => input.current?.click()}>打开 .skp 或 .glb 文件</button>
+                <span>也可以拖入本地模型</span>
+                <small>高保真 GLB：在 SketchUp 中选择「导出 3D 模型 → GLTF Binary」</small>
             </div>}
             {source && <div className="floating-tools">
                 <div className="rail" role="group" aria-label="3D 工具" inert={!!busy}>
@@ -258,7 +259,7 @@ export function Viewer({ request, scope }: { request(action: ViewerAction, signa
             </div>}
             {selection && <div className="selection" title={selection} role="status"><Box />{selection}</div>}
             {(busy || notice) && <div className={`notice${notice?.error ? " error" : ""}`} role={notice?.error ? "alert" : "status"}>{busy || notice?.text}</div>}
-            {dragging && <div className="drop-layer"><FolderOpen />松开以打开 .skp 模型</div>}
+            {dragging && <div className="drop-layer"><FolderOpen />松开以打开模型</div>}
         </div>
         <dialog ref={dialog} aria-labelledby="unsaved-title" onCancel={event => {
             event.preventDefault();
