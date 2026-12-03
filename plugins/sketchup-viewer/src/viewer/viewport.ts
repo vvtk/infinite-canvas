@@ -89,6 +89,7 @@ export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activate
     let display: DisplayState | undefined;
     let camera: PerspectiveCamera | OrthographicCamera = new PerspectiveCamera(42, 1, 0.1, 100);
     let controls: OrbitControls | undefined;
+    let cameraDragging = false;
     let height = 1;
     let radius = 1;
     let width = 1;
@@ -117,15 +118,40 @@ export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activate
     observer.observe(canvas);
     resize();
 
+    function cancelDrag() {
+        if (!cameraDragging || !controls) return;
+        cameraDragging = false;
+        // OrbitControls only ends a gesture if its pointerup/cancel reaches the listener.
+        controls.disconnect();
+        controls.connect(canvas);
+        controls.cursorStyle = tool === "select" ? "auto" : "grab";
+    }
+
+    function onMouseMove(event: PointerEvent) {
+        if (event.pointerType === "mouse" && event.buttons === 0) cancelDrag();
+    }
+
+    function onLostPointerCapture(event: PointerEvent) {
+        if (event.pointerType === "mouse") cancelDrag();
+    }
+
+    const doc = canvas.ownerDocument;
+    doc.addEventListener("pointermove", onMouseMove, true);
+    doc.defaultView?.addEventListener("blur", cancelDrag);
+    canvas.addEventListener("lostpointercapture", onLostPointerCapture);
+
     function setTool(next: Tool) {
+        if (next !== tool) cancelDrag();
         tool = next;
         if (!controls) return;
+        controls.cursorStyle = next === "select" ? "auto" : "grab";
         controls.enableRotate = next === "orbit";
         controls.enablePan = next === "pan";
         controls.mouseButtons = { LEFT: next === "pan" ? MOUSE.PAN : MOUSE.ROTATE, MIDDLE: MOUSE.DOLLY, RIGHT: next === "pan" ? MOUSE.PAN : MOUSE.ROTATE };
     }
 
     function setCamera(state: CameraState) {
+        cameraDragging = false;
         controls?.dispose();
         const near = radius / 10000;
         const far = radius * 1000;
@@ -139,6 +165,8 @@ export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activate
         Object.assign(camera, { manual: true });
         activateCamera(camera);
         controls = new OrbitControls(camera, canvas);
+        controls.addEventListener("start", () => { cameraDragging = true; });
+        controls.addEventListener("end", () => { cameraDragging = false; });
         controls.target.fromArray(state.target);
         controls.update();
         controls.addEventListener("change", () => {
@@ -306,6 +334,9 @@ export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activate
         },
         dispose() {
             observer.disconnect();
+            doc.removeEventListener("pointermove", onMouseMove, true);
+            doc.defaultView?.removeEventListener("blur", cancelDrag);
+            canvas.removeEventListener("lostpointercapture", onLostPointerCapture);
             controls?.dispose();
             canvas.removeEventListener("click", pick);
             clearSelection();

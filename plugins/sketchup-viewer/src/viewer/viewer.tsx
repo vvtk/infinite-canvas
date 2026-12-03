@@ -211,7 +211,7 @@ export function Viewer({ request, scope }: { request(action: ViewerAction, signa
             const file = Array.from(event.dataTransfer.files).find(item => isModelFile(item.name)) ?? event.dataTransfer.files[0];
             if (file) confirmIntent({ file });
         }}>
-            <div className={`surface tool-${tool}`} inert={!!busy}>
+            <div className="surface" inert={!!busy}>
                 <PascalViewer selectionManager="custom" presentation={null} useBvh={false} daylight={false}
                     disablePostFx transparent onRenderError={onRenderError}>
                     <ViewportScene connect={connect} onCameraChange={onCameraChange} onSelection={setSelection} />
