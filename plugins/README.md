@@ -11,7 +11,10 @@
 | [director-desk](./director-desk/GUIDE.md) | 三维摆位、机位取景、环绕镜头布局与分镜回传 |
 | [sketchup-viewer](./sketchup-viewer/GUIDE.md) | 打开 SketchUp 模型、取景和剖切，将截图作为效果图参考 |
 | [webdav-sync](./webdav-sync/GUIDE.md) | WebDAV 连接与工作区数据同步 |
+| [ponytail](./ponytail/GUIDE.md) | Codex 最小改动开发规范 |
 
 开发单个工作台插件可运行其目录的 `pnpm dev`。在仓库根目录运行 `pnpm build:node-plugins` 可以一起构建多格式渲染器、全景、SketchUp 查看器和视频剪辑插件。[手动打包工作流](../.github/workflows/publish-plugins.yml) 分别提供各个正式 npm 包和最小插件模板。
+
+构建 Ponytail 插件可运行 `pnpm build:ponytail`。
 
 在本地预览导演台和 WebDAV 同步，运行 `pnpm --filter canvas-plugin-director-desk --filter canvas-plugin-webdav-sync run build`，刷新开发工作台，再到「设置 → 插件」分别启用。

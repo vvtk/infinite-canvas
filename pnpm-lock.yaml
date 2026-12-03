@@ -835,6 +835,18 @@ importers:
         specifier: ^5
         version: 5.9.3
 
+  plugins/ponytail:
+    devDependencies:
+      '@infinite-canvas/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+      '@types/react':
+        specifier: 19.1.12
+        version: 19.1.12
+      typescript:
+        specifier: ^5
+        version: 5.9.3
+
   plugins/sketchup-viewer:
     devDependencies:
       '@infinite-canvas/plugin-sdk':
