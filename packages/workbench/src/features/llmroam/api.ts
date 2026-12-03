@@ -1,5 +1,6 @@
 import { useUserStore } from "./session";
 import { getSession, getSessionSignal } from "./session-context";
+import type { AccountUsage, AccountUsagePeriod } from "../../../../../shared/account-usage";
 
 export class CloudError extends Error {
     constructor(public status: number, message: string, public body?: unknown) { super(message); }
@@ -26,8 +27,9 @@ export async function cloudRequest<T>(path: string, body?: unknown, method = bod
     return data as T;
 }
 export type AccountOverview = {
-    user: { id: string; displayId: string; username: string; displayName: string; avatarUrl: string; points: number; role: number; isAdmin: boolean };
+    user: { id: string; displayId: string; username: string; displayName: string; avatarUrl: string; points: number; usedPoints: number; requestCount: number | null; role: number; isAdmin: boolean };
     storage: { usedBytes: number; quotaBytes: number };
     links: { rechargeUrl: string };
 };
-export const fetchAccountOverview = (signal?: AbortSignal) => cloudRequest<AccountOverview>("/account/overview", undefined, "GET", signal);
+export const fetchAccountOverview = (signal?: AbortSignal, refresh = false) => cloudRequest<AccountOverview>(refresh ? "/account/overview?refresh=1" : "/account/overview", undefined, "GET", signal);
+export const fetchAccountUsage = (period: AccountUsagePeriod, signal?: AbortSignal) => cloudRequest<AccountUsage>(`/account/usage?period=${period}`, undefined, "GET", signal);

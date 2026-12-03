@@ -16,7 +16,8 @@ import { listCallScripts, useCallScriptStore } from "@workbench/stores/use-call-
 import { ConfigAppearance } from "./config-appearance";
 import { ConfigChannels } from "./config-channels";
 import { ConfigCanvasPreferences } from "./config-canvas-preferences";
-import { AccountSettings, AccountGenerationPreferences } from "@workbench/features/llmroam/ui";
+import { AccountGenerationPreferences } from "@workbench/features/llmroam/ui";
+import { AccountSettings } from "@workbench/features/llmroam/account-settings";
 import { accountChannelPrefix } from "@workbench/features/llmroam/credentials";
 import { ConfigExternalAgent } from "./config-external-agent";
 import { ConfigLocalProxy } from "./config-local-proxy";
@@ -110,7 +111,7 @@ function AppConfigPanel({ hidePrivateChannels }: { hidePrivateChannels?: boolean
                 {configNotice ? <div className="shrink-0 px-4 pt-4">{configNotice}</div> : null}
                 {content}
             </> : <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 lg:px-8">
-                <h2 className="m-0 mb-6 text-base font-semibold">{current.title}</h2>
+                {current.id !== "builtin:account" && <h2 className="m-0 mb-6 text-base font-semibold">{current.title}</h2>}
                 {configNotice}
                 {content}
             </div>}

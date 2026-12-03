@@ -12,7 +12,6 @@ import { useConfigStore, type AccountSettingsSection, defaultConfig } from "@wor
 import { fetchAccountOverview, type AccountOverview } from "./api";
 import { loginAccount, initializeAccountSession, useUserStore } from "./session";
 import { logoutAccount } from "./cloud-bridge";
-import { revokeAccountCredentials } from "./credentials";
 import { getSession } from "./session-context";
 import { activateSystemChannel, refreshSystemChannel, useSystemChannelStore, updateSystemGenerationOptions, updateSystemPreference, resetSystemPreferences } from "./system-channel";
 
@@ -137,73 +136,6 @@ export function AccountActions({ style }: { style?: CSSProperties }) {
             </Dialog.Portal>
         </Dialog.Root>}
         {error && <button type="button" title={error} aria-label={`重试账号连接：${error}`} className={triggerClass} disabled={busy} onClick={() => void initializeAccountSession()}><RefreshCw className="size-4" /><span className="sr-only">重试连接</span></button>}
-    </div>;
-}
-
-export function AccountSettings() {
-    const section = useConfigStore(state => state.configSelection.accountSection);
-    const panel = useRef<HTMLDivElement>(null);
-    const showStorage = useSiteSettings((state) => state.cloudStorageEnabled === true);
-    const { user, status, error } = useUserStore();
-    const [overview, setOverview] = useState<AccountOverview | null>(null);
-    const [overviewError, setOverviewError] = useState("");
-    const [revision, setRevision] = useState(0);
-    const [busy, setBusy] = useState(false);
-    const [confirmRevoke, setConfirmRevoke] = useState(false);
-    const sessionKey = getSession().key;
-    useEffect(() => {
-        if (!section || !user) return;
-        const frame = requestAnimationFrame(() => {
-            const target = panel.current?.querySelector<HTMLElement>(`[data-account-section="${section}"]`);
-            target?.focus({ preventScroll: true });
-            target?.scrollIntoView({ block: "start" });
-        });
-        return () => cancelAnimationFrame(frame);
-    }, [section, user?.id]);
-    useEffect(() => {
-        const controller = new AbortController();
-        setOverview(null);
-        setOverviewError("");
-        setConfirmRevoke(false);
-        if (user) void fetchAccountOverview(controller.signal).then(result => {
-            if (controller.signal.aborted || getSession().key !== sessionKey) return;
-            setOverview(result);
-            useUserStore.getState().setUser({ ...result.user, id: user.id });
-        }).catch(error => {
-            if (!controller.signal.aborted && getSession().key === sessionKey) setOverviewError(error instanceof Error ? error.message : "资料加载失败");
-        });
-        return () => controller.abort();
-    }, [sessionKey, revision, user?.id]);
-    const revoke = async () => {
-        setBusy(true);
-        try { await revokeAccountCredentials(); setConfirmRevoke(false); toast.success("账号模型凭据已撤销"); }
-        catch (error) { report(error); }
-        finally { setBusy(false); }
-    };
-    return <div ref={panel} className="space-y-6">
-        {user && <Link className="inline-flex items-center gap-2 text-sm underline" to="/account/data" onClick={() => useConfigStore.getState().setConfigDialogOpen(false)}><Cloud className="size-4" />数据管理</Link>}
-        <p role="status" className="text-sm text-muted-foreground">{({ loading: "正在检查账号会话", authenticated: "账号已连接", guest: "尚未登录", offline: "账号服务暂时不可用" })[status]}</p>
-        {!user ? <><p className="text-sm text-muted-foreground">{error || "登录后查看个人资料、用量和模型授权。"}</p><div className="flex flex-wrap gap-2">
-            <Button disabled={status === "loading"} onClick={() => loginAccount()}>登录</Button>
-            {error && <Button variant="outline" onClick={() => void initializeAccountSession()}>重试连接</Button>}
-        </div></> : <>
-            <section data-account-section="usage" tabIndex={-1} className="scroll-mt-6 focus-visible:ring-2 focus-visible:ring-ring space-y-3 rounded-xl border border-border bg-card p-4">
-                <h2 className="font-medium">{user.displayName || user.username}</h2>
-                {user.avatarUrl && <img className="size-12 rounded-full" src={user.avatarUrl} alt="账号头像" />}
-                <p className="text-sm">ID：{user.displayId || user.id} · {getSession().admin ? "管理员" : "用户"}</p>
-                {overview ? <><p>积分：{overview.user.points}</p>{showStorage && <p className="text-sm">云存储用量：{formatCloudStorageGiB(overview.storage.usedBytes)} / {formatCloudStorageGiB(overview.storage.quotaBytes)} GiB</p>}{/^https?:\/\//.test(overview.links.rechargeUrl) && <a className="text-sm underline" href={overview.links.rechargeUrl} target="_blank" rel="noopener noreferrer">打开钱包 / 充值</a>}</> : <p role="status">{overviewError || "正在加载账号资料"}</p>}
-                <Button variant="outline" onClick={() => setRevision(value => value + 1)}><RefreshCw className="size-4" />刷新资料</Button>
-            </section>
-            <section data-account-section="permissions" tabIndex={-1} className="scroll-mt-6 focus-visible:ring-2 focus-visible:ring-ring space-y-3 rounded-xl border border-border p-4">
-                <h2 className="font-medium">账号权限</h2>
-                <p className="text-sm">当前身份：{getSession().admin ? "管理员" : "普通用户"}</p>
-                <p className="text-sm text-muted-foreground">模型授权与云端数据访问由当前账号会话和站点权限决定。</p>
-                {getSession().admin && <Link className="text-sm underline" to="/admin" onClick={() => useConfigStore.getState().setConfigDialogOpen(false)}>打开管理后台</Link>}
-            </section>
-            <section data-account-section="authorization" tabIndex={-1} className="scroll-mt-6 focus-visible:ring-2 focus-visible:ring-ring space-y-3 rounded-xl border border-border p-4"><h2 className="font-medium">模型授权</h2><p className="text-sm text-muted-foreground">撤销账号模型凭据并移除本机账号渠道；再次使用系统渠道时重新获取授权。</p>
-                {confirmRevoke ? <div className="flex items-center gap-2"><span>确认撤销账号模型凭据？</span><Button disabled={busy} variant="destructive" onClick={() => void revoke()}>确认撤销</Button><Button variant="ghost" disabled={busy} onClick={() => setConfirmRevoke(false)}>取消</Button></div> : <Button variant="outline" onClick={() => setConfirmRevoke(true)}>撤销模型凭据</Button>}
-            </section>
-        </>}
     </div>;
 }
 

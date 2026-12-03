@@ -78,8 +78,11 @@ function AccountRedirect() {
     const { hash, search } = useLocation();
     const navigate = useNavigate();
     useEffect(() => {
-        void navigate({ pathname: "/", search }, { replace: true });
-        openAccountSettings(parseAccountSettingsSection(hash));
+        const params = new URLSearchParams(search);
+        const section = parseAccountSettingsSection(hash) ?? (params.get("section") === "usage" ? "usage" : undefined);
+        params.delete("section");
+        void navigate({ pathname: "/", search: params.toString() }, { replace: true });
+        openAccountSettings(section);
     }, [hash, search, navigate]);
     return null;
 }
