@@ -116,10 +116,10 @@ function SignedInAccount({ user }: { user: LocalUser }) {
                 </div>
             </div>
             <div className={showStorage ? "grid gap-3 @md:grid-cols-2" : "grid"}>
-                <section className={panelClass}>
+                <section className={`${panelClass} w-full max-w-xs self-start`}>
                     <h3 className="flex items-center gap-2 text-sm font-medium text-muted-foreground"><Wallet aria-hidden className="size-4" />积分余额</h3>
                     <p className="mt-1.5 text-2xl font-semibold tracking-tight tabular-nums">{formatAccountAmount(points)} <span className="text-xs font-normal text-muted-foreground">积分</span></p>
-                    {rechargeUrl && /^https?:\/\//.test(rechargeUrl) && <Button asChild size="sm" className="mt-2 w-full bg-blue-600 text-white hover:bg-blue-700"><a href={rechargeUrl} target="_blank" rel="noopener noreferrer">钱包 / 充值</a></Button>}
+                    {rechargeUrl && /^https?:\/\//.test(rechargeUrl) && <Button asChild size="sm" variant="outline" className="mt-2"><a href={rechargeUrl} target="_blank" rel="noopener noreferrer">钱包 / 充值</a></Button>}
                 </section>
                 {showStorage && <section className={panelClass}>
                     <h3 className="flex items-center gap-2 text-sm font-medium text-muted-foreground"><Cloud aria-hidden className="size-4" />云存储</h3>
