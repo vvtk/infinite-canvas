@@ -2,6 +2,8 @@
 
 ## Unreleased
 
++ [新增] SketchUp 查看器可打开 .skp 模型、保存视角，并将截图连入画布的效果图生成流程。
+
 ## v1.0.8 - 2026-12-03
 
 + [新增] 视频调用方式内置 Gemini Omni 协议，可为使用 Google Interactions API 的模型直接选择。

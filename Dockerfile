@@ -7,7 +7,7 @@ WORKDIR /app
 COPY . .
 RUN --mount=type=cache,target=/pnpm/store pnpm install --frozen-lockfile --ignore-scripts --store-dir=/pnpm/store
 RUN mkdir -p /tmp/plugin-artifacts && \
-    for plugin in multi-format-renderer panorama themes api-stats director-desk webdav-sync video-edit; do \
+    for plugin in multi-format-renderer panorama themes api-stats director-desk sketchup-viewer webdav-sync video-edit; do \
         pnpm --dir "plugins/$plugin" run build && \
         pnpm --dir "plugins/$plugin" pack --pack-destination /tmp/plugin-artifacts || exit 1; \
         set -- "$@" "plugins/$plugin"; \
