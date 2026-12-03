@@ -6,12 +6,29 @@ import { transaction } from "./db.js";
 import { z } from "zod";
 import { fail, storageQuota, storageUsage } from "./management.js";
 import { isAdminRole, isSuperAdminRole } from "../../shared/roles.js";
+import { accountUsagePeriods, type AccountUsage } from "../../shared/account-usage.js";
 
 const tokenSchema = z.object({ access_token: z.string().min(1), refresh_token: z.string().min(1), expires_in: z.number().nonnegative(), sub: z.string().min(1), authorization_id: z.number().int().positive() });
 const profileSchema = z.object({ sub: z.string().min(1), username: z.string(), display_name: z.string(), avatar_url: z.string().optional(), role: z.number().int().nonnegative().default(1), quota: z.number().int().nonnegative().default(0), used_quota: z.number().int().nonnegative().default(0) });
-const accountProfileSchema = z.object({ success: z.literal(true), data: profileSchema.omit({ sub: true }).extend({ id: z.number().int().positive() }) });
+const accountProfileSchema = z.object({ success: z.literal(true), data: profileSchema.omit({ sub: true }).extend({ id: z.number().int().positive(), request_count: z.number().int().nonnegative().optional() }) });
 const walletSettingsSchema = z.object({ success: z.literal(true), data: z.object({ quota_display_type: z.enum(["USD", "CNY", "CUSTOM", "TOKENS"]), quota_per_unit: z.number().positive(), usd_exchange_rate: z.number().positive(), custom_currency_exchange_rate: z.number().positive() }) });
-const oauthScope = "api_key:read api_key:write api_key:reveal model_inference:use profile:read wallet:read";
+const usageStatusSchema = walletSettingsSchema.extend({ data: walletSettingsSchema.shape.data.extend({
+    log_max_range_days: z.number().int().positive().optional(),
+    enable_data_export: z.boolean().optional(),
+}) });
+const usageSchema = z.object({ success: z.literal(true), data: z.array(z.object({
+    created_at: z.number().int().nonnegative(), quota: z.number().int().nonnegative(), count: z.number().int().nonnegative(),
+})).nullable() });
+const oauthScope = "api_key:read api_key:write api_key:reveal model_inference:use profile:read wallet:read usage:read";
+const hour = 60 * 60;
+const day = 24 * hour;
+const beijingOffset = 8 * hour;
+
+function quotaToPoints(settings: z.infer<typeof walletSettingsSchema>["data"]) {
+    const { quota_display_type, quota_per_unit, usd_exchange_rate, custom_currency_exchange_rate } = settings;
+    const exchangeRate = quota_display_type === "CUSTOM" ? custom_currency_exchange_rate : quota_display_type === "CNY" ? usd_exchange_rate : 1;
+    return (quota: number) => quota_display_type === "TOKENS" ? quota : quota / quota_per_unit * exchangeRate;
+}
 const clientHeaders = { "User-Agent": "InfiniteCanvas" };
 export type Credentials = { accessToken: string; refreshToken: string; expiresAt: number; authorizationId: number };
 export type Session = { userId: string; hash: string };
@@ -39,15 +56,15 @@ export function authService(app: FastifyInstance, pool: Pool, config: Config) {
         const { data } = accountProfileSchema.parse(await (await authorized(current, "/api/user/self")).json());
         const profile = { ...data, sub: String(data.id) };
         const balance = await walletBalance(profile);
-        const user = { id: current.userId, displayId: profile.sub, username: profile.username, displayName: profile.display_name, avatarUrl: profile.avatar_url || "", ...balance, role: profile.role, isAdmin: isAdminRole(profile.role) };
+        const user = { id: current.userId, displayId: profile.sub, username: profile.username, displayName: profile.display_name, avatarUrl: profile.avatar_url || "", ...balance, requestCount: data.request_count ?? null, role: profile.role, isAdmin: isAdminRole(profile.role) };
         await pool.query("UPDATE canvas_users SET profile=$2,profile_updated_at=now() WHERE id=$1", [current.userId,user]);
         return user;
     }
-    async function cachedAccountUser(current: Session) {
+    async function cachedAccountUser(current: Session, refresh: boolean) {
         const now = Date.now();
         for (const [key, value] of accountUsers) if (value.expiresAt <= now) accountUsers.delete(key);
         const cached = accountUsers.get(current.hash);
-        if (cached) return cached.value;
+        if (cached && (!refresh || cached.expiresAt === Infinity)) return cached.value;
         const entry = { expiresAt: Infinity, value: loadAccountUser(current) };
         accountUsers.set(current.hash, entry);
         try {
@@ -59,14 +76,15 @@ export function authService(app: FastifyInstance, pool: Pool, config: Config) {
             throw error;
         }
     }
-    async function walletBalance(profile: z.infer<typeof profileSchema>) {
+    async function providerStatus() {
         const response = await fetch(new URL("/api/status", config.LLMROAM_URL), { headers: clientHeaders });
-        if (!response.ok) throw Object.assign(new Error(response.status === 429 ? "LLMRoam 请求过于频繁，请稍后重试" : "无法获取 LLMRoam 余额换算配置"), { statusCode: response.status === 429 ? 429 : 502 });
-        const settings = walletSettingsSchema.safeParse(await response.json());
-        if (!settings.success) throw Object.assign(new Error("LLMRoam 余额换算配置无效"), { statusCode: 502 });
-        const { quota_display_type, quota_per_unit, usd_exchange_rate, custom_currency_exchange_rate } = settings.data.data;
-        const exchangeRate = quota_display_type === "CUSTOM" ? custom_currency_exchange_rate : quota_display_type === "CNY" ? usd_exchange_rate : 1;
-        const convert = (quota: number) => quota_display_type === "TOKENS" ? quota : quota / quota_per_unit * exchangeRate;
+        if (!response.ok) fail(response.status === 429 ? 429 : 502, response.status === 429 ? "LLMRoam 请求过于频繁，请稍后重试" : "无法获取 LLMRoam 站点配置");
+        return response.json() as Promise<unknown>;
+    }
+    async function walletBalance(profile: z.infer<typeof profileSchema>) {
+        const settings = walletSettingsSchema.safeParse(await providerStatus());
+        if (!settings.success) return fail(502, "LLMRoam 余额换算配置无效");
+        const convert = quotaToPoints(settings.data.data);
         return { points: convert(profile.quota), usedPoints: convert(profile.used_quota) };
     }
     async function tokenRequest(params: URLSearchParams) {
@@ -100,7 +118,7 @@ export function authService(app: FastifyInstance, pool: Pool, config: Config) {
         if (!result) throw Object.assign(new Error("请先登录"), { statusCode: 401 });
         return result;
     }
-    async function authorized(session: Session, path: string, method = "GET") {
+    async function authorized(session: Session, path: string, method = "GET", reportMissingUsageScope = false) {
         // Keep refresh and its provider request under the account lock across browsers and instances.
         let upstreamError: unknown;
         const response = await transaction(pool, async (db) => {
@@ -118,6 +136,12 @@ export function authService(app: FastifyInstance, pool: Pool, config: Config) {
             catch (error) { upstreamError = error; return null; }
         });
         if (!response) throw upstreamError;
+        if (reportMissingUsageScope && response.status === 403) {
+            const error = await response.json().catch(() => null);
+            if (error?.code === "ACCESS_TOKEN_SCOPE_DENIED") {
+                throw Object.assign(new Error("请重新授权以读取用量"), { statusCode: 403, code: "USAGE_SCOPE_REQUIRED" });
+            }
+        }
         if (!response.ok) fail(response.status === 429 ? 429 : response.status === 401 ? 401 : response.status === 403 ? 403 : 502, response.status === 429 ? "LLMRoam 请求过于频繁，请稍后重试" : response.status === 401 ? "授权凭据已失效，请重新登录" : "LLMRoam 授权请求失败");
         return response;
     }
@@ -203,13 +227,44 @@ export function authService(app: FastifyInstance, pool: Pool, config: Config) {
     app.get("/api/account/overview", async (request, reply) => {
         reply.header("Cache-Control", "no-store");
         const current = await requireSession(request);
-        const user = await cachedAccountUser(current);
+        const user = await cachedAccountUser(current, (request.query as { refresh?: string }).refresh === "1");
         const [usedBytes,quotaBytes] = await Promise.all([storageUsage(pool,current.userId),storageQuota(pool,config,current.userId)]);
         return {
             user,
             storage: { usedBytes, quotaBytes },
             links: { rechargeUrl: new URL("/wallet", config.LLMROAM_URL).href },
         };
+    });
+    app.get("/api/account/usage", async (request, reply): Promise<AccountUsage | FastifyReply> => {
+        reply.header("Cache-Control", "no-store");
+        const current = await requireSession(request);
+        const { period } = z.object({ period: z.enum(accountUsagePeriods) }).parse(request.query);
+        const settings = usageStatusSchema.safeParse(await providerStatus());
+        if (!settings.success) return fail(502, "LLMRoam 用量配置无效");
+        const metadata = settings.data.data;
+        if (metadata.enable_data_export === false) return reply.code(503).send({ message: "LLMRoam 暂未启用用量统计" });
+
+        const days = Math.min(365, metadata.log_max_range_days ?? 365);
+        const hourly = period === "24h";
+        const step = hourly ? hour : day;
+        const count = hourly ? 24 : days;
+        const now = Math.floor(Date.now() / 1000);
+        const offset = hourly ? 0 : beijingOffset;
+        const latest = Math.floor((now + offset) / step) * step - offset;
+        const start = latest - (count - 1) * step;
+        const query = new URLSearchParams({ start_timestamp: String(start), end_timestamp: String(now) });
+        const upstream = await authorized(current, `/api/data/self?${query}`, "GET", true);
+        const result = usageSchema.safeParse(await upstream.json());
+        if (!result.success) return fail(502, "无法读取 LLMRoam 用量统计");
+        const buckets = Array.from({ length: count }, (_, index) => ({ timestamp: start + index * step, quota: 0, requests: 0 }));
+        for (const row of result.data.data ?? []) {
+            const bucket = buckets[Math.floor((row.created_at - start) / step)];
+            if (!bucket || row.created_at > now) continue;
+            bucket.quota += row.quota;
+            bucket.requests += row.count;
+        }
+        const convert = quotaToPoints(metadata);
+        return { days, buckets: buckets.map(({ timestamp, quota, requests }) => ({ timestamp, points: convert(quota), requests })) };
     });
     app.post("/api/auth/credentials", async (request, reply) => {
         reply.header("Cache-Control", "no-store");
