@@ -1,0 +1,24 @@
+{
+  "name": "canvas-plugin-sketchup-viewer",
+  "version": "1.0.0",
+  "type": "module",
+  "files": ["dist", "plugin.json", "icon.svg", "GUIDE.md", "THIRD_PARTY_NOTICES.md"],
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "node build.mjs --watch",
+    "prepack": "pnpm run build"
+  },
+  "devDependencies": {
+    "@infinite-canvas/plugin-sdk": "workspace:*",
+    "@types/react": "19.1.12",
+    "@types/react-dom": "19.1.9",
+    "@types/three": "0.180.0",
+    "esbuild": "^0.25.0",
+    "lucide-react": "^1.16.0",
+    "openskp": "1.7.0",
+    "react": "19.2.5",
+    "react-dom": "19.2.5",
+    "three": "0.180.0"
+  },
+  "license": "MIT"
+}
