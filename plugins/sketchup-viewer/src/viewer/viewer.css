@@ -61,7 +61,7 @@ header { display: flex; align-items: center; min-width: 0; gap: 12px; padding: 6
 .notice { right: 12px; bottom: 12px; }
 .notice.error { color: light-dark(#a62d25, #ffaaa0); }
 .drop-layer { position: absolute; inset: 10px; border: 2px dashed var(--viewer-focus); border-radius: 12px; display: grid; gap: 8px; justify-items: center; place-content: center; pointer-events: none; background: color-mix(in srgb, var(--viewer-panel) 86%, transparent); }
-dialog { max-width: calc(100% - 24px); padding: 20px; color: var(--viewer-text); }
+dialog { position: fixed; inset: 0; margin: auto; width: max-content; max-width: calc(100% - 24px); max-height: calc(100% - 24px); overflow: auto; padding: 20px; color: var(--viewer-text); }
 dialog::backdrop { background: color-mix(in srgb, var(--viewer-text) 23%, transparent); }
 dialog h2 { margin: 0; font-size: 17px; }
 dialog p { margin: 8px 0 16px; color: var(--viewer-muted); }
