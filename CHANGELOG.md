@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v1.0.8 - 2026-12-03
+
 + [新增] 视频调用方式内置 Gemini Omni 协议，可为使用 Google Interactions API 的模型直接选择。
 
 ## v1.0.7 - 2026-12-03
