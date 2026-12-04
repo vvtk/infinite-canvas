@@ -1,3 +1,4 @@
+import type { ReasoningEffort } from "@infinite-canvas/shared/model-execution";
 // 插件公共契约。画布、模型与插件公共类型引用 shared。
 import type { AnchorHTMLAttributes, ComponentType, ReactElement, ReactNode } from "react";
 import type { ModelCapability, ModelOption } from "@infinite-canvas/shared/models";
@@ -132,6 +133,7 @@ export type GenerateTextInput = {
     references?: { storageKey?: string; url?: string }[];
     signal?: AbortSignal;
     model?: string;
+    reasoningEffort?: ReasoningEffort;
     system?: string; // 附加系统提示词(拼在宿主系统提示之后)
     onDelta?: (text: string) => void; // 流式增量回调
 };

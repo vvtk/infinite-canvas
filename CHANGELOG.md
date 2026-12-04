@@ -2,6 +2,8 @@
 
 ## Unreleased
 
++ [优化] CADCraft 右侧 Agent 沿用画布 Agent 的布局和交互，支持独立聊天历史与输入区参考图。
+
 ## v1.0.14 - 2026-12-04
 
 + [修复] 修复 CADCraft 插件发布时无法打包 WASM 引擎的问题。

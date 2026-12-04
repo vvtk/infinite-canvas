@@ -200,7 +200,7 @@ export const models = defineCapability<ModelsCapability>({
             z.object({ kind: z.literal("completed"), result: videoResult }).strict(),
         ]) },
         generateText: {
-            input: z.object({ ...generationInput, references: z.array(z.object({ storageKey: z.string().min(1).optional(), url: z.string().min(1).optional() }).strict().refine(ref => ref.storageKey || ref.url)).optional(), system: z.string().optional(), onDelta: z.custom<(text: string) => void>((value) => typeof value === "function").optional() }).strict(),
+            input: z.object({ ...generationInput, references: z.array(z.object({ storageKey: z.string().min(1).optional(), url: z.string().min(1).optional() }).strict().refine(ref => ref.storageKey || ref.url)).optional(), system: z.string().optional(), reasoningEffort: z.enum(["auto", "low", "medium", "high", "xhigh"]).optional(), onDelta: z.custom<(text: string) => void>((value) => typeof value === "function").optional() }).strict(),
             output: z.object({ text: z.string() }),
         },
     },

@@ -81,7 +81,7 @@ export const workspaceModelMethods: ModelsCapability = {
     async generateText(input, context) {
         const signal = input.signal ? AbortSignal.any([context.signal, input.signal]) : context.signal;
         signal.throwIfAborted();
-        const config = modelConfig("text", input.model);
+        const config = modelConfig("text", input.model, input.reasoningEffort === undefined ? undefined : { reasoningEffort: input.reasoningEffort });
         const content: AiTextMessage["content"] = input.references?.length ? [
             { type: "text", text: input.prompt },
             ...input.references.map(image_url => ({ type: "image_url" as const, image_url })),

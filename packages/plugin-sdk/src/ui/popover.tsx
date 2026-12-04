@@ -10,6 +10,8 @@ function Popover({
   return <PopoverPrimitive.Root data-slot="popover" {...props} />
 }
 
+const PopoverClose = PopoverPrimitive.Close
+
 function PopoverTrigger({
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Trigger>) {
@@ -80,6 +82,7 @@ function PopoverDescription({
 export {
   Popover,
   PopoverTrigger,
+  PopoverClose,
   PopoverContent,
   PopoverAnchor,
   PopoverHeader,

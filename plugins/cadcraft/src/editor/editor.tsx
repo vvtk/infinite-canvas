@@ -1,5 +1,5 @@
-import { ArrowLeft, Download, FilePlus, ImagePlus, LoaderCircle, PanelLeft, Save } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { ArrowLeft, Download, FilePlus, ImagePlus, LoaderCircle, PanelLeft, PanelRightOpen, Save } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CanvasNodePanelProps } from "@infinite-canvas/plugin-sdk";
 import { canvasImportMedia } from "@infinite-canvas/plugin-sdk/builtin";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
@@ -9,7 +9,7 @@ import { download } from "./download";
 import { errorText, formatOf, mime, type CadFile, type CadFormat } from "./protocol";
 import type { CadRequest } from "./bridge";
 import { readDrawing, savedCad, saveDrawing } from "../nodes/drawing";
-import { CadAgentPanel, CadReferences } from "../agent/panel";
+import { CadAgentPanel } from "../agent/panel";
 import { useCadAgent } from "../agent/use-cad-agent";
 
 const formats = Object.keys(mime) as CadFormat[];
@@ -26,6 +26,10 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
     const [error, setError] = useState("");
     const [notes, setNotes] = useState<string[]>([]);
     const [sidebars, setSidebars] = useState(false);
+    const [agentOpen, setAgentOpen] = useState(true);
+    const agentPanel = useRef<HTMLElement>(null);
+    const openAgent = useRef<HTMLButtonElement>(null);
+    const focusToggle = useRef(false);
     const [dirty, setDirty] = useState(false);
     const [busy, setBusy] = useState("");
     const currentAction = useRef(false);
@@ -52,6 +56,20 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
         exportFile: (format, active) => exportFile(request!, format, active),
         onDrawingChanged() { originalDraft.current = null; setDirty(true); },
     });
+
+    useEffect(() => {
+        if (agent.status === "正在分析图纸" || agent.approval) setAgentOpen(true);
+    }, [agent.status, agent.approval]);
+    useLayoutEffect(() => {
+        if (!focusToggle.current) return;
+        focusToggle.current = false;
+        (agentOpen ? agentPanel.current : openAgent.current)?.focus({ preventScroll: true });
+    }, [agentOpen]);
+
+    function toggleAgent(open: boolean) {
+        focusToggle.current = true;
+        setAgentOpen(open);
+    }
 
     async function run(label: string, action: () => Promise<void>) {
         if (currentAction.current || agent.isRunning() || signal.aborted) return;
@@ -152,7 +170,7 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
     const activity = busy || agent.status;
     const disabled = !ready || !!activity;
     return <div className="flex h-full min-h-0 flex-col" style={{ background: ctx.theme.canvas.background, color: ctx.theme.node.text }}
-        onKeyDown={event => { if (event.key === "Escape" && !confirm) { event.preventDefault(); close(); } }}>
+        onKeyDown={event => { if (event.key === "Escape" && !event.defaultPrevented && !confirm) { event.preventDefault(); close(); } }}>
         <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-1 px-2 py-1">
             <Button variant="ghost" size="sm" onClick={close} disabled={!!activity}><ArrowLeft />返回画布</Button>
             <span className="mx-2 max-w-56 truncate text-sm" title={name}>{name}{dirty && " *"}</span>
@@ -180,6 +198,7 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
                         {formats.map(format => <option className="bg-popover text-popover-foreground" value={format} key={format}>{format.toUpperCase()}</option>)}
                     </select>
                 </label>
+                {!agentOpen && <Button ref={openAgent} variant="ghost" size="icon-sm" aria-label="展开 CAD 专属 Agent" title="展开 CAD 专属 Agent" onClick={() => toggleAgent(true)}><PanelRightOpen /></Button>}
                 <Button variant="ghost" size="icon-sm" aria-label={sidebars ? "隐藏 CAD 侧边栏" : "显示 CAD 侧边栏"} aria-pressed={sidebars} disabled={disabled}
                     onClick={() => request && void run("正在更新布局", async () => { await request({ type: "sidebars", visible: !sidebars }, signal); setSidebars(!sidebars); })}><PanelLeft /></Button>
             </div>
@@ -193,15 +212,16 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
                         <Button variant="outline" onClick={() => { setRequest(null); setLoadError(""); setSidebars(false); setFrameVersion(v => v + 1); }}>重新加载</Button>
                     </> : <><LoaderCircle className="animate-spin" aria-hidden /><span role="status">正在加载 CADCraft…</span></>}
                 </div>}
+                {(busy || error || notes.length > 0) && <div className="absolute left-2 top-2 z-10 max-w-[calc(100%-1rem)] rounded-lg border px-3 py-2 text-xs"
+                    style={{ background: ctx.theme.node.panel, borderColor: ctx.theme.node.stroke }}>
+                    {busy && <p role="status" className="m-0">{busy}</p>}
+                    {error && <p role="alert" className="m-0 text-destructive">{error}</p>}
+                    {notes.length > 0 && <details className="max-h-[30dvh] overflow-auto"><summary>CADCraft 提示（{notes.length}）</summary><ul>{notes.map((note, index) => <li key={index}>{note}</li>)}</ul></details>}
+                    {!busy && <Button variant="ghost" size="xs" onClick={() => { setError(""); setNotes([]); }}>关闭提示</Button>}
+                </div>}
             </main>
-            <CadAgentPanel agent={agent} ready={!disabled && !agent.uploading} theme={ctx.theme} />
+            <CadAgentPanel agent={agent} ready={!disabled && !confirm} theme={ctx.theme} open={agentOpen} panelRef={agentPanel} onClose={() => toggleAgent(false)} />
         </div>
-        <footer className="flex shrink-0 flex-wrap items-center gap-3 px-3 py-2 text-xs" style={{ borderBlockStart: `1px solid ${ctx.theme.toolbar.border}` }}>
-            <CadReferences agent={agent} disabled={disabled} />
-            <div className="ml-auto" role="status" aria-live="polite">{activity || (dirty ? "有未保存的修改" : ready ? "就绪" : "等待图纸")}</div>
-            {error && <p role="alert" className="m-0 text-destructive">{error}</p>}
-            {notes.length > 0 && <details className="max-w-full"><summary>CADCraft 提示（{notes.length}）</summary><ul>{notes.map((note, index) => <li key={index}>{note}</li>)}</ul></details>}
-        </footer>
         <AlertDialog open={!!confirm} onOpenChange={open => { if (!open) setConfirm(null); }}>
             <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>确认切换图纸</AlertDialogTitle><AlertDialogDescription>{confirm?.text}</AlertDialogDescription></AlertDialogHeader>
                 <AlertDialogFooter><AlertDialogCancel>继续编辑</AlertDialogCancel><AlertDialogAction onClick={() => confirm?.run()}>继续</AlertDialogAction></AlertDialogFooter>

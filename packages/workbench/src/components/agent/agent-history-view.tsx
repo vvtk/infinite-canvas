@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { useMatch } from "react-router-dom";
 import { Popover as PopoverPrimitive } from "radix-ui";
+import { AgentEmptyHistory, AgentHistoryRow, agentHistoryList } from "@infinite-canvas/plugin-sdk/ui/agent-panel";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
 import { CircleAlert, Trash2 } from "lucide-react";
@@ -28,17 +29,15 @@ export function AgentHistoryView() {
     const items = threads.filter((thread) => thread.projectId === projectId).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     if (confirmation && (!panelOpen || !items.some((thread) => thread.id === confirmation.id))) setConfirmation(null);
     return (
-        <div ref={list} className="min-h-0 flex-1 overflow-y-auto p-3">
+        <div ref={list} className={agentHistoryList}>
             {items.length ? items.map((thread) => {
                 const deletion = deletions.get(thread.id);
                 const disabled = busy || storageError || receiving.has(thread.id);
                 const close = () => setConfirmation((current) => current?.id === thread.id && current === confirmation ? null : current);
-                return <div key={thread.id} className="group flex items-center gap-1 rounded-lg px-2 hover:bg-black/5 dark:hover:bg-white/10" style={{ background: thread.id === activeThreadId ? theme.toolbar.activeBg : undefined }}>
-                    <button type="button" disabled={disabled || Boolean(deletion)} aria-current={thread.id === activeThreadId} className="min-w-0 flex-1 py-3 text-left disabled:opacity-50" onClick={() => { useAgentChatStore.getState().selectThread(projectId, thread.id); useAgentStore.getState().setAgentState({ activeTab: "chat" }); }}>
-                        <div className="truncate text-sm">{thread.title}</div>
-                        <div className="mt-1 text-xs" style={{ color: theme.node.muted }}>{dayjs(thread.updatedAt).format("YYYY-MM-DD HH:mm:ss")}</div>
-                        {deletion || notice?.id === thread.id ? <div role="status" className="mt-1 text-xs">{deletion === "pending" ? "正在删除对话…" : deletion ? "删除未完成，请重试。" : notice?.text}</div> : null}
-                    </button>
+                return <AgentHistoryRow key={thread.id} title={thread.title} date={dayjs(thread.updatedAt).format("YYYY-MM-DD HH:mm:ss")} theme={theme}
+                    selected={thread.id === activeThreadId} disabled={disabled || Boolean(deletion)}
+                    status={deletion === "pending" ? "正在删除对话…" : deletion ? "删除未完成，请重试。" : notice?.id === thread.id ? notice.text : undefined}
+                    onSelect={() => { useAgentChatStore.getState().selectThread(projectId, thread.id); useAgentStore.getState().setAgentState({ activeTab: "chat" }); }}>
                     <Popover open={panelOpen && confirmation?.id === thread.id} onOpenChange={(open) => open ? setConfirmation({ id: thread.id }) : close()}>
                         <PopoverTrigger asChild>
                             <Button type="button" size="icon-sm" variant="ghost" className="agent-panel-action" disabled={disabled || deletion === "pending"} aria-label={`${deletion === "error" ? "重试删除对话" : "删除对话"}：${thread.title}`}><Trash2 className="size-3.5" /></Button>
@@ -70,8 +69,8 @@ export function AgentHistoryView() {
                             <PopoverPrimitive.Arrow width={14} height={7} className="fill-[var(--workbench-elevated-panel)]" />
                         </PopoverContent>
                     </Popover>
-                </div>;
-            }) : <div className="py-10 text-center text-sm" style={{ color: theme.node.muted }}>还没有聊天记录</div>}
+                </AgentHistoryRow>;
+            }) : <AgentEmptyHistory theme={theme} />}
         </div>
     );
 }

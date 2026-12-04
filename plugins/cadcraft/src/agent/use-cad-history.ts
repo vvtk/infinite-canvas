@@ -1,0 +1,75 @@
+import { useEffect, useRef, useState } from "react";
+import type { CanvasNodeContext } from "@infinite-canvas/plugin-sdk";
+import type { CadAgentResult } from "./task";
+
+export type Turn = { id: string; prompt: string; delegated: boolean; result?: CadAgentResult; error?: string };
+type Thread = { id: string; updatedAt: number; turns: Turn[] };
+type History = { activeId: string | null; threads: Thread[] };
+
+export function useCadHistory(ctx: CanvasNodeContext) {
+    const { projectId, signal } = ctx.scope;
+    const key = `agent-history:${JSON.stringify([projectId, ctx.node.id])}`;
+    const [history, setHistory] = useState<History | null>(null);
+    const [error, setError] = useState("");
+    const [saving, setSaving] = useState(false);
+    const writing = useRef(false);
+    const unsaved = useRef<History | null>(null);
+
+    async function load(cancelled = () => false) {
+        setError("");
+        try {
+            const saved = await ctx.storage.get<History>(key);
+            if (!signal.aborted && !cancelled()) setHistory(saved ?? { activeId: null, threads: [] });
+        } catch {
+            if (!signal.aborted && !cancelled()) setError("CAD 聊天记录暂时无法读取。");
+        }
+    }
+
+    useEffect(() => {
+        let closed = false;
+        void load(() => closed);
+        return () => { closed = true; };
+    }, [key, signal]);
+
+    async function persist(next: History, showBeforeSave = false) {
+        if (writing.current || signal.aborted) return false;
+        writing.current = true;
+        setSaving(true);
+        setError("");
+        if (showBeforeSave) setHistory(next);
+        try {
+            await ctx.storage.set(key, next);
+            if (signal.aborted) return false;
+            setHistory(next);
+            unsaved.current = null;
+            return true;
+        } catch {
+            if (!signal.aborted) {
+                if (showBeforeSave) unsaved.current = next;
+                setError("CAD 聊天记录暂时无法保存。");
+            }
+            return false;
+        } finally {
+            writing.current = false;
+            if (!signal.aborted) setSaving(false);
+        }
+    }
+
+    const active = history?.threads.find(thread => thread.id === history.activeId);
+    return {
+        active, threads: history?.threads ?? [], ready: Boolean(history), error, saving,
+        canWrite: () => Boolean(history && !unsaved.current && !writing.current),
+        retry: () => unsaved.current ? persist(unsaved.current, true) : history ? setError("") : load(),
+        select: (id: string | null) => history && !unsaved.current ? persist({ ...history, activeId: id }) : Promise.resolve(false),
+        remove: (id: string) => {
+            if (!history || unsaved.current) return Promise.resolve(false);
+            const threads = history.threads.filter(thread => thread.id !== id);
+            return persist({ activeId: history.activeId === id ? threads[0]?.id ?? null : history.activeId, threads });
+        },
+        record(turn: Turn) {
+            if (!history) return Promise.resolve(false);
+            const thread = { id: active?.id ?? crypto.randomUUID(), updatedAt: Date.now(), turns: [...(active?.turns ?? []), turn] };
+            return persist({ activeId: thread.id, threads: [thread, ...history.threads.filter(item => item.id !== thread.id)] }, true);
+        },
+    };
+}
