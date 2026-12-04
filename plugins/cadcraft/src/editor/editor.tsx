@@ -28,6 +28,7 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
     const [notes, setNotes] = useState<string[]>([]);
     const [sidebars, setSidebars] = useState(false);
     const [agentOpen, setAgentOpen] = useState(true);
+    const [agentResizing, setAgentResizing] = useState(false);
     const agentPanel = useRef<HTMLElement>(null);
     const openAgent = useRef<HTMLButtonElement>(null);
     const focusToggle = useRef(false);
@@ -207,7 +208,7 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
             </div>
         </header>
         <div className="flex min-h-0 flex-1 max-md:flex-col">
-            <main className="relative min-w-0 flex-1 overflow-hidden" style={{ borderBlockStart: `1px solid ${ctx.theme.toolbar.border}` }}>
+            <main className="relative min-w-0 flex-1 overflow-hidden" style={{ borderBlockStart: `1px solid ${ctx.theme.toolbar.border}`, pointerEvents: agentResizing ? "none" : undefined }}>
                 <CadFrame key={frameVersion} signal={signal} locked={disabled || !!confirm} onEvent={editorEvent} />
                 {(!ready || loadError) && <div className="absolute inset-0 grid place-content-center justify-items-center gap-3 p-8 text-center" style={{ background: ctx.theme.canvas.background }}>
                     {loadError ? <>
@@ -223,7 +224,7 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
                     {!busy && <Button variant="ghost" size="xs" onClick={() => { setError(""); setNotes([]); }}>关闭提示</Button>}
                 </div>}
             </main>
-            <CadAgentPanel agent={agent} ready={!disabled && !confirm} theme={ctx.theme} open={agentOpen} panelRef={agentPanel} onClose={() => toggleAgent(false)} />
+            <CadAgentPanel agent={agent} ready={!disabled && !confirm} theme={ctx.theme} open={agentOpen} panelRef={agentPanel} onClose={() => toggleAgent(false)} onResizingChange={setAgentResizing} />
         </div>
         <AlertDialog open={!!confirm} onOpenChange={open => { if (!open) setConfirm(null); }}>
             <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>确认切换图纸</AlertDialogTitle><AlertDialogDescription>{confirm?.text}</AlertDialogDescription></AlertDialogHeader>
