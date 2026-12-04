@@ -12,6 +12,7 @@ import { readDrawing, savedCad, saveDrawing } from "../nodes/drawing";
 import { drawingFileAccept, takeDrawingImport } from "../nodes/import-drawing";
 import { CadAgentPanel } from "../agent/panel";
 import { useCadAgent } from "../agent/use-cad-agent";
+import "./editor.css";
 
 const formats = Object.keys(mime) as CadFormat[];
 const downloadName = (name: string, format: CadFormat) => `${name.replace(/\.dxf$/i, "")}.${format}`;
@@ -207,7 +208,7 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
                     onClick={() => request && void run("正在更新布局", async () => { await request({ type: "sidebars", visible: !sidebars }, signal); setSidebars(!sidebars); })}><PanelLeft /></Button>
             </div>
         </header>
-        <div className="flex min-h-0 flex-1 max-md:flex-col">
+        <div className="cadcraft-editor-body flex min-h-0 flex-1">
             <main className="relative min-w-0 flex-1 overflow-hidden" style={{ borderBlockStart: `1px solid ${ctx.theme.toolbar.border}`, pointerEvents: agentResizing ? "none" : undefined }}>
                 <CadFrame key={frameVersion} signal={signal} locked={disabled || !!confirm} onEvent={editorEvent} />
                 {(!ready || loadError) && <div className="absolute inset-0 grid place-content-center justify-items-center gap-3 p-8 text-center" style={{ background: ctx.theme.canvas.background }}>

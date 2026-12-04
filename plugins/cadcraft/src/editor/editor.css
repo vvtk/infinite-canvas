@@ -1,0 +1,26 @@
+/* 侧栏布局随发布包提供，不依赖宿主生成插件的 Tailwind 类。 */
+.cadcraft-agent {
+    width: var(--cad-agent-width);
+    max-width: 60%;
+    flex-shrink: 0;
+    border-left-width: 1px;
+}
+
+@media (width < 48rem) {
+    .cadcraft-editor-body {
+        flex-direction: column;
+    }
+
+    .cadcraft-agent {
+        width: auto;
+        max-width: none;
+        height: min(55%, 24rem);
+        flex-shrink: 1;
+        border-left-width: 0;
+        border-top-width: 1px;
+    }
+
+    .cadcraft-agent-resize {
+        display: none;
+    }
+}

@@ -64,9 +64,9 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
     }, [agent.history.threads, agent.history.saving]);
 
     return <aside ref={panelRef} tabIndex={-1} hidden={!open} aria-label="CAD 专属 Agent"
-        className={`${open ? "flex" : "hidden"} relative min-h-0 min-w-0 flex-col border-l outline-none md:w-(--cad-agent-width) md:max-w-[60%] md:shrink-0 max-md:h-[min(55%,24rem)] max-md:border-l-0 max-md:border-t`}
+        className={`${open ? "flex" : "hidden"} cadcraft-agent relative min-h-0 min-w-0 flex-col outline-none`}
         style={{ "--cad-agent-width": `${width}px`, background: theme.node.panel, borderColor: theme.node.stroke, color: theme.node.text } as CSSProperties}>
-        <AgentResizeHandle className="max-md:hidden" width={width} onResize={setWidth} onResizingChange={onResizingChange} />
+        <AgentResizeHandle className="cadcraft-agent-resize" width={width} onResize={setWidth} onResizingChange={onResizingChange} />
         <AgentPanelTabs value={tab} items={tabs} theme={theme} onChange={setTab} right={<>
             <AgentPanelAction label="新对话" disabled={historyDisabled} onClick={async () => { if (await agent.selectChat(null)) setTab("chat"); }}><Plus className="size-4" /></AgentPanelAction>
             <AgentPanelAction label="收起面板" onClick={onClose}><PanelRightClose className="size-4" /></AgentPanelAction>
