@@ -1,4 +1,5 @@
-import { FileText, Image as ImageIcon, Music2, Plus, Puzzle, ScanLine, Video, X } from "lucide-react";
+import { Download, FileText, Image as ImageIcon, Music2, Plus, Puzzle, ScanLine, Video, X } from "lucide-react";
+import { saveAs } from "file-saver";
 import { HoverCard } from "radix-ui";
 import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
@@ -10,6 +11,7 @@ import { MediaPlayer } from "@workbench/components/media-player";
 import { readNodeResource, useNodeRegistryVersion } from "@workbench/lib/canvas/node-registry";
 import { getGroupResourceNodes } from "@workbench/lib/canvas/canvas-resource-references";
 import { getImagePreviewRevision, loadImagePreview, previewUrlFor, subscribeImagePreviews } from "@workbench/services/image-storage";
+import { readMediaBlob } from "@workbench/services/file-storage";
 import { useCanvasPreferencesStore } from "@workbench/stores/use-canvas-preferences-store";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import { CanvasNodeType } from "@infinite-canvas/shared/canvas/schema/canvas";
@@ -53,13 +55,30 @@ function ReferenceItem({ node, scope, onRemove }: { node: ReadonlyCanvasNode; sc
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     useSyncExternalStore(subscribeImagePreviews, getImagePreviewRevision);
     const resource = readNodeResource(node, "render", scope);
+    const attachment = resource?.attachment;
     const thumbnail = resource?.kind === "image" ? previewUrlFor(resource.storageKey) : undefined;
     const [failed, setFailed] = useState<string>();
+    const [downloading, setDownloading] = useState(false);
     const trigger = useRef<HTMLDivElement>(null);
     const [popover, setPopover] = useState<AbortController | null>(null);
     useEffect(() => { if (resource?.kind === "image") void loadImagePreview(resource.storageKey); }, [resource?.kind, resource?.storageKey]);
     useEffect(() => () => popover?.abort(), [popover]);
     const Icon = resource?.kind === "image" ? ImageIcon : resource?.kind === "video" ? Video : resource?.kind === "audio" ? Music2 : resource?.kind === "text" ? FileText : Puzzle;
+    async function downloadAttachment() {
+        if (!resource || !attachment || downloading) return;
+        const signal = AbortSignal.any([scope.signal, resource.signal]);
+        setDownloading(true);
+        try {
+            const file = await readMediaBlob(attachment.storageKey, undefined, { signal });
+            signal.throwIfAborted();
+            saveAs(file, attachment.name);
+        } catch {
+            if (!signal.aborted) toast.error("无法下载原始模型，请检查模型文件是否仍在画布中", workbenchMessageOptions.error);
+        } finally {
+            setDownloading(false);
+        }
+    }
+
     return (
         <HoverCard.Root openDelay={150} closeDelay={100} open={Boolean(popover)} onOpenChange={(open) => {
             if (open) { if (!popover) setPopover(new AbortController()); }
@@ -70,6 +89,10 @@ function ReferenceItem({ node, scope, onRemove }: { node: ReadonlyCanvasNode; sc
                     {thumbnail && thumbnail !== failed ? <img src={thumbnail} alt="" onError={() => setFailed(thumbnail)} className="size-full object-cover" /> : <Icon className="size-4 opacity-65" />}
                 </span>
                 <button type="button" className="absolute right-0 top-0 grid size-5 place-items-center rounded-full border opacity-0 shadow-sm transition-opacity group-hover:opacity-100 focus-visible:opacity-100" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border }} aria-label="断开参考连接" title="断开参考连接" onMouseDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onRemove(); }}><X className="size-3" /></button>
+                {attachment && <button type="button" className="absolute bottom-0 right-0 grid size-5 place-items-center rounded-md border hover:opacity-80 disabled:opacity-50" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border }} aria-label="下载原始模型" title={`下载原始模型 · ${attachment.name}`} disabled={downloading} onMouseDown={event => event.stopPropagation()} onClick={event => {
+                    event.stopPropagation();
+                    void downloadAttachment();
+                }}><Download className="size-3" /></button>}
             </div></HoverCard.Trigger>
             <HoverCard.Portal container={trigger.current?.closest<HTMLElement>('[role="dialog"]')}>
                 <HoverCard.Content side="top" align="start" sideOffset={6} collisionPadding={8} data-canvas-shortcuts-ignore data-canvas-no-zoom

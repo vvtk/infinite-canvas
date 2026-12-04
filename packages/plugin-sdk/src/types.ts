@@ -62,7 +62,14 @@ export type CanvasTheme = ReadonlySnapshot<{
 // ---------------------------------------------------------------------------
 
 export type CanvasResourceKind = "image" | "video" | "audio" | "text";
-export type CanvasNodeResource = { kind: CanvasResourceKind; text?: string; url?: string; storageKey?: string };
+export type CanvasNodeResource = {
+    kind: CanvasResourceKind;
+    text?: string;
+    url?: string;
+    storageKey?: string;
+    /** 随主资源提供的原始文件，使用 media.read 读取。 */
+    attachment?: { name: string; storageKey: string };
+};
 export type NodeResourceContribution = { resolve(node: ReadonlyCanvasNode, slotId?: string): CanvasNodeResource | null };
 export type CanvasAssetInput =
     | { kind: "text"; title: string; content: string }
@@ -527,7 +534,7 @@ export type PluginContext = {
         remove(key: string): Promise<void>;
     };
     images: {
-        store(file: Blob, signal: AbortSignal): Promise<{ url: string; storageKey?: string; width: number; height: number; bytes: number; mimeType: string }>;
+        store(file: Blob, signal: AbortSignal, options?: { thumbnail?: boolean }): Promise<{ url: string; storageKey?: string; width: number; height: number; bytes: number; mimeType: string }>;
         /** 只读取已有预览缓存；缺失返回 null，不自动读取原图。 */
         preview(storageKey: string, signal: AbortSignal): Promise<Blob | null>;
         read(storageKey: string | undefined, url: string | undefined, signal: AbortSignal): Promise<Blob>;

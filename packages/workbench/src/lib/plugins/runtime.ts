@@ -298,14 +298,23 @@ function createPluginInstance(pkg: PluginPackage, scope: PluginScope, registry =
             remove: async (key) => tracked(scope, () => { assertEnabled(); return storage.pluginFiles(id).removeItem(key); }),
         },
         images: {
-            async store(file, signal) {
+            async store(file, signal, options) {
                 const active = AbortSignal.any([scope.signal, signal]);
                 return tracked(scope, async () => {
                     assertEnabled();
                     const { uploadImage } = await import("@workbench/services/image-storage");
                     assertEnabled();
+                    if (options?.thumbnail) {
+                        const { createImageThumbnail } = await import("@workbench/lib/image-thumbnail");
+                        const thumbnail = await createImageThumbnail(file, undefined, "image/png");
+                        if (!thumbnail) throw new PluginError("PLUGIN_OPERATION_FAILED");
+                        file = thumbnail;
+                    }
                     const image = await uploadImage(file, { signal: active });
-                    active.throwIfAborted();
+                    if (active.aborted) {
+                        URL.revokeObjectURL(image.url);
+                        active.throwIfAborted();
+                    }
                     return image;
                 });
             },

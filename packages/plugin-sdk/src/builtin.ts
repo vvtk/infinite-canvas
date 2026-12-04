@@ -42,7 +42,13 @@ const agentToolSchema: z.ZodType<PluginAgentTool> = z.object({
     description: z.string().min(1), readOnly: z.boolean().optional(), command: commandSchema.refine(command => command.scope === "project" || command.scope === "workspace"),
 }).strict() as z.ZodType<PluginAgentTool>;
 export const agentTools = point("agent-tools", "workspace", agentToolSchema);
-export const nodeResourceSchema: z.ZodType<CanvasNodeResource> = z.object({ kind: z.enum(["text", "image", "video", "audio"]), text: z.string().optional(), url: z.string().optional(), storageKey: z.string().optional() }).strict();
+export const nodeResourceSchema: z.ZodType<CanvasNodeResource> = z.object({
+    kind: z.enum(["text", "image", "video", "audio"]),
+    text: z.string().optional(),
+    url: z.string().optional(),
+    storageKey: z.string().optional(),
+    attachment: z.object({ name: z.string().min(1), storageKey: z.string().min(1) }).strict().optional(),
+}).strict();
 export const nodeTools = point<NodeToolContribution>("node-tools", "project", z.object({ resolve: callback }).strict() as z.ZodType<NodeToolContribution>);
 export const nodeResources = point<NodeResourceContribution>("node-resources", "project", z.object({ resolve: callback }).strict() as z.ZodType<NodeResourceContribution>);
 export const projectData = point<PluginProjectDomainDeclaration>("project-data", "workspace", projectDomainDeclarationSchema);

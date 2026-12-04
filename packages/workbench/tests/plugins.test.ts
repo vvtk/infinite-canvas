@@ -870,13 +870,15 @@ test("媒体资源采用正式贡献并精确选择槽位，提供者退出或�
     await activate("export default {};", provider);
     const definition = { type: "media-owner:image", title: "图片", icon: null, defaultSize: { width: 100, height: 100 } };
     getPluginContext("media-owner")!.extensions.contribute(points.nodes, { id: definition.type, value: definition });
+    const attachment = { name: "建筑.glb", storageKey: "file:original-model" };
+    assert.equal(points.nodeResourceSchema.safeParse({ kind: "image", attachment: { ...attachment, storageKey: "" } }).success, false);
     const calls: string[] = [];
     const resource = { resolve: (node: ReadonlyCanvasNode, slotId?: string) => {
         assert.ok(Object.isFrozen(node));
         assert.ok(Object.isFrozen(node.metadata!.images![0]));
         calls.push(`${node.id}:${slotId ?? "main"}`);
         if (slotId !== undefined) return slotId === "ready" ? { kind: "image" as const, storageKey: "image:formal-slot" } : null;
-        return { kind: "image" as const, url: "https://media.example/contribution.png" };
+        return { kind: "image" as const, url: "https://media.example/contribution.png", attachment };
     } };
     const release = getPluginContext("media-source")!.extensions.contribute(points.nodeResources, { id: "media-source:main", value: resource });
     const node = session.getSnapshot().nodes[0];
@@ -885,7 +887,7 @@ test("媒体资源采用正式贡献并精确选择槽位，提供者退出或�
     for (const mode of ["render", "execute"] as const) {
         const main = getNodeMediaResource(node, undefined, binding, mode)!;
         const slot = getNodeMediaResource(node, "ready", binding, mode)!;
-        assert.deepEqual({ ...main, signal: undefined }, { kind: "image", url: "https://media.example/contribution.png", signal: undefined, contributionId: "media-source:main" });
+        assert.deepEqual({ ...main, signal: undefined }, { kind: "image", url: "https://media.example/contribution.png", attachment, signal: undefined, contributionId: "media-source:main" });
         assert.deepEqual({ ...slot, signal: undefined }, { kind: "image", storageKey: "image:formal-slot", signal: undefined, contributionId: "media-source:main" });
         assert.equal(main.signal, slot.signal);
         assert.equal(main.signal.aborted, false);
@@ -894,10 +896,16 @@ test("媒体资源采用正式贡献并精确选择槽位，提供者退出或�
         assert.equal(getNodeMediaResource(node, "empty", binding, mode), null);
     }
     assert.deepEqual(calls, ["main", "ready", "missing", "empty", "main", "ready", "missing", "empty"].map((slot) => `${node.id}:${slot}`));
+    const { buildNodeGenerationContext } = await import("../src/components/canvas/canvas-node-generation");
+    const generation = buildNodeGenerationContext("config", [node], [{ id: "edge", fromNodeId: node.id, toNodeId: "config" }], "效果图", binding);
+    assert.deepEqual(generation.referenceImages, [{ id: node.id, name: "图片.png", type: "image/png", dataUrl: "https://media.example/contribution.png", storageKey: undefined }]);
+    assert.deepEqual(generation.referenceVideos, []);
+    assert.deepEqual(generation.referenceAudios, []);
+    const callsBeforeRelease = calls.length;
     release();
     assert.equal(previousSignal!.aborted, true);
     for (const mode of ["render", "execute"] as const) assert.equal(getNodeMediaResource(node, undefined, binding, mode), null);
-    assert.equal(calls.length, 8);
+    assert.equal(calls.length, callsBeforeRelease);
     getPluginContext("media-source")!.extensions.contribute(points.nodeResources, { id: "media-source:main", value: resource });
     const replacement = getNodeMediaResource(node, undefined, binding, "render")!;
     assert.equal(replacement.url, "https://media.example/contribution.png");
@@ -907,7 +915,7 @@ test("媒体资源采用正式贡献并精确选择槽位，提供者退出或�
     assert.equal(binding.signal.aborted, false);
     assert.equal(getNodeMediaResource(node, undefined, binding, "render"), null);
     assert.equal(getNodeMediaResource(node, undefined, binding, "execute"), null);
-    assert.equal(calls.length, 9);
+    assert.equal(calls.length, callsBeforeRelease + 1);
     await activate("export default {};", provider);
     getPluginContext("media-source")!.extensions.contribute(points.nodeResources, { id: "media-source:main", value: resource });
     await deactivatePlugin("media-owner");
@@ -917,14 +925,14 @@ test("媒体资源采用正式贡献并精确选择槽位，提供者退出或�
         assert.equal(getNodeMediaResource(node, slotId, binding, "render"), null);
         assert.throws(() => getNodeMediaResource(node, slotId, binding, "execute"), { code: "PLUGIN_INACTIVE" });
     }
-    assert.equal(calls.length, 9);
+    assert.equal(calls.length, callsBeforeRelease + 1);
     const projectBinding: ScopeBinding = { ...workspaceBinding, kind: "project", projectId: session.projectId, signal: session.signal };
     await session.close();
     for (const slotId of [undefined, "ready"]) {
         assert.equal(getNodeMediaResource(node, slotId, projectBinding, "render"), null);
         assert.throws(() => getNodeMediaResource(node, slotId, projectBinding, "execute"), { code: "PLUGIN_PROJECT_CHANGED" });
     }
-    assert.equal(calls.length, 9);
+    assert.equal(calls.length, callsBeforeRelease + 1);
 });
 
 test("停用等待持久写入、原图、预览与音视频读取的回执，旧调用结果不可继续使用", async (t) => {
