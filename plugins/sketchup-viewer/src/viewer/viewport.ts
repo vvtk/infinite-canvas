@@ -2,7 +2,7 @@ import {
     BackSide, Box3, BoxHelper, BufferGeometry, Color, DoubleSide, Float32BufferAttribute, LineBasicMaterial,
     LineSegments, Material, Mesh, MeshBasicMaterial, MeshStandardMaterial, MOUSE, Object3D,
     OrthographicCamera, PerspectiveCamera, Plane, PlaneGeometry, Raycaster, Scene, ShadowMaterial, Sphere,
-    SphereGeometry, Texture, Vector2, Vector3,
+    SphereGeometry, Texture, TOUCH, Vector2, Vector3,
 } from "three";
 import { ClippingGroup } from "three/webgpu";
 import { setKeyLightDirectionOverride, useViewer } from "@pascal-app/viewer";
@@ -97,7 +97,7 @@ export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activate
     let display: DisplayState | undefined;
     let camera: PerspectiveCamera | OrthographicCamera = new PerspectiveCamera(42, 1, 0.1, 100);
     let controls: OrbitControls | undefined;
-    let cameraDragging = false;
+    const activePointers = new Set<number>();
     let height = 1;
     let radius = 1;
     let width = 1;
@@ -129,39 +129,55 @@ export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activate
     resize();
 
     function cancelDrag() {
-        if (!cameraDragging || !controls) return;
-        cameraDragging = false;
-        // OrbitControls only ends a gesture if its pointerup/cancel reaches the listener.
+        if (!controls || activePointers.size === 0) return;
         controls.disconnect();
+        for (const pointerId of activePointers) {
+            if (canvas.hasPointerCapture(pointerId)) canvas.releasePointerCapture(pointerId);
+        }
+        activePointers.clear();
         controls.connect(canvas);
         controls.cursorStyle = tool === "select" ? "auto" : "grab";
     }
 
-    function onMouseMove(event: PointerEvent) {
-        if (event.pointerType === "mouse" && event.buttons === 0) cancelDrag();
+    function onPointerDown(event: PointerEvent) {
+        if (controls) activePointers.add(event.pointerId);
     }
 
-    function onLostPointerCapture(event: PointerEvent) {
-        if (event.pointerType === "mouse") cancelDrag();
+    function onPointerEnd(event: PointerEvent) {
+        if (!activePointers.has(event.pointerId)) return;
+        if (activePointers.size === 1) cancelDrag();
+        else activePointers.delete(event.pointerId);
+    }
+
+    function onMouseMove(event: PointerEvent) {
+        if (event.pointerType === "mouse" && event.buttons === 0) onPointerEnd(event);
     }
 
     const doc = canvas.ownerDocument;
+    canvas.addEventListener("pointerdown", onPointerDown, true);
+    // The node panel stops pointerup before OrbitControls' document bubble listener.
+    doc.addEventListener("pointerup", onPointerEnd, true);
+    doc.addEventListener("pointercancel", onPointerEnd, true);
     doc.addEventListener("pointermove", onMouseMove, true);
     doc.defaultView?.addEventListener("blur", cancelDrag);
-    canvas.addEventListener("lostpointercapture", onLostPointerCapture);
+    canvas.addEventListener("lostpointercapture", onPointerEnd);
 
     function setTool(next: Tool) {
         if (next !== tool) cancelDrag();
         tool = next;
         if (!controls) return;
-        controls.cursorStyle = next === "select" ? "auto" : "grab";
-        controls.enableRotate = next === "orbit";
-        controls.enablePan = next === "pan";
-        controls.mouseButtons = { LEFT: next === "pan" ? MOUSE.PAN : MOUSE.ROTATE, MIDDLE: MOUSE.DOLLY, RIGHT: next === "pan" ? MOUSE.PAN : MOUSE.ROTATE };
+        const selecting = next === "select";
+        const panning = next === "pan";
+        const dragAction = panning ? MOUSE.PAN : MOUSE.ROTATE;
+        controls.cursorStyle = selecting ? "auto" : "grab";
+        controls.enableRotate = !panning;
+        controls.enablePan = selecting || panning;
+        controls.mouseButtons = { LEFT: selecting ? null : dragAction, MIDDLE: MOUSE.DOLLY, RIGHT: dragAction };
+        controls.touches.ONE = selecting ? null : TOUCH.ROTATE;
     }
 
     function setCamera(state: CameraState) {
-        cameraDragging = false;
+        cancelDrag();
         controls?.dispose();
         const near = radius / 10000;
         const far = radius * 1000;
@@ -175,8 +191,6 @@ export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activate
         Object.assign(camera, { manual: true });
         activateCamera(camera);
         controls = new OrbitControls(camera, canvas);
-        controls.addEventListener("start", () => { cameraDragging = true; });
-        controls.addEventListener("end", () => { cameraDragging = false; });
         controls.target.fromArray(state.target);
         controls.update();
         controls.addEventListener("change", () => {
@@ -255,7 +269,7 @@ export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activate
     }
 
     function pick(event: MouseEvent) {
-        if (!model || tool !== "select") return;
+        if (!model || tool !== "select" || event.button !== 0) return;
         const rect = canvas.getBoundingClientRect();
         const pointer = new Vector2((event.clientX - rect.left) / rect.width * 2 - 1, 1 - (event.clientY - rect.top) / rect.height * 2);
         raycaster.setFromCamera(pointer, camera);
@@ -372,9 +386,12 @@ export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activate
         },
         dispose() {
             observer.disconnect();
+            canvas.removeEventListener("pointerdown", onPointerDown, true);
+            doc.removeEventListener("pointerup", onPointerEnd, true);
+            doc.removeEventListener("pointercancel", onPointerEnd, true);
             doc.removeEventListener("pointermove", onMouseMove, true);
             doc.defaultView?.removeEventListener("blur", cancelDrag);
-            canvas.removeEventListener("lostpointercapture", onLostPointerCapture);
+            canvas.removeEventListener("lostpointercapture", onPointerEnd);
             controls?.dispose();
             canvas.removeEventListener("click", pick);
             clearSelection();
