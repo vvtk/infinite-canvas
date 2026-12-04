@@ -1,6 +1,6 @@
 import { contribute, definePlugin } from "@infinite-canvas/plugin-sdk";
 import { agentTools, commands, nodeResources, nodes, nodeTools } from "@infinite-canvas/plugin-sdk/builtin";
-import { cadDrawing, downloadDrawing, editDrawing } from "./nodes/cad";
+import { cadDrawing, downloadDrawing, editDrawing, importDrawingTool } from "./nodes/cad";
 import { cadResource } from "./nodes/drawing";
 import { cadDelegate } from "./api/delegate";
 import { cadDelegateCommand, cadDelegateTool } from "./commands/delegate";
@@ -14,6 +14,7 @@ export default definePlugin({
         contribute(nodes, { id: cadDrawing.type, value: cadDrawing }),
         contribute(nodeResources, { id: cadDrawing.type, value: cadResource }),
         contribute(nodeTools, { id: "cadcraft:edit", value: editDrawing }),
+        contribute(nodeTools, { id: "cadcraft:import", value: importDrawingTool }),
         contribute(nodeTools, { id: "cadcraft:download", value: downloadDrawing }),
     ],
 });

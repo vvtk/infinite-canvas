@@ -9,6 +9,7 @@ import { download } from "./download";
 import { errorText, formatOf, mime, type CadFile, type CadFormat } from "./protocol";
 import type { CadRequest } from "./bridge";
 import { readDrawing, savedCad, saveDrawing } from "../nodes/drawing";
+import { drawingFileAccept, takeDrawingImport } from "../nodes/import-drawing";
 import { CadAgentPanel } from "../agent/panel";
 import { useCadAgent } from "../agent/use-cad-agent";
 
@@ -125,6 +126,8 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
                     const result = file ? await editor<{ warnings?: string[] }>({ type: "open", file }, signal) : await editor({ type: "new" }, signal);
                     if (file) setNotes((result as { warnings?: string[] }).warnings ?? []);
                     signal.throwIfAborted();
+                    const picked = takeDrawingImport(ctx);
+                    if (picked) importDrawing(editor, picked);
                     setReady(true);
                 })().catch(failure => { if (!signal.aborted) setLoadError(errorText(failure)); });
                 break;
@@ -148,12 +151,12 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
         }
     }
 
-    function importDrawing(file: File) {
-        if (!request) return;
+    function importDrawing(editor: CadRequest, file: File) {
         void run("正在导入图纸", async () => {
             if (formatOf(file.name) !== "dxf") throw new Error("请选择 DXF 图纸");
             const drawing = { name: file.name, bytes: await file.arrayBuffer() };
-            const result = await request<{ warnings?: string[] }>({ type: "open", file: drawing }, signal);
+            const result = await editor<{ warnings?: string[] }>({ type: "open", file: drawing }, signal);
+            signal.throwIfAborted();
             setNotes(result.warnings ?? []);
             originalDraft.current = drawing;
             setName(file.name);
@@ -176,12 +179,12 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
             <span className="mx-2 max-w-56 truncate text-sm" title={name}>{name}{dirty && " *"}</span>
             <div className="ml-auto flex flex-wrap items-center gap-1">
                 <Button variant="ghost" size="sm" disabled={disabled} onClick={() => picker.current?.click()}><FilePlus />导入 DXF</Button>
-                <input ref={picker} type="file" accept=".dxf,application/dxf" className="hidden" onChange={event => {
+                <input ref={picker} type="file" accept={drawingFileAccept} className="hidden" onChange={event => {
                     const file = event.target.files?.[0];
                     event.target.value = "";
-                    if (!file) return;
-                    if (dirty) setConfirm({ text: "继续导入会切换当前图纸，尚未保存到节点的修改不会进入新图纸。", run: () => importDrawing(file) });
-                    else importDrawing(file);
+                    if (!file || !request) return;
+                    if (dirty) setConfirm({ text: "继续导入会切换当前图纸，尚未保存到节点的修改不会进入新图纸。", run: () => importDrawing(request, file) });
+                    else importDrawing(request, file);
                 }} />
                 <Button variant="ghost" size="sm" disabled={disabled} onClick={() => request && void run("正在保存图纸", () => storeFromEditor(request))}><Save />保存到节点</Button>
                 <Button variant="ghost" size="sm" disabled={disabled} onClick={() => request && void run("正在写入图片节点", async () => {

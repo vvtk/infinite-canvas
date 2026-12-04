@@ -1,8 +1,9 @@
-import { Box, Download, PencilRuler } from "lucide-react";
+import { Box, Download, FilePlus, PencilRuler } from "lucide-react";
 import { lazy, Suspense, useEffect, useState } from "react";
 import type { CanvasNodeContentProps, CanvasNodeDefinition, NodeToolContribution } from "@infinite-canvas/plugin-sdk";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { cadType, savedCad } from "./drawing";
+import { chooseDrawingImport, takeDrawingImport } from "./import-drawing";
 import { download } from "../editor/download";
 
 const Editor = lazy(() => import("../editor/editor"));
@@ -46,12 +47,21 @@ export const cadDrawing: CanvasNodeDefinition = {
     defaultSize: { width: 320, height: 210 }, appearance: { background: "fill", border: "normal", bottomGradient: false },
     panelPresentation: "fullscreen", Content: DrawingCard,
     onDoubleClick(ctx) { ctx.openPanel(); return true; },
-    Panel: props => <Suspense fallback={<div className="grid h-full place-content-center gap-3" role="status">正在打开 CADCraft…
-        <Button variant="ghost" onClick={props.onClose}>返回画布</Button></div>}><Editor {...props} /></Suspense>,
+    Panel: props => {
+        const close = () => {
+            takeDrawingImport(props.ctx);
+            props.onClose();
+        };
+        return <Suspense fallback={<div className="grid h-full place-content-center gap-3" role="status">正在打开 CADCraft…
+            <Button variant="ghost" onClick={close}>返回画布</Button></div>}><Editor {...props} onClose={close} /></Suspense>;
+    },
 };
 
 export const editDrawing: NodeToolContribution = {
     resolve: ctx => ctx.node.type === cadType ? { title: "打开 CADCraft", label: "打开编辑", icon: <PencilRuler />, run: ctx.openPanel } : null,
+};
+export const importDrawingTool: NodeToolContribution = {
+    resolve: ctx => ctx.node.type === cadType ? { title: "导入 CAD 图纸（DXF）", label: "导入 CAD", icon: <FilePlus />, run: () => chooseDrawingImport(ctx) } : null,
 };
 export const downloadDrawing: NodeToolContribution = {
     resolve(ctx) {
