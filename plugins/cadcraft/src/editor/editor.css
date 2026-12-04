@@ -6,7 +6,32 @@
     border-left-width: 1px;
 }
 
+.cadcraft-editor-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    min-height: 3rem;
+    flex-shrink: 0;
+    gap: 4px 12px;
+    padding: 6px 14px;
+    border-bottom: 1px solid;
+}
+
+.cadcraft-editor-close {
+    grid-column: -2;
+    grid-row: 1;
+}
+
 @media (width < 48rem) {
+    .cadcraft-editor-header {
+        grid-template-columns: minmax(0, 1fr) auto;
+        padding-inline: 8px;
+    }
+
+    .cadcraft-editor-actions {
+        grid-column: 1 / -1;
+    }
+
     .cadcraft-editor-body {
         flex-direction: column;
     }

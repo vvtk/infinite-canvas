@@ -1,10 +1,11 @@
-import { Box, Download, FilePlus, PencilRuler } from "lucide-react";
+import { Box, Download, FilePlus, PencilRuler, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useState } from "react";
 import type { CanvasNodeContentProps, CanvasNodeDefinition, NodeToolContribution } from "@infinite-canvas/plugin-sdk";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { cadType, savedCad } from "./drawing";
 import { chooseDrawingImport, takeDrawingImport } from "./import-drawing";
 import { download } from "../editor/download";
+import "../editor/editor.css";
 
 const Editor = lazy(() => import("../editor/editor"));
 
@@ -52,8 +53,12 @@ export const cadDrawing: CanvasNodeDefinition = {
             takeDrawingImport(props.ctx);
             props.onClose();
         };
-        return <Suspense fallback={<div className="grid h-full place-content-center gap-3" role="status">正在打开 CADCraft…
-            <Button variant="ghost" onClick={close}>返回画布</Button></div>}><Editor {...props} onClose={close} /></Suspense>;
+        return <Suspense fallback={<div className="flex h-full flex-col">
+            <header className="cadcraft-editor-header" style={{ background: props.ctx.theme.node.panel, borderColor: props.ctx.theme.node.stroke }}>
+                <Button className="cadcraft-editor-close" variant="ghost" size="icon-sm" aria-label="返回画布" title="返回画布" onClick={close}><X /></Button>
+            </header>
+            <div className="grid flex-1 place-content-center" role="status">正在打开 CADCraft…</div>
+        </div>}><Editor {...props} onClose={close} /></Suspense>;
     },
 };
 

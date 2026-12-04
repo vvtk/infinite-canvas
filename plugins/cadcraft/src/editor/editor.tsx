@@ -1,4 +1,4 @@
-import { ArrowLeft, Download, FilePlus, ImagePlus, LoaderCircle, PanelLeft, PanelRightOpen, Save } from "lucide-react";
+import { Download, FilePlus, ImagePlus, LoaderCircle, PanelLeft, PanelRightOpen, Save, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CanvasNodePanelProps } from "@infinite-canvas/plugin-sdk";
 import { canvasImportMedia } from "@infinite-canvas/plugin-sdk/builtin";
@@ -12,7 +12,6 @@ import { readDrawing, savedCad, saveDrawing } from "../nodes/drawing";
 import { drawingFileAccept, takeDrawingImport } from "../nodes/import-drawing";
 import { CadAgentPanel } from "../agent/panel";
 import { useCadAgent } from "../agent/use-cad-agent";
-import "./editor.css";
 
 const formats = Object.keys(mime) as CadFormat[];
 const downloadName = (name: string, format: CadFormat) => `${name.replace(/\.dxf$/i, "")}.${format}`;
@@ -176,10 +175,9 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
     const disabled = !ready || !!activity;
     return <div className="flex h-full min-h-0 flex-col" style={{ background: ctx.theme.canvas.background, color: ctx.theme.node.text }}
         onKeyDown={event => { if (event.key === "Escape" && !event.defaultPrevented && !confirm) { event.preventDefault(); close(); } }}>
-        <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-1 px-2 py-1">
-            <Button variant="ghost" size="sm" onClick={close} disabled={!!activity}><ArrowLeft />返回画布</Button>
-            <span className="mx-2 max-w-56 truncate text-sm" title={name}>{name}{dirty && " *"}</span>
-            <div className="ml-auto flex flex-wrap items-center gap-1">
+        <header className="cadcraft-editor-header" style={{ background: ctx.theme.node.panel, borderColor: ctx.theme.node.stroke }}>
+            <span className="truncate text-sm" title={name}>{name}{dirty && " *"}</span>
+            <div className="cadcraft-editor-actions flex flex-wrap items-center gap-1" role="group" aria-label="图纸操作">
                 <Button variant="ghost" size="sm" disabled={disabled} onClick={() => picker.current?.click()}><FilePlus />导入 DXF</Button>
                 <input ref={picker} type="file" accept={drawingFileAccept} className="hidden" onChange={event => {
                     const file = event.target.files?.[0];
@@ -207,9 +205,10 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
                 <Button variant="ghost" size="icon-sm" aria-label={sidebars ? "隐藏 CAD 侧边栏" : "显示 CAD 侧边栏"} aria-pressed={sidebars} disabled={disabled}
                     onClick={() => request && void run("正在更新布局", async () => { await request({ type: "sidebars", visible: !sidebars }, signal); setSidebars(!sidebars); })}><PanelLeft /></Button>
             </div>
+            <Button className="cadcraft-editor-close" variant="ghost" size="icon-sm" aria-label="返回画布" title="返回画布" disabled={!!activity} onClick={close}><X /></Button>
         </header>
         <div className="cadcraft-editor-body flex min-h-0 flex-1">
-            <main className="relative min-w-0 flex-1 overflow-hidden" style={{ borderBlockStart: `1px solid ${ctx.theme.toolbar.border}`, pointerEvents: agentResizing ? "none" : undefined }}>
+            <main className="relative min-w-0 flex-1 overflow-hidden" style={{ pointerEvents: agentResizing ? "none" : undefined }}>
                 <CadFrame key={frameVersion} signal={signal} locked={disabled || !!confirm} onEvent={editorEvent} />
                 {(!ready || loadError) && <div className="absolute inset-0 grid place-content-center justify-items-center gap-3 p-8 text-center" style={{ background: ctx.theme.canvas.background }}>
                     {loadError ? <>
