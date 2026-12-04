@@ -1,3 +1,4 @@
+import type { z } from "zod";
 import type { ReasoningEffort } from "@infinite-canvas/shared/model-execution";
 // 插件公共契约。画布、模型与插件公共类型引用 shared。
 import type { AnchorHTMLAttributes, ComponentType, ReactElement, ReactNode } from "react";
@@ -142,12 +143,29 @@ export type GenerateTextResult = {
     text: string;
 };
 
+export type TextAgentToolResult =
+    | { ok: true; result: PluginJsonValue }
+    | { ok: false; error: string; stop?: boolean; result?: PluginJsonValue };
+
+export type TextAgentTool = {
+    description: string;
+    inputSchema: z.ZodTypeAny;
+    execute(input: unknown, signal: AbortSignal): Promise<TextAgentToolResult>;
+};
+
+export type RunTextAgentInput = GenerateTextInput & {
+    history?: { role: "user" | "assistant"; content: string }[];
+    /** 工具在当前插件的客户端作用域执行；stop 禁止本轮尚未执行的工具。 */
+    tools: Record<string, TextAgentTool>;
+};
+
 /** 工作区模型服务；取消信号来自取得能力时的作用域绑定。 */
 export type ModelsCapability = {
     generateImage: (input: GenerateImageInput, context: CapabilityCallContext) => Promise<GenerateImageResult>;
     generateVideo: (input: GenerateVideoInput, context: CapabilityCallContext) => Promise<GenerateVideoResult>;
     submitVideo: (input: SubmitVideoInput, context: CapabilityCallContext) => Promise<SubmitVideoResult>;
     generateText: (input: GenerateTextInput, context: CapabilityCallContext) => Promise<GenerateTextResult>;
+    runTextAgent: (input: RunTextAgentInput, context: CapabilityCallContext) => Promise<GenerateTextResult>;
     listModels: (input: { capability?: ModelCapability }, context: CapabilityCallContext) => ReadonlySnapshot<ModelOption[]>;
     defaultModel: (input: { capability: ModelCapability }, context: CapabilityCallContext) => string;
 };

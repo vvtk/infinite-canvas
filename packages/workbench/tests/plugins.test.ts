@@ -27,6 +27,12 @@ import { renderToString } from "react-dom/server";
 import { version as workbenchVersion } from "../package.json";
 
 initializeStorage(createMemoryStorage());
+const modelRuntime = await import("../src/services/api/models/runtime");
+const unusedModel = async () => { throw new Error("UNUSED"); };
+modelRuntime.initializeModels({
+    generateText: unusedModel, generateImages: unusedModel, generateAudio: unusedModel,
+    createVideoTask: unusedModel, queryVideoTask: unusedModel, fetchText: unusedModel,
+});
 const { CanvasSession } = await import("../src/lib/canvas/canvas-session");
 initializeWorkspaceConfig(createMemoryWorkspaceConfig());
 initializeNetwork({ kind: "browser", url: (url) => url });
@@ -488,7 +494,6 @@ test("无节点插件启动、业务事件、失败回收和重复停用", async
 
 test("跨项目操作不能写回；订阅自动清理，模型响应不能跨项目返回", async (t) => {
     await activate("export default {};");
-    const { initializeModels } = await import("../src/services/api/models/runtime");
     const { defaultConfig, useConfigStore } = await import("../src/stores/use-config-store");
     const { callScriptsReady } = await import("../src/stores/use-call-script-store");
     await callScriptsReady;
@@ -496,7 +501,7 @@ test("跨项目操作不能写回；订阅自动清理，模型响应不能跨�
     useConfigStore.setState({ config: { ...defaultConfig, textModel: "group::writer", channels: [{ id: "channel", name: "测试", baseUrl: "https://model.invalid", groups: [{ id: "group", name: "组", apiKey: "test", models: [{ name: "writer", capability: "text", scriptId: "openai-chat-text" }] }] }] } });
     const entered = deferred();
     const finish = deferred<string>();
-    initializeModels({ generateText: async () => { entered.resolve(); return finish.promise; }, generateImages: async () => [], generateAudio: async () => new Blob(), createVideoTask: async () => { throw new Error("UNUSED"); }, queryVideoTask: async () => { throw new Error("UNUSED"); }, fetchText: async () => { throw new Error("UNUSED"); } });
+    t.mock.method(modelRuntime.models, "generateText", async () => { entered.resolve(); return finish.promise; });
     const canvas = canvasFixture("one");
     const other = canvasFixture("two");
     t.after(async () => { finish.resolve("late"); await deactivatePlugin("test"); setPluginCanvas(null); await Promise.all([canvas.close(), other.close()]); useConfigStore.setState({ config: previousConfig }); });
@@ -515,6 +520,47 @@ test("跨项目操作不能写回；订阅自动清理，模型响应不能跨�
     finish.resolve("late");
     await generation;
     assert.equal(other.getSnapshot().revision, 0);
+});
+
+test("插件 Agent 将工具结果送回模型，并在停止时拦截同轮排队的工具", async (t) => {
+    const { defaultConfig, useConfigStore } = await import("../src/stores/use-config-store");
+    const previousConfig = useConfigStore.getState().config;
+    const model = "group::writer";
+    useConfigStore.setState({ config: { ...defaultConfig, textModel: model, channels: [{ id: "channel", name: "测试", baseUrl: "https://model.invalid", groups: [{ id: "group", name: "组", apiKey: "test", models: [{ name: "writer", capability: "text", scriptId: "openai-chat-text" }] }] }] } });
+    t.after(() => useConfigStore.setState({ config: previousConfig }));
+    let reject = false;
+    let requests = 0;
+    const calls: string[] = [];
+    const deltas: string[] = [];
+    t.mock.method(modelRuntime.models, "fetchText", async (_config, _protocol, _url, init: RequestInit) => {
+        const body = JSON.parse(String(init.body));
+        assert.equal(body.model, "writer");
+        assert.deepEqual(body.tools.map((entry: { function: { name: string } }) => entry.function.name), ["read", "write"]);
+        const call = (name: string, index = 0) => ({ index, id: `call_${index + 1}`, type: "function", function: { name, arguments: "{}" } });
+        const delta = requests++ === 0
+            ? { tool_calls: reject ? [call("write"), call("read", 1)] : [call("read")] }
+            : { content: "图纸有一个图层。" };
+        if ("content" in delta) assert.match(JSON.stringify(body.messages.at(-1)), /图层-A/);
+        const chunk = (value: object, finish_reason: string | null) => `data: ${JSON.stringify({ id: "completion", object: "chat.completion.chunk", model: "writer", created: 1, choices: [{ index: 0, delta: value, finish_reason }] })}\n\n`;
+        return new Response(chunk(delta, null) + chunk({}, "tool_calls" in delta ? "tool_calls" : "stop") + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
+    });
+    const handle = pluginRegistry.getCapability(points.models, workspaceBinding)!;
+    const input = {
+        prompt: "读图", onDelta: (text: string) => deltas.push(text),
+        tools: {
+            read: { description: "读图", inputSchema: z.object({}).strict(), execute: async () => { calls.push("read"); return { ok: true as const, result: "图层-A" }; } },
+            write: { description: "写入", inputSchema: z.object({}).strict(), execute: async () => { calls.push("write"); return { ok: false as const, stop: true, error: "已拒绝" }; } },
+        },
+    };
+    assert.deepEqual(await handle.runTextAgent(input), { text: "图纸有一个图层。" });
+    assert.deepEqual(deltas, ["图纸有一个图层。"]);
+    assert.equal(requests, 2);
+    assert.deepEqual(calls, ["read"]);
+    reject = true;
+    requests = 0;
+    assert.deepEqual(await handle.runTextAgent(input), { text: "" });
+    assert.equal(requests, 1);
+    assert.deepEqual(calls, ["read", "write"]);
 });
 
 test("浏览器从 npm 解析版本、验证包与完整性；失败保留原安装", async (t) => {

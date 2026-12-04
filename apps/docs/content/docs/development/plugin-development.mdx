@@ -321,10 +321,13 @@ export const signMenu: PluginMenu = {
 | 方法 | 说明 |
 | --- | --- |
 | `generateText({ prompt, system?, model?, onDelta? })` | 返回 `{ text }` |
+| `runTextAgent({ prompt, system?, history?, references?, model?, reasoningEffort?, tools, onDelta?, signal? })` | 复用画布 Agent 的工具循环，返回 `{ text }` |
 | `generateImage({ prompt, references?, count?, size?, model? })` | 返回 `{ images }` |
 | `generateVideo(...)` / `submitVideo(...)` | 生成视频，或只提交任务 |
 | `listModels({ capability? })` | 可选模型列表 |
 | `defaultModel({ capability })` | 默认模型 ID |
+
+`runTextAgent` 的 `tools` 以工具名为键。每个工具声明 `description`、Zod `inputSchema` 和 `execute(input, signal)`。执行回调在插件客户端运行，返回 `{ ok: true, result }` 或 `{ ok: false, error, stop? }`。工具结果会交给模型继续推理，`stop: true` 会终止该轮并拦截尚未执行的工具。修改项目的工具仍须由插件在执行前完成审批和作用域检查。
 
 用户没有配置模型时会抛错，用 `try/catch` 给出提示。
 

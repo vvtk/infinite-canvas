@@ -118,6 +118,7 @@ export const pluginErrorMessages = {
     PLUGIN_SCOPE_CLOSED: "当前页面已关闭，插件操作已取消。",
     PLUGIN_INACTIVE: "插件已停用，当前操作已取消。",
     PLUGIN_PROJECT_CHANGED: "画布已切换，当前操作已取消。",
+    PLUGIN_AGENT_TOOLS_UNSUPPORTED: "当前模型或调用方式不支持工具调用，请在渠道设置中选择支持工具调用的文本调用方式。",
     PLUGIN_OPERATION_FAILED: "插件操作未完成，请重试或联系插件作者。",
     PLUGIN_DEVELOPMENT_ONLY: "请在开发模式中加载本地插件。",
 } as const;

@@ -92,6 +92,14 @@ test("工作区模型契约无需画布，单对象调用保留本次取消与�
         listModels: () => [{ value: "configured", label: "已配置模型" }], defaultModel: () => "configured",
         generateImage: async () => ({ images: ["image"] }), generateVideo: async () => ({ url: "video", mimeType: "video/mp4" }),
         submitVideo: async (input) => { assert.equal(input.workId, task.workId); return { kind: "accepted", handle: task }; },
+        runTextAgent: async ({ tools, signal, history, onDelta }) => {
+            assert.equal(signal, invocation.signal);
+            assert.equal(history?.[0].content, "上次回复");
+            assert.ok(tools.read.inputSchema.safeParse({}).success);
+            assert.deepEqual(await tools.read.execute({}, signal!), { ok: true, result: "图纸" });
+            onDelta?.("正在读图");
+            return { text: "读图完成" };
+        },
         generateText: async (input, context) => { receivedSignal = input.signal; assert.equal(context.scope.projectId, undefined); input.onDelta?.("增量"); return { text: input.prompt }; },
     };
     const host = registry.createInstance({ id: "builtin", scope: new PluginScope() });
@@ -103,6 +111,16 @@ test("工作区模型契约无需画布，单对象调用保留本次取消与�
     assert.deepEqual(await handle.generateText({ prompt: "问题", signal: invocation.signal, onDelta: (text) => { deltas.push(text); } }), { text: "问题" });
     assert.equal(receivedSignal, invocation.signal);
     assert.deepEqual(deltas, ["增量"]);
+    assert.deepEqual(await handle.runTextAgent({
+        prompt: "读图", signal: invocation.signal, history: [{ role: "assistant", content: "上次回复" }],
+        onDelta: text => deltas.push(text),
+        tools: { read: { description: "读图", inputSchema: z.object({}), execute: async () => ({ ok: true, result: "图纸" }) } },
+    }), { text: "读图完成" });
+    assert.deepEqual(deltas, ["增量", "正在读图"]);
+    assert.equal(models.methods.runTextAgent.input.safeParse({ prompt: "问题", tools: {} }).success, false);
+    assert.equal(models.methods.runTextAgent.input.safeParse({
+        prompt: "问题", tools: { read: { description: "读图", inputSchema: {}, execute: () => {} } },
+    }).success, false);
     assert.equal(models.methods.generateText.input.safeParse("旧多参数调用").success, false);
     assert.equal(models.methods.generateText.input.safeParse({ prompt: "问题", signal: {} }).success, false);
 });

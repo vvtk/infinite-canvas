@@ -4,7 +4,7 @@ import { isValidElement, type ElementType } from "react";
 import type { CanvasNodeAppearance, CanvasNodeDefinition, CanvasNodeResource, NodeResourceContribution, NodeToolContribution, ResolvedNodeTool, ModelsCapability, PluginCommand, PluginMenu, PluginMenuItem, PluginPanel, PluginSettings, PluginCanvasSideTab, PluginPage, PluginLayout, PluginNavigation, PluginNavigationItem, PluginAppearance, PluginApplicationAction, PluginApplicationActions } from "./types";
 import type { CanvasSessionCapability, CanvasSnapshot, CanvasSelection } from "./canvas";
 import { defineCapability, defineHostPoint, defineExtensionPoint } from "./runtime/contracts";
-import type { TasksCapability } from "./types";
+import type { TasksCapability, TextAgentTool } from "./types";
 import { commandSchema, defineCommand } from "./commands";
 import type { PluginAgentTool } from "./types";
 import { projectDomainDeclarationSchema, type PluginProjectDomainDeclaration, type PluginScopeKind } from "@infinite-canvas/shared/plugins";
@@ -185,6 +185,20 @@ export const tasks = defineCapability<TasksCapability>({
     },
 });
 
+const textInput = z.object({
+    ...generationInput,
+    references: z.array(z.object({ storageKey: z.string().min(1).optional(), url: z.string().min(1).optional() }).strict().refine(ref => ref.storageKey || ref.url)).optional(),
+    system: z.string().optional(),
+    reasoningEffort: z.enum(["auto", "low", "medium", "high", "xhigh"]).optional(),
+    onDelta: z.custom<(text: string) => void>((value) => typeof value === "function").optional(),
+}).strict();
+const textResult = z.object({ text: z.string() });
+const textAgentTool = z.object({
+    description: z.string().min(1),
+    inputSchema: z.custom<z.ZodTypeAny>(value => Boolean(value && typeof (value as z.ZodTypeAny).safeParse === "function")),
+    execute: z.custom<TextAgentTool["execute"]>(value => typeof value === "function"),
+}).strict();
+
 export const models = defineCapability<ModelsCapability>({
     id: "builtin:models", scope: "workspace",
     methods: {
@@ -200,8 +214,15 @@ export const models = defineCapability<ModelsCapability>({
             z.object({ kind: z.literal("completed"), result: videoResult }).strict(),
         ]) },
         generateText: {
-            input: z.object({ ...generationInput, references: z.array(z.object({ storageKey: z.string().min(1).optional(), url: z.string().min(1).optional() }).strict().refine(ref => ref.storageKey || ref.url)).optional(), system: z.string().optional(), reasoningEffort: z.enum(["auto", "low", "medium", "high", "xhigh"]).optional(), onDelta: z.custom<(text: string) => void>((value) => typeof value === "function").optional() }).strict(),
-            output: z.object({ text: z.string() }),
+            input: textInput,
+            output: textResult,
+        },
+        runTextAgent: {
+            input: textInput.extend({
+                history: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string() }).strict()).optional(),
+                tools: z.record(z.string().regex(/^[a-zA-Z0-9_-]+$/), textAgentTool).refine(tools => Object.keys(tools).length > 0),
+            }),
+            output: textResult,
         },
     },
 });

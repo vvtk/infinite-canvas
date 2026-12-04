@@ -1,10 +1,16 @@
+import type { ModelMessage } from "ai";
 import type { GenerateVideoInput, ModelsCapability, ModelCapability, TasksCapability } from "@infinite-canvas/plugin-sdk";
 import type { CapabilityCallContext } from "@infinite-canvas/plugin-sdk/runtime";
 import type { AiTextMessage } from "@infinite-canvas/shared/model-execution";
+import { PluginError, pluginJsonSchema } from "@infinite-canvas/shared/plugins";
+import { generationDefaults, generationSystemPrompt } from "@workbench/features/llmroam/system-channel";
+import { runModelCall } from "@workbench/services/api/model-plugin";
+import type { TextAgentResult } from "@workbench/services/api/text-agent";
+import { callScriptsReady } from "@workbench/stores/use-call-script-store";
 import { requestEdit, requestGeneration, requestImageQuestion } from "@workbench/services/api/image";
 import { requestVideoGeneration, storeGeneratedVideo } from "@workbench/services/api/video";
-import { imageToDataUrl } from "@workbench/services/image-storage";
-import { getModelConfigIssue, modelOptionLabel, selectableModelsByCapability, useConfigStore, type AiConfig } from "@workbench/stores/use-config-store";
+import { imageToDataUrl, readImageBlob } from "@workbench/services/image-storage";
+import { channelWrites, getModelConfigIssue, modelOptionLabel, resolveModelRequestConfig, selectableModelsByCapability, useConfigStore, type AiConfig } from "@workbench/stores/use-config-store";
 import { buildGenerationConfig } from "@workbench/lib/canvas/canvas-generation-helpers";
 import { capabilityCaller } from "./capability-caller";
 import { openedWorkSignal } from "./project-data";
@@ -90,6 +96,64 @@ export const workspaceModelMethods: ModelsCapability = {
         const text = await requestImageQuestion(config, messages, delta => { signal.throwIfAborted(); input.onDelta?.(delta); }, { signal });
         signal.throwIfAborted();
         return { text };
+    },
+    async runTextAgent(input, context) {
+        const signal = input.signal ? AbortSignal.any([context.signal, input.signal]) : context.signal;
+        signal.throwIfAborted();
+        await Promise.all([callScriptsReady, channelWrites.flush()]);
+        signal.throwIfAborted();
+        const base = useConfigStore.getState().config;
+        const model = input.model || base.textModel;
+        const config = generationDefaults(base, model, "text");
+        const call = resolveModelRequestConfig(config, model);
+        call.systemPrompt = generationSystemPrompt(config, model, "text");
+        call.reasoningEffort = input.reasoningEffort ?? call.agentSettings?.reasoningEffort ?? config.reasoningEffort;
+        const images = await Promise.all((input.references ?? []).map(async ({ storageKey, url }) => {
+            const blob = await readImageBlob(storageKey, url, { signal });
+            return { type: "file" as const, mediaType: blob.type || "image/png", data: new Uint8Array(await blob.arrayBuffer()) };
+        }));
+        const messages: ModelMessage[] = [
+            { role: "system", content: [call.systemPrompt, input.system].filter(Boolean).join("\n") },
+            ...(input.history ?? []),
+            { role: "user", content: images.length ? [{ type: "text", text: input.prompt }, ...images] : input.prompt },
+        ];
+        const { APICallError, jsonSchema, tool, zodSchema } = await import("ai");
+        let stopped = false;
+        const tools = Object.fromEntries(Object.entries(input.tools).map(([name, definition]) => [name, tool({
+            description: definition.description,
+            inputSchema: jsonSchema(zodSchema(definition.inputSchema).jsonSchema),
+            execute: async (value, { abortSignal }) => {
+                const active = abortSignal ? AbortSignal.any([signal, abortSignal]) : signal;
+                active.throwIfAborted();
+                if (stopped) return { ok: false, error: "本轮工具执行已结束" };
+                const parsed = await definition.inputSchema.safeParseAsync(value);
+                if (!parsed.success) return { ok: false, error: "工具参数无效" };
+                active.throwIfAborted();
+                const output = await definition.execute(parsed.data, active);
+                active.throwIfAborted();
+                if (!output.ok && output.stop) stopped = true;
+                return pluginJsonSchema.parse(output);
+            },
+        })]));
+        let started = false;
+        try {
+            const result = await runModelCall<TextAgentResult | string>({
+                capability: "text", script: call.script, config: call, messages, tools, signal,
+                onAgentStepStart: () => { started = true; },
+                onDelta: input.onDelta,
+                stopWhen: () => stopped,
+            });
+            if (!started || typeof result !== "object" || typeof result?.text !== "string" || !Array.isArray(result.messages)) {
+                throw new PluginError("PLUGIN_AGENT_TOOLS_UNSUPPORTED");
+            }
+            return { text: result.text };
+        } catch (error) {
+            signal.throwIfAborted();
+            if (APICallError.isInstance(error) && /tools?|function.call/i.test(error.message) && /unsupported|not support|not allowed|不支持/i.test(error.message)) {
+                throw new PluginError("PLUGIN_AGENT_TOOLS_UNSUPPORTED", { cause: error });
+            }
+            throw error;
+        }
     },
     listModels({ capability }, { signal }) {
         signal.throwIfAborted();
