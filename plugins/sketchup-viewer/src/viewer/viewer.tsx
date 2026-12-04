@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
-    Box, Camera, Focus, FolderOpen, Image, Layers, MousePointer2, Move, Orbit, PanelsTopLeft,
+    Box, Camera, ChevronDown, Download, Focus, FolderOpen, Image, Layers, MousePointer2, Move, Orbit, PanelsTopLeft,
     RotateCcw, Save, ScanLine, Sun, X,
 } from "lucide-react";
 import { Viewer as PascalViewer } from "@pascal-app/viewer";
+import { DropdownMenu } from "radix-ui";
 import { ViewportScene, type Viewport } from "./viewport-scene";
 import type { Axis, DisplayState, LoadedView, SavedView, ViewerAction } from "../session";
-import { isGlb, isModelFile, readModel } from "./parse-model";
+import { exportSketchUp, readModel } from "./parse-model";
+import { isGlb, isModelFile, modelDownload, modelFormats, type ModelFormat } from "./model-format";
 import { ExternalModelResourceError, type Tool } from "./viewport";
 import { ShadowPanel } from "./shadow-panel";
 import { defaultShadowTime } from "./shadow-time";
@@ -22,7 +24,7 @@ const displays = [
     ["wireframe", "线框", Box], ["materials", "材质", Layers], ["background", "背景", Image], ["shadows", "阴影", Sun],
 ] as const;
 const axes = [["z", "前后"], ["x", "左右"], ["y", "上下"]] as const;
-type Source = Pick<SavedView, "slot" | "name"> & { file?: Blob };
+type Source = Pick<SavedView, "slot" | "name"> & { original: Blob; pending: boolean; convertedGlb?: ArrayBuffer };
 type Notice = { text: string; error?: boolean };
 
 function RailButton({ label, active, children, onClick, expanded }: {
@@ -38,6 +40,7 @@ export function Viewer({ request, scope }: { request(action: ViewerAction, signa
     const root = useRef<HTMLElement>(null);
     const input = useRef<HTMLInputElement>(null);
     const dialog = useRef<HTMLDialogElement>(null);
+    const downloadTrigger = useRef<HTMLButtonElement>(null);
     const viewport = useRef<Viewport | null>(null);
     const session = useRef<AbortSignal | null>(null);
     const [ready, setReady] = useState(false);
@@ -53,6 +56,7 @@ export function Viewer({ request, scope }: { request(action: ViewerAction, signa
     }, []);
     const busyLock = useRef(false);
     const [source, setSource] = useState<Source | null>(null);
+    const [downloadOpen, setDownloadOpen] = useState(false);
     const [hasThumbnail, setHasThumbnail] = useState(false);
     const [busy, setBusy] = useState("");
     const [notice, setNotice] = useState<Notice | null>(null);
@@ -88,7 +92,7 @@ export function Viewer({ request, scope }: { request(action: ViewerAction, signa
         }
     }
 
-    async function show(file: Blob, next: Source, saved?: SavedView, savedThumbnail = false) {
+    async function show(file: Blob, next: Pick<SavedView, "slot" | "name">, saved?: SavedView, savedThumbnail = false) {
         const current = viewport.current;
         if (!current) throw new Error("当前环境无法创建 3D 视窗，请检查 WebGL 支持");
         const signal = session.current!;
@@ -106,7 +110,7 @@ export function Viewer({ request, scope }: { request(action: ViewerAction, signa
         if (saved) current.setCamera(saved.camera);
         else current.fit();
         current.setDisplay(presentation);
-        setSource(next);
+        setSource({ ...next, original: file, pending: !saved, convertedGlb: isGlb(next.name) ? undefined : glb });
         setHasThumbnail(savedThumbnail);
         setDisplay(presentation);
         setTool("orbit");
@@ -133,12 +137,43 @@ export function Viewer({ request, scope }: { request(action: ViewerAction, signa
         const signal = session.current;
         if (!source || !current || !signal) throw new Error("无法保存当前视角，请重试");
         signal.throwIfAborted();
-        const { name, slot, file } = source;
+        const { name, slot, original, pending } = source;
         const { image, camera } = await current.capture();
-        await request({ action: "save", view: { name, slot, camera, display }, image, file }, signal);
-        setSource({ name, slot });
+        await request({ action: "save", view: { name, slot, camera, display }, image, file: pending ? original : undefined }, signal);
+        setSource({ ...source, pending: false });
         setHasThumbnail(true);
         setDirty(false);
+    }
+
+    async function download(format: ModelFormat) {
+        const current = viewport.current;
+        const signal = session.current;
+        const document = root.current?.ownerDocument;
+        if (!source || !current || !signal || !document) return;
+        const target = modelDownload(source.name, format);
+        await run(`正在导出 .${format}…`, async () => {
+            let blob = source.original;
+            if (!target.original) {
+                if (format === "glb") {
+                    if (!source.convertedGlb) throw new Error("未找到转换后的 GLB，请重新打开模型");
+                    blob = new Blob([source.convertedGlb], { type: "model/gltf-binary" });
+                } else {
+                    const model = await current.prepareSketchUp(signal);
+                    blob = new Blob([await exportSketchUp(model, signal)], { type: "application/octet-stream" });
+                }
+            }
+            signal.throwIfAborted();
+            const url = URL.createObjectURL(blob);
+            try {
+                const link = document.createElement("a");
+                link.href = url;
+                link.download = target.name;
+                link.click();
+            } finally {
+                setTimeout(() => URL.revokeObjectURL(url), 0);
+            }
+        });
+        if (!signal.aborted) downloadTrigger.current?.focus();
     }
 
     async function closeViewer() {
@@ -149,7 +184,7 @@ export function Viewer({ request, scope }: { request(action: ViewerAction, signa
 
     function openModel(file: File) {
         const slot = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
-        void run("正在加载模型…", () => show(file, { slot, name: file.name, file }));
+        void run("正在加载模型…", () => show(file, { slot, name: file.name }));
     }
 
     function chooseFile(file: File) {
@@ -196,7 +231,7 @@ export function Viewer({ request, scope }: { request(action: ViewerAction, signa
     }
 
     return <main ref={root} tabIndex={-1} className="sketchup-viewer" onKeyDown={event => {
-        if (event.key !== "Escape") return;
+        if (event.key !== "Escape" || event.defaultPrevented || downloadOpen) return;
         event.preventDefault();
         event.stopPropagation();
         if (dialog.current?.open) dismissReplacement();
@@ -214,6 +249,18 @@ export function Viewer({ request, scope }: { request(action: ViewerAction, signa
                     if (file) chooseFile(file);
                 }} />
                 <button type="button" title="打开模型" aria-label="打开模型" disabled={!!busy || !ready} onClick={() => input.current?.click()}><FolderOpen /><span>打开模型</span></button>
+                <DropdownMenu.Root open={downloadOpen} onOpenChange={setDownloadOpen} modal={false}>
+                    <DropdownMenu.Trigger asChild>
+                        <button ref={downloadTrigger} type="button" title="下载模型" aria-label="下载模型" disabled={!source || !!busy}>
+                            <Download /><span>下载模型</span><ChevronDown className="download-arrow" />
+                        </button>
+                    </DropdownMenu.Trigger>
+                    <DropdownMenu.Content className="model-download-menu" align="start" sideOffset={4} collisionPadding={8}>
+                        {modelFormats.map(format => <DropdownMenu.Item key={format} onSelect={() => void download(format)}>
+                            下载 .{format}
+                        </DropdownMenu.Item>)}
+                    </DropdownMenu.Content>
+                </DropdownMenu.Root>
                 <button type="button" title="适应模型" aria-label="适应模型" disabled={!source || !!busy} onClick={() => fit()}><Focus /><span>适应模型</span></button>
                 <button type="button" title="保存到节点" aria-label="保存到节点" disabled={!needsSave || !!busy} onClick={() => void run("正在保存节点…", save, "模型与视角已保存到节点")}><Save /><span>保存到节点</span></button>
                 <button type="button" title="截图到画布" aria-label="截图到画布" disabled={!source || !!busy} onClick={capture}><Camera /><span>截图到画布</span></button>

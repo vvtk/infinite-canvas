@@ -10,6 +10,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { CameraState, DisplayState, Vector } from "../session";
 import { defaultShadowTime, shadowDirection } from "./shadow-time";
+import { prepareSketchUp } from "./sketchup-export";
 
 export class ExternalModelResourceError extends Error {
     constructor() {
@@ -352,6 +353,10 @@ export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activate
             shadowFloor.scale.setScalar(radius * 5);
             ground.position.y = Math.min(bounds.min.y, 0) - radius / 1000;
             shadowFloor.position.set(center.x, ground.position.y, center.z);
+        },
+        prepareSketchUp(signal: AbortSignal) {
+            model?.updateMatrixWorld(true);
+            return prepareSketchUp(meshes, doc, signal);
         },
         setCamera,
         fit, setTool, setDisplay, clearSelection, failCapture,

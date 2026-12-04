@@ -28,6 +28,10 @@ header { display: flex; align-items: center; min-width: 0; gap: 12px; padding: 6
     display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; padding: 0 8px; border-radius: 6px; white-space: nowrap;
 }
 .actions svg, .close svg, .section-row svg, .selection svg { width: 16px; height: 16px; }
+.actions .download-arrow { width: 12px; height: 12px; }
+.model-download-menu { z-index: 4; min-width: 116px; padding: 4px; border: 1px solid var(--viewer-border); border-radius: 8px; background: var(--viewer-panel); }
+.model-download-menu [role="menuitem"] { padding: 6px 9px; border-radius: 4px; cursor: pointer; outline: none; }
+.model-download-menu [data-highlighted] { background: var(--viewer-active); }
 .stage { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
 .surface { position: absolute; inset: 0; }
 .surface canvas { display: block; touch-action: none; }

@@ -870,6 +870,9 @@ importers:
       openskp:
         specifier: 1.7.0
         version: 1.7.0
+      radix-ui:
+        specifier: 1.7.0
+        version: 1.7.0(@types/react-dom@19.1.9(@types/react@19.1.12))(@types/react@19.1.12)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
       react:
         specifier: 19.2.5
         version: 19.2.5

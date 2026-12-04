@@ -1,12 +1,10 @@
 import workerScript from "sketchup:worker";
-
-const loadingError = "无法启动 SketchUp 模型解析器";
-
-export const isGlb = (name: string) => /\.glb$/i.test(name);
-export const isModelFile = (name: string) => /\.(skp|glb)$/i.test(name);
+import { isGlb } from "./model-format";
+import type { ConversionRequest } from "./parse-worker";
+import type { SketchUpExport } from "./write-sketchup";
 
 export async function readModel(file: Blob, name: string, signal: AbortSignal): Promise<ArrayBuffer> {
-    if (!isGlb(name)) return parseSketchUp(file, signal);
+    if (!isGlb(name)) return convert({ format: "glb", file }, signal);
     const bytes = await file.arrayBuffer();
     signal.throwIfAborted();
     const header = new DataView(bytes);
@@ -17,13 +15,27 @@ export async function readModel(file: Blob, name: string, signal: AbortSignal): 
     return bytes;
 }
 
-function parseSketchUp(file: Blob, signal: AbortSignal): Promise<ArrayBuffer> {
+export function exportSketchUp(model: SketchUpExport, signal: AbortSignal) {
+    const buffers = new Set<ArrayBuffer>();
+    for (const { positions, indices, uv } of model.parts) {
+        buffers.add(positions.buffer);
+        buffers.add(indices.buffer);
+        if (uv) buffers.add(uv.buffer);
+    }
+    return convert({ format: "skp", model }, signal, [...buffers]);
+}
+
+function convert(request: ConversionRequest, signal: AbortSignal, transfer: Transferable[] = []): Promise<ArrayBuffer> {
+    const loadingError = request.format === "skp" ? "无法启动 SKP 导出，请重试" : "无法启动 SketchUp 模型解析器";
     return new Promise((resolve, reject) => {
         signal.throwIfAborted();
         const url = URL.createObjectURL(new Blob([workerScript], { type: "text/javascript" }));
         let worker: Worker;
         try {
             worker = new Worker(url);
+        } catch {
+            reject(new Error(loadingError));
+            return;
         } finally {
             URL.revokeObjectURL(url);
         }
@@ -42,13 +54,13 @@ function parseSketchUp(file: Blob, signal: AbortSignal): Promise<ArrayBuffer> {
         signal.addEventListener("abort", abort, { once: true });
         worker.onerror = fail;
         worker.onmessageerror = fail;
-        worker.onmessage = ({ data }: MessageEvent<{ glb: ArrayBuffer } | { error: string }>) => {
+        worker.onmessage = ({ data }: MessageEvent<{ bytes: ArrayBuffer } | { error: string }>) => {
             cleanup();
             if ("error" in data) reject(new Error(data.error));
-            else resolve(data.glb);
+            else resolve(data.bytes);
         };
         try {
-            worker.postMessage(file);
+            worker.postMessage(request, transfer);
         } catch {
             fail();
         }
