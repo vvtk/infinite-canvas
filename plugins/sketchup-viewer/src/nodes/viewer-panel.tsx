@@ -18,11 +18,20 @@ export default function ViewerPanel({ ctx, onClose }: CanvasNodePanelProps) {
                 const key = metadata?.attachments?.find(item => item.slot === view?.slot)?.storageKey;
                 const file = key ? await owner.media.read(key, undefined, signal).catch(() => null) : null;
                 signal.throwIfAborted();
-                return { view, file };
+                return { view, file, hasThumbnail: metadata?.mediaKind === "image" && Boolean(metadata.storageKey) };
             }
             case "save":
                 try {
-                    await owner.updateMetadata({ sketchupView: action.view }, {
+                    const thumbnail = await owner.images.store(action.image, signal, { thumbnail: true });
+                    URL.revokeObjectURL(thumbnail.url);
+                    signal.throwIfAborted();
+                    if (!thumbnail.storageKey) throw new Error("无法存储视角缩略图");
+                    await owner.updateMetadata({
+                        sketchupView: action.view,
+                        mediaKind: "image",
+                        storageKey: thumbnail.storageKey,
+                        mimeType: thumbnail.mimeType,
+                    }, {
                         keys: [action.view.slot], files: action.file ? [{ key: action.view.slot, file: action.file }] : [],
                     });
                 } catch (error) {

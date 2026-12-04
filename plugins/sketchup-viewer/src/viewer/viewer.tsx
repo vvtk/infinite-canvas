@@ -24,7 +24,6 @@ const displays = [
 const axes = [["z", "前后"], ["x", "左右"], ["y", "上下"]] as const;
 type Source = Pick<SavedView, "slot" | "name"> & { file?: Blob };
 type Notice = { text: string; error?: boolean };
-type Intent = { file: File } | "close";
 
 function RailButton({ label, active, children, onClick, expanded }: {
     label: string; active?: boolean; children: ReactNode; onClick(): void; expanded?: boolean;
@@ -36,6 +35,7 @@ function RailButton({ label, active, children, onClick, expanded }: {
 }
 
 export function Viewer({ request, scope }: { request(action: ViewerAction, signal: AbortSignal): Promise<unknown>; scope: AbortSignal }) {
+    const root = useRef<HTMLElement>(null);
     const input = useRef<HTMLInputElement>(null);
     const dialog = useRef<HTMLDialogElement>(null);
     const viewport = useRef<Viewport | null>(null);
@@ -48,10 +48,12 @@ export function Viewer({ request, scope }: { request(action: ViewerAction, signa
     const onCameraChange = useCallback(() => setDirty(true), []);
     const onRenderError = useCallback((error: unknown) => {
         console.error("[sketchup-viewer] 渲染场景失败", error);
+        viewport.current?.failCapture("3D 视窗渲染失败，无法截取当前视角");
         setNotice({ text: "3D 视窗渲染失败，请重新打开查看器", error: true });
     }, []);
     const busyLock = useRef(false);
     const [source, setSource] = useState<Source | null>(null);
+    const [hasThumbnail, setHasThumbnail] = useState(false);
     const [busy, setBusy] = useState("");
     const [notice, setNotice] = useState<Notice | null>(null);
     const [dirty, setDirty] = useState(false);
@@ -60,7 +62,13 @@ export function Viewer({ request, scope }: { request(action: ViewerAction, signa
     const [display, setDisplay] = useState(defaults);
     const [tool, setTool] = useState<Tool>("orbit");
     const [sectionOpen, setSectionOpen] = useState(false);
-    const [intent, setIntent] = useState<Intent>("close");
+    const [replacement, setReplacement] = useState<File | null>(null);
+    const needsSave = Boolean(source && (dirty || !hasThumbnail));
+
+    useEffect(() => {
+        const viewer = root.current;
+        if (viewer && !viewer.contains(viewer.ownerDocument.activeElement)) viewer.focus();
+    }, [busy]);
 
     async function run(label: string, work: () => Promise<void>, message?: string) {
         if (busyLock.current) return false;
@@ -80,7 +88,7 @@ export function Viewer({ request, scope }: { request(action: ViewerAction, signa
         }
     }
 
-    async function show(file: Blob, next: Source, saved?: SavedView) {
+    async function show(file: Blob, next: Source, saved?: SavedView, savedThumbnail = false) {
         const current = viewport.current;
         if (!current) throw new Error("当前环境无法创建 3D 视窗，请检查 WebGL 支持");
         const signal = session.current!;
@@ -99,6 +107,7 @@ export function Viewer({ request, scope }: { request(action: ViewerAction, signa
         else current.fit();
         current.setDisplay(presentation);
         setSource(next);
+        setHasThumbnail(savedThumbnail);
         setDisplay(presentation);
         setTool("orbit");
         setSectionOpen(false);
@@ -111,44 +120,54 @@ export function Viewer({ request, scope }: { request(action: ViewerAction, signa
         const signal = AbortSignal.any([controller.signal, scope]);
         session.current = signal;
         void run("正在读取已保存的模型…", async () => {
-            const { view, file } = await request({ action: "load" }, signal) as LoadedView;
+            const { view, file, hasThumbnail: savedThumbnail } = await request({ action: "load" }, signal) as LoadedView;
             if (!view) return;
             if (!file) throw new Error("节点的模型附件已丢失，请重新打开本地模型");
-            await show(file, { name: view.name, slot: view.slot }, view);
+            await show(file, { name: view.name, slot: view.slot }, view, savedThumbnail);
         });
         return () => controller.abort();
     }, [ready, request, scope]);
 
     async function save() {
-        if (!source || !viewport.current) return;
+        const current = viewport.current;
+        const signal = session.current;
+        if (!source || !current || !signal) throw new Error("无法保存当前视角，请重试");
+        signal.throwIfAborted();
         const { name, slot, file } = source;
-        const camera = viewport.current.getCamera();
-        await request({ action: "save", view: { name, slot, camera, display }, file }, session.current!);
+        const { image, camera } = await current.capture();
+        await request({ action: "save", view: { name, slot, camera, display }, image, file }, signal);
         setSource({ name, slot });
+        setHasThumbnail(true);
         setDirty(false);
     }
 
-    function proceed(next: Intent) {
-        if (next === "close") {
-            void request({ action: "close" }, scope);
-            return;
-        }
-        const { file } = next;
+    async function closeViewer() {
+        if (busyLock.current || scope.aborted) return;
+        if (needsSave && !await run("正在保存节点…", save)) return;
+        if (!scope.aborted) await request({ action: "close" }, scope);
+    }
+
+    function openModel(file: File) {
         const slot = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
         void run("正在加载模型…", () => show(file, { slot, name: file.name, file }));
     }
 
-    function confirmIntent(next: Intent) {
+    function chooseFile(file: File) {
         if (busyLock.current) return;
-        if (next !== "close" && !isModelFile(next.file.name)) {
+        if (!isModelFile(file.name)) {
             setNotice({ text: "请选择 .skp 或 .glb 文件", error: true });
             return;
         }
-        if (!dirty) proceed(next);
+        if (!dirty) openModel(file);
         else {
-            setIntent(next);
+            setReplacement(file);
             dialog.current!.showModal();
         }
+    }
+
+    function dismissReplacement() {
+        dialog.current?.close();
+        setReplacement(null);
     }
 
     function setPresentation(next: DisplayState) {
@@ -165,7 +184,7 @@ export function Viewer({ request, scope }: { request(action: ViewerAction, signa
         if (!source || !viewport.current) return;
         const current = viewport.current;
         void run("正在写入截图…", async () => {
-            const image = await current.capture();
+            const { image } = await current.capture();
             const name = `${source.name.replace(/\.(skp|glb)$/i, "")} · 截图.png`;
             await request({ action: "capture", image, name }, session.current!);
         }, "截图已添加到画布并连线");
@@ -176,11 +195,12 @@ export function Viewer({ request, scope }: { request(action: ViewerAction, signa
         setDirty(true);
     }
 
-    return <main className="sketchup-viewer" onKeyDown={event => {
-        if (event.key !== "Escape" || dialog.current?.open) return;
+    return <main ref={root} tabIndex={-1} className="sketchup-viewer" onKeyDown={event => {
+        if (event.key !== "Escape") return;
         event.preventDefault();
-        if (sectionOpen) setSectionOpen(false);
-        else confirmIntent("close");
+        event.stopPropagation();
+        if (dialog.current?.open) dismissReplacement();
+        else void closeViewer();
     }}>
         <header>
             <div className="heading" title={source?.name}><Box aria-hidden />
@@ -191,14 +211,14 @@ export function Viewer({ request, scope }: { request(action: ViewerAction, signa
                 <input type="file" accept=".skp,.glb,model/gltf-binary" ref={input} hidden onChange={event => {
                     const file = event.target.files?.[0];
                     event.target.value = "";
-                    if (file) confirmIntent({ file });
+                    if (file) chooseFile(file);
                 }} />
                 <button type="button" title="打开模型" aria-label="打开模型" disabled={!!busy || !ready} onClick={() => input.current?.click()}><FolderOpen /><span>打开模型</span></button>
                 <button type="button" title="适应模型" aria-label="适应模型" disabled={!source || !!busy} onClick={() => fit()}><Focus /><span>适应模型</span></button>
-                <button type="button" title="保存到节点" aria-label="保存到节点" disabled={!source || !dirty || !!busy} onClick={() => void run("正在保存节点…", save, "模型与视角已保存到节点")}><Save /><span>保存到节点</span></button>
+                <button type="button" title="保存到节点" aria-label="保存到节点" disabled={!needsSave || !!busy} onClick={() => void run("正在保存节点…", save, "模型与视角已保存到节点")}><Save /><span>保存到节点</span></button>
                 <button type="button" title="截图到画布" aria-label="截图到画布" disabled={!source || !!busy} onClick={capture}><Camera /><span>截图到画布</span></button>
             </div>
-            <button type="button" className="close" title="返回画布" aria-label="返回画布" disabled={!!busy} onClick={() => confirmIntent("close")}><X /></button>
+            <button type="button" className="close" title="返回画布" aria-label="返回画布" disabled={!!busy} onClick={() => void closeViewer()}><X /></button>
         </header>
         <div className="stage" onDragOver={event => {
             if (!event.dataTransfer.types.includes("Files")) return;
@@ -211,7 +231,7 @@ export function Viewer({ request, scope }: { request(action: ViewerAction, signa
             event.preventDefault();
             setDragging(false);
             const file = Array.from(event.dataTransfer.files).find(item => isModelFile(item.name)) ?? event.dataTransfer.files[0];
-            if (file) confirmIntent({ file });
+            if (file) chooseFile(file);
         }}>
             <div className="surface" inert={!!busy}>
                 <PascalViewer selectionManager="custom" presentation={null} useBvh={false} daylight={false}
@@ -267,16 +287,19 @@ export function Viewer({ request, scope }: { request(action: ViewerAction, signa
         </div>
         <dialog ref={dialog} aria-labelledby="unsaved-title" onCancel={event => {
             event.preventDefault();
-            dialog.current?.close();
+            dismissReplacement();
         }}>
             <h2 id="unsaved-title">保存当前模型与视角？</h2>
-            <p>{intent === "close" ? "返回画布前，可将当前模型和取景设置保存到节点。" : "打开新模型前，可先将当前模型和取景设置保存到节点。"}</p>
+            <p>打开新模型前，可先将当前模型和取景设置保存到节点。</p>
             <div className="dialog-actions">
-                <button type="button" onClick={() => dialog.current?.close()}>继续查看</button>
-                <button type="button" onClick={() => { dialog.current?.close(); proceed(intent); }}>放弃修改</button>
+                <button type="button" onClick={dismissReplacement}>继续查看</button>
+                <button type="button" onClick={() => {
+                    dismissReplacement();
+                    if (replacement) openModel(replacement);
+                }}>放弃修改</button>
                 <button type="button" onClick={async () => {
-                    dialog.current?.close();
-                    if (await run("正在保存节点…", save, "模型与视角已保存到节点")) proceed(intent);
+                    dismissReplacement();
+                    if (replacement && await run("正在保存节点…", save, "模型与视角已保存到节点")) openModel(replacement);
                 }}>保存并继续</button>
             </div>
         </dialog>

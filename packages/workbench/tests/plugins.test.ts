@@ -935,6 +935,23 @@ test("媒体资源采用正式贡献并精确选择槽位，提供者退出或�
     assert.equal(calls.length, callsBeforeRelease + 1);
 });
 
+test("SketchUp 查看器按画布资源键输出缩略图和对应原件，归档恢复后读新键", async () => {
+    const { sketchupResource } = await import("../../../plugins/sketchup-viewer/src/nodes/model-resource");
+    const { canvasNodeMedia, mapCanvasResources } = await import("@infinite-canvas/shared/canvas/ops/archive-resources");
+    const node: CanvasNodeData = { id: "skp", type: "sketchup-viewer:model", title: "SketchUp 查看器", width: 320, height: 200, position: { x: 0, y: 0 } };
+    const oldMetadata = { sketchupView: { slot: "model", name: "房屋.skp" }, attachments: [{ slot: "model", storageKey: "file:house" }] };
+    assert.equal(sketchupResource.resolve(node), null);
+    assert.equal(sketchupResource.resolve({ ...node, metadata: oldMetadata }), null);
+    node.metadata = { ...oldMetadata, mediaKind: "image", storageKey: "image:view" };
+    const expected = { kind: "image", storageKey: "image:view", attachment: { name: "房屋.skp", storageKey: "file:house" } };
+    assert.deepEqual(sketchupResource.resolve(node), expected);
+    assert.equal(sketchupResource.resolve(node, "model"), null);
+    assert.equal(sketchupResource.resolve({ ...node, type: "image" }), null);
+    assert.deepEqual(canvasNodeMedia([node]), [{ collection: "images", key: "image:view" }, { collection: "media", key: "file:house" }]);
+    const imported = mapCanvasResources({ schemaVersion: 1, nodes: [node], connections: [], viewport: { x: 0, y: 0, k: 1 } }, resource => `restored:${resource.key}`);
+    assert.deepEqual(sketchupResource.resolve(imported.nodes[0]), { ...expected, storageKey: "restored:image:view", attachment: { ...expected.attachment, storageKey: "restored:file:house" } });
+});
+
 test("停用等待持久写入、原图、预览与音视频读取的回执，旧调用结果不可继续使用", async (t) => {
     const { storage } = await import("../src/services/storage/runtime");
     const metadata = { ...pkg, infiniteCanvas: { ...pkg.infiniteCanvas, id: "pending-write" } };

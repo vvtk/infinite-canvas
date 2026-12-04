@@ -102,7 +102,7 @@ export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activate
     let radius = 1;
     let width = 1;
     let viewportHeight = 1;
-    let screenshot: { resolve: (image: Blob) => void; reject: (error: Error) => void } | undefined;
+    let screenshot: { resolve: (frame: { image: Blob; camera: CameraState }) => void; reject: (error: Error) => void } | undefined;
 
     function updateProjection() {
         const aspect = width / viewportHeight;
@@ -278,6 +278,18 @@ export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activate
         disposeModel(model);
     }
 
+    function restoreScreenshotScene() {
+        axes.visible = Boolean(model);
+        if (selection) selection.visible = true;
+    }
+
+    function failCapture(message: string) {
+        if (!screenshot) return;
+        screenshot.reject(new Error(message));
+        screenshot = undefined;
+        restoreScreenshotScene();
+    }
+
     return {
         async load(glb: ArrayBuffer, signal: AbortSignal) {
             const loader = new GLTFLoader().register(({ json }) => ({
@@ -328,13 +340,9 @@ export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activate
             shadowFloor.position.set(center.x, ground.position.y, center.z);
         },
         setCamera,
-        getCamera: (): CameraState => ({
-            projection: camera instanceof PerspectiveCamera ? "perspective" : "orthographic",
-            position: camera.position.toArray(), target: controls!.target.toArray(), zoom: camera.zoom, height,
-        }),
-        fit, setTool, setDisplay, clearSelection,
+        fit, setTool, setDisplay, clearSelection, failCapture,
         capture() {
-            return new Promise<Blob>((resolve, reject) => {
+            return new Promise<{ image: Blob; camera: CameraState }>((resolve, reject) => {
                 screenshot = { resolve, reject };
             });
         },
@@ -348,15 +356,18 @@ export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activate
             const pending = screenshot;
             screenshot = undefined;
             try {
+                const frameCamera: CameraState = {
+                    projection: camera instanceof PerspectiveCamera ? "perspective" : "orthographic",
+                    position: camera.position.toArray(), target: controls!.target.toArray(), zoom: camera.zoom, height,
+                };
                 canvas.toBlob(blob => {
-                    if (blob) pending.resolve(blob);
+                    if (blob) pending.resolve({ image: blob, camera: frameCamera });
                     else pending.reject(new Error("无法读取视窗截图"));
                 }, "image/png");
             } catch {
                 pending.reject(new Error("无法读取视窗截图"));
             } finally {
-                axes.visible = Boolean(model);
-                if (selection) selection.visible = true;
+                restoreScreenshotScene();
             }
         },
         dispose() {
@@ -368,7 +379,7 @@ export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activate
             canvas.removeEventListener("click", pick);
             clearSelection();
             releaseModel();
-            screenshot?.reject(new Error("模型视窗已关闭"));
+            failCapture("模型视窗已关闭");
             scene.remove(sky, ground, shadowFloor, axes, modelRoot);
             setKeyLightDirectionOverride(null);
             useViewer.getState().setShadows(previousShadows);
