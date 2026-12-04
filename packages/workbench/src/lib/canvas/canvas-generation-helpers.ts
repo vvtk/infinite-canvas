@@ -50,6 +50,11 @@ export function getGenerationCount(count: string) {
     return Math.max(1, Math.min(15, Math.floor(Math.abs(Number(count)) || 1)));
 }
 
+export function getNodeRegenerateBehavior(node: ReadonlyCanvasNode, mode: CanvasNodeGenerationMode, config: AiConfig) {
+    const hasExistingResult = Boolean(node.metadata?.content?.trim() || node.metadata?.storageKey);
+    return node.type === mode && hasExistingResult ? config.nodeRegenerateBehavior : undefined;
+}
+
 export function buildGenerationConfig(base: AiConfig, node: ReadonlyCanvasNode | undefined, mode: CanvasNodeGenerationMode): AiConfig {
     const model = resolveModelForCapability(base, node?.metadata?.model, mode);
     const config = generationDefaults(base, model, mode);

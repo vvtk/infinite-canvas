@@ -33,7 +33,7 @@ import { useAssetStore } from "@workbench/stores/use-asset-store";
 import { getDataUrlByteSize } from "@workbench/lib/image-utils";
 import { fitNodeSize, resizeMediaFrame } from "@workbench/lib/canvas/canvas-node-size";
 import { audioMetadata, buildAudioGenerationMetadata, buildImageGenerationMetadata, createCanvasNode, imageMetadata, videoMetadata } from "@workbench/lib/canvas/canvas-node-factory";
-import { buildGenerationConfig, getConfigImageOutput, generationReferences, getGenerationCount, hasResumableVideoTask, isGenerationCanceled, replaceTextGroup, resetWebVideoSubmission, resolveMetadataReferences, sourceNodeReferenceImages } from "@workbench/lib/canvas/canvas-generation-helpers";
+import { buildGenerationConfig, getConfigImageOutput, generationReferences, getGenerationCount, getNodeRegenerateBehavior, hasResumableVideoTask, isGenerationCanceled, replaceTextGroup, resetWebVideoSubmission, resolveMetadataReferences, sourceNodeReferenceImages } from "@workbench/lib/canvas/canvas-generation-helpers";
 import { buildNodeGenerationContext, buildNodeResponseMessages } from "@workbench/components/canvas/canvas-node-generation";
 import type { CanvasNodeGenerationMode } from "@workbench/components/canvas/canvas-node-prompt-panel";
 import type { ReferenceVideo, ReferenceAudio } from "@workbench/types/media";
@@ -467,8 +467,7 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
                     connectionsRef.current.some((edge) => edge.fromNodeId === nodeId && edge.toNodeId === node.id))
                 : undefined;
             if (connectedOutput && (generationRequestsRef.current.has(connectedOutput.id) || connectedOutput.metadata?.status === NODE_STATUS_LOADING || connectedOutput.metadata?.tasks?.length)) throw new PluginError("PLUGIN_INACTIVE");
-            const hasExistingResult = Boolean(sourceNode.metadata?.content?.trim() || sourceNode.metadata?.storageKey);
-            let regenerate = sourceNode.type === mode && hasExistingResult ? generationConfig.nodeRegenerateBehavior : undefined;
+            let regenerate = getNodeRegenerateBehavior(sourceNode, mode, generationConfig);
             if (retryText && regenerate) regenerate = "overwrite";
             const createResultNode = regenerate === "new-node";
             const target = connectedOutput ?? (sourceNode.type === mode && !createResultNode ? sourceNode : createCanvasNode(mode, {

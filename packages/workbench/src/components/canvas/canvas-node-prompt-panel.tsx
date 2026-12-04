@@ -1,5 +1,5 @@
 import { useSystemChannelStore } from "@workbench/features/llmroam/system-channel";
-import { buildGenerationConfig } from "@workbench/lib/canvas/canvas-generation-helpers";
+import { buildGenerationConfig, getNodeRegenerateBehavior } from "@workbench/lib/canvas/canvas-generation-helpers";
 import { useCanvasPreferencesStore } from "@workbench/stores/use-canvas-preferences-store";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { LoaderCircle, Maximize2, Pin, PinOff, Play, Square } from "lucide-react";
@@ -22,7 +22,7 @@ import { CanvasPromptChipInput } from "./canvas-prompt-chip-input";
 import { CanvasVideoSettingsPopover } from "./canvas-video-settings-popover";
 import { CanvasTextSettingsPopover } from "./canvas-text-settings-popover";
 import { type CanvasGenerationMode, type CanvasNodeData } from "@infinite-canvas/shared/canvas/schema/canvas";
-import type { CanvasNodeContext, ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
+import type { CanvasNodeContext } from "@infinite-canvas/plugin-sdk";
 import { canvasApply, nodeGenerate, nodeStop } from "@infinite-canvas/plugin-sdk/builtin";
 import { executeNodeGeneration, hostActions } from "@workbench/lib/canvas/host-actions";
 import { getPluginErrorMessage } from "@infinite-canvas/shared/plugins";
@@ -57,7 +57,12 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
     // 固定宽高比的节点只保留分辨率选择，尺寸统一按该比例换算，一次生成一张。
     const config = fixedRatio ? { ...nodeConfig, size: computeMediaSize(inferMediaScale(nodeConfig.size) === "auto" ? "2k" : inferMediaScale(nodeConfig.size), fixedRatio), count: "1" } : nodeConfig;
     const settingsClass = "!h-8 !w-full !min-w-0 !justify-start !rounded-full !px-2.5";
-    const generationLabel = mode === "image" && !fixedRatio && hasImageResult(node) ? "追加图片" : "生成";
+    const regenerate = mode === "image" ? getNodeRegenerateBehavior(node, mode, config) : undefined;
+    const generationLabel = regenerate ? {
+        "new-node": "新建图片节点",
+        overwrite: "覆盖当前节点",
+        append: "追加图片",
+    }[regenerate] : "生成";
     const hasTextContent = mode === "text" && Boolean(node.metadata?.content);
     const hasImageContent = mode === "image" && Boolean(node.metadata?.storageKey || node.metadata?.content);
     const canUseReferences = mentionReferences.some((reference) => reference.nodeId !== node.id && (mode === "audio" ? reference.kind === "text" : mode !== "text" || reference.kind === "text" || reference.kind === "image"));
@@ -208,10 +213,4 @@ function audioConfigPatch(key: CanvasAudioSettingKey, value: string) {
     if (key === "audioFormat") return { audioFormat: value };
     if (key === "audioSpeed") return { audioSpeed: value };
     return { audioInstructions: value };
-}
-
-function hasImageResult(node: ReadonlyCanvasNode) {
-    return node.type === "image"
-        && Boolean(node.metadata?.generationType || node.metadata?.images?.length)
-        && Boolean(node.metadata?.storageKey || node.metadata?.content || node.metadata?.images?.some((image) => image.storageKey || image.content));
 }
