@@ -51,7 +51,7 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
 
     useEffect(() => {
         if (!request) return;
-        if (sidebarsRef.current) void request({ type: "sidebars", visible: true }, signal).catch(() => {});
+        void request({ type: "sidebars", visible: sidebarsRef.current }, signal).catch(() => {});
         const applyTheme = () => {
             const theme = document.documentElement.classList.contains("dark") ? "dark" : "light";
             void request({ type: "theme", theme }, signal).catch(() => {});

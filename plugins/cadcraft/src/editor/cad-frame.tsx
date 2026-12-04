@@ -39,5 +39,5 @@ export function CadFrame({ signal, locked, hidden, onEvent }: {
     }, [signal]);
     return <iframe ref={frame} title="CADCraft 绘图编辑器" sandbox="allow-scripts"
         aria-hidden={hidden} inert={locked} tabIndex={locked ? -1 : 0}
-        className={`block size-full border-0${hidden ? " invisible absolute inset-0" : ""}`} />;
+        className={`block size-full border-0${hidden ? " pointer-events-none absolute inset-0 opacity-0" : ""}`} />;
 }

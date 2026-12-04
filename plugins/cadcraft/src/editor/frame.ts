@@ -71,9 +71,6 @@ function connect(event: MessageEvent) {
         }
     };
     const started = new Promise<void>(resolve => canvas.addEventListener("cadcraft:ready", () => resolve(), { once: true }));
-    void init({ module_or_path: event.data.wasm }).then(() => started).then(async () => {
-        await apply({ type: "sidebars", visible: false });
-        send({ type: "ready" });
-    }).catch(error => send({ type: "failed", error: errorText(error) }));
+    void init({ module_or_path: event.data.wasm }).then(() => started).then(() => send({ type: "ready" })).catch(error => send({ type: "failed", error: errorText(error) }));
 }
 window.addEventListener("message", connect);
