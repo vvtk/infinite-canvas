@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { unzipSync } from "fflate";
 import { buildPlugin } from "@infinite-canvas/plugin-sdk/build";
 
 const version = "0.21.0";
@@ -24,16 +24,22 @@ if (!bytes || digest(bytes) !== sha256) {
     await writeFile(downloaded, bytes);
     await rename(downloaded, archive);
 }
-const unpacked = await mkdtemp(join(cache, "upstream-"));
-execFileSync("tar", ["-xf", archive, "-C", unpacked]);
-const upstream = join(unpacked, release);
-const glue = join(upstream, "cadcraft-web-ec8c5d445912783.js");
-const wasm = join(upstream, "cadcraft-web-ec8c5d445912783_bg.wasm");
+const bindingName = "cadcraft-web-ec8c5d445912783";
+const engineFiles = [`${bindingName}.js`, `${bindingName}_bg.wasm`, "snippets/eframe-d31a8450ea12dfc1/inline0.js"];
+const licenseFiles = ["LICENSE-APACHE", "LICENSE-MIT", "ATTRIBUTION.md", "NOTICE"];
+const entries = new Set([...engineFiles, ...licenseFiles].map(file => `${release}/${file}`));
+const files = unzipSync(bytes, { filter: ({ name }) => entries.has(name) });
+const upstream = join(cache, release);
 const dist = fileURLToPath(new URL("./dist/cadcraft-licenses/", import.meta.url));
+await mkdir(join(upstream, "snippets/eframe-d31a8450ea12dfc1"), { recursive: true });
 await mkdir(dist, { recursive: true });
-for (const file of ["LICENSE-APACHE", "LICENSE-MIT", "ATTRIBUTION.md", "NOTICE"]) {
-    await writeFile(join(dist, file), await readFile(join(upstream, file)));
+for (const file of [...engineFiles, ...licenseFiles]) {
+    const data = files[`${release}/${file}`];
+    if (!data) throw new Error(`CADCraft Web 发行包缺少 ${file}`);
+    await writeFile(join(engineFiles.includes(file) ? upstream : dist, file), data);
 }
+const glue = join(upstream, engineFiles[0]);
+const wasm = join(upstream, engineFiles[1]);
 
 const embed = {
     name: "cadcraft-web",
