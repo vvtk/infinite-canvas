@@ -95,7 +95,7 @@ export function ModelPickerControl({ id, disabled, value: current = "", onChange
                     onPointerDown={(event) => event.stopPropagation()}
                     title={triggerTitle ?? placeholder}
                 >
-                    icon(selected)
+                    {icon(selected)}
                     <span className="min-w-0 flex-1 truncate text-left">{displayName}</span>
                     <ChevronDownIcon className="pointer-events-none size-4 text-muted-foreground" />
                 </button>
