@@ -8,47 +8,96 @@ import type { CadRequest } from "../src/editor/bridge";
 const line = { command: "line", params: { points: [[0, 0], [10, 20]] } };
 const plan = { summary: "绘制线段", actions: [line, { command: "save" }, { command: "export", format: "pdf" }] };
 
-function runtime(plan: unknown, approved: boolean) {
+type Runtime = Parameters<typeof runCadTask>[1];
+
+function runtime(runAgent: Runtime["runAgent"], approvals = [true]) {
     const calls: string[] = [];
     const request: CadRequest = async <T,>(action: Parameters<CadRequest>[0]) => {
-        calls.push(action.type);
-        return { layers: ["A"] } as T;
+        calls.push(action.type === "execute" ? action.command : action.type);
+        if (action.type === "execute") return { entityId: 42 } as T;
+        return { layers: ["A"], width: 10, entities: calls.includes("line") ? [42] : [] } as T;
     };
     return {
-        calls, request,
-        async generate(input: Parameters<Parameters<typeof runCadTask>[1]["generate"]>[0]) {
-            assert.match(input.prompt, /"layers":\["A"\]/);
-            calls.push("model");
-            return { text: `\`\`\`json\n${JSON.stringify(plan)}\n\`\`\`` };
-        },
-        async confirm() { calls.push("confirm"); return approved; },
+        calls, request, runAgent,
+        async confirm() { calls.push("confirm"); return approvals.shift() ?? false; },
         async save() { calls.push("save"); },
         async exportFile() { calls.push("export"); },
-    };
+    } satisfies Runtime & { calls: string[] };
 }
 
-test("CAD 子 Agent 先读取图纸，确认后按顺序绘图、保存和导出", async () => {
-    const io = runtime(plan, true);
-    const result = await runCadTask({ prompt: "画线" }, io, new AbortController().signal);
-    assert.deepEqual(io.calls, ["inspect", "model", "confirm", "execute", "save", "export"]);
-    assert.deepEqual(result, { status: "applied", summary: plan.summary, completed: 3 });
+test("CAD Agent 读图后用实际尺寸绘图，分别审批两批操作，再读图验证", async () => {
+    const signal = new AbortController().signal;
+    const io = runtime(async ({ tools, history, references, model, reasoningEffort, onDelta }) => {
+        assert.deepEqual(history, [{ role: "user", content: "上一次" }]);
+        assert.deepEqual(references, [{ storageKey: "image:ref" }]);
+        assert.equal(model, "text-model");
+        assert.equal(reasoningEffort, "high");
+        const drawing = await tools.cad_inspect.execute({}, signal);
+        assert.deepEqual(drawing, { ok: true, result: { layers: ["A"], width: 10, entities: [] } });
+        const { width } = drawing.result as { width: number };
+        const result = await tools.cad_apply.execute({ summary: "按图纸宽度画线", actions: [{ command: "line", params: { points: [[0, 0], [width, 0]] } }] }, signal);
+        assert.deepEqual(result, { ok: true, result: { completed: 1, results: [{ command: "line", details: { entityId: 42 } }] } });
+        assert.deepEqual(await tools.cad_inspect.execute({}, signal), { ok: true, result: { layers: ["A"], width: 10, entities: [42] } });
+        assert.equal((await tools.cad_apply.execute({ summary: "保存并导出", actions: plan.actions.slice(1) }, signal)).ok, true);
+        onDelta?.("验证完成");
+        return { text: "图纸已验证、保存并导出。" };
+    }, [true, true]);
+    const deltas: string[] = [];
+    const result = await runCadTask({
+        prompt: "按当前图纸宽度画线，保存并导出 PDF", history: [{ role: "user", content: "上一次" }],
+        references: [{ storageKey: "image:ref" }], model: "text-model", reasoningEffort: "high", onDelta: text => deltas.push(text),
+    }, io, signal);
+    assert.deepEqual(io.calls, ["inspect", "confirm", "line", "inspect", "confirm", "save", "export"]);
+    assert.deepEqual(result, { status: "applied", summary: "图纸已验证、保存并导出。", completed: 3 });
+    assert.deepEqual(deltas, ["验证完成"]);
 });
 
-test("CAD 子 Agent 只读、拒绝、非法指令与取消都不写图纸", async () => {
-    const caller = new AbortController();
-    const readonly = runtime({ summary: "有一个图层", actions: [] }, false);
-    assert.equal((await runCadTask({ prompt: "概括" }, readonly, caller.signal)).status, "answered");
-    assert.deepEqual(readonly.calls, ["inspect", "model"]);
-    const denied = runtime(plan, false);
-    assert.equal((await runCadTask({ prompt: "画线" }, denied, caller.signal)).status, "rejected");
-    assert.deepEqual(denied.calls, ["inspect", "model", "confirm"]);
-    const invalid = runtime({ ...plan, actions: [{ command: "script", params: {} }] }, true);
-    await assert.rejects(runCadTask({ prompt: "画线" }, invalid, caller.signal), /可执行/);
-    assert.deepEqual(invalid.calls, ["inspect", "model"]);
-    const cancelled = runtime(plan, true);
-    cancelled.confirm = async () => { caller.abort(new Error("已取消")); return true; };
-    await assert.rejects(runCadTask({ prompt: "画线" }, cancelled, caller.signal), /已取消/);
-    assert.deepEqual(cancelled.calls, ["inspect", "model"]);
+test("CAD Agent 只读和非法操作不触发审批，拒绝后阻断排队工具", async () => {
+    const signal = new AbortController().signal;
+    const readOnly = runtime(async ({ tools }) => {
+        assert.equal((await tools.cad_inspect.execute({}, signal)).ok, true);
+        assert.equal((await tools.cad_apply.execute({ ...plan, actions: [line, { command: "script", params: {} }] }, signal)).ok, false);
+        return { text: "有一个图层" };
+    });
+    assert.equal((await runCadTask({ prompt: "概括" }, readOnly, signal)).status, "answered");
+    assert.deepEqual(readOnly.calls, ["inspect"]);
+    const denied = runtime(async ({ tools }) => {
+        await tools.cad_apply.execute({ ...plan, actions: [line] }, signal);
+        assert.deepEqual(await tools.cad_apply.execute(plan, signal), { ok: false, error: "用户未批准本批 CAD 操作。", result: { completed: 1 }, stop: true });
+        assert.equal((await tools.cad_apply.execute(plan, signal)).ok, false);
+        assert.equal((await tools.cad_inspect.execute({}, signal)).ok, false);
+        return { text: "" };
+    }, [true, false]);
+    assert.deepEqual(await runCadTask({ prompt: "画线" }, denied, signal), { status: "rejected", summary: "用户未批准本批 CAD 操作。", completed: 1 });
+    assert.deepEqual(denied.calls, ["confirm", "line", "confirm"]);
+});
+
+test("CAD Agent 报告批内失败步骤和实际完成数量，跳过剩余操作", async () => {
+    const signal = new AbortController().signal;
+    const io = runtime(async ({ tools }) => {
+        const output = await tools.cad_apply.execute(plan, signal);
+        assert.equal(output.ok, false);
+        assert.deepEqual(output.result, { completed: 1, results: [{ command: "line", details: { entityId: 42 } }] });
+        assert.equal((await tools.cad_apply.execute(plan, signal)).ok, false);
+        return { text: "" };
+    });
+    io.save = async () => { io.calls.push("save"); throw new Error("写入失败"); };
+    await assert.rejects(runCadTask({ prompt: "画线并保存" }, io, signal), /第 2 项 CAD 操作（save）失败，本轮已完成 1 项。写入失败/);
+    assert.deepEqual(io.calls, ["confirm", "line", "save"]);
+});
+
+test("CAD Agent 在审批时停止或切换画布，迟到的批准不能写入", async () => {
+    for (const reason of ["用户停止", "已切换画布"]) {
+        const controller = new AbortController();
+        const model = new AbortController();
+        const io = runtime(async ({ tools }) => {
+            await tools.cad_apply.execute(plan, model.signal);
+            return { text: "" };
+        });
+        io.confirm = async () => { controller.abort(new Error(reason)); return true; };
+        await assert.rejects(runCadTask({ prompt: "画线" }, io, controller.signal), { message: reason });
+        assert.deepEqual(io.calls, []);
+    }
 });
 
 test("画布委派仅唤起相同项目的 CAD 节点并等待结果", async () => {

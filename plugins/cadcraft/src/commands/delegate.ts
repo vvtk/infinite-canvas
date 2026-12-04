@@ -14,5 +14,5 @@ export const cadDelegateCommand: PluginCommand<z.infer<typeof cadDelegate.input>
 };
 export const cadDelegateTool: PluginAgentTool = {
     command: cadDelegate,
-    description: "在当前画布中打开指定 CADCraft 节点，并将图纸分析或绘图任务委派给 CAD 专属 Agent。它会读取图纸及节点上的参考连线。修改、保存和导出在 CAD 面板显示计划，等待用户批准。返回答复、审批结果和完成的动作数量。",
+    description: "在当前画布中打开指定 CADCraft 节点，并将图纸分析或绘图任务委派给 CAD 专属 Agent。它可以多次读取草稿、查看节点参考连线，并根据工具结果继续处理。修改、保存和导出按批在 CAD 面板等待用户批准。返回答复、审批结果和完成的动作数量。",
 };

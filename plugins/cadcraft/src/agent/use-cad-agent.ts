@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { CanvasNodeContext, GenerateTextInput } from "@infinite-canvas/plugin-sdk";
+import type { CanvasNodeContext, RunTextAgentInput } from "@infinite-canvas/plugin-sdk";
 import type { CadRequest } from "../editor/bridge";
 import { errorText, type CadAction, type CadFormat } from "../editor/protocol";
 import { attachCadSession, rejectPendingCadSession } from "./session";
 import { runCadTask, type CadPlan } from "./task";
 import { useCadHistory, type Turn } from "./use-cad-history";
 
-type RefImage = NonNullable<GenerateTextInput["references"]>[number];
+type RefImage = NonNullable<RunTextAgentInput["references"]>[number];
 type Reference = { id: string; name: string; image?: RefImage; preview?: string; text?: string };
 
 export function useCadAgent(ctx: CanvasNodeContext, options: {
@@ -23,9 +23,10 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     const [pendingTurn, setPendingTurn] = useState<Turn | null>(null);
     const turns = history.active?.turns ?? [];
     const [model, setModel] = useState("");
-    const [reasoningEffort, setReasoningEffort] = useState<GenerateTextInput["reasoningEffort"]>();
+    const [reasoningEffort, setReasoningEffort] = useState<RunTextAgentInput["reasoningEffort"]>();
     const [prompt, setPrompt] = useState("");
     const [status, setStatus] = useState("");
+    const [liveText, setLiveText] = useState("");
     const [approval, setApproval] = useState<{ plan: CadPlan; settle(value: boolean): void } | null>(null);
     const [uploads, setUploads] = useState<Reference[]>([]);
     const [uploading, setUploading] = useState(false);
@@ -53,7 +54,11 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         const failure = options.loadError || (!history.ready && history.error);
         if (failure) rejectPendingCadSession(projectId, nodeId, new Error(failure));
     }, [nodeId, options.loadError, projectId, history.ready, history.error]);
-    useEffect(() => () => rejectPendingCadSession(projectId, nodeId, new Error("CAD 编辑器已关闭")), [nodeId, projectId]);
+    useEffect(() => () => {
+        const error = new Error("CAD 编辑器已关闭");
+        running.current?.abort(error);
+        rejectPendingCadSession(projectId, nodeId, error);
+    }, [nodeId, projectId, signal]);
 
     async function start(text: string, delegated: boolean, caller: AbortSignal) {
         const request = options.request;
@@ -67,27 +72,38 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         const id = crypto.randomUUID();
         const entry: Turn = { id, prompt: text, delegated };
         setPendingTurn(entry);
+        setLiveText("");
         setStatus("正在分析图纸");
+        let completed = 0;
         try {
-            const context = turns.flatMap(turn => turn.result ? [{ request: turn.prompt, result: turn.result }] : []);
+            const context = turns.flatMap((turn): NonNullable<RunTextAgentInput["history"]> => turn.result ? [
+                { role: "user", content: turn.prompt },
+                { role: "assistant", content: [turn.result.summary, turn.result.completed ? `已完成 ${turn.result.completed} 项 CAD 操作。` : ""].filter(Boolean).join("\n") },
+            ] : []);
             const material = references.flatMap(ref => ref.text ? [{ title: ref.name, text: ref.text }] : []);
             const result = await runCadTask({
-                prompt: `${context.length ? `对话历史：${JSON.stringify(context)}\n` : ""}${material.length ? `参考文本：${JSON.stringify(material)}\n` : ""}用户任务：${text}`,
+                prompt: material.length ? `参考文本：${JSON.stringify(material)}\n用户任务：${text}` : text,
+                history: context,
                 references: references.flatMap(ref => ref.image ? [ref.image] : []), model: model || undefined, reasoningEffort,
+                onDelta: reply => { if (!active.aborted) setLiveText(reply); },
             }, {
                 request: async <T,>(action: CadAction, operationSignal: AbortSignal) => {
                     const value = await request<T>(action, operationSignal);
-                    if (action.type === "execute") options.onDrawingChanged();
+                    if (action.type === "execute" && !signal.aborted) options.onDrawingChanged();
                     return value;
                 },
-                generate: input => ctx.models.generateText(input),
-                confirm: (plan, active) => new Promise<boolean>((resolve, reject) => {
-                    active.throwIfAborted();
+                runAgent: input => {
+                    if (!ctx.models.runTextAgent) throw new Error("请更新画布以使用 CAD Agent 工具调用。");
+                    return ctx.models.runTextAgent(input);
+                },
+                confirm: (plan, approvalSignal) => new Promise<boolean>((resolve, reject) => {
+                    approvalSignal.throwIfAborted();
                     setStatus("等待确认 CAD 操作");
-                    const abort = () => reject(active.reason);
-                    active.addEventListener("abort", abort, { once: true });
+                    const abort = () => reject(approvalSignal.reason);
+                    approvalSignal.addEventListener("abort", abort, { once: true });
                     setApproval({ plan, settle(value) {
-                        active.removeEventListener("abort", abort);
+                        if (approvalSignal.aborted) return;
+                        approvalSignal.removeEventListener("abort", abort);
                         setApproval(null);
                         if (value) setStatus("正在执行 CAD 操作");
                         resolve(value);
@@ -95,7 +111,11 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
                 }),
                 save: options.save,
                 exportFile: options.exportFile,
-                onProgress: completed => setStatus(`已完成 ${completed} 项 CAD 操作`),
+                onInspect: () => setStatus("正在读取图纸"),
+                onProgress: count => {
+                    completed = count;
+                    setStatus(`已完成 ${count} 项 CAD 操作`);
+                },
             }, active);
             if (!signal.aborted) {
                 setPendingTurn(null);
@@ -105,13 +125,14 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         } catch (error) {
             if (!signal.aborted) {
                 setPendingTurn(null);
-                await history.record({ ...entry, error: active.aborted ? "任务已停止" : errorText(error) });
+                await history.record({ ...entry, error: active.aborted ? `任务已停止。${completed ? `已完成 ${completed} 项 CAD 操作。` : ""}` : errorText(error) });
             }
             throw error;
         } finally {
             running.current = null;
             if (!signal.aborted) {
                 setApproval(null);
+                setLiveText("");
                 setStatus("");
             }
         }
@@ -147,7 +168,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     return {
         models, model, selectedModel, setModel, reasoningEffort, setReasoningEffort, prompt, setPrompt,
         turns: pendingTurn ? [...turns, pendingTurn] : turns,
-        history, approval, status, references, uploading, referenceError,
+        history, approval, status, liveText, references, uploading, referenceError,
         async selectChat(id: string | null) {
             if (running.current || !await history.select(id)) return false;
             setPrompt("");
