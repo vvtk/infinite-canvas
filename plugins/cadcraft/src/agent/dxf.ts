@@ -18,6 +18,11 @@ export function readDxfText(bytes: ArrayBuffer): string | null {
 
 export const dxfLines = (text: string) => text.match(/[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$/g) ?? [];
 
+export function splitDxfLine(line: string) {
+    const ending = line.match(/(?:\r\n|\r|\n)$/)?.[0] ?? "";
+    return { text: line.slice(0, line.length - ending.length), ending };
+}
+
 export function patchDxf(text: string, hunks: DxfHunk[]) {
     const lines = dxfLines(text);
     const result: string[] = [];
@@ -25,13 +30,15 @@ export function patchDxf(text: string, hunks: DxfHunk[]) {
     for (const { line, before, after } of [...hunks].sort((a, b) => a.line - b.line)) {
         const start = line - 1;
         const end = start + dxfLines(before).length;
-        if (!before || start < offset || end > lines.length || lines.slice(start, end).join("") !== before) {
+        const singleLine = !/[\r\n]/.test(before) && !/[\r\n]/.test(after);
+        const original = singleLine ? splitDxfLine(lines[start] ?? "") : { text: lines.slice(start, end).join(""), ending: "" };
+        if (!before || start < offset || end > lines.length || original.text !== before) {
             throw new Error(`第 ${line} 行补丁重叠或原文不匹配，请重新读取原始 DXF。`);
         }
-        if (after && end < lines.length && !/[\r\n]$/.test(after)) {
+        if (!singleLine && after && end < lines.length && !/[\r\n]$/.test(after)) {
             throw new Error(`第 ${line} 行替换文本缺少末尾换行。`);
         }
-        result.push(lines.slice(offset, start).join(""), after);
+        result.push(lines.slice(offset, start).join(""), after + original.ending);
         offset = end;
     }
     return result.join("") + lines.slice(offset).join("");

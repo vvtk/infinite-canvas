@@ -50,7 +50,7 @@ test("修复后的补丁仍按固定输入提交，校验成功后打开草稿",
         const broken = { candidate: { ...change.candidate, hunks: [{ line: 20, before: "EOF\n", after: "BROKEN\n" }] } };
         assert.equal((await tools.cad_submit_dxf.execute(broken, signal)).ok, false);
         const read = await tools.cad_read_dxf.execute({ start: 14, end: 14 }, signal);
-        assert.deepEqual(read, { ok: true, result: { lines: [{ line: 14, text: "100\n" }] } });
+        assert.deepEqual(read, { ok: true, result: { lines: [{ line: 14, text: "100", ending: "\n" }] } });
         assert.equal((await tools.cad_submit_dxf.execute(change, signal)).ok, true);
         return { text: "已调整尺寸" };
     });
@@ -65,10 +65,10 @@ test("按关键词定位原始行，保留 Windows DXF 的空格和 CRLF", async
     const io = fixture(async ({ tools }) => {
         await tools.cad_inspect.execute({}, signal);
         const read = await tools.cad_read_dxf.execute({ match: "100" }, signal);
-        assert.deepEqual(read, { ok: true, result: { lines: [{ line: 14, text: " 100\r\n" }] } });
+        assert.deepEqual(read, { ok: true, result: { lines: [{ line: 14, text: " 100", ending: "\r\n" }] } });
         const result = await tools.cad_submit_dxf.execute({ candidate: {
             ...change.candidate,
-            hunks: [{ line: 14, before: " 100\r\n", after: " 200\r\n" }],
+            hunks: [{ line: 14, before: " 100", after: " 200" }],
         } }, signal);
         assert.equal(result.ok, true);
         return { text: "已调整尺寸" };
