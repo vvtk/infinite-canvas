@@ -738,6 +738,27 @@ importers:
         specifier: ^5
         version: 5.9.3
 
+  plugins/cadcraft:
+    devDependencies:
+      '@infinite-canvas/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+      '@types/react':
+        specifier: 19.1.12
+        version: 19.1.12
+      esbuild:
+        specifier: ^0.25.0
+        version: 0.25.12
+      lucide-react:
+        specifier: ^1.16.0
+        version: 1.59.0(@types/react@19.1.12)(react@19.2.5)
+      react:
+        specifier: 19.2.5
+        version: 19.2.5
+      zod:
+        specifier: ^3.25.76
+        version: 3.25.76
+
   plugins/director-desk:
     dependencies:
       react-is:

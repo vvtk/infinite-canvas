@@ -1,0 +1,62 @@
+import init from "cadcraft:bindings";
+import { base64, errorText, fromBase64, type CadAction, type CadEvent } from "./protocol";
+
+const canvas = document.querySelector<HTMLCanvasElement>("#cadcraft_canvas")!;
+const api = () => (window as Window & { cadcraft: {
+    execute(command: string, params?: unknown): Promise<unknown>;
+    request(method: string, params?: unknown): Promise<unknown>;
+} }).cadcraft;
+
+async function apply(action: CadAction) {
+    switch (action.type) {
+        case "open":
+            return api().execute("open", { name: action.file.name, data: base64(action.file.bytes) });
+        case "theme":
+            return api().execute("ui.theme", { theme: action.theme });
+        case "sidebars":
+            return api().request("ui.set", { show_toolsets: action.visible, show_palettes: action.visible });
+        case "inspect":
+            return api().request("drawing.inspect", { entities: true });
+        case "file": {
+            const result = await api().execute("document.bytes", { format: action.format }) as { data: string; warnings?: string[] };
+            return { bytes: fromBase64(result.data), warnings: result.warnings };
+        }
+        case "thumbnail": {
+            const result = await api().request("ui.render", { fit: false }) as { pngBase64: string };
+            return { bytes: fromBase64(result.pngBase64) };
+        }
+        case "execute":
+            return api().execute(action.command, action.params);
+    }
+}
+
+function connect(event: MessageEvent) {
+    if (event.source !== parent || event.data?.type !== "cadcraft:connect" || !event.ports[0]) return;
+    window.removeEventListener("message", connect);
+    const port = event.ports[0];
+    const send = (message: CadEvent, transfer: Transferable[] = []) => port.postMessage(message, transfer);
+    canvas.addEventListener("cadcraft:dirty", event => send({ type: "dirty", dirty: (event as CustomEvent).detail.dirty }));
+    canvas.addEventListener("cadcraft:save", event => {
+        const { name, bytes } = (event as CustomEvent).detail;
+        if (typeof name === "string" && bytes instanceof ArrayBuffer) send({ type: "save", file: { name, bytes } }, [bytes]);
+    });
+    canvas.addEventListener("cadcraft:pick", () => send({ type: "open-file" }));
+    canvas.addEventListener("cadcraft:failed", event => send({ type: "failed", error: String((event as CustomEvent).detail.error) }));
+
+    port.onmessage = async ({ data }: MessageEvent<{ id: string; action: CadAction }>) => {
+        if (!data?.id || !data.action) return;
+        try {
+            const value = await apply(data.action);
+            const bytes = (value as { bytes?: unknown } | null)?.bytes;
+            send({ type: "reply", id: data.id, value }, bytes instanceof ArrayBuffer ? [bytes] : []);
+        } catch (error) {
+            send({ type: "reply", id: data.id, error: errorText(error) });
+        }
+    };
+    const started = new Promise<void>(resolve => canvas.addEventListener("cadcraft:ready", () => resolve(), { once: true }));
+    void init({ module_or_path: event.data.wasm }).then(() => started).then(async () => {
+        await apply({ type: "sidebars", visible: false });
+        send({ type: "ready" });
+    }).catch(error => send({ type: "failed", error: errorText(error) }));
+}
+window.addEventListener("message", connect);
