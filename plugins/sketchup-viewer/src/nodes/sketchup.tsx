@@ -35,19 +35,17 @@ function SketchUpContent({ ctx }: CanvasNodeContentProps) {
         };
     }, [images, scope.signal, storageKey]);
 
-    return <div className={`flex h-full w-full min-w-0 flex-col items-center justify-center ${previewUrl ? "p-2" : "gap-3 px-4"}`} style={{ color: ctx.theme.node.text }}>
-        {!previewUrl && <>
-            <Box size={32} aria-hidden style={{ color: ctx.theme.node.muted }} />
-            <p className="m-0 max-w-full truncate text-sm" title={view?.name}>{view?.name ?? "打开 .skp 或 .glb 模型"}</p>
-        </>}
-        <Button type="button" variant={previewUrl ? "ghost" : "outline"} title={previewUrl ? view?.name : undefined}
-            aria-label="打开查看器" className={previewUrl ? "h-full min-h-0 w-full rounded-lg p-0 hover:bg-transparent" : undefined}
-            onPointerDown={event => event.stopPropagation()} onMouseDown={event => event.stopPropagation()} onClick={event => {
-                event.stopPropagation();
-                ctx.openPanel();
-            }}>
-            {previewUrl ? <img src={previewUrl} className="size-full object-contain" alt="" draggable={false} onError={() => setPreview(null)} /> : "打开查看器"}
-        </Button>
+    if (previewUrl) return <button type="button" aria-label="打开查看器" title={view?.name}
+        className="sketchup-node-preview size-full cursor-pointer rounded-[inherit]"
+        onClick={event => { if (event.detail === 0) ctx.openPanel(); }}>
+        <img src={previewUrl} className="size-full object-cover" alt="" draggable={false} onError={() => setPreview(null)} />
+    </button>;
+
+    return <div className="flex size-full min-w-0 flex-col items-center justify-center gap-3 px-4" style={{ color: ctx.theme.node.text }}>
+        <Box size={32} aria-hidden style={{ color: ctx.theme.node.muted }} />
+        <p className="m-0 max-w-full truncate text-sm" title={view?.name}>{view?.name ?? "打开 .skp 或 .glb 模型"}</p>
+        <Button type="button" variant="outline" onPointerDown={event => event.stopPropagation()}
+            onMouseDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); ctx.openPanel(); }}>打开查看器</Button>
     </div>;
 }
 
@@ -57,6 +55,7 @@ export const sketchup: CanvasNodeDefinition = {
     appearance: { background: "fill", border: "normal", bottomGradient: false },
     panelPresentation: "fullscreen",
     Content: SketchUpContent,
+    onDoubleClick: ctx => { ctx.openPanel(); return true; },
     Panel: props => <Suspense fallback={<div className="grid h-full place-content-center gap-3 text-center" role="status">
         正在打开 SketchUp 查看器…<Button onClick={props.onClose} variant="ghost">返回画布</Button>
     </div>}><ViewerPanel {...props} /></Suspense>,

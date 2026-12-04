@@ -1,0 +1,21 @@
+.sketchup-node-preview:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+}
+
+.sketchup-node-download-menu [data-highlighted] {
+    background: var(--accent);
+    color: var(--accent-foreground);
+}
+
+.sketchup-node-download-menu [data-disabled] {
+    opacity: 0.4;
+}
+
+.sketchup-node-download-error {
+    position: absolute;
+    inset: 100% auto auto 50%;
+    width: max-content;
+    max-width: 16rem;
+    transform: translateX(-50%);
+}

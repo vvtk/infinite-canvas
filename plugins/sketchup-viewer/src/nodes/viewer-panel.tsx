@@ -3,6 +3,7 @@ import type { CanvasNodePanelProps } from "@infinite-canvas/plugin-sdk";
 import { canvasImportMedia } from "@infinite-canvas/plugin-sdk/builtin";
 import type { SavedView, ViewerAction } from "../session";
 import { Viewer } from "../viewer/viewer";
+import { takeModelImport } from "./model-import";
 import "../viewer/viewer.css";
 
 export default function ViewerPanel({ ctx, onClose }: CanvasNodePanelProps) {
@@ -18,7 +19,7 @@ export default function ViewerPanel({ ctx, onClose }: CanvasNodePanelProps) {
                 const key = metadata?.attachments?.find(item => item.slot === view?.slot)?.storageKey;
                 const file = key ? await owner.media.read(key, undefined, signal).catch(() => null) : null;
                 signal.throwIfAborted();
-                return { view, file, hasThumbnail: metadata?.mediaKind === "image" && Boolean(metadata.storageKey) };
+                return { view, file, importFile: takeModelImport(owner), hasThumbnail: metadata?.mediaKind === "image" && Boolean(metadata.storageKey) };
             }
             case "save":
                 try {

@@ -1,3 +1,4 @@
+export const modelFileAccept = ".skp,.glb,model/gltf-binary";
 export const modelFormats = ["skp", "glb"] as const;
 export type ModelFormat = typeof modelFormats[number];
 

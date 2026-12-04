@@ -7,9 +7,11 @@ import { Viewer as PascalViewer } from "@pascal-app/viewer";
 import { DropdownMenu } from "radix-ui";
 import { ViewportScene, type Viewport } from "./viewport-scene";
 import type { Axis, DisplayState, LoadedView, SavedView, ViewerAction } from "../session";
-import { exportSketchUp, readModel } from "./parse-model";
-import { isGlb, isModelFile, modelDownload, modelFormats, type ModelFormat } from "./model-format";
-import { ExternalModelResourceError, type Tool } from "./viewport";
+import { readModel } from "./parse-model";
+import { isGlb, isModelFile, modelFileAccept, modelFormats, type ModelFormat } from "./model-format";
+import type { Tool } from "./viewport";
+import { ExternalModelResourceError } from "./local-model";
+import { downloadModel } from "./download-model";
 import { ShadowPanel } from "./shadow-panel";
 import { defaultShadowTime } from "./shadow-time";
 
@@ -110,12 +112,18 @@ export function Viewer({ request, scope }: { request(action: ViewerAction, signa
         if (saved) current.setCamera(saved.camera);
         else current.fit();
         current.setDisplay(presentation);
-        setSource({ ...next, original: file, pending: !saved, convertedGlb: isGlb(next.name) ? undefined : glb });
+        setSource({ name: next.name, slot: next.slot, original: file, pending: !saved, convertedGlb: isGlb(next.name) ? undefined : glb });
         setHasThumbnail(savedThumbnail);
         setDisplay(presentation);
         setTool("orbit");
         setSectionOpen(false);
         setDirty(!saved);
+    }
+
+    function showNewFile(file: File) {
+        if (!isModelFile(file.name)) throw new Error("请选择 .skp 或 .glb 文件");
+        const slot = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
+        return show(file, { slot, name: file.name });
     }
 
     useEffect(() => {
@@ -124,10 +132,20 @@ export function Viewer({ request, scope }: { request(action: ViewerAction, signa
         const signal = AbortSignal.any([controller.signal, scope]);
         session.current = signal;
         void run("正在读取已保存的模型…", async () => {
-            const { view, file, hasThumbnail: savedThumbnail } = await request({ action: "load" }, signal) as LoadedView;
+            const { view, file, hasThumbnail: savedThumbnail, importFile } = await request({ action: "load" }, signal) as LoadedView;
+            if (importFile) {
+                try {
+                    await showNewFile(importFile);
+                } catch (error) {
+                    signal.throwIfAborted();
+                    if (view && file) await show(file, view, view, savedThumbnail);
+                    throw error;
+                }
+                return;
+            }
             if (!view) return;
             if (!file) throw new Error("节点的模型附件已丢失，请重新打开本地模型");
-            await show(file, { name: view.name, slot: view.slot }, view, savedThumbnail);
+            await show(file, view, view, savedThumbnail);
         });
         return () => controller.abort();
     }, [ready, request, scope]);
@@ -150,29 +168,10 @@ export function Viewer({ request, scope }: { request(action: ViewerAction, signa
         const signal = session.current;
         const document = root.current?.ownerDocument;
         if (!source || !current || !signal || !document) return;
-        const target = modelDownload(source.name, format);
-        await run(`正在导出 .${format}…`, async () => {
-            let blob = source.original;
-            if (!target.original) {
-                if (format === "glb") {
-                    if (!source.convertedGlb) throw new Error("未找到转换后的 GLB，请重新打开模型");
-                    blob = new Blob([source.convertedGlb], { type: "model/gltf-binary" });
-                } else {
-                    const model = await current.prepareSketchUp(signal);
-                    blob = new Blob([await exportSketchUp(model, signal)], { type: "application/octet-stream" });
-                }
-            }
-            signal.throwIfAborted();
-            const url = URL.createObjectURL(blob);
-            try {
-                const link = document.createElement("a");
-                link.href = url;
-                link.download = target.name;
-                link.click();
-            } finally {
-                setTimeout(() => URL.revokeObjectURL(url), 0);
-            }
-        });
+        await run(`正在导出 .${format}…`, () => downloadModel(source.name, source.original, format, document, signal, {
+            glb: source.convertedGlb,
+            prepareSketchUp: () => current.prepareSketchUp(signal),
+        }));
         if (!signal.aborted) downloadTrigger.current?.focus();
     }
 
@@ -183,8 +182,7 @@ export function Viewer({ request, scope }: { request(action: ViewerAction, signa
     }
 
     function openModel(file: File) {
-        const slot = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
-        void run("正在加载模型…", () => show(file, { slot, name: file.name }));
+        void run("正在加载模型…", () => showNewFile(file));
     }
 
     function chooseFile(file: File) {
@@ -243,7 +241,7 @@ export function Viewer({ request, scope }: { request(action: ViewerAction, signa
                     {source && <small>{isGlb(source.name) ? "高保真 GLB" : "SketchUp 模型"} · {dirty ? "未保存" : "已保存到节点"}</small>}</div>
             </div>
             <div className="actions" role="group" aria-label="模型操作">
-                <input type="file" accept=".skp,.glb,model/gltf-binary" ref={input} hidden onChange={event => {
+                <input type="file" accept={modelFileAccept} ref={input} hidden onChange={event => {
                     const file = event.target.files?.[0];
                     event.target.value = "";
                     if (file) chooseFile(file);

@@ -1,0 +1,38 @@
+import type { CanvasNodeContext } from "@infinite-canvas/plugin-sdk";
+import { modelFileAccept } from "../viewer/model-format";
+
+const pendingImports = new Map<string, () => File | undefined>();
+const importKey = (ctx: CanvasNodeContext) => JSON.stringify([ctx.scope.projectId, ctx.node.id]);
+
+export function chooseModelImport(ctx: CanvasNodeContext) {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = modelFileAccept;
+    input.onchange = () => {
+        const file = input.files?.[0];
+        const signal = ctx.scope.signal;
+        if (!file || signal.aborted || !ctx.getNode(ctx.node.id)) return;
+        const key = importKey(ctx);
+        pendingImports.get(key)?.();
+        const clear = () => {
+            pendingImports.delete(key);
+            signal.removeEventListener("abort", clear);
+        };
+        pendingImports.set(key, () => {
+            clear();
+            return signal.aborted ? undefined : file;
+        });
+        signal.addEventListener("abort", clear, { once: true });
+        try {
+            ctx.openPanel();
+        } catch (error) {
+            clear();
+            throw error;
+        }
+    };
+    input.click();
+}
+
+export function takeModelImport(ctx: CanvasNodeContext) {
+    return pendingImports.get(importKey(ctx))?.();
+}

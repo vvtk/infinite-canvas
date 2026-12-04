@@ -17,7 +17,7 @@ export type DisplayState = {
     section: { axis: Axis; offset: number; reversed: boolean } | null;
 };
 export type SavedView = { slot: string; name: string; camera: CameraState; display: DisplayState };
-export type LoadedView = { view: SavedView | null; file: Blob | null; hasThumbnail: boolean };
+export type LoadedView = { view: SavedView | null; file: Blob | null; hasThumbnail: boolean; importFile?: File };
 export type ViewerAction =
     | { action: "load" }
     | { action: "save"; view: SavedView; image: Blob; file?: Blob }
