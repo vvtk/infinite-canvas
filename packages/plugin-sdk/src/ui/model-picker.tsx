@@ -1,8 +1,24 @@
-import { CheckIcon, ChevronDownIcon, Cpu } from "lucide-react";
+import { accountChannelPrefix, decodeGroupModel, type ModelOption } from "@infinite-canvas/shared/models";
+import { CheckIcon, ChevronDownIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Input } from "./input";
+import { ModelIcon } from "./model-icon";
 import { Popover, PopoverContent, PopoverTrigger } from "./popover";
 import { cn } from "./utils";
+
+/** 拆分模型能力提供的完整标签，列表可单独展示并搜索来源。 */
+export function modelOptionDisplay({ value, label }: ModelOption) {
+    const target = decodeGroupModel(value);
+    if (!target) return { name: label, description: "" };
+    const prefix = `${target.model}（`;
+    const provider = label.startsWith(prefix) && label.endsWith("）") ? label.slice(prefix.length, -1) : "";
+    return {
+        name: target.model,
+        description: target.groupId.startsWith(accountChannelPrefix) ? "系统配置" : provider.replace(" / ", "-"),
+    };
+}
+
+const modelIcon = (model: string) => <ModelIcon model={model} />;
 
 type ModelPickerControlProps = {
     id?: string;
@@ -22,7 +38,7 @@ type ModelPickerControlProps = {
     onMissingConfig?: () => void;
 };
 
-export function ModelPickerControl({ id, disabled, value: current = "", onChange, options, label, description, icon = () => <Cpu className="size-4 shrink-0" />, className, fullWidth = false, placeholder = "选择模型", unavailableLabel = "请先选择模型", emptyLabel = "暂无可用模型", triggerTitle, onMissingConfig }: ModelPickerControlProps) {
+export function ModelPickerControl({ id, disabled, value: current = "", onChange, options, label, description, icon = modelIcon, className, fullWidth = false, placeholder = "选择模型", unavailableLabel = "请先选择模型", emptyLabel = "暂无可用模型", triggerTitle, onMissingConfig }: ModelPickerControlProps) {
     const pickerId = useId();
     const triggerRef = useRef<HTMLButtonElement>(null);
     const searchInput = useRef<HTMLInputElement>(null);

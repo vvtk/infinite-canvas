@@ -5,7 +5,7 @@ import { CircleX, Search, X } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { useRef, useState } from "react";
 
-import { ModelIcon } from "@workbench/components/model-icon";
+import { ModelIcon } from "@infinite-canvas/plugin-sdk/ui/model-icon";
 import styles from "./app-config-modal.module.css";
 
 export type FetchedModelList = { models: string[]; trigger: HTMLButtonElement; signal: AbortSignal };

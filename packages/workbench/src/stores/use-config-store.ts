@@ -17,8 +17,10 @@ import { builtinCallScripts } from "@infinite-canvas/model-runtime/call-scripts/
 import { ModelExecutionError } from "@infinite-canvas/shared/model-http";
 import type { SystemModel } from "../../../../shared/system-channel";
 import type { ModelChannel, ModelGroup, ChannelModel } from "@infinite-canvas/shared/channels";
-import type { CallScript, ModelCapability } from "@infinite-canvas/shared/models";
+import { accountChannelPrefix, decodeGroupModel, groupModelSeparator, modelOptionName, type CallScript, type ModelCapability } from "@infinite-canvas/shared/models";
 import type { AgentModelSettings, ModelCall, ReasoningEffort } from "@infinite-canvas/shared/model-execution";
+
+export { accountChannelPrefix, decodeGroupModel, modelOptionName } from "@infinite-canvas/shared/models";
 
 export type AiConfig = {
     agentSettings?: AgentModelSettings;
@@ -58,7 +60,6 @@ export type AiConfig = {
 };
 
 export const CONFIG_STORE_KEY = "infinite-canvas-v1:ai_config_store";
-const GROUP_MODEL_SEPARATOR = "::";
 const OPENAI_BASE_URL = "https://api.openai.com";
 export const LOCAL_PROXY_PACKAGE = "@basketikun/canvas-proxy";
 export const DEFAULT_LOCAL_PROXY_URL = "http://127.0.0.1:23210";
@@ -126,7 +127,6 @@ export function findModelGroup(channels: ModelChannel[], groupId: string) {
     }
 }
 
-export const accountChannelPrefix = "llmroam-account:";
 let accountModels: { groupId: string; byName: Map<string, SystemModel> } | undefined;
 
 export function setAccountModels(groupId: string | null, models: SystemModel[] = []) {
@@ -271,18 +271,9 @@ export function createModelChannel({ id = nanoid(), name = "新渠道", baseUrl 
 }
 
 export function encodeGroupModel(groupId: string, model: string) {
-    return `${groupId}${GROUP_MODEL_SEPARATOR}${model}`;
+    return `${groupId}${groupModelSeparator}${model}`;
 }
 
-export function decodeGroupModel(value: string) {
-    const index = value.indexOf(GROUP_MODEL_SEPARATOR);
-    if (index < 0) return null;
-    return { groupId: value.slice(0, index), model: value.slice(index + GROUP_MODEL_SEPARATOR.length) };
-}
-
-export function modelOptionName(value: string) {
-    return decodeGroupModel(value)?.model || value;
-}
 
 export function modelOptionLabel(config: AiConfig, value: string) {
     const decoded = decodeGroupModel(value);

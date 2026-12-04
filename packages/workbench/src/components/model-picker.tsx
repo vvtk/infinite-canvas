@@ -1,7 +1,6 @@
 import { modelCapabilityLabels } from "@workbench/constant/labels";
 import { useMemo } from "react";
 import { ModelPickerControl } from "@infinite-canvas/plugin-sdk/ui/model-picker";
-import { ModelIcon } from "@workbench/components/model-icon";
 import type { ModelCapability } from "@infinite-canvas/shared/models";
 import { accountChannelPrefix, findGroupModel, modelOptionLabel, modelOptionName, selectableModelsByCapability, type AiConfig } from "@workbench/stores/use-config-store";
 
@@ -27,7 +26,7 @@ export function ModelPicker({ id, config, catalog, value, onChange, capability, 
     const selected = current && options.includes(current) ? current : "";
     return <ModelPickerControl id={id} className={className} fullWidth={fullWidth} disabled={disabled} value={current} onChange={onChange}
         options={options} label={(model) => optionLabel(model, Boolean(catalog))} description={(model) => modelProviderLabel(config, model)}
-        icon={(model) => <ModelIcon model={model} />} placeholder={placeholder || undefined}
+        placeholder={placeholder || undefined}
         unavailableLabel={current && catalog ? `${current}（当前不可用）` : undefined}
         emptyLabel={config ? emptyModelLabel(config, capability) : undefined}
         triggerTitle={selected && config ? modelOptionLabel(config, selected) : catalog && current ? current : undefined}

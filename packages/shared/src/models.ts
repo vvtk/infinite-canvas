@@ -1,6 +1,19 @@
 export const modelCapabilities = ["image", "video", "text", "audio"] as const;
 export type ModelCapability = typeof modelCapabilities[number];
 
+export const groupModelSeparator = "::";
+export const accountChannelPrefix = "llmroam-account:";
+
+export function decodeGroupModel(value: string) {
+    const index = value.indexOf(groupModelSeparator);
+    if (index < 0) return null;
+    return { groupId: value.slice(0, index), model: value.slice(index + groupModelSeparator.length) };
+}
+
+export function modelOptionName(value: string) {
+    return decodeGroupModel(value)?.model || value;
+}
+
 export type ModelOption = {
     /**
      * 调用时使用的模型标识。

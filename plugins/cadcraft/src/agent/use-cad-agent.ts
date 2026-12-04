@@ -43,6 +43,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         return node.type === "text" && meta.content ? [{ id: node.id, name: node.title, text: meta.content }] : [];
     }).concat(uploads);
     const models = ctx.models.listModels({ capability: "text" });
+    const selectedModel = model || ctx.models.defaultModel({ capability: "text" });
 
     useEffect(() => {
         const previewUrls = urls.current;
@@ -144,7 +145,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     }
 
     return {
-        models, model, setModel, reasoningEffort, setReasoningEffort, prompt, setPrompt,
+        models, model, selectedModel, setModel, reasoningEffort, setReasoningEffort, prompt, setPrompt,
         turns: pendingTurn ? [...turns, pendingTurn] : turns,
         history, approval, status, references, uploading, referenceError,
         async selectChat(id: string | null) {
