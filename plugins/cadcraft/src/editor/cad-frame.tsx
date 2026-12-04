@@ -6,15 +6,16 @@ import { errorText, type CadEvent } from "./protocol";
 
 export type EditorEvent = Exclude<CadEvent, { type: "reply" }>;
 
-export function CadFrame({ signal, locked, onEvent }: {
+export function CadFrame({ signal, locked, hidden, onEvent }: {
     signal: AbortSignal;
     locked: boolean;
+    hidden: boolean;
     onEvent(event: EditorEvent, request: CadRequest): void;
 }) {
     const frame = useRef<HTMLIFrameElement>(null);
     const events = useRef(onEvent);
     useLayoutEffect(() => { events.current = onEvent; }, [onEvent]);
-    // 失焦以防确认修改时 CADCraft 仍接收键盘输入。
+    // 锁定时先释放 iframe 的键盘焦点。
     useLayoutEffect(() => { if (locked) frame.current?.blur(); }, [locked]);
     useEffect(() => {
         const iframe = frame.current!;
@@ -37,5 +38,6 @@ export function CadFrame({ signal, locked, onEvent }: {
         return () => { controller.abort(); port2.close(); };
     }, [signal]);
     return <iframe ref={frame} title="CADCraft 绘图编辑器" sandbox="allow-scripts"
-        inert={locked} tabIndex={locked ? -1 : 0} className="block size-full border-0" />;
+        aria-hidden={hidden} inert={locked} tabIndex={locked ? -1 : 0}
+        className={`block size-full border-0${hidden ? " invisible absolute inset-0" : ""}`} />;
 }

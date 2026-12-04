@@ -12,8 +12,7 @@ export type CadAction =
     | { type: "sidebars"; visible: boolean }
     | { type: "inspect" }
     | { type: "file"; format: CadFormat }
-    | { type: "thumbnail" }
-    | { type: "execute"; command: "line" | "circle" | "rectang"; params: Record<string, unknown> };
+    | { type: "thumbnail" };
 export type CadEvent =
     | { type: "ready" }
     | { type: "failed"; error: string }

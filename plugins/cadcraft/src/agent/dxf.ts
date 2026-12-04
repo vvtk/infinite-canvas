@@ -38,6 +38,7 @@ export function patchDxf(text: string, hunks: DxfHunk[]) {
 }
 
 export function parseDxf(text: string) {
+    if (text.includes("\0")) throw new Error("文本 DXF 含有无效的 NUL 字符。");
     const clean = text.replace(/^\uFEFF/, "");
     const lines = clean.split(/\r\n|\r|\n/);
     if (lines.at(-1) === "") lines.pop();
@@ -77,6 +78,7 @@ export function verifyLayerRename(original: string, candidate: string, { from, t
         const value = (before[index + 1] ?? "").trim();
         if (code === "0") record = value;
         const layer = code === "2" && record === "LAYER";
+        if (layer && value.toUpperCase() === to.toUpperCase()) throw new Error(`原图已包含图层 ${to}。`);
         const allowed = (layer || code === "8") && value.toUpperCase() === from.toUpperCase();
         if (allowed && after[index + 1]?.trim() !== to) throw new Error(`第 ${index + 2} 行仍未更新图层名称或引用。`);
         if (before[index] !== after[index] || (!allowed && before[index + 1] !== after[index + 1])) {

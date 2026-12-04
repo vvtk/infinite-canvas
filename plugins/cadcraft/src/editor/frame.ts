@@ -43,8 +43,6 @@ async function apply(action: CadAction) {
             const result = await api().request("ui.render", { fit: false }) as { pngBase64: string };
             return { bytes: fromBase64(result.pngBase64) };
         }
-        case "execute":
-            return api().execute(action.command, action.params);
     }
 }
 

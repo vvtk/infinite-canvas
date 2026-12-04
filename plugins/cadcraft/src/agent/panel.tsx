@@ -8,7 +8,6 @@ import { ModelPickerControl, modelOptionDisplay } from "@infinite-canvas/plugin-
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@infinite-canvas/plugin-sdk/ui/select";
 import type { CadAgent } from "./use-cad-agent";
-import type { CadPlan } from "./task";
 
 const tabs = [
     { value: "chat", label: "聊天", icon: <MessageSquare className="size-4" /> },
@@ -23,16 +22,6 @@ const effortOptions = [
     { value: "medium", label: "中" },
     { value: "high", label: "高" },
 ] as const;
-
-function actionLabel(action: CadPlan["actions"][number]) {
-    switch (action.command) {
-        case "line": return `画线 ${action.params.points.map(point => `(${point.join(", ")})`).join(" → ")}`;
-        case "circle": return `画圆 (${action.params.center.join(", ")})，半径 ${action.params.radius}`;
-        case "rectang": return `画矩形 (${action.params.p1.join(", ")}) → (${action.params.p2.join(", ")})`;
-        case "save": return "保存 DXF 和缩略图到当前节点";
-        case "export": return `导出 ${action.format.toUpperCase()}`;
-    }
-}
 
 export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, onResizingChange }: {
     agent: CadAgent; ready: boolean; theme: CanvasTheme; open: boolean; panelRef: Ref<HTMLElement>; onClose: () => void; onResizingChange: (resizing: boolean) => void;
@@ -54,7 +43,7 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
     useEffect(() => { if (busy) setTab("chat"); }, [busy]);
     useEffect(() => {
         if (open && tab === "chat") end.current?.scrollIntoView({ block: "nearest" });
-    }, [open, tab, threadId, agent.turns.length, agent.status, agent.approval, agent.liveText]);
+    }, [open, tab, threadId, agent.turns.length, agent.status, agent.liveText]);
     useEffect(() => {
         if (!focusHistory.current || agent.history.saving) return;
         focusHistory.current = false;
@@ -92,26 +81,16 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
                 </AgentHistoryRow>;
             })}
         </div> : <>
-            {!agent.turns.length ? <div className="flex min-h-0 flex-1 overflow-y-auto">
+            {!agent.turns.length && !agent.status ? <div className="flex min-h-0 flex-1 overflow-y-auto">
                 <div className="flex min-h-fit w-full flex-col"><AgentEmptyChat title="查看图纸，或描述要绘制的内容" prompts={suggestions} theme={theme} disabled={busy} onSelect={agent.setPrompt} /></div>
             </div> : <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-5 text-sm" aria-live="polite">
                 {agent.turns.map(turn => <div key={turn.id} className="space-y-2">
                     <p className="ml-auto w-fit max-w-[85%] rounded-lg bg-secondary px-4 py-3 whitespace-pre-wrap wrap-anywhere leading-7 text-foreground">{turn.delegated && <span className="mb-1 block text-xs text-muted-foreground">画布 Agent 委派</span>}{turn.prompt}</p>
-                    {turn.result && <div className="whitespace-pre-wrap wrap-anywhere leading-7">{turn.result.summary}
-                        {turn.result.completed > 0 && <p className="mb-0 mt-1 text-xs text-muted-foreground">已完成 {turn.result.completed} 项操作</p>}
-                    </div>}
+                    {turn.result && <div className="whitespace-pre-wrap wrap-anywhere leading-7">{turn.result.summary}</div>}
                     {turn.error && <p className="m-0 wrap-anywhere px-1 text-destructive" role="alert">{turn.error}</p>}
                 </div>)}
                 {agent.liveText && <div className="whitespace-pre-wrap wrap-anywhere leading-7">{agent.liveText}</div>}
-                {agent.approval && <section className="space-y-2 rounded-lg border border-border p-3" aria-label="确认 CAD 操作">
-                    <p className="m-0 whitespace-pre-wrap wrap-anywhere">{agent.approval.plan.summary}</p>
-                    <ol className="m-0 list-decimal space-y-1 break-words pl-5 text-xs">{agent.approval.plan.actions.map((action, index) => <li key={index}>{actionLabel(action)}</li>)}</ol>
-                    <div className="flex flex-wrap justify-end gap-1">
-                        <Button variant="ghost" size="sm" onClick={() => agent.approval?.settle(false)}>拒绝</Button>
-                        <Button size="sm" onClick={() => agent.approval?.settle(true)}>确认执行</Button>
-                    </div>
-                </section>}
-                {agent.status && !agent.approval && <p className="m-0 px-1 text-xs text-muted-foreground" role="status">{agent.status}</p>}
+                {agent.status && <p className="m-0 px-1 text-xs text-muted-foreground" role="status">{agent.status}</p>}
                 <div ref={end} />
             </div>}
         </>}

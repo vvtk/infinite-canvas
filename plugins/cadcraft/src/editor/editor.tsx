@@ -11,6 +11,8 @@ import type { CadRequest } from "./bridge";
 import { readDrawing, savedCad, saveDrawing } from "../nodes/drawing";
 import { drawingFileAccept, takeDrawingImport } from "../nodes/import-drawing";
 import { CadAgentPanel } from "../agent/panel";
+import { readDxfText } from "../agent/dxf";
+import type { CadCandidate, CadFileSession } from "../agent/task";
 import { useCadAgent } from "../agent/use-cad-agent";
 
 const formats = Object.keys(mime) as CadFormat[];
@@ -21,6 +23,10 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
     const nodeId = ctx.node.id;
     const [request, setRequest] = useState<CadRequest | null>(null);
     const [frameVersion, setFrameVersion] = useState(0);
+    const [preview, setPreview] = useState<{ id: number; onEvent(event: EditorEvent, editor: CadRequest): void } | null>(null);
+    const frameId = useRef(0);
+    const nextFrame = useRef(0);
+    const revision = useRef(0);
     const [name, setName] = useState(savedCad(ctx.node)?.name ?? "未命名图纸.dxf");
     const [ready, setReady] = useState(false);
     const [loadError, setLoadError] = useState("");
@@ -36,6 +42,7 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
     const [busy, setBusy] = useState("");
     const currentAction = useRef(false);
     const originalDraft = useRef<CadFile | null>(null);
+    const unsupportedSource = useRef<CadFile | null>(null);
     const [confirm, setConfirm] = useState<{ text: string; run(): void } | null>(null);
     const picker = useRef<HTMLInputElement>(null);
 
@@ -52,21 +59,92 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
     }, [request, signal]);
 
     const agent = useCadAgent(ctx, {
-        request: ready ? request : null, loadError,
+        ready: ready && !!request, loadError,
         canStart: () => !currentAction.current && !confirm,
-        save: active => storeFromEditor(request!, active),
-        exportFile: (format, active) => exportFile(request!, format, active),
-        onDrawingChanged() { originalDraft.current = null; setDirty(true); },
+        openSession: () => openFileSession(request!),
     });
 
     useEffect(() => {
-        if (agent.status === "正在分析图纸" || agent.approval) setAgentOpen(true);
-    }, [agent.status, agent.approval]);
+        if (agent.status === "正在读取图纸") setAgentOpen(true);
+    }, [agent.status]);
     useLayoutEffect(() => {
         if (!focusToggle.current) return;
         focusToggle.current = false;
         (agentOpen ? agentPanel.current : openAgent.current)?.focus({ preventScroll: true });
     }, [agentOpen]);
+
+    function openFileSession(editor: CadRequest): CadFileSession {
+        const frame = frameId.current;
+        const version = revision.current;
+        const checkCurrent = (active: AbortSignal) => {
+            active.throwIfAborted();
+            if (frameId.current !== frame || revision.current !== version) throw new Error("当前图纸已变化，请重新发起任务。");
+        };
+        return {
+            async snapshot(active) {
+                checkCurrent(active);
+                const file = originalDraft.current ?? unsupportedSource.current ?? (dirty ? await fileFromEditor(editor, "dxf", name, active) : null);
+                const drawing = await editor<Awaited<ReturnType<CadFileSession["snapshot"]>>["drawing"]>({ type: "inspect" }, active);
+                checkCurrent(active);
+                return { file, drawing };
+            },
+            async prepare(file, active) {
+                checkCurrent(active);
+                return previewFile(file, active, checkCurrent);
+            },
+        };
+    }
+
+    async function previewFile(file: CadFile, active: AbortSignal, checkCurrent: (signal: AbortSignal) => void): Promise<CadCandidate> {
+        const id = ++nextFrame.current;
+        const sourceFrame = frameId.current;
+        const sourceRevision = revision.current;
+        const dispose = () => setPreview(current => current?.id === id ? null : current);
+        const previewWait = new AbortController();
+        let editor: CadRequest;
+        let warnings: string[] | undefined;
+        try {
+            editor = await new Promise<CadRequest>((resolve, reject) => {
+                active.addEventListener("abort", () => reject(active.reason), { once: true, signal: previewWait.signal });
+                setPreview({ id, onEvent(event, candidate) {
+                    if (event.type === "ready") resolve(candidate);
+                    if (event.type === "failed") reject(new Error(event.error));
+                } });
+            });
+            ({ warnings } = await editor<{ warnings?: string[] }>({ type: "open", file }, active));
+            if (warnings?.length) throw new Error(`CADCraft 试开报告问题：${warnings.join("；")}`);
+            await editor({ type: "sidebars", visible: sidebars }, active);
+            checkCurrent(active);
+        } catch (error) {
+            dispose();
+            throw error;
+        } finally {
+            previewWait.abort();
+        }
+        return {
+            dispose,
+            async deliver(mode, deliverySignal) {
+                checkCurrent(deliverySignal);
+                if (mode === "downloaded") {
+                    download(new Blob([file.bytes], { type: mime.dxf }), file.name);
+                    return;
+                }
+                if (mode === "saved") {
+                    await saveDrawing(ctx, editor, file, deliverySignal);
+                    if (deliverySignal.aborted || frameId.current !== sourceFrame || revision.current !== sourceRevision) return;
+                }
+                frameId.current = id;
+                revision.current++;
+                rememberSource(file);
+                setRequest(() => editor);
+                setFrameVersion(id);
+                setName(file.name);
+                setNotes([]);
+                setDirty(mode === "draft");
+                dispose();
+            },
+        };
+    }
 
     function toggleAgent(open: boolean) {
         focusToggle.current = true;
@@ -93,28 +171,35 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
         return { name: downloadName(baseName, format), bytes: result.bytes };
     }
 
+    function rememberSource(file: CadFile | null) {
+        originalDraft.current = file;
+        unsupportedSource.current = file && readDxfText(file.bytes) === null ? file : null;
+    }
+
     async function persist(editor: CadRequest, file: CadFile, active = signal) {
         await saveDrawing(ctx, editor, file, active);
         setName(file.name);
-        originalDraft.current = null;
+        rememberSource(file);
         setDirty(false);
     }
 
     async function storeFromEditor(editor: CadRequest, active = signal) {
         const original = originalDraft.current;
+        if (original) return persist(editor, original, active);
         setDirty(true);
         const { bytes, warnings } = await editor<{ bytes: ArrayBuffer; warnings?: string[] }>({ type: "save-dxf", name: downloadName(name, "dxf") }, active);
-        if (warnings?.length && !original) setNotes(warnings);
-        await persist(editor, original ?? { name, bytes }, active);
+        if (warnings?.length) setNotes(warnings);
+        await persist(editor, { name, bytes }, active);
     }
 
     async function exportFile(editor: CadRequest, format: CadFormat, active = signal) {
-        const file = await fileFromEditor(editor, format, name, active);
+        const file = (format === "dxf" ? originalDraft.current : null) ?? await fileFromEditor(editor, format, name, active);
         active.throwIfAborted();
         download(new Blob([file.bytes], { type: mime[format] }), file.name);
     }
 
-    function editorEvent(event: EditorEvent, editor: CadRequest) {
+    function editorEvent(id: number, event: EditorEvent, editor: CadRequest) {
+        if (frameId.current !== id) return;
         switch (event.type) {
             case "failed":
                 setReady(false);
@@ -127,6 +212,8 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
                     const result = file ? await editor<{ warnings?: string[] }>({ type: "open", file }, signal) : await editor({ type: "new" }, signal);
                     if (file) setNotes((result as { warnings?: string[] }).warnings ?? []);
                     signal.throwIfAborted();
+                    if (frameId.current !== id) return;
+                    rememberSource(file);
                     const picked = takeDrawingImport(ctx);
                     if (picked) importDrawing(editor, picked);
                     setReady(true);
@@ -134,6 +221,7 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
                 break;
             case "dirty":
                 if (event.dirty) {
+                    revision.current++;
                     originalDraft.current = null;
                     setDirty(true);
                 }
@@ -143,7 +231,7 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
                 if (!ready || !format) return;
                 if (format === "dxf") {
                     setDirty(true);
-                    void run("正在保存图纸", () => persist(editor, event.file));
+                    void run("正在保存图纸", () => persist(editor, originalDraft.current ?? event.file));
                 } else {
                     download(new Blob([event.file.bytes], { type: mime[format] }), event.file.name);
                 }
@@ -159,14 +247,16 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
             const result = await editor<{ warnings?: string[] }>({ type: "open", file: drawing }, signal);
             signal.throwIfAborted();
             setNotes(result.warnings ?? []);
-            originalDraft.current = drawing;
+            revision.current++;
+            rememberSource(drawing);
             setName(file.name);
             setDirty(true);
         });
     }
 
     function close() {
-        if (currentAction.current || agent.isRunning()) return;
+        if (currentAction.current) return;
+        agent.stop();
         if (dirty) setConfirm({ text: "当前图纸还有修改未保存到节点。离开后会丢弃这些修改。", run: onClose });
         else onClose();
     }
@@ -205,15 +295,18 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
                 <Button variant="ghost" size="icon-sm" aria-label={sidebars ? "隐藏 CAD 侧边栏" : "显示 CAD 侧边栏"} aria-pressed={sidebars} disabled={disabled}
                     onClick={() => request && void run("正在更新布局", async () => { await request({ type: "sidebars", visible: !sidebars }, signal); setSidebars(!sidebars); })}><PanelLeft /></Button>
             </div>
-            <Button className="cadcraft-editor-close" variant="ghost" size="icon-sm" aria-label="返回画布" title="返回画布" disabled={!!activity} onClick={close}><X /></Button>
+            <Button className="cadcraft-editor-close" variant="ghost" size="icon-sm" aria-label="返回画布" title="返回画布" disabled={!!busy} onClick={close}><X /></Button>
         </header>
         <div className="cadcraft-editor-body flex min-h-0 flex-1">
             <main className="relative min-w-0 flex-1 overflow-hidden" style={{ pointerEvents: agentResizing ? "none" : undefined }}>
-                <CadFrame key={frameVersion} signal={signal} locked={disabled || !!confirm} onEvent={editorEvent} />
+                {(preview ? [frameVersion, preview.id] : [frameVersion]).map(id => <CadFrame key={id} signal={signal}
+                    hidden={id !== frameVersion} locked={id !== frameVersion || disabled || !!confirm}
+                    onEvent={(event, editor) => id === preview?.id && id !== frameId.current
+                        ? preview.onEvent(event, editor) : editorEvent(id, event, editor)} />)}
                 {(!ready || loadError) && <div className="absolute inset-0 grid place-content-center justify-items-center gap-3 p-8 text-center" style={{ background: ctx.theme.canvas.background }}>
                     {loadError ? <>
                         <p role="alert">CADCraft 未能打开：{loadError}</p>
-                        <Button variant="outline" onClick={() => { setRequest(null); setLoadError(""); setSidebars(false); setFrameVersion(v => v + 1); }}>重新加载</Button>
+                        <Button variant="outline" onClick={() => { setRequest(null); setLoadError(""); setSidebars(false); frameId.current = ++nextFrame.current; setFrameVersion(frameId.current); }}>重新加载</Button>
                     </> : <><LoaderCircle className="animate-spin" aria-hidden /><span role="status">正在加载 CADCraft…</span></>}
                 </div>}
                 {(busy || error || notes.length > 0) && <div className="absolute left-2 top-2 z-10 max-w-[calc(100%-1rem)] rounded-lg border px-3 py-2 text-xs"
