@@ -5,6 +5,7 @@ import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { cadType, savedCad } from "./drawing";
 import { chooseDrawingImport, takeDrawingImport } from "./import-drawing";
 import { download } from "../editor/download";
+import { rejectPendingCadSession } from "../agent/session";
 import "../editor/editor.css";
 
 const Editor = lazy(() => import("../editor/editor"));
@@ -51,6 +52,7 @@ export const cadDrawing: CanvasNodeDefinition = {
     Panel: props => {
         const close = () => {
             takeDrawingImport(props.ctx);
+            rejectPendingCadSession(props.ctx.scope.projectId, props.ctx.node.id, new Error("CAD 编辑器已关闭"));
             props.onClose();
         };
         return <Suspense fallback={<div className="flex h-full flex-col">

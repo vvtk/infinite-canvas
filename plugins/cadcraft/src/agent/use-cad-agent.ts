@@ -50,10 +50,10 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         const failure = options.loadError || (!history.ready && history.error);
         if (failure) rejectPendingCadSession(projectId, nodeId, new Error(failure));
     }, [nodeId, options.loadError, projectId, history.ready, history.error]);
-    useEffect(() => () => {
-        const error = new Error("CAD 编辑器已关闭");
-        running.current?.abort(error);
-        rejectPendingCadSession(projectId, nodeId, error);
+    useEffect(() => {
+        const close = () => rejectPendingCadSession(projectId, nodeId, new Error("CAD 编辑器已关闭"));
+        signal.addEventListener("abort", close, { once: true });
+        return () => signal.removeEventListener("abort", close);
     }, [nodeId, projectId, signal]);
 
     async function start(text: string, delegated: boolean, caller: AbortSignal) {
