@@ -39,14 +39,14 @@ for (const file of [...engineFiles, ...licenseFiles]) {
     await writeFile(join(engineFiles.includes(file) ? upstream : dist, file), data);
 }
 const glue = join(upstream, engineFiles[0]);
-const wasm = join(upstream, engineFiles[1]);
 
 const embed = {
     name: "cadcraft-web",
     setup(builder) {
         builder.onResolve({ filter: /^cadcraft:(document|wasm)$/ }, ({ path }) => ({ path, namespace: "cadcraft" }));
-        builder.onLoad({ filter: /:wasm$/, namespace: "cadcraft" }, async () => ({
-            contents: `import path from ${JSON.stringify(wasm.replaceAll("\\", "/"))}; export default new URL(path, import.meta.url).href;`,
+        builder.onLoad({ filter: /:wasm$/, namespace: "cadcraft" }, () => ({
+            resolveDir: upstream,
+            contents: `import path from ${JSON.stringify(`./${engineFiles[1]}`)}; export default new URL(path, import.meta.url).href;`,
         }));
         builder.onLoad({ filter: /:document$/, namespace: "cadcraft" }, async () => {
             const entry = fileURLToPath(new URL("./src/editor/frame.ts", import.meta.url));
