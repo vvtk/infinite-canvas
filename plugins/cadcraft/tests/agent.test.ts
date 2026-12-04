@@ -66,3 +66,23 @@ test("画布委派仅唤起相同项目的 CAD 节点并等待结果", async () 
         assert.deepEqual(await delegateCad("cad-a", "读取图纸", scope, owner.signal), { status: "answered", summary: "读取图纸", completed: 0 });
     } finally { other(); release?.(); unregister(); owner.abort(); }
 });
+
+test("打开图纸期间取消委派可清除等待，并允许重新委派", async () => {
+    const project = new AbortController();
+    const caller = new AbortController();
+    const scope = { kind: "project", projectId: "project-cancel", signal: project.signal } as const;
+    let launches = 0;
+    let release: (() => void) | undefined;
+    const unregister = registerCadPanel(async nodeId => {
+        if (++launches === 2) {
+            release = attachCadSession({ node: { id: nodeId }, scope } as CanvasNodeContext,
+                async prompt => ({ status: "answered", summary: prompt, completed: 0 }));
+        }
+    });
+    try {
+        const pending = delegateCad("cad-a", "首次委派", scope, caller.signal);
+        caller.abort(new Error("已停止委派"));
+        await assert.rejects(pending, /已停止委派/);
+        assert.equal((await delegateCad("cad-a", "重新委派", scope, project.signal)).summary, "重新委派");
+    } finally { release?.(); unregister(); project.abort(); }
+});
