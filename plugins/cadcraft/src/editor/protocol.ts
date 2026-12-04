@@ -6,6 +6,8 @@ export type PreviewFormat = Exclude<CadFormat, "dxf">;
 export type CadFile = { name: string; bytes: ArrayBuffer };
 export type CadAction =
     | { type: "open"; file: CadFile }
+    | { type: "new" }
+    | { type: "save-dxf"; name: string }
     | { type: "theme"; theme: "light" | "dark" }
     | { type: "sidebars"; visible: boolean }
     | { type: "inspect" }
@@ -17,7 +19,6 @@ export type CadEvent =
     | { type: "failed"; error: string }
     | { type: "dirty"; dirty: boolean }
     | { type: "save"; file: CadFile }
-    | { type: "open-file" }
     | { type: "reply"; id: string; value?: unknown; error?: string };
 
 export function formatOf(name: string): CadFormat | undefined {

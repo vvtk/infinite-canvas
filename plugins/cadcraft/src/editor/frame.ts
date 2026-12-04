@@ -7,10 +7,28 @@ const api = () => (window as Window & { cadcraft: {
     request(method: string, params?: unknown): Promise<unknown>;
 } }).cadcraft;
 
+let receiveSave: ((bytes: ArrayBuffer) => void) | undefined;
+
 async function apply(action: CadAction) {
     switch (action.type) {
-        case "open":
-            return api().execute("open", { name: action.file.name, data: base64(action.file.bytes) });
+        case "open": {
+            const result = await api().execute("open", { name: action.file.name, data: base64(action.file.bytes) }) as { index: number };
+            for (let index = result.index - 1; index >= 0; index--) await api().execute("close", { index });
+            return result;
+        }
+        case "save-dxf": {
+            let bytes: ArrayBuffer | undefined;
+            receiveSave = value => { bytes = value; };
+            try {
+                const result = await api().execute("saveas", { path: action.name }) as { warnings?: string[] };
+                if (!bytes) throw new Error("CADCraft Î´·µ»Ø DXF ÎÄ¼þ");
+                return { bytes, warnings: result.warnings };
+            } finally {
+                receiveSave = undefined;
+            }
+        }
+        case "new":
+            return api().execute("new", { template: "." });
         case "theme":
             return api().execute("ui.theme", { theme: action.theme });
         case "sidebars":
@@ -38,9 +56,10 @@ function connect(event: MessageEvent) {
     canvas.addEventListener("cadcraft:dirty", event => send({ type: "dirty", dirty: (event as CustomEvent).detail.dirty }));
     canvas.addEventListener("cadcraft:save", event => {
         const { name, bytes } = (event as CustomEvent).detail;
-        if (typeof name === "string" && bytes instanceof ArrayBuffer) send({ type: "save", file: { name, bytes } }, [bytes]);
+        if (typeof name !== "string" || !(bytes instanceof ArrayBuffer)) return;
+        if (receiveSave && /\.dxf$/i.test(name)) receiveSave(bytes);
+        else send({ type: "save", file: { name, bytes } }, [bytes]);
     });
-    canvas.addEventListener("cadcraft:pick", () => send({ type: "open-file" }));
     canvas.addEventListener("cadcraft:failed", event => send({ type: "failed", error: String((event as CustomEvent).detail.error) }));
 
     port.onmessage = async ({ data }: MessageEvent<{ id: string; action: CadAction }>) => {
