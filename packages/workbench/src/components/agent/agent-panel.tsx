@@ -33,7 +33,7 @@ export function AgentPanel() {
     if (!projectId) return null;
     return (
         <motion.div
-            className="relative z-[70] flex h-full max-w-full shrink-0"
+            className="relative z-40 flex h-full max-w-full shrink-0"
             inert={!panelOpen || panelClosing}
             aria-hidden={!panelOpen || panelClosing}
             initial={{ width: 0, opacity: 0 }}

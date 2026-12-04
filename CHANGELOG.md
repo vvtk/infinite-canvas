@@ -7,6 +7,7 @@
 + [修复] 修复上传安装的 CADCraft 插件无法调整右侧 Agent 面板宽度的问题。
 + [调整] CADCraft 编辑器的关闭按钮移到右上角，与 SketchUp 查看器一致。
 + [优化] CADCraft 的模型选择器与画布 Agent 统一，显示品牌图标和独立的模型来源。
++ [修复] 画布 Agent 不再遮挡 CADCraft、SketchUp 查看器等全屏插件面板。
 
 ## v1.0.14 - 2026-12-04
 
