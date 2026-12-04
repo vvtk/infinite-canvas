@@ -77,6 +77,20 @@ test("按关键词定位原始行，保留 Windows DXF 的空格和 CRLF", async
     assert.deepEqual(io.calls[0], ["试开", file.name, readDxfText(file.bytes)?.replace("100", "200")]);
 });
 
+test("并行提交或成功后的提交不会替换已进入试开的候选", async () => {
+    const io = fixture(async ({ tools }) => {
+        await tools.cad_inspect.execute({}, signal);
+        const second = { candidate: { ...change.candidate, delivery: "saved" } };
+        const first = tools.cad_submit_dxf.execute(change, signal);
+        assert.equal((await tools.cad_submit_dxf.execute(second, signal)).ok, false);
+        assert.equal((await first).ok, true);
+        assert.equal((await tools.cad_submit_dxf.execute(second, signal)).ok, false);
+        return { text: "" };
+    });
+    assert.equal((await runCadTask({ prompt: "修改当前图纸" }, io, signal)).status, "draft");
+    assert.deepEqual(io.calls.map((call) => Array.isArray(call) ? call[0] : call), ["试开", "交付", "释放预览"]);
+});
+
 test("重复的试开失败结束本轮，禁止交付", async () => {
     const io = fixture(async ({ tools }) => {
         await tools.cad_inspect.execute({}, signal);

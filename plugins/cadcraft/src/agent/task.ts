@@ -56,6 +56,7 @@ export async function runCadTask(input: Omit<RunTextAgentInput, "signal" | "syst
     let inspected = false;
     let rejection: string | undefined;
     let blocked = false;
+    let preparing = false;
     const rejected = new Set<string>();
     let accepted: { candidate: CadCandidate; delivery: CadDelivery; checks: string } | undefined;
     const discard = () => { accepted?.candidate.dispose(); accepted = undefined; };
@@ -97,7 +98,9 @@ export async function runCadTask(input: Omit<RunTextAgentInput, "signal" | "syst
                         const active = AbortSignal.any([signal, caller]);
                         active.throwIfAborted();
                         if (blocked) return { ok: false, error: rejection!, stop: true };
-                        discard();
+                        if (accepted) return { ok: false, error: "候选 DXF 已通过校验，等待本轮交付。" };
+                        if (preparing) return { ok: false, error: "已有候选 DXF 正在校验。" };
+                        preparing = true;
                         try {
                             if (!inspected) throw new Error("请先用 cad_inspect 读取图纸摘要。");
                             const { candidate: data } = proposal.parse(value);
@@ -135,6 +138,8 @@ export async function runCadTask(input: Omit<RunTextAgentInput, "signal" | "syst
                             rejected.add(rejection);
                             runtime.onStatus?.("正在修正候选 DXF");
                             return { ok: false, error: rejection, stop: blocked };
+                        } finally {
+                            preparing = false;
                         }
                     },
                 },
