@@ -12,6 +12,7 @@
 ## 操作手册
 
 - [画布节点操作手册](/docs/canvas/canvas-node-manual)
+- [CADCraft 图纸](/docs/canvas/cadcraft)
 - [画布快捷键](/docs/canvas/canvas-shortcuts)
 
 ## 开发与数据
