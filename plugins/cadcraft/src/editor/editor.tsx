@@ -46,8 +46,12 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
     const [confirm, setConfirm] = useState<{ text: string; run(): void } | null>(null);
     const picker = useRef<HTMLInputElement>(null);
 
+    const sidebarsRef = useRef(sidebars);
+    useLayoutEffect(() => { sidebarsRef.current = sidebars; }, [sidebars]);
+
     useEffect(() => {
         if (!request) return;
+        if (sidebarsRef.current) void request({ type: "sidebars", visible: true }, signal).catch(() => {});
         const applyTheme = () => {
             const theme = document.documentElement.classList.contains("dark") ? "dark" : "light";
             void request({ type: "theme", theme }, signal).catch(() => {});
@@ -113,7 +117,6 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
             });
             ({ warnings } = await editor<{ warnings?: string[] }>({ type: "open", file }, active));
             if (warnings?.length) throw new Error(`CADCraft 试开报告问题：${warnings.join("；")}`);
-            await editor({ type: "sidebars", visible: sidebars }, active);
             checkCurrent(active);
         } catch (error) {
             dispose();
