@@ -9,6 +9,8 @@ import { download } from "./download";
 import { errorText, formatOf, mime, type CadFile, type CadFormat } from "./protocol";
 import type { CadRequest } from "./bridge";
 import { readDrawing, savedCad, saveDrawing } from "../nodes/drawing";
+import { CadAgentPanel, CadReferences } from "../agent/panel";
+import { useCadAgent } from "../agent/use-cad-agent";
 
 const formats = Object.keys(mime) as CadFormat[];
 const downloadName = (name: string, format: CadFormat) => `${name.replace(/\.dxf$/i, "")}.${format}`;
@@ -43,8 +45,16 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
         return () => observer.disconnect();
     }, [request, signal]);
 
+    const agent = useCadAgent(ctx, {
+        request: ready ? request : null, loadError,
+        canStart: () => !currentAction.current && !confirm,
+        save: active => storeFromEditor(request!, active),
+        exportFile: (format, active) => exportFile(request!, format, active),
+        onDrawingChanged() { originalDraft.current = null; setDirty(true); },
+    });
+
     async function run(label: string, action: () => Promise<void>) {
-        if (currentAction.current || signal.aborted) return;
+        if (currentAction.current || agent.isRunning() || signal.aborted) return;
         currentAction.current = true;
         setBusy(label);
         setError("");
@@ -68,6 +78,20 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
         setName(file.name);
         originalDraft.current = null;
         setDirty(false);
+    }
+
+    async function storeFromEditor(editor: CadRequest, active = signal) {
+        const original = originalDraft.current;
+        setDirty(true);
+        const { bytes, warnings } = await editor<{ bytes: ArrayBuffer; warnings?: string[] }>({ type: "save-dxf", name: downloadName(name, "dxf") }, active);
+        if (warnings?.length && !original) setNotes(warnings);
+        await persist(editor, original ?? { name, bytes }, active);
+    }
+
+    async function exportFile(editor: CadRequest, format: CadFormat, active = signal) {
+        const file = await fileFromEditor(editor, format, name, active);
+        active.throwIfAborted();
+        download(new Blob([file.bytes], { type: mime[format] }), file.name);
     }
 
     function editorEvent(event: EditorEvent, editor: CadRequest) {
@@ -120,16 +144,17 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
     }
 
     function close() {
-        if (currentAction.current) return;
+        if (currentAction.current || agent.isRunning()) return;
         if (dirty) setConfirm({ text: "当前图纸还有修改未保存到节点。离开后会丢弃这些修改。", run: onClose });
         else onClose();
     }
 
-    const disabled = !ready || !!busy;
+    const activity = busy || agent.status;
+    const disabled = !ready || !!activity;
     return <div className="flex h-full min-h-0 flex-col" style={{ background: ctx.theme.canvas.background, color: ctx.theme.node.text }}
         onKeyDown={event => { if (event.key === "Escape" && !confirm) { event.preventDefault(); close(); } }}>
         <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-1 px-2 py-1">
-            <Button variant="ghost" size="sm" onClick={close} disabled={!!busy}><ArrowLeft />返回画布</Button>
+            <Button variant="ghost" size="sm" onClick={close} disabled={!!activity}><ArrowLeft />返回画布</Button>
             <span className="mx-2 max-w-56 truncate text-sm" title={name}>{name}{dirty && " *"}</span>
             <div className="ml-auto flex flex-wrap items-center gap-1">
                 <Button variant="ghost" size="sm" disabled={disabled} onClick={() => picker.current?.click()}><FilePlus />导入 DXF</Button>
@@ -140,13 +165,7 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
                     if (dirty) setConfirm({ text: "继续导入会切换当前图纸，尚未保存到节点的修改不会进入新图纸。", run: () => importDrawing(file) });
                     else importDrawing(file);
                 }} />
-                <Button variant="ghost" size="sm" disabled={disabled} onClick={() => request && void run("正在保存图纸", async () => {
-                    const original = originalDraft.current;
-                    setDirty(true);
-                    const { bytes, warnings } = await request<{ bytes: ArrayBuffer; warnings?: string[] }>({ type: "save-dxf", name: downloadName(name, "dxf") }, signal);
-                    if (warnings?.length && !original) setNotes(warnings);
-                    await persist(request, original ?? { name, bytes });
-                })}><Save />保存到节点</Button>
+                <Button variant="ghost" size="sm" disabled={disabled} onClick={() => request && void run("正在保存图纸", () => storeFromEditor(request))}><Save />保存到节点</Button>
                 <Button variant="ghost" size="sm" disabled={disabled} onClick={() => request && void run("正在写入图片节点", async () => {
                     const image = await request<{ bytes: ArrayBuffer }>({ type: "thumbnail" }, signal);
                     const file = new File([image.bytes], downloadName(name, "png"), { type: mime.png });
@@ -155,10 +174,7 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
                 <label className="flex items-center gap-2 px-2 text-sm"><Download size={16} aria-hidden />
                     <select aria-label="导出格式" value="" disabled={disabled} className="rounded bg-transparent p-1 text-inherit disabled:opacity-50" onChange={event => {
                         const format = event.target.value as CadFormat;
-                        if (request && formats.includes(format)) void run("正在导出图纸", async () => {
-                            const file = await fileFromEditor(request, format, name);
-                            download(new Blob([file.bytes], { type: mime[format] }), file.name);
-                        });
+                        if (request && formats.includes(format)) void run("正在导出图纸", () => exportFile(request, format));
                     }}>
                         <option value="" disabled className="bg-popover text-popover-foreground">导出</option>
                         {formats.map(format => <option className="bg-popover text-popover-foreground" value={format} key={format}>{format.toUpperCase()}</option>)}
@@ -168,9 +184,9 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
                     onClick={() => request && void run("正在更新布局", async () => { await request({ type: "sidebars", visible: !sidebars }, signal); setSidebars(!sidebars); })}><PanelLeft /></Button>
             </div>
         </header>
-        <div className="flex min-h-0 flex-1">
+        <div className="flex min-h-0 flex-1 max-md:flex-col">
             <main className="relative min-w-0 flex-1 overflow-hidden" style={{ borderBlockStart: `1px solid ${ctx.theme.toolbar.border}` }}>
-                <CadFrame key={frameVersion} signal={signal} locked={!ready || !!busy || !!confirm} onEvent={editorEvent} />
+                <CadFrame key={frameVersion} signal={signal} locked={disabled || !!confirm} onEvent={editorEvent} />
                 {(!ready || loadError) && <div className="absolute inset-0 grid place-content-center justify-items-center gap-3 p-8 text-center" style={{ background: ctx.theme.canvas.background }}>
                     {loadError ? <>
                         <p role="alert">CADCraft 未能打开：{loadError}</p>
@@ -178,9 +194,11 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
                     </> : <><LoaderCircle className="animate-spin" aria-hidden /><span role="status">正在加载 CADCraft…</span></>}
                 </div>}
             </main>
+            <CadAgentPanel agent={agent} ready={!disabled && !agent.uploading} theme={ctx.theme} />
         </div>
         <footer className="flex shrink-0 flex-wrap items-center gap-3 px-3 py-2 text-xs" style={{ borderBlockStart: `1px solid ${ctx.theme.toolbar.border}` }}>
-            <div role="status" aria-live="polite">{busy || (dirty ? "有未保存的修改" : ready ? "就绪" : "等待图纸")}</div>
+            <CadReferences agent={agent} disabled={disabled} />
+            <div className="ml-auto" role="status" aria-live="polite">{activity || (dirty ? "有未保存的修改" : ready ? "就绪" : "等待图纸")}</div>
             {error && <p role="alert" className="m-0 text-destructive">{error}</p>}
             {notes.length > 0 && <details className="max-w-full"><summary>CADCraft 提示（{notes.length}）</summary><ul>{notes.map((note, index) => <li key={index}>{note}</li>)}</ul></details>}
         </footer>

@@ -129,6 +129,7 @@ export type TasksCapability = {
 
 export type GenerateTextInput = {
     prompt: string;
+    references?: { storageKey?: string; url?: string }[];
     signal?: AbortSignal;
     model?: string;
     system?: string; // 附加系统提示词(拼在宿主系统提示之后)

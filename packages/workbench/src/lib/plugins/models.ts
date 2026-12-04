@@ -82,7 +82,11 @@ export const workspaceModelMethods: ModelsCapability = {
         const signal = input.signal ? AbortSignal.any([context.signal, input.signal]) : context.signal;
         signal.throwIfAborted();
         const config = modelConfig("text", input.model);
-        const messages: AiTextMessage[] = [...(input.system === undefined ? [] : [{ role: "system" as const, content: input.system }]), { role: "user", content: input.prompt }];
+        const content: AiTextMessage["content"] = input.references?.length ? [
+            { type: "text", text: input.prompt },
+            ...input.references.map(image_url => ({ type: "image_url" as const, image_url })),
+        ] : input.prompt;
+        const messages: AiTextMessage[] = [...(input.system === undefined ? [] : [{ role: "system" as const, content: input.system }]), { role: "user", content }];
         const text = await requestImageQuestion(config, messages, delta => { signal.throwIfAborted(); input.onDelta?.(delta); }, { signal });
         signal.throwIfAborted();
         return { text };

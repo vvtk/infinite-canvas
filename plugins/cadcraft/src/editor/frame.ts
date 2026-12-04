@@ -21,7 +21,7 @@ async function apply(action: CadAction) {
             receiveSave = value => { bytes = value; };
             try {
                 const result = await api().execute("saveas", { path: action.name }) as { warnings?: string[] };
-                if (!bytes) throw new Error("CADCraft Î´·µ»Ø DXF ÎÄ¼þ");
+                if (!bytes) throw new Error("CADCraft æœªè¿”å›ž DXF æ–‡ä»¶");
                 return { bytes, warnings: result.warnings };
             } finally {
                 receiveSave = undefined;
@@ -32,7 +32,7 @@ async function apply(action: CadAction) {
         case "theme":
             return api().execute("ui.theme", { theme: action.theme });
         case "sidebars":
-            return api().request("ui.set", { show_toolsets: action.visible, show_palettes: action.visible });
+            return api().request("ui.set", { showToolsets: action.visible, showPalettes: action.visible });
         case "inspect":
             return api().request("drawing.inspect", { entities: true });
         case "file": {
