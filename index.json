@@ -1,0 +1,139 @@
+{
+  "version": 1,
+  "plugins": [
+    {
+      "name": "canvas-plugin-api-stats",
+      "title": "调用统计",
+      "versions": {
+        "1.0.0": {
+          "tarball": "packages/canvas-plugin-api-stats/1.0.0/canvas-plugin-api-stats-1.0.0.tgz",
+          "integrity": "sha512-VdZqSgesaBG+8cUjB9ey9m77ymI+EsFv2cJPJdFcMvT+V9CV/9nKzaN6X4Moo3513GSiLvfwdhFqlFupdnT/1Q==",
+          "host": ">=1.0.0 <2.0.0",
+          "pluginApi": 3
+        }
+      },
+      "description": "查看模型调用次数、成功率、耗时和聊天用量，并展开单次调用的请求参数、实际发给模型服务的请求与返回",
+      "author": "Infinite Canvas",
+      "icon": "packages/canvas-plugin-api-stats/1.0.0/icon.svg"
+    },
+    {
+      "name": "canvas-plugin-cadcraft",
+      "title": "CADCraft",
+      "versions": {
+        "1.0.0": {
+          "tarball": "packages/canvas-plugin-cadcraft/1.0.0/canvas-plugin-cadcraft-1.0.0.tgz",
+          "integrity": "sha512-oXOFQQV+jeRStz8PX+gVHK9N3WQKEi4DbOBSjqNrJFScWY+LERwyiqjCIbYI7xvtAdiXbWp7FS5QPIM41QExBA==",
+          "host": ">=1.0.0 <2.0.0",
+          "pluginApi": 3
+        }
+      },
+      "description": "在画布中编辑 DXF、保存图纸预览，并通过 CAD 专属 Agent 协助绘图。",
+      "author": "Infinite Canvas",
+      "icon": "packages/canvas-plugin-cadcraft/1.0.0/icon.svg"
+    },
+    {
+      "name": "canvas-plugin-director-desk",
+      "title": "3D 导演台",
+      "versions": {
+        "1.0.0": {
+          "tarball": "packages/canvas-plugin-director-desk/1.0.0/canvas-plugin-director-desk-1.0.0.tgz",
+          "integrity": "sha512-NGflAda3FkOhbvO1zk0gWo9CnAxZmGU403AwkaK6ZDUrKL97KjmxAl+3lJZcsHXX+RGLHqIw362Vl7/eB82ujw==",
+          "host": ">=1.0.0 <2.0.0",
+          "pluginApi": 3
+        }
+      },
+      "description": "在画布中摆放角色、规划机位，将分镜截图添加到当前画布。",
+      "author": "Infinite Canvas",
+      "icon": "packages/canvas-plugin-director-desk/1.0.0/icon.svg"
+    },
+    {
+      "name": "canvas-plugin-multi-format-renderer",
+      "title": "多格式渲染器",
+      "versions": {
+        "1.0.0": {
+          "tarball": "packages/canvas-plugin-multi-format-renderer/1.0.0/canvas-plugin-multi-format-renderer-1.0.0.tgz",
+          "integrity": "sha512-/yE51tXbmHfpeGX86Kgp4pCFNzzHJopOcrl8hrDf1UU2bOMc1oO+8ApshJxGwrQWLOCbTc0jtyhP4VhdZnwNEg==",
+          "host": ">=1.0.0 <2.0.0",
+          "pluginApi": 3
+        }
+      },
+      "description": "在画布中编辑和预览 HTML、Markdown 与 SVG 内容",
+      "author": "Infinite Canvas",
+      "icon": "packages/canvas-plugin-multi-format-renderer/1.0.0/icon.svg"
+    },
+    {
+      "name": "canvas-plugin-panorama",
+      "title": "3D 全景节点",
+      "versions": {
+        "1.0.0": {
+          "tarball": "packages/canvas-plugin-panorama/1.0.0/canvas-plugin-panorama-1.0.0.tgz",
+          "integrity": "sha512-3bLMJn/AssFVVKFjmj64QohIrlTDEpyxhwnwsXkHTGD57rhTFFTjKr9ZuBb4Rhwk1C+0d1hgVBCA1fUk2/3V2w==",
+          "host": ">=1.0.0 <2.0.0",
+          "pluginApi": 3
+        }
+      },
+      "description": "在画布中导入、生成和旋转查看 360° 全景图",
+      "author": "Infinite Canvas",
+      "icon": "packages/canvas-plugin-panorama/1.0.0/icon.svg"
+    },
+    {
+      "name": "canvas-plugin-sketchup-viewer",
+      "title": "SketchUp 查看器",
+      "versions": {
+        "1.0.2": {
+          "tarball": "packages/canvas-plugin-sketchup-viewer/1.0.2/canvas-plugin-sketchup-viewer-1.0.2.tgz",
+          "integrity": "sha512-xEtsh1aY36zmwDTwOfm74UhOQpeN/UPt59ChKm5Cq/z7NzYyDfYaejAx2q+2L3h90VLM1R7XipV2oD8srkFMWA==",
+          "host": ">=1.0.0 <2.0.0",
+          "pluginApi": 3
+        }
+      },
+      "description": "打开 SKP 或高保真 GLB 模型，保存取景缩略图并通过连线引用画面或下载原文件。",
+      "author": "Infinite Canvas",
+      "icon": "packages/canvas-plugin-sketchup-viewer/1.0.2/icon.svg"
+    },
+    {
+      "name": "canvas-plugin-themes",
+      "title": "主题",
+      "versions": {
+        "1.0.0": {
+          "tarball": "packages/canvas-plugin-themes/1.0.0/canvas-plugin-themes-1.0.0.tgz",
+          "integrity": "sha512-GmH/B3B4+c3Oa+5TtcCctTHRxucm5NSxBKeuUBpIn79ExftdUc/wK1NWw8NNBp8L10tV4Dtk6LRYc+SsF2OTaw==",
+          "host": ">=1.0.0 <2.0.0",
+          "pluginApi": 3
+        }
+      },
+      "description": "选择预设主题，调整工作台与画布配色、导航和布局",
+      "author": "Infinite Canvas",
+      "icon": "packages/canvas-plugin-themes/1.0.0/icon.svg"
+    },
+    {
+      "name": "canvas-plugin-video-edit",
+      "title": "视频剪辑",
+      "versions": {
+        "1.1.0": {
+          "tarball": "packages/canvas-plugin-video-edit/1.1.0/canvas-plugin-video-edit-1.1.0.tgz",
+          "integrity": "sha512-AzgUKny59umovlTKxOu6e/4wtGlKwRmiGYJUFHQF5HTm9N55+b2QiD6kgNXqrMiSotBPbBpBuPR401S7k5s41g==",
+          "host": ">=1.0.0 <2.0.0",
+          "pluginApi": 3
+        }
+      },
+      "description": "浏览器本地裁剪、顺序合并视频，保留剪辑配方并将 MP4 导入画布。",
+      "author": "Infinite Canvas"
+    },
+    {
+      "name": "canvas-plugin-webdav-sync",
+      "title": "WebDAV 同步",
+      "versions": {
+        "1.0.0": {
+          "tarball": "packages/canvas-plugin-webdav-sync/1.0.0/canvas-plugin-webdav-sync-1.0.0.tgz",
+          "integrity": "sha512-UeonGaqUyzkiD4ltHmzWUWBQb4DWupNjHID/uQvZMopGKamAm3I8L5HK0y3CfFe/W8gxi73s0yar8o0EFsiOWQ==",
+          "host": ">=1.0.0 <2.0.0",
+          "pluginApi": 3
+        }
+      },
+      "description": "通过 WebDAV 同步画布、资产及生成记录。",
+      "author": "Infinite Canvas",
+      "icon": "packages/canvas-plugin-webdav-sync/1.0.0/icon.svg"
+    }
+  ]
+}
