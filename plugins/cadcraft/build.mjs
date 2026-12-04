@@ -67,6 +67,6 @@ const embed = {
 };
 await buildPlugin(import.meta.url, {
     clientPlugins: [embed],
-    publicDir: new URL("../../packages/workbench/public/plugins/", import.meta.url),
+    publicDir: process.argv.includes("--package") ? undefined : new URL("../../packages/workbench/public/plugins/", import.meta.url),
     esbuild: { loader: { ".wasm": "file" } },
 });

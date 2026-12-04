@@ -12,6 +12,7 @@
 @source "../../node_modules/streamdown/dist/*.js";
 @source "../";
 @source "../../../plugin-sdk/src/ui";
+@source "../../../../plugins/cadcraft/src";
 
 @custom-variant dark (&:is(.dark *));
 
