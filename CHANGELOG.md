@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v1.0.13 - 2026-12-04
+
 + [新增] CADCraft 插件支持 DXF 编辑和缩略图、SVG／PNG／PDF 导出，以及需确认后执行写入的 CAD 专属 Agent。
 + [修复] 画布 Agent 的工具调用详情可展开查看实际参数和执行结果。
 
