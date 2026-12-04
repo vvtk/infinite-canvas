@@ -8,7 +8,7 @@ import { ArrowDownLeft, ArrowUp, ArrowUpRight, ChartPie, Gauge, ImagePlus, Squar
 import { Conversation, ConversationContent, ConversationScrollButton } from "@workbench/components/ai-elements/conversation";
 import { Message, MessageContent, MessageResponse } from "@workbench/components/ai-elements/message";
 import { Shimmer } from "@workbench/components/ai-elements/shimmer";
-import { Tool, ToolHeader } from "@workbench/components/ai-elements/tool";
+import { Tool, ToolContent, ToolHeader, ToolInput, ToolOutput } from "@workbench/components/ai-elements/tool";
 
 import { ModelPicker } from "@workbench/components/model-picker";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
@@ -122,6 +122,10 @@ export function AgentChat() {
                     {items.map((item) => item.role === "tool" ? (
                         <Tool key={item.id} className="mb-0" title={item.text}>
                             <ToolHeader type={`tool-${item.toolName}`} state={item.status === "running" ? "input-available" : item.status === "failed" ? "output-error" : "output-available"} title={toolLabels[item.toolName!] ?? "画布操作"} />
+                            <ToolContent>
+                                {item.toolInput !== undefined && item.toolInput !== null ? <ToolInput input={item.toolInput} /> : null}
+                                <ToolOutput output={item.toolOutput} />
+                            </ToolContent>
                         </Tool>
                     ) : item.role === "user" ? (
                         <Message key={item.id} from="user" className="max-w-[85%]">
