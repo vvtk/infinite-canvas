@@ -25,11 +25,17 @@
           "integrity": "sha512-oXOFQQV+jeRStz8PX+gVHK9N3WQKEi4DbOBSjqNrJFScWY+LERwyiqjCIbYI7xvtAdiXbWp7FS5QPIM41QExBA==",
           "host": ">=1.0.0 <2.0.0",
           "pluginApi": 3
+        },
+        "1.0.1": {
+          "tarball": "packages/canvas-plugin-cadcraft/1.0.1/canvas-plugin-cadcraft-1.0.1.tgz",
+          "integrity": "sha512-J5s7UqE1tHghIQYTqkybbf8Ux1sOKap4BsBrtM7iSXqrzVjUOSmLgmPf0lfVPOEK4kpmsp8Q0vDkI5rFjaYaTQ==",
+          "host": ">=1.0.0 <2.0.0",
+          "pluginApi": 3
         }
       },
       "description": "在画布中编辑 DXF、保存图纸预览，并通过 CAD 专属 Agent 协助绘图。",
       "author": "Infinite Canvas",
-      "icon": "packages/canvas-plugin-cadcraft/1.0.0/icon.svg"
+      "icon": "packages/canvas-plugin-cadcraft/1.0.1/icon.svg"
     },
     {
       "name": "canvas-plugin-director-desk",
