@@ -10,3 +10,14 @@
 右侧 Agent 默认使用当前画布文本模型，可在输入区单独选择模型、调整思考强度和添加参考图。手动选过模型后，可在模型设置中恢复跟随画布文本模型。已连到 CADCraft 节点的图像和文本也会作为参考。请使用支持工具调用的文本模型和调用方式。附带图片时，模型还需支持图像输入。点击「＋」新建对话，在「历史」切换或删除当前节点的对话。收起侧栏后可从编辑器顶部重新展开。
 
 可以直接向右侧 Agent 提问，也可以在画布 Agent 中指定 CADCraft 节点并发起委派。Agent 新建时可按主题或 API 方法名查询内置 ezdxf 说明，再由浏览器中的 ezdxf 生成文件。首次加载生成环境需要浏览器能访问 jsDelivr。修改时对当前图纸应用文本补丁。候选文件单独校验并试开。新建图纸通过后直接在编辑器中打开，明确要求时同时保存到节点。需要文件时，可在编辑器中选择「导出」。修改结果默认打开为未保存草稿，也可按要求保存或下载。校验失败或停止时，编辑器保留原草稿。Agent 可写入纯 ASCII 或 UTF-8 文本 DXF，其他编码或二进制 DXF 可读摘要，自动修改前需转换。
+
+中文 DXF 文字由插件内置的 Noto Sans SC 补字，打开旧图纸也可使用。DXF 里的文字仍可编辑。
+
+## 从源码打包
+
+在仓库根目录执行以下命令。首次构建会编译 CADCraft Web 引擎。
+
+```sh
+docker build --target cadcraft-engine --output type=local,dest=plugins/cadcraft/node_modules/.cache/cadcraft-engine .
+pnpm --dir plugins/cadcraft pack
+```

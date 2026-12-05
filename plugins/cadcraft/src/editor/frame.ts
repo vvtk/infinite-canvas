@@ -1,4 +1,4 @@
-import init from "cadcraft:bindings";
+import init, { register_cjk_font } from "cadcraft:bindings";
 import { base64, errorText, fromBase64, type CadAction, type CadEvent } from "./protocol";
 
 const canvas = document.querySelector<HTMLCanvasElement>("#cadcraft_canvas")!;
@@ -71,6 +71,12 @@ function connect(event: MessageEvent) {
         }
     };
     const started = new Promise<void>(resolve => canvas.addEventListener("cadcraft:ready", () => resolve(), { once: true }));
-    void init({ module_or_path: event.data.wasm }).then(() => started).then(() => send({ type: "ready" })).catch(error => send({ type: "failed", error: errorText(error) }));
+    void init({ module_or_path: event.data.wasm })
+        .then(() => {
+            register_cjk_font(new Uint8Array(event.data.font));
+            return started;
+        })
+        .then(() => send({ type: "ready" }))
+        .catch(error => send({ type: "failed", error: errorText(error) }));
 }
 window.addEventListener("message", connect);

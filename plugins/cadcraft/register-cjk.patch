@@ -1,0 +1,10 @@
+--- a/apps/cadcraft-web/src/main.rs
++++ b/apps/cadcraft-web/src/main.rs
+@@ -26,2 +26,7 @@
+     use cadcraft_ui_egui::{CadApp, Services};
+     use wasm_bindgen::JsCast as _;
++
++    #[wasm_bindgen::prelude::wasm_bindgen]
++    pub fn register_cjk_font(bytes: Vec<u8>) {
++        cadcraft_fonts::ttf::register("NotoSansSC.ttf", bytes);
++    }

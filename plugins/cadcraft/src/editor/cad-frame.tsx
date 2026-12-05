@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import html from "cadcraft:document";
 import wasmUrl from "cadcraft:wasm";
+import fontUrl from "cadcraft:cjk-font";
 import { connectEditor, type CadRequest } from "./bridge";
 import { errorText, type CadEvent } from "./protocol";
 
@@ -25,11 +26,14 @@ export function CadFrame({ signal, locked, hidden, onEvent }: {
         const request = connectEditor(port1, active, event => events.current(event, request));
         iframe.addEventListener("load", async () => {
             try {
-                const result = await fetch(wasmUrl, { signal: active });
-                if (!result.ok) throw new Error(`读取 CADCraft 引擎失败 (${result.status})`);
-                const wasm = await result.arrayBuffer();
+                const load = async (url: string, name: string) => {
+                    const result = await fetch(url, { signal: active });
+                    if (!result.ok) throw new Error(`读取 CADCraft ${name}失败 (${result.status})`);
+                    return result.arrayBuffer();
+                };
+                const [wasm, font] = await Promise.all([load(wasmUrl, "引擎"), load(fontUrl, "中文字体")]);
                 active.throwIfAborted();
-                iframe.contentWindow!.postMessage({ type: "cadcraft:connect", wasm }, "*", [port2, wasm]);
+                iframe.contentWindow!.postMessage({ type: "cadcraft:connect", wasm, font }, "*", [port2, wasm, font]);
             } catch (error) {
                 if (!active.aborted) events.current({ type: "failed", error: errorText(error) }, request);
             }

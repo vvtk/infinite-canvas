@@ -1,28 +1,38 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rename, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
-import { unzipSync } from "fflate";
 import { buildPlugin } from "@infinite-canvas/plugin-sdk/build";
 
-const version = "0.21.0";
-const sha256 = "196dcb94489b088079790378ee331765d7abf4738da262563ceb08019b408ee3";
-const release = `cadcraft-web-${version}`;
 const cache = fileURLToPath(new URL("./node_modules/.cache/", import.meta.url));
-const archive = join(cache, `${release}.zip`);
-await mkdir(cache, { recursive: true });
+const engine = join(cache, "cadcraft-engine");
+const dist = fileURLToPath(new URL("./dist/cadcraft-licenses/", import.meta.url));
+const glue = join(engine, "cadcraft-web.js");
+const fontName = "NotoSansSC.ttf";
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
-let bytes = await readFile(archive).catch(error => { if (error.code !== "ENOENT") throw error; });
-if (!bytes || digest(bytes) !== sha256) {
-    const response = await fetch(`https://github.com/storytold/cadcraft/releases/download/v${version}/${release}.zip`);
-    if (!response.ok) throw new Error(`下载 CADCraft Web 失败 (${response.status})`);
-    bytes = Buffer.from(await response.arrayBuffer());
-    if (digest(bytes) !== sha256) throw new Error("CADCraft Web 发行包校验失败");
-    const temp = await mkdtemp(join(cache, "download-"));
-    const downloaded = join(temp, `${release}.zip`);
-    await writeFile(downloaded, bytes);
-    await rename(downloaded, archive);
+await mkdir(cache, { recursive: true });
+await mkdir(dist, { recursive: true });
+for (const file of ["LICENSE-APACHE", "LICENSE-MIT", "ATTRIBUTION.md", "NOTICE"]) {
+    await copyFile(join(engine, file), join(dist, file)).catch(error => {
+        if (error.code !== "ENOENT") throw error;
+        throw new Error("缺少 CADCraft Web 引擎，请按 plugins/cadcraft/GUIDE.md 构建。", { cause: error });
+    });
+}
+
+const fonts = "https://raw.githubusercontent.com/google/fonts/a85815a42757630ce188fdad368c2dfc444d4773/ofl/notosanssc/";
+for (const [name, url, target, hash] of [
+    [fontName, "NotoSansSC%5Bwght%5D.ttf", cache, "a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da"],
+    ["OFL-NotoSansSC.txt", "OFL.txt", dist, "1c05c68c34f9708415aada51f17e1b0092d2cea709bf4a94cd38114f9e73d7d9"],
+]) {
+    const path = join(target, name);
+    const cached = await readFile(path).catch(error => { if (error.code !== "ENOENT") throw error; });
+    if (cached && digest(cached) === hash) continue;
+    const response = await fetch(fonts + url);
+    if (!response.ok) throw new Error(`下载 CADCraft 字体资源失败 (${response.status})`);
+    const downloaded = Buffer.from(await response.arrayBuffer());
+    if (digest(downloaded) !== hash) throw new Error(`CADCraft 字体资源校验失败：${name}`);
+    await writeFile(path, downloaded);
 }
 const wheelName = "ezdxf-1.4.5-py3-none-any.whl";
 const wheelPath = join(cache, wheelName);
@@ -35,22 +45,6 @@ if (!wheel || digest(wheel) !== wheelSha) {
     if (digest(downloaded) !== wheelSha) throw new Error("ezdxf 发行包校验失败");
     await writeFile(wheelPath, downloaded);
 }
-
-const bindingName = "cadcraft-web-ec8c5d445912783";
-const engineFiles = [`${bindingName}.js`, `${bindingName}_bg.wasm`, "snippets/eframe-d31a8450ea12dfc1/inline0.js"];
-const licenseFiles = ["LICENSE-APACHE", "LICENSE-MIT", "ATTRIBUTION.md", "NOTICE"];
-const entries = new Set([...engineFiles, ...licenseFiles].map(file => `${release}/${file}`));
-const files = unzipSync(bytes, { filter: ({ name }) => entries.has(name) });
-const upstream = join(cache, release);
-const dist = fileURLToPath(new URL("./dist/cadcraft-licenses/", import.meta.url));
-await mkdir(join(upstream, "snippets/eframe-d31a8450ea12dfc1"), { recursive: true });
-await mkdir(dist, { recursive: true });
-for (const file of [...engineFiles, ...licenseFiles]) {
-    const data = files[`${release}/${file}`];
-    if (!data) throw new Error(`CADCraft Web 发行包缺少 ${file}`);
-    await writeFile(join(engineFiles.includes(file) ? upstream : dist, file), data);
-}
-const glue = join(upstream, engineFiles[0]);
 
 const embed = {
     name: "cadcraft-web",
@@ -65,10 +59,14 @@ const embed = {
             const path = fileURLToPath(new URL("./src/agent/ezdxf-worker.js", import.meta.url));
             return { contents: await readFile(path, "utf8"), loader: "text", watchFiles: [path] };
         });
-        builder.onResolve({ filter: /^cadcraft:(document|wasm)$/ }, ({ path }) => ({ path, namespace: "cadcraft" }));
+        builder.onResolve({ filter: /^cadcraft:(document|wasm|cjk-font)$/ }, ({ path }) => ({ path, namespace: "cadcraft" }));
         builder.onLoad({ filter: /:wasm$/, namespace: "cadcraft" }, () => ({
-            resolveDir: upstream,
-            contents: `import path from ${JSON.stringify(`./${engineFiles[1]}`)}; export default new URL(path, import.meta.url).href;`,
+            resolveDir: engine,
+            contents: `import path from ${JSON.stringify("./cadcraft-web_bg.wasm")}; export default new URL(path, import.meta.url).href;`,
+        }));
+        builder.onLoad({ filter: /:cjk-font$/, namespace: "cadcraft" }, () => ({
+            resolveDir: cache,
+            contents: `export { default } from ${JSON.stringify(`./${fontName}`)};`,
         }));
         builder.onLoad({ filter: /:document$/, namespace: "cadcraft" }, async () => {
             const entry = fileURLToPath(new URL("./src/editor/frame.ts", import.meta.url));
@@ -90,5 +88,5 @@ const embed = {
 await buildPlugin(import.meta.url, {
     clientPlugins: [embed],
     publicDir: process.argv.includes("--package") ? undefined : new URL("../../packages/workbench/public/plugins/", import.meta.url),
-    esbuild: { loader: { ".wasm": "file", ".whl": "file" } },
+    esbuild: { loader: { ".wasm": "file", ".whl": "file", ".ttf": "file" } },
 });

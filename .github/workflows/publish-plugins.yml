@@ -20,6 +20,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm lint:plugins
+      - name: Build CADCraft Web engine
+        run: docker build --target cadcraft-engine --output type=local,dest=plugins/cadcraft/node_modules/.cache/cadcraft-engine .
       - name: Build and pack release plugins
         run: |
           mkdir -p artifacts
