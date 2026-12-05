@@ -10,7 +10,7 @@ export type CadAction =
     | { type: "save-dxf"; name: string }
     | { type: "theme"; theme: "light" | "dark" }
     | { type: "sidebars"; visible: boolean }
-    | { type: "inspect" }
+    | { type: "inspect"; entities?: boolean }
     | { type: "file"; format: CadFormat }
     | { type: "thumbnail" };
 export type CadEvent =

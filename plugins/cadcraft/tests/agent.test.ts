@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CanvasNodeContext, RunTextAgentInput } from "@infinite-canvas/plugin-sdk";
-import { runCadTask, type CadDelivery } from "../src/agent/task";
+import { runCadTask, type CadCandidate, type CadDelivery } from "../src/agent/task";
 import { encodeDxf, readDxfText } from "../src/agent/dxf";
 import { attachCadSession, delegateCad, registerCadPanel } from "../src/agent/session";
 
@@ -20,9 +20,10 @@ function fixture(runAgent: Run, file = original) {
             return encodeDxf(text.replace("100", "300"));
         },
         async snapshot() { return { file, drawing: { entityCount: 1 } }; },
-        async prepare(candidate: typeof original) {
+        async prepare(candidate: typeof original): Promise<CadCandidate> {
             calls.push(["试开", candidate.name, readDxfText(candidate.bytes)]);
             return {
+                loaded: { space: "Model", counts: { Line: 1, Text: 2 } },
                 async deliver(mode: CadDelivery) { calls.push(["交付", mode, candidate]); },
                 dispose() { calls.push("释放预览"); },
             };
@@ -44,11 +45,14 @@ for (const mode of ["draft", "saved"] as const) {
             assert.equal(tools.cad_submit_dxf.inputSchema.safeParse({ candidate: { ...candidate, delivery: "downloaded" } }).success, false);
             const result = await tools.cad_submit_dxf.execute({ candidate }, signal);
             assert.equal(result.ok, true);
+            assert.ok(result.ok && result.result && typeof result.result === "object" && "loaded" in result.result);
+            assert.deepEqual(result.result.loaded, { space: "Model", counts: { Line: 1, Text: 2 } });
             assert.equal(io.calls.length, 2);
             return { text: "已生成图纸" };
         });
         const result = await runCadTask({ prompt: "新建图纸" }, io, signal);
         assert.equal(result.status, mode);
+        assert.match(result.summary, /单行文字 2 个，多行文字 0 个。字形显示需在画布中核对。/);
         const file = { name: "新图.dxf", bytes: encodeDxf(text.replace("100", "300")) };
         assert.deepEqual(io.calls, [["生成", recipe, 4], ["试开", file.name, readDxfText(file.bytes)], ["交付", mode, file], "释放预览"]);
     });
@@ -136,7 +140,7 @@ test("节点写入失败时不返回已保存结果", async () => {
     });
     io.prepare = async file => {
         assert.equal(file.bytes, original.bytes);
-        return { async deliver() { throw new Error("节点写入失败"); }, dispose() { io.calls.push("释放预览"); } };
+        return { loaded: { space: "Model", counts: {} }, async deliver() { throw new Error("节点写入失败"); }, dispose() { io.calls.push("释放预览"); } };
     };
     await assert.rejects(runCadTask({ prompt: "保存当前图纸" }, io, signal), /节点写入失败/);
     assert.deepEqual(io.calls, ["释放预览"]);

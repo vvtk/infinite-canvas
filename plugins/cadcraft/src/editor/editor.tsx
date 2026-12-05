@@ -106,7 +106,7 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
         const dispose = () => setPreview(current => current?.id === id ? null : current);
         const previewWait = new AbortController();
         let editor: CadRequest;
-        let warnings: string[] | undefined;
+        let loaded: CadCandidate["loaded"];
         try {
             editor = await new Promise<CadRequest>((resolve, reject) => {
                 active.addEventListener("abort", () => reject(active.reason), { once: true, signal: previewWait.signal });
@@ -115,8 +115,10 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
                     if (event.type === "failed") reject(new Error(event.error));
                 } });
             });
-            ({ warnings } = await editor<{ warnings?: string[] }>({ type: "open", file }, active));
+            const { warnings } = await editor<{ warnings?: string[] }>({ type: "open", file }, active);
             if (warnings?.length) throw new Error(`CADCraft 试开报告问题：${warnings.join("；")}`);
+            const { space, counts } = await editor<CadCandidate["loaded"]>({ type: "inspect", entities: false }, active);
+            loaded = { space, counts };
             checkCurrent(active);
         } catch (error) {
             dispose();
@@ -126,6 +128,7 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
         }
         return {
             dispose,
+            loaded,
             async deliver(mode, deliverySignal) {
                 checkCurrent(deliverySignal);
                 if (mode === "downloaded") {

@@ -24,11 +24,12 @@ const system = `你是 CADCraft 专属 Agent。只处理当前画布节点的 DX
 新建先用 cad_ezdxf_docs 查询配方与所需方法，再用 cad_submit_dxf 提交新建候选。recipe 是 ezdxf 生成步骤的 JSON 数组字符串，units 指定单位。宿主用 ezdxf 生成完整文件。补丁中的 renameLayer 在请求仅涉及图层更名时填入旧名和新名，其他情况下为 null。
 只有本轮任务明确要求新建、修改、保存或下载时才提交候选文件。单独保存或下载当前图纸用 current。缺少关键尺寸或有多个匹配目标时先询问。只读问题直接回答。
 新建 DXF 校验通过后直接载入浏览器编辑器。新建默认用 draft，只有明确要求保存到节点时才用 saved。修改图纸默认用 draft，明确要求下载 DXF 或保存到节点时分别用 downloaded 或 saved。
-候选校验失败时根据错误调整，所有补丁仍以同一份原始输入为准。校验成功后结束工具调用。简述候选图纸的实际变化，宿主会追加交付回执。不要声称已保存或下载。`;
+候选校验失败时根据错误调整，所有补丁仍以同一份原始输入为准。校验成功后结束工具调用。简述候选图纸的实际变化，宿主会追加交付回执。不要声称已保存或下载。工具返回的 loaded 是 CADCraft 试开后对当前空间的统计。文字实体数量不能证明字形可见，也不能用来推断未显示的原因。仅在有文件或回读依据时说明具体修改。`;
 
 export type CadDelivery = z.infer<typeof delivery>;
 export type CadAgentResult = { summary: string; status: "answered" | CadDelivery };
 export type CadCandidate = {
+    loaded: { space: string; counts: Record<string, number> };
     deliver(mode: CadDelivery, signal: AbortSignal): Promise<void>;
     dispose(): void;
 };
@@ -103,7 +104,7 @@ export async function runCadTask(input: Omit<RunTextAgentInput, "signal" | "syst
                     },
                 },
                 cad_submit_dxf: {
-                    description: "提交 ezdxf 新建配方，校验通过后直接打开图纸。修改已有图纸时，提交基于原始文件的精确行补丁。返回结构校验和 CADCraft 试开结果。宿主在本轮结束后交付。",
+                    description: "提交 ezdxf 新建配方，校验通过后直接打开图纸。修改已有图纸时，提交基于原始文件的精确行补丁。返回结构校验和 CADCraft 试开后当前空间的实体统计。宿主在本轮结束后交付。",
                     inputSchema: proposal,
                     async execute(value, caller) {
                         const active = AbortSignal.any([signal, caller]);
@@ -143,7 +144,7 @@ export async function runCadTask(input: Omit<RunTextAgentInput, "signal" | "syst
                             accepted = { candidate, delivery: data.delivery, checks };
                             active.throwIfAborted();
                             rejection = undefined;
-                            return { ok: true, result: { name, checks, before: before && count(before), after: count(parsed) } };
+                            return { ok: true, result: { name, checks, before: before && count(before), after: count(parsed), loaded: candidate.loaded } };
                         } catch (error) {
                             discard();
                             active.throwIfAborted();
@@ -169,7 +170,9 @@ export async function runCadTask(input: Omit<RunTextAgentInput, "signal" | "syst
         const { candidate, delivery: mode, checks } = accepted;
         runtime.onStatus?.("正在交付 DXF");
         await candidate.deliver(mode, signal);
-        return { status: mode, summary: [output.text.trim(), checks, receipts[mode]].filter(Boolean).join("\n") };
+        const { space, counts } = candidate.loaded;
+        const readback = `CADCraft 试开回读（${space}）：单行文字 ${counts.Text ?? 0} 个，多行文字 ${counts.MText ?? 0} 个。字形显示需在画布中核对。`;
+        return { status: mode, summary: [output.text.trim(), checks, readback, receipts[mode]].filter(Boolean).join("\n") };
     } finally {
         discard();
     }

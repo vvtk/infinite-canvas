@@ -3,6 +3,7 @@
 ## Unreleased
 
 + [调整] CADCraft Agent 新建图纸时查询 ezdxf 用法，生成 DXF 并在校验后直接打开图纸。
++ [修复] CADCraft Agent 试开后回读 CAD 实体统计，并在交付时报告当前空间的单行和多行文字数量。
 + [修复] CADCraft 网页编辑器补充简体中文字体，避免 DXF 上的中文标注显示为方框。
 + [优化] CADCraft 节点隐藏底部文件名，图纸预览等比铺满节点。
 

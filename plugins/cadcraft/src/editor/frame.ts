@@ -34,7 +34,7 @@ async function apply(action: CadAction) {
         case "sidebars":
             return api().request("ui.set", { showToolsets: action.visible, showPalettes: action.visible });
         case "inspect":
-            return api().request("drawing.inspect", { entities: true });
+            return api().request("drawing.inspect", { entities: action.entities ?? true });
         case "file": {
             const result = await api().execute("document.bytes", { format: action.format }) as { data: string; warnings?: string[] };
             return { bytes: fromBase64(result.data), warnings: result.warnings };
