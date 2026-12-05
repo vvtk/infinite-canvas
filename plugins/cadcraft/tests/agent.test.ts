@@ -15,6 +15,10 @@ function fixture(runAgent: Run, file = original) {
     return {
         calls,
         runAgent,
+        async generateDxf(recipe: string, units: number) {
+            calls.push(["生成", recipe, units]);
+            return encodeDxf(text.replace("100", "300"));
+        },
         async snapshot() { return { file, drawing: { entityCount: 1 } }; },
         async prepare(candidate: typeof original) {
             calls.push(["试开", candidate.name, readDxfText(candidate.bytes)]);
@@ -29,18 +33,22 @@ function fixture(runAgent: Run, file = original) {
 const change = { candidate: { kind: "patch", hunks: [{ line: 14, before: "100\n", after: "200\n" }], renameLayer: null, delivery: "draft" } };
 
 for (const mode of ["draft", "saved", "downloaded"] as const) {
-    test(`CAD Agent 校验完整 DXF 后按任务交付 ${mode}`, async () => {
+    test(`CAD Agent 查询说明书，以 ezdxf 生成并校验后交付 ${mode}`, async () => {
+        const recipe = '[{"target":"modelspace","method":"add_line","args":[[0,0],[300,0]]}]';
         const io = fixture(async ({ tools }) => {
             await tools.cad_inspect.execute({}, signal);
-            const result = await tools.cad_submit_dxf.execute({ candidate: { kind: "new", name: "新图", text: text.replace("100", "300"), delivery: mode } }, signal);
+            const manual = await tools.cad_ezdxf_docs.execute({ query: "add_line" }, signal);
+            assert.equal(manual.ok, true);
+            assert.match(JSON.stringify(manual), /add_line\(start, end\)/);
+            const result = await tools.cad_submit_dxf.execute({ candidate: { kind: "new", name: "新图", units: "mm", recipe, delivery: mode } }, signal);
             assert.equal(result.ok, true);
-            assert.equal(io.calls.length, 1);
+            assert.equal(io.calls.length, 2);
             return { text: "已生成图纸" };
         });
         const result = await runCadTask({ prompt: "新建图纸" }, io, signal);
         assert.equal(result.status, mode);
         const file = { name: "新图.dxf", bytes: encodeDxf(text.replace("100", "300")) };
-        assert.deepEqual(io.calls, [["试开", file.name, readDxfText(file.bytes)], ["交付", mode, file], "释放预览"]);
+        assert.deepEqual(io.calls, [["生成", recipe, 4], ["试开", file.name, readDxfText(file.bytes)], ["交付", mode, file], "释放预览"]);
     });
 }
 

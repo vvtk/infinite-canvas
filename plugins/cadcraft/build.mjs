@@ -24,6 +24,18 @@ if (!bytes || digest(bytes) !== sha256) {
     await writeFile(downloaded, bytes);
     await rename(downloaded, archive);
 }
+const wheelName = "ezdxf-1.4.5-py3-none-any.whl";
+const wheelPath = join(cache, wheelName);
+const wheelSha = "70a79ec7d40990f60453e3c87ffe9f668907ee061cf6f4c0a3794d032ec2b40e";
+const wheel = await readFile(wheelPath).catch(error => { if (error.code !== "ENOENT") throw error; });
+if (!wheel || digest(wheel) !== wheelSha) {
+    const response = await fetch(`https://files.pythonhosted.org/packages/fb/d7/9f420747a1edf562cabff228f8d1f7a16530ad021ea6f84c775ca15dec9b/${wheelName}`);
+    if (!response.ok) throw new Error(`下载 ezdxf 失败 (${response.status})`);
+    const downloaded = Buffer.from(await response.arrayBuffer());
+    if (digest(downloaded) !== wheelSha) throw new Error("ezdxf 发行包校验失败");
+    await writeFile(wheelPath, downloaded);
+}
+
 const bindingName = "cadcraft-web-ec8c5d445912783";
 const engineFiles = [`${bindingName}.js`, `${bindingName}_bg.wasm`, "snippets/eframe-d31a8450ea12dfc1/inline0.js"];
 const licenseFiles = ["LICENSE-APACHE", "LICENSE-MIT", "ATTRIBUTION.md", "NOTICE"];
@@ -43,6 +55,16 @@ const glue = join(upstream, engineFiles[0]);
 const embed = {
     name: "cadcraft-web",
     setup(builder) {
+        builder.onResolve({ filter: /^cadcraft:ezdxf-wheel$/ }, () => ({ path: "ezdxf-wheel", namespace: "cadcraft" }));
+        builder.onLoad({ filter: /^ezdxf-wheel$/, namespace: "cadcraft" }, () => ({
+            resolveDir: cache,
+            contents: `import path from ${JSON.stringify(`./${wheelName}`)}; export default new URL(path, import.meta.url).href;`,
+        }));
+        builder.onResolve({ filter: /^cadcraft:ezdxf-worker$/ }, () => ({ path: "ezdxf-worker", namespace: "cadcraft" }));
+        builder.onLoad({ filter: /^ezdxf-worker$/, namespace: "cadcraft" }, async () => {
+            const path = fileURLToPath(new URL("./src/agent/ezdxf-worker.js", import.meta.url));
+            return { contents: await readFile(path, "utf8"), loader: "text", watchFiles: [path] };
+        });
         builder.onResolve({ filter: /^cadcraft:(document|wasm)$/ }, ({ path }) => ({ path, namespace: "cadcraft" }));
         builder.onLoad({ filter: /:wasm$/, namespace: "cadcraft" }, () => ({
             resolveDir: upstream,
@@ -68,5 +90,5 @@ const embed = {
 await buildPlugin(import.meta.url, {
     clientPlugins: [embed],
     publicDir: process.argv.includes("--package") ? undefined : new URL("../../packages/workbench/public/plugins/", import.meta.url),
-    esbuild: { loader: { ".wasm": "file" } },
+    esbuild: { loader: { ".wasm": "file", ".whl": "file" } },
 });

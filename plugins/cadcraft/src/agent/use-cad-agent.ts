@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import type { CanvasNodeContext, RunTextAgentInput } from "@infinite-canvas/plugin-sdk";
 import { errorText } from "../editor/protocol";
 import { attachCadSession, rejectPendingCadSession } from "./session";
+import { generateDxf } from "./generate-dxf";
 import { runCadTask, type CadFileSession } from "./task";
 import { useCadHistory, type Turn } from "./use-cad-history";
 
@@ -83,6 +84,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
                 onDelta: reply => { if (!active.aborted) setLiveText(reply); },
             }, {
                 ...session,
+                generateDxf,
                 runAgent: input => {
                     if (!ctx.models.runTextAgent) throw new Error("请更新画布以使用 CAD Agent 工具调用。");
                     return ctx.models.runTextAgent(input);
