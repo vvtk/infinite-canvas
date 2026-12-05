@@ -8,6 +8,7 @@ import { useCadHistory, type Turn } from "./use-cad-history";
 
 type RefImage = NonNullable<RunTextAgentInput["references"]>[number];
 type Reference = { id: string; name: string; image?: RefImage; preview?: string; text?: string };
+type Upload = Reference & { image: { storageKey: string }; preview: string };
 
 export function useCadAgent(ctx: CanvasNodeContext, options: {
     ready: boolean;
@@ -25,7 +26,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     const [prompt, setPrompt] = useState("");
     const [status, setStatus] = useState("");
     const [liveText, setLiveText] = useState("");
-    const [uploads, setUploads] = useState<Reference[]>([]);
+    const [uploads, setUploads] = useState<Upload[]>([]);
     const [uploading, setUploading] = useState(false);
     const [referenceError, setReferenceError] = useState("");
     const running = useRef<AbortController | null>(null);
@@ -57,6 +58,11 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         return () => signal.removeEventListener("abort", close);
     }, [nodeId, projectId, signal]);
 
+    function releasePreview(url: string) {
+        URL.revokeObjectURL(url);
+        urls.current.delete(url);
+    }
+
     async function start(text: string, delegated: boolean, caller: AbortSignal) {
         if (!options.ready) throw new Error("CADCraft 图纸尚未就绪");
         if (running.current || uploading || !options.canStart()) throw new Error("CADCraft 有正在执行的任务");
@@ -65,12 +71,23 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         const active = AbortSignal.any([signal, caller, controller.signal]);
         active.throwIfAborted();
         running.current = controller;
-        const id = crypto.randomUUID();
-        const entry: Turn = { id, prompt: text, delegated };
-        setPendingTurn(entry);
+        const entry: Turn = { id: crypto.randomUUID(), prompt: text, delegated };
+        let accepted = delegated;
+        if (delegated) setPendingTurn(entry);
         setLiveText("");
-        setStatus("正在分析图纸");
+        setStatus(delegated ? "正在分析图纸" : "正在保存消息");
         try {
+            if (!delegated) {
+                if (uploads.length) entry.images = uploads.map(({ name, image }) => ({ name, storageKey: image.storageKey }));
+                if (!await history.record(entry, "submit")) throw new Error("CAD 消息尚未保存");
+                accepted = true;
+                setPrompt("");
+                setUploads([]);
+                setReferenceError("");
+                for (const upload of uploads) releasePreview(upload.preview);
+                setStatus("正在分析图纸");
+            }
+            active.throwIfAborted();
             const session = options.openSession();
             const context = turns.flatMap((turn): NonNullable<RunTextAgentInput["history"]> => turn.result ? [
                 { role: "user", content: turn.prompt },
@@ -93,13 +110,13 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             }, active);
             if (!signal.aborted) {
                 setPendingTurn(null);
-                await history.record({ ...entry, result });
+                await history.record({ ...entry, result }, "finish");
             }
             return result;
         } catch (error) {
-            if (!signal.aborted) {
+            if (accepted && !signal.aborted) {
                 setPendingTurn(null);
-                await history.record({ ...entry, error: active.aborted ? "任务已停止。" : errorText(error) });
+                await history.record({ ...entry, error: active.aborted ? "任务已停止。" : errorText(error) }, "finish");
             }
             throw error;
         } finally {
@@ -119,7 +136,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     }, [nodeId, projectId, ready, signal]);
 
     async function addFiles(files: File[]) {
-        if (!files.length || uploading) return;
+        if (!files.length || uploading || running.current) return;
         setUploading(true);
         setReferenceError("");
         try {
@@ -142,6 +159,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         models, model, selectedModel, setModel, reasoningEffort, setReasoningEffort, prompt, setPrompt,
         turns: pendingTurn ? [...turns, pendingTurn] : turns,
         history, status, liveText, references, uploading, referenceError,
+        images: ctx.images, signal,
         async selectChat(id: string | null) {
             if (running.current || !await history.select(id)) return false;
             setPrompt("");
@@ -151,13 +169,13 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         stop: () => running.current?.abort(new Error("用户停止了 CAD 任务")),
         submit() {
             const text = prompt.trim();
-            if (!text || running.current || uploading || !ready || !history.canWrite() || !options.canStart() || signal.aborted) return;
-            setPrompt("");
+            if (!text || running.current || uploading || !ready || !history.canSend || !history.canWrite() || !options.canStart() || signal.aborted) return;
             void start(text, false, signal).catch(() => {});
         },
         addFiles,
         removeUpload(ref: Reference) {
-            if (ref.preview) { URL.revokeObjectURL(ref.preview); urls.current.delete(ref.preview); }
+            if (running.current) return;
+            if (ref.preview) releasePreview(ref.preview);
             setUploads(list => list.filter(item => item.id !== ref.id));
         },
     };
