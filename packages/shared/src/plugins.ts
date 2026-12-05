@@ -4,7 +4,7 @@ import { maxSatisfying, satisfies } from "semver";
 export const DEFAULT_PLUGIN_REGISTRY = "https://raw.githubusercontent.com/basketikun/infinite-canvas/plugins-dist-v1/index.json";
 /** 宿主提供的插件 API 版本；插件版本声明的 pluginApi 必须与之相等才可安装。 */
 export const PLUGIN_API_VERSION = 3;
-export const PLUGIN_PACKAGE_MAX_BYTES = 30 * 1024 * 1024;
+export const PLUGIN_PACKAGE_MAX_BYTES = 50 * 1024 * 1024;
 
 const entrySchema = z.string().regex(/^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[^\\]+\.(?:m?js)$/);
 // data、files 是插件数据目录，不能作为插件目录名。
@@ -107,7 +107,7 @@ export const pluginErrorMessages = {
     PLUGIN_INCOMPATIBLE: "这个插件暂时没有适配当前软件版本的版本，请更新软件后再安装。",
     PLUGIN_DOWNLOAD_FAILED: "无法获取插件，请检查下载源地址和网络后重试。",
     PLUGIN_INSTALL_FAILED: "插件安装未完成，请检查插件名称、版本和下载源后重试。",
-    PLUGIN_PACKAGE_TOO_LARGE: "插件包超过 30 MB，请精简素材后重试。",
+    PLUGIN_PACKAGE_TOO_LARGE: `插件包超过 ${PLUGIN_PACKAGE_MAX_BYTES / (1024 * 1024)} MB，请精简素材后重试。`,
     PLUGIN_PACKAGE_INVALID: "无法读取插件包，请确认上传的是 pnpm pack 生成的 .tgz 文件。",
     PLUGIN_LOAD_FAILED: "插件启动失败，请停用后重新启用，或更新插件。",
     PLUGIN_NOT_FOUND: "插件已不可用，请重新安装。",

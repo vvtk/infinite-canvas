@@ -172,7 +172,7 @@ export function ConfigPlugins({ signal }: { signal: AbortSignal }) {
                 event.target.value = "";
                 if (file) uploadPackage(file);
             }} />
-            <Button variant="outline" title="支持 .tgz 插件文件，最大 30 MB" disabled={Boolean(busy.install)} onClick={() => uploadInput.current?.click()}><Upload className="size-4" />上传插件包</Button>
+            <Button variant="outline" title={`支持 .tgz 插件文件，最大 ${PLUGIN_PACKAGE_MAX_BYTES / (1024 * 1024)} MB`} disabled={Boolean(busy.install)} onClick={() => uploadInput.current?.click()}><Upload className="size-4" />上传插件包</Button>
         </div>
                 <PluginMarket key={sourceRevision} />
             </TabsContent>
