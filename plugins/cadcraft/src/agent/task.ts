@@ -9,7 +9,7 @@ const delivery = z.enum(["draft", "downloaded", "saved"]);
 const hunk = z.object({ line: z.number().int().positive(), before: z.string().min(1), after: z.string() }).strict();
 const rename = z.object({ from: z.string().min(1), to: z.string().min(1) }).strict();
 const proposal = z.object({ candidate: z.discriminatedUnion("kind", [
-    z.object({ kind: z.literal("new"), name: z.string().trim().min(1), units: z.enum(["unitless", "mm", "cm", "m", "in", "ft"]), recipe: z.string().min(1), delivery }).strict(),
+    z.object({ kind: z.literal("new"), name: z.string().trim().min(1), units: z.enum(["unitless", "mm", "cm", "m", "in", "ft"]), recipe: z.string().min(1), delivery: z.enum(["draft", "saved"]) }).strict(),
     z.object({ kind: z.literal("patch"), hunks: z.array(hunk).nonempty(), renameLayer: rename.nullable(), delivery }).strict(),
     z.object({ kind: z.literal("current"), delivery: z.enum(["downloaded", "saved"]) }).strict(),
 ]) }).strict();
@@ -23,7 +23,7 @@ const system = `你是 CADCraft 专属 Agent。只处理当前画布节点的 DX
 先用 cad_inspect 读取当前草稿摘要。修改用 cad_read_dxf 按行号或原文关键词读取，再提交针对原始行号的补丁。改一行时 before 与 after 只填行内文字，直接复制读取结果的 text 作 before，系统沿用原始换行。多行补丁须用返回的 text 和 ending 拼出精确原文，插入时用相邻行作为原文。保留空格，不要重写无关部分。
 新建先用 cad_ezdxf_docs 查询配方与所需方法，再用 cad_submit_dxf 提交新建候选。recipe 是 ezdxf 生成步骤的 JSON 数组字符串，units 指定单位。宿主用 ezdxf 生成完整文件。补丁中的 renameLayer 在请求仅涉及图层更名时填入旧名和新名，其他情况下为 null。
 只有本轮任务明确要求新建、修改、保存或下载时才提交候选文件。单独保存或下载当前图纸用 current。缺少关键尺寸或有多个匹配目标时先询问。只读问题直接回答。
-默认 delivery 为 draft。仅在本轮任务明确要求下载 DXF 或保存到节点时分别使用 downloaded 或 saved。
+新建 DXF 校验通过后直接载入浏览器编辑器。新建默认用 draft，只有明确要求保存到节点时才用 saved。修改图纸默认用 draft，明确要求下载 DXF 或保存到节点时分别用 downloaded 或 saved。
 候选校验失败时根据错误调整，所有补丁仍以同一份原始输入为准。校验成功后结束工具调用。简述候选图纸的实际变化，宿主会追加交付回执。不要声称已保存或下载。`;
 
 export type CadDelivery = z.infer<typeof delivery>;
@@ -103,7 +103,7 @@ export async function runCadTask(input: Omit<RunTextAgentInput, "signal" | "syst
                     },
                 },
                 cad_submit_dxf: {
-                    description: "提交 ezdxf 新建配方。修改已有图纸时，提交基于原始文件的精确行补丁。返回结构校验和 CADCraft 试开结果。宿主在本轮结束后交付。",
+                    description: "提交 ezdxf 新建配方，校验通过后直接打开图纸。修改已有图纸时，提交基于原始文件的精确行补丁。返回结构校验和 CADCraft 试开结果。宿主在本轮结束后交付。",
                     inputSchema: proposal,
                     async execute(value, caller) {
                         const active = AbortSignal.any([signal, caller]);

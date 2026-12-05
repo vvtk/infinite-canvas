@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-+ [调整] CADCraft Agent 新建图纸时查询 ezdxf 用法并生成经过校验的 DXF 文件。
++ [调整] CADCraft Agent 新建图纸时查询 ezdxf 用法，生成 DXF 并在校验后直接打开图纸。
 
 ## v1.0.17 - 2026-12-05
 

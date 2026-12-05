@@ -32,7 +32,7 @@ function fixture(runAgent: Run, file = original) {
 
 const change = { candidate: { kind: "patch", hunks: [{ line: 14, before: "100\n", after: "200\n" }], renameLayer: null, delivery: "draft" } };
 
-for (const mode of ["draft", "saved", "downloaded"] as const) {
+for (const mode of ["draft", "saved"] as const) {
     test(`CAD Agent 查询说明书，以 ezdxf 生成并校验后交付 ${mode}`, async () => {
         const recipe = '[{"target":"modelspace","method":"add_line","args":[[0,0],[300,0]]}]';
         const io = fixture(async ({ tools }) => {
@@ -40,7 +40,9 @@ for (const mode of ["draft", "saved", "downloaded"] as const) {
             const manual = await tools.cad_ezdxf_docs.execute({ query: "add_line" }, signal);
             assert.equal(manual.ok, true);
             assert.match(JSON.stringify(manual), /add_line\(start, end\)/);
-            const result = await tools.cad_submit_dxf.execute({ candidate: { kind: "new", name: "新图", units: "mm", recipe, delivery: mode } }, signal);
+            const candidate = { kind: "new", name: "新图", units: "mm", recipe, delivery: mode };
+            assert.equal(tools.cad_submit_dxf.inputSchema.safeParse({ candidate: { ...candidate, delivery: "downloaded" } }).success, false);
+            const result = await tools.cad_submit_dxf.execute({ candidate }, signal);
             assert.equal(result.ok, true);
             assert.equal(io.calls.length, 2);
             return { text: "已生成图纸" };
