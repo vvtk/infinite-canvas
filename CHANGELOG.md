@@ -3,6 +3,7 @@
 ## Unreleased
 
 + [调整] CADCraft Agent 新建图纸时查询 ezdxf 用法，生成 DXF 并在校验后直接打开图纸。
++ [优化] CADCraft 节点隐藏底部文件名，图纸预览等比铺满节点。
 
 ## v1.0.17 - 2026-12-05
 

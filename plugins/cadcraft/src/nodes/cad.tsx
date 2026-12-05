@@ -13,7 +13,6 @@ const Editor = lazy(() => import("../editor/editor"));
 function DrawingCard({ ctx }: CanvasNodeContentProps) {
     const { images, scope, node, theme } = ctx;
     const storageKey = node.metadata?.storageKey;
-    const name = savedCad(node)?.name;
     const [preview, setPreview] = useState<{ key: string; url: string }>();
     const url = preview?.key === storageKey ? preview?.url : undefined;
     useEffect(() => {
@@ -32,15 +31,14 @@ function DrawingCard({ ctx }: CanvasNodeContentProps) {
             if (objectUrl) URL.revokeObjectURL(objectUrl);
         };
     }, [images, scope.signal, storageKey]);
-    return <div className="flex size-full min-w-0 flex-col overflow-hidden" style={{ color: theme.node.text }}>
-        {url ? <button type="button" aria-label="打开 CADCraft" className="min-h-0 flex-1" onClick={event => { if (event.detail === 0) ctx.openPanel(); }}>
-            <img src={url} alt="图纸缩略图" draggable={false} className="size-full object-contain" onError={() => setPreview(undefined)} />
-        </button> : <div className="grid flex-1 place-content-center justify-items-center gap-3" style={{ color: theme.node.muted }}>
-            <Box size={28} aria-hidden />
-            <Button type="button" variant="ghost" onPointerDown={event => event.stopPropagation()} onMouseDown={event => event.stopPropagation()}
-                onClick={event => { event.stopPropagation(); ctx.openPanel(); }}>打开 CADCraft</Button>
-        </div>}
-        {name && <p className="m-0 truncate px-3 py-2 text-xs" title={name}>{name}</p>}
+    if (url) return <button type="button" aria-label="打开 CADCraft" className="size-full" onClick={event => { if (event.detail === 0) ctx.openPanel(); }}>
+        <img src={url} alt="图纸缩略图" draggable={false} className="size-full object-cover" onError={() => setPreview(undefined)} />
+    </button>;
+
+    return <div className="grid size-full place-content-center justify-items-center gap-3" style={{ color: theme.node.muted }}>
+        <Box size={28} aria-hidden />
+        <Button type="button" variant="ghost" onPointerDown={event => event.stopPropagation()} onMouseDown={event => event.stopPropagation()}
+            onClick={event => { event.stopPropagation(); ctx.openPanel(); }}>打开 CADCraft</Button>
     </div>;
 }
 
