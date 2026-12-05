@@ -9,7 +9,7 @@ const cache = fileURLToPath(new URL("./node_modules/.cache/", import.meta.url));
 const engine = join(cache, "cadcraft-engine");
 const dist = fileURLToPath(new URL("./dist/cadcraft-licenses/", import.meta.url));
 const glue = join(engine, "cadcraft-web.js");
-const fontName = "NotoSansSC.ttf";
+const fontName = "NotoSansCJKsc-Regular.otf";
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 await mkdir(cache, { recursive: true });
 await mkdir(dist, { recursive: true });
@@ -20,10 +20,11 @@ for (const file of ["LICENSE-APACHE", "LICENSE-MIT", "ATTRIBUTION.md", "NOTICE"]
     });
 }
 
-const fonts = "https://raw.githubusercontent.com/google/fonts/a85815a42757630ce188fdad368c2dfc444d4773/ofl/notosanssc/";
+const fonts = "https://raw.githubusercontent.com/notofonts/noto-cjk/523d033d6cb47f4a80c58a35753646f5c3608a78/";
+// Use a static Regular font so the renderer does not pick the variable font's Thin default.
 for (const [name, url, target, hash] of [
-    [fontName, "NotoSansSC%5Bwght%5D.ttf", cache, "a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da"],
-    ["OFL-NotoSansSC.txt", "OFL.txt", dist, "1c05c68c34f9708415aada51f17e1b0092d2cea709bf4a94cd38114f9e73d7d9"],
+    [fontName, `Sans/OTF/SimplifiedChinese/${fontName}`, cache, "2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b"],
+    ["OFL-NotoSansSC.txt", "LICENSE", dist, "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2"],
 ]) {
     const path = join(target, name);
     const cached = await readFile(path).catch(error => { if (error.code !== "ENOENT") throw error; });
@@ -88,5 +89,5 @@ const embed = {
 await buildPlugin(import.meta.url, {
     clientPlugins: [embed],
     publicDir: process.argv.includes("--package") ? undefined : new URL("../../packages/workbench/public/plugins/", import.meta.url),
-    esbuild: { loader: { ".wasm": "file", ".whl": "file", ".ttf": "file" } },
+    esbuild: { loader: { ".wasm": "file", ".whl": "file", ".otf": "file" } },
 });
