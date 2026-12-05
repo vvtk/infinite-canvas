@@ -185,11 +185,13 @@ export const tasks = defineCapability<TasksCapability>({
     },
 });
 
+const reasoningEffort = z.enum(["auto", "low", "medium", "high", "xhigh"]);
+const agentSettings = z.object({ contextWindow: z.number().int().positive().optional(), reasoningEffort: reasoningEffort.optional(), autoCompact: z.boolean().optional() }).strict();
 const textInput = z.object({
     ...generationInput,
     references: z.array(z.object({ storageKey: z.string().min(1).optional(), url: z.string().min(1).optional() }).strict().refine(ref => ref.storageKey || ref.url)).optional(),
     system: z.string().optional(),
-    reasoningEffort: z.enum(["auto", "low", "medium", "high", "xhigh"]).optional(),
+    reasoningEffort: reasoningEffort.optional(),
     onDelta: z.custom<(text: string) => void>((value) => typeof value === "function").optional(),
 }).strict();
 const textResult = z.object({ text: z.string() });
@@ -217,12 +219,25 @@ export const models = defineCapability<ModelsCapability>({
             input: textInput,
             output: textResult,
         },
+        getTextAgentSettings: {
+            input: z.object({ model: z.string() }).strict(),
+            output: agentSettings.extend({ reasoningEffort, gemini: z.boolean() }).optional(),
+        },
+        setTextAgentSettings: {
+            input: z.object({ model: z.string(), patch: agentSettings }).strict(),
+            output: z.void(),
+        },
         runTextAgent: {
             input: textInput.extend({
                 history: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string() }).strict()).optional(),
-                tools: z.record(z.string().regex(/^[a-zA-Z0-9_-]+$/), textAgentTool).refine(tools => Object.keys(tools).length > 0),
+                context: z.object({ summary: z.string().optional(), tokens: z.number().nonnegative().optional() }).strict().optional(),
+                compactContext: z.boolean().optional(),
+                tools: z.record(z.string().regex(/^[a-zA-Z0-9_-]+$/), textAgentTool),
+            }).refine(input => input.compactContext || Object.keys(input.tools).length > 0),
+            output: textResult.extend({
+                contextTokens: z.number().nonnegative().optional(),
+                compaction: z.object({ summary: z.string(), keptTurns: z.number().int().nonnegative() }).optional(),
             }),
-            output: textResult,
         },
     },
 });

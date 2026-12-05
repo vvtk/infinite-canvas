@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { CanvasNodeContext, RunTextAgentInput } from "@infinite-canvas/plugin-sdk";
+import type { CanvasNodeContext, RunTextAgentInput, RunTextAgentResult } from "@infinite-canvas/plugin-sdk";
 import { errorText } from "../editor/protocol";
 import { attachCadSession, rejectPendingCadSession } from "./session";
 import { generateDxf } from "./generate-dxf";
 import { runCadTask, type CadFileSession } from "./task";
-import { useCadHistory, type Turn } from "./use-cad-history";
+import { useCadHistory, type Turn, type ThreadContext } from "./use-cad-history";
 
 type RefImage = NonNullable<RunTextAgentInput["references"]>[number];
 type Reference = { id: string; name: string; image?: RefImage; preview?: string; text?: string };
@@ -22,7 +22,9 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     const [pendingTurn, setPendingTurn] = useState<Turn | null>(null);
     const turns = history.active?.turns ?? [];
     const [model, setModel] = useState("");
-    const [reasoningEffort, setReasoningEffort] = useState<RunTextAgentInput["reasoningEffort"]>();
+    const [, refreshSettings] = useState(0);
+    const [settingsError, setSettingsError] = useState("");
+    const [compactNotice, setCompactNotice] = useState("");
     const [prompt, setPrompt] = useState("");
     const [status, setStatus] = useState("");
     const [liveText, setLiveText] = useState("");
@@ -43,6 +45,46 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     }).concat(uploads);
     const models = ctx.models.listModels({ capability: "text" });
     const selectedModel = model || ctx.models.defaultModel({ capability: "text" });
+    const settings = ctx.models.getTextAgentSettings?.({ model: selectedModel });
+    const storedContext = history.active?.context;
+    const boundary = storedContext?.throughTurnId ? turns.findIndex(turn => turn.id === storedContext.throughTurnId) : -1;
+    const contextTurns = turns.slice(boundary + 1).filter(turn => turn.result);
+    const contextMessages = (): NonNullable<RunTextAgentInput["history"]> => contextTurns.flatMap(turn => [
+        { role: "user", content: turn.prompt },
+        { role: "assistant", content: turn.result!.summary },
+    ]);
+
+    function updatedContext(result: RunTextAgentResult, sentTurns: Turn[]): ThreadContext {
+        const compressed = result.compaction;
+        const lastCovered = compressed && sentTurns[sentTurns.length - compressed.keptTurns - 1];
+        return {
+            model: selectedModel,
+            tokens: result.contextTokens,
+            summary: compressed?.summary ?? storedContext?.summary,
+            throughTurnId: lastCovered?.id ?? storedContext?.throughTurnId,
+        };
+    }
+
+    async function compact() {
+        if (!ctx.models.runTextAgent || running.current || uploading || !history.canSend || !history.canWrite() || contextTurns.length <= 2 || signal.aborted) return;
+        const controller = new AbortController();
+        const active = AbortSignal.any([signal, controller.signal]);
+        running.current = controller;
+        setCompactNotice("");
+        setStatus("正在压缩上下文");
+        try {
+            const result = await ctx.models.runTextAgent({ prompt: "", tools: {}, model: selectedModel, history: contextMessages(), context: { summary: storedContext?.summary }, compactContext: true, signal: active });
+            active.throwIfAborted();
+            if (!result.compaction) throw new Error("CAD 对话上下文压缩失败，请重试。");
+            const saved = await history.saveContext(updatedContext(result, contextTurns));
+            if (saved && !signal.aborted) setCompactNotice("已总结较早内容，保留最近两轮原文。完整聊天记录仍可查看。");
+        } catch (error) {
+            if (!signal.aborted) setCompactNotice(active.aborted ? "已停止压缩上下文。" : errorText(error));
+        } finally {
+            running.current = null;
+            if (!signal.aborted) setStatus("");
+        }
+    }
 
     useEffect(() => {
         const previewUrls = urls.current;
@@ -74,6 +116,8 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         const entry: Turn = { id: crypto.randomUUID(), prompt: text, delegated };
         let accepted = delegated;
         if (delegated) setPendingTurn(entry);
+        let nextContext: ThreadContext | undefined;
+        setCompactNotice("");
         setLiveText("");
         setStatus(delegated ? "正在分析图纸" : "正在保存消息");
         try {
@@ -89,28 +133,30 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             }
             active.throwIfAborted();
             const session = options.openSession();
-            const context = turns.flatMap((turn): NonNullable<RunTextAgentInput["history"]> => turn.result ? [
-                { role: "user", content: turn.prompt },
-                { role: "assistant", content: turn.result.summary },
-            ] : []);
+            const contextTokens = storedContext?.model === selectedModel ? storedContext?.tokens : undefined;
             const material = references.flatMap(ref => ref.text ? [{ title: ref.name, text: ref.text }] : []);
             const result = await runCadTask({
                 prompt: material.length ? `参考文本：${JSON.stringify(material)}\n用户任务：${text}` : text,
-                history: context,
-                references: references.flatMap(ref => ref.image ? [ref.image] : []), model: model || undefined, reasoningEffort,
+                history: contextMessages(), context: { summary: storedContext?.summary, tokens: contextTokens },
+                references: references.flatMap(ref => ref.image ? [ref.image] : []), model: selectedModel,
                 onDelta: reply => { if (!active.aborted) setLiveText(reply); },
             }, {
                 ...session,
                 generateDxf,
-                runAgent: input => {
+                runAgent: async input => {
                     if (!ctx.models.runTextAgent) throw new Error("请更新画布以使用 CAD Agent 工具调用。");
-                    return ctx.models.runTextAgent(input);
+                    const reply = await ctx.models.runTextAgent(input);
+                    nextContext = updatedContext(reply, [...contextTurns, entry]);
+                    return reply;
                 },
                 onStatus: setStatus,
             }, active);
             if (!signal.aborted) {
                 setPendingTurn(null);
-                await history.record({ ...entry, result }, "finish");
+                const saved = await history.record({ ...entry, result }, "finish", nextContext);
+                if (saved && !signal.aborted && nextContext && nextContext.throughTurnId !== storedContext?.throughTurnId) {
+                    setCompactNotice("已总结较早内容，保留最近两轮原文。完整聊天记录仍可查看。");
+                }
             }
             return result;
         } catch (error) {
@@ -156,13 +202,27 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     }
 
     return {
-        models, model, selectedModel, setModel, reasoningEffort, setReasoningEffort, prompt, setPrompt,
+        models, model, selectedModel, setModel, prompt, setPrompt,
+        settings, settingsError, compactNotice, compact, canCompact: contextTurns.length > 2 && history.canSend && !uploading,
+        refreshSettings: () => refreshSettings(revision => revision + 1),
+        async updateSettings(patch: Parameters<typeof ctx.models.setTextAgentSettings>[0]["patch"]) {
+            if (!ctx.models.setTextAgentSettings || !selectedModel || running.current) return;
+            setSettingsError("");
+            try {
+                const write = ctx.models.setTextAgentSettings({ model: selectedModel, patch });
+                refreshSettings(revision => revision + 1);
+                await write;
+            } catch {
+                if (!signal.aborted) setSettingsError("模型设置尚未保存，请检查连接后重试。");
+            }
+        },
         turns: pendingTurn ? [...turns, pendingTurn] : turns,
         history, status, liveText, references, uploading, referenceError,
         images: ctx.images, signal,
         async selectChat(id: string | null) {
             if (running.current || !await history.select(id)) return false;
             setPrompt("");
+            setCompactNotice("");
             return true;
         },
         isRunning: () => Boolean(running.current),

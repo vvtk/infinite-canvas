@@ -92,7 +92,17 @@ test("工作区模型契约无需画布，单对象调用保留本次取消与�
         listModels: () => [{ value: "configured", label: "已配置模型" }], defaultModel: () => "configured",
         generateImage: async () => ({ images: ["image"] }), generateVideo: async () => ({ url: "video", mimeType: "video/mp4" }),
         submitVideo: async (input) => { assert.equal(input.workId, task.workId); return { kind: "accepted", handle: task }; },
-        runTextAgent: async ({ tools, signal, history, onDelta }) => {
+        getTextAgentSettings: () => ({ reasoningEffort: "auto", gemini: false }),
+        setTextAgentSettings: async ({ model, patch }) => {
+            assert.equal(model, "configured");
+            assert.deepEqual(patch, { contextWindow: undefined });
+        },
+        runTextAgent: async ({ tools, signal, history, onDelta, compactContext, context }) => {
+            if (compactContext) {
+                assert.equal(context?.summary, "旧摘要");
+                assert.deepEqual(tools, {});
+                return { text: "", compaction: { summary: "新摘要", keptTurns: 2 } };
+            }
             assert.equal(signal, invocation.signal);
             assert.equal(history?.[0].content, "上次回复");
             assert.ok(tools.read.inputSchema.safeParse({}).success);
@@ -117,6 +127,11 @@ test("工作区模型契约无需画布，单对象调用保留本次取消与�
         tools: { read: { description: "读图", inputSchema: z.object({}), execute: async () => ({ ok: true, result: "图纸" }) } },
     }), { text: "读图完成" });
     assert.deepEqual(deltas, ["增量", "正在读图"]);
+    assert.deepEqual(handle.getTextAgentSettings({ model: "configured" }), { reasoningEffort: "auto", gemini: false });
+    await handle.setTextAgentSettings({ model: "configured", patch: { contextWindow: undefined } });
+    assert.deepEqual(await handle.runTextAgent({ prompt: "", tools: {}, context: { summary: "旧摘要" }, compactContext: true }), {
+        text: "", compaction: { summary: "新摘要", keptTurns: 2 },
+    });
     assert.equal(models.methods.runTextAgent.input.safeParse({ prompt: "问题", tools: {} }).success, false);
     assert.equal(models.methods.runTextAgent.input.safeParse({
         prompt: "问题", tools: { read: { description: "读图", inputSchema: {}, execute: () => {} } },

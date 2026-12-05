@@ -563,6 +563,56 @@ test("插件 Agent 将工具结果送回模型，并在停止时拦截同轮排�
     assert.deepEqual(calls, ["read", "write"]);
 });
 
+test("插件 Agent 复用模型设置并压缩上下文，保留最近两轮", async (t) => {
+    const { defaultConfig, channelWrites, useConfigStore } = await import("../src/stores/use-config-store");
+    const previousConfig = useConfigStore.getState().config;
+    const model = "group::writer";
+    useConfigStore.setState({ config: { ...defaultConfig, textModel: model, channels: [{ id: "channel", name: "测试", baseUrl: "https://model.invalid", groups: [{ id: "group", name: "组", apiKey: "test", models: [{ name: "writer", capability: "text", scriptId: "openai-chat-text" }] }] }] } });
+    t.after(() => useConfigStore.setState({ config: previousConfig }));
+    t.mock.method(channelWrites, "save", async () => {});
+    const handle = pluginRegistry.getCapability(points.models, workspaceBinding)!;
+    await handle.setTextAgentSettings({ model, patch: { contextWindow: 200000, reasoningEffort: "high", autoCompact: true } });
+    assert.deepEqual(handle.getTextAgentSettings({ model }), { contextWindow: 200000, reasoningEffort: "high", autoCompact: true, gemini: false });
+    let summaries = 0;
+    let replies = 0;
+    t.mock.method(modelRuntime.models, "fetchText", async (_config, _protocol, _url, init: RequestInit) => {
+        const body = JSON.parse(String(init.body));
+        if (!body.stream) {
+            summaries++;
+            assert.match(JSON.stringify(body.messages.at(-1)), /旧目标/);
+            assert.doesNotMatch(JSON.stringify(body.messages.at(-1)), /刚完成|当前请求/);
+            return Response.json({ id: "summary", object: "chat.completion", model: "writer", created: 1,
+                choices: [{ index: 0, message: { role: "assistant", content: "旧目标的摘要" }, finish_reason: "stop" }],
+                usage: { prompt_tokens: 100, completion_tokens: 8, total_tokens: 108 },
+            });
+        }
+        replies++;
+        assert.match(JSON.stringify(body.messages), /旧目标的摘要/);
+        assert.match(JSON.stringify(body.messages), /刚完成/);
+        assert.match(JSON.stringify(body.messages), /当前请求/);
+        const chunk = (delta: object, finish_reason: string | null) => `data: ${JSON.stringify({ id: "reply", object: "chat.completion.chunk", model: "writer", created: 1, choices: [{ index: 0, delta, finish_reason }], usage: { prompt_tokens: 160, completion_tokens: 5, total_tokens: 165 } })}\n\n`;
+        return new Response(chunk({ content: "继续" }, null) + chunk({}, "stop") + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
+    });
+    const history = [
+        { role: "user" as const, content: "旧目标".repeat(100) },
+        { role: "assistant" as const, content: "旧结果".repeat(100) },
+        { role: "user" as const, content: "刚完成" },
+        { role: "assistant" as const, content: "已完成" },
+    ];
+    const manual = await handle.runTextAgent({ model, prompt: "", tools: {}, compactContext: true, history: [...history, { role: "user", content: "当前请求" }] });
+    assert.match(manual.compaction?.summary ?? "", /旧目标的摘要/);
+    assert.equal(manual.compaction?.keptTurns, 2);
+    assert.equal(replies, 0);
+    const auto = await handle.runTextAgent({ model, prompt: "当前请求", history, context: { tokens: 160000 },
+        tools: { read: { description: "读图", inputSchema: z.object({}), execute: async () => ({ ok: true, result: null }) } },
+    });
+    assert.equal(summaries, 2);
+    assert.equal(replies, 1);
+    assert.equal(auto.text, "继续");
+    assert.equal(auto.compaction?.keptTurns, 2);
+    assert.equal(auto.contextTokens, 165);
+});
+
 test("浏览器从 npm 解析版本、验证包与完整性；失败保留原安装", async (t) => {
     assert.equal(pluginPackageSchema.safeParse({ ...pkg, infiniteCanvas: { ...pkg.infiniteCanvas, id: "plugin-manager" } }).success, false);
     const metadata = { ...pkg, infiniteCanvas: { ...pkg.infiniteCanvas, icon: "icon.svg", readme: "GUIDE.md" } };

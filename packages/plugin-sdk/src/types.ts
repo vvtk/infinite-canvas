@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import type { ReasoningEffort } from "@infinite-canvas/shared/model-execution";
+import type { AgentModelSettings, ReasoningEffort } from "@infinite-canvas/shared/model-execution";
 // 插件公共契约。画布、模型与插件公共类型引用 shared。
 import type { AnchorHTMLAttributes, ComponentType, ReactElement, ReactNode } from "react";
 import type { ModelCapability, ModelOption } from "@infinite-canvas/shared/models";
@@ -155,8 +155,18 @@ export type TextAgentTool = {
 
 export type RunTextAgentInput = GenerateTextInput & {
     history?: { role: "user" | "assistant"; content: string }[];
+    /** 提供时同时返回本轮上下文用量和压缩结果。 */
+    context?: { summary?: string; tokens?: number };
+    /** 仅总结 history，不新增用户消息或执行工具。 */
+    compactContext?: boolean;
     /** 工具在当前插件的客户端作用域执行；stop 禁止本轮尚未执行的工具。 */
     tools: Record<string, TextAgentTool>;
+};
+
+export type TextAgentSettings = AgentModelSettings & { reasoningEffort: ReasoningEffort; gemini: boolean };
+export type RunTextAgentResult = GenerateTextResult & {
+    contextTokens?: number;
+    compaction?: { summary: string; keptTurns: number };
 };
 
 /** 工作区模型服务；取消信号来自取得能力时的作用域绑定。 */
@@ -165,7 +175,9 @@ export type ModelsCapability = {
     generateVideo: (input: GenerateVideoInput, context: CapabilityCallContext) => Promise<GenerateVideoResult>;
     submitVideo: (input: SubmitVideoInput, context: CapabilityCallContext) => Promise<SubmitVideoResult>;
     generateText: (input: GenerateTextInput, context: CapabilityCallContext) => Promise<GenerateTextResult>;
-    runTextAgent: (input: RunTextAgentInput, context: CapabilityCallContext) => Promise<GenerateTextResult>;
+    runTextAgent: (input: RunTextAgentInput, context: CapabilityCallContext) => Promise<RunTextAgentResult>;
+    getTextAgentSettings: (input: { model: string }, context: CapabilityCallContext) => TextAgentSettings | undefined;
+    setTextAgentSettings: (input: { model: string; patch: AgentModelSettings }, context: CapabilityCallContext) => Promise<void>;
     listModels: (input: { capability?: ModelCapability }, context: CapabilityCallContext) => ReadonlySnapshot<ModelOption[]>;
     defaultModel: (input: { capability: ModelCapability }, context: CapabilityCallContext) => string;
 };

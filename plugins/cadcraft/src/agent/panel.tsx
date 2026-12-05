@@ -1,12 +1,12 @@
-import { FileText, History, Image, ImagePlus, MessageSquare, PanelRightClose, Plus, Settings2, Trash2, X } from "lucide-react";
-import { useEffect, useId, useRef, useState, type CSSProperties, type Ref } from "react";
+import { FileText, History, Image, ImagePlus, MessageSquare, PanelRightClose, Plus, Trash2, X } from "lucide-react";
+import { useEffect, useRef, useState, type CSSProperties, type Ref } from "react";
 import type { CanvasTheme } from "@infinite-canvas/plugin-sdk";
 import { AgentComposer, AgentEmptyChat, AgentEmptyHistory, AgentHistoryRow, AgentPanelAction, AgentPanelTabs, AgentPrompt, AgentResizeHandle, AgentSend, agentComposerModel, agentComposerToolbar, agentHistoryList } from "@infinite-canvas/plugin-sdk/ui/agent-panel";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@infinite-canvas/plugin-sdk/ui/dialog";
 import { ModelPickerControl, modelOptionDisplay } from "@infinite-canvas/plugin-sdk/ui/model-picker";
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@infinite-canvas/plugin-sdk/ui/select";
+import { AgentModelSettingsPopover } from "@infinite-canvas/plugin-sdk/ui/agent-model-settings";
 import type { CadAgent } from "./use-cad-agent";
 import type { TurnImage } from "./use-cad-history";
 
@@ -16,14 +16,6 @@ const tabs = [
 ] as const;
 const suggestions = ["概括当前图纸的主要内容和图层", "检查当前图纸中的尺寸和布局", "按我的尺寸要求绘制一个矩形"];
 const dateFormat = new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeStyle: "medium" });
-const effortOptions = [
-    { value: "default", label: "使用当前设置" },
-    { value: "auto", label: "自动" },
-    { value: "low", label: "低" },
-    { value: "medium", label: "中" },
-    { value: "high", label: "高" },
-] as const;
-
 function ReferenceImage({ name, src, size }: { name: string; src?: string; size: string }) {
     const [failed, setFailed] = useState<string>();
     if (!src || failed === src) return <span className={`flex items-center justify-center ${size}`} role="img" aria-label={`参考图不可用：${name}`} title={name}>
@@ -71,7 +63,6 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
     const picker = useRef<HTMLInputElement>(null);
     const historyList = useRef<HTMLDivElement>(null);
     const focusHistory = useRef(false);
-    const effortId = useId();
     const threadId = agent.history.active?.id;
     const busy = Boolean(agent.status);
     const modelOptions = new Map(agent.models.map(option => [option.value, modelOptionDisplay(option)] as const));
@@ -82,7 +73,7 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
     useEffect(() => { if (busy) setTab("chat"); }, [busy]);
     useEffect(() => {
         if (open && tab === "chat") end.current?.scrollIntoView({ block: "nearest" });
-    }, [open, tab, threadId, agent.turns.length, agent.status, agent.liveText]);
+    }, [open, tab, threadId, agent.turns.length, agent.status, agent.liveText, agent.compactNotice]);
     useEffect(() => {
         if (!focusHistory.current || agent.history.saving) return;
         focusHistory.current = false;
@@ -132,6 +123,7 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
                     {turn.error && <p className="m-0 wrap-anywhere px-1 text-destructive" role="alert">{turn.error}</p>}
                 </div>)}
                 {agent.liveText && <div className="whitespace-pre-wrap wrap-anywhere leading-7">{agent.liveText}</div>}
+                {agent.compactNotice && <p role="status" className="m-0 px-1 text-xs text-muted-foreground">{agent.compactNotice}</p>}
                 {agent.status && <p className="m-0 px-1 text-xs text-muted-foreground" role="status">{agent.status}</p>}
                 <div ref={end} />
             </div>}
@@ -140,6 +132,7 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
             {agent.history.error}<Button type="button" size="xs" variant="ghost" disabled={agent.history.saving} onClick={() => void agent.history.retry()}>重试聊天记录</Button>
         </p>}
         {tab === "chat" && <div className="shrink-0 px-3 pb-3">
+            {agent.settingsError && <p role="alert" className="mb-2 text-xs text-destructive">{agent.settingsError}</p>}
             {(agent.referenceError || agent.uploading) && <p role="status" className="mb-2 text-xs" style={{ color: theme.node.muted }}>{agent.uploading ? "正在添加图片…" : agent.referenceError}</p>}
             <AgentComposer theme={theme}
                 onDragOver={event => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
@@ -168,24 +161,14 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
                 <div className={agentComposerToolbar}>
                     <input ref={picker} type="file" accept="image/*" multiple hidden onChange={event => { referenceInput(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
                     <Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label="添加参考图" title="添加参考图，也可粘贴或拖入" disabled={uploadDisabled} onClick={() => picker.current?.click()}><ImagePlus className="size-4" /></Button>
-                    <Popover>
-                        <PopoverTrigger asChild><Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label="助手模型设置" title="思考强度" disabled={busy || (!agent.models.length && !agent.model)}><Settings2 className="size-4" /></Button></PopoverTrigger>
-                        <PopoverContent side="top" align="start" aria-label="助手模型设置" className="agent-settings-card generation-workspace-controls workbench-dialog" onKeyDown={event => event.stopPropagation()}>
-                            <div className="flex items-center justify-between gap-3">
-                                <label htmlFor={effortId} className="text-sm">思考强度</label>
-                                <Select value={agent.reasoningEffort ?? "default"} onValueChange={value => {
-                                    const option = effortOptions.find(option => option.value === value);
-                                    agent.setReasoningEffort(option?.value === "default" ? undefined : option?.value);
-                                }}>
-                                    <SelectTrigger id={effortId} className="agent-settings-field w-32"><SelectValue /></SelectTrigger>
-                                    <SelectContent position="popper" align="start" className="agent-settings-options workbench-dialog">{effortOptions.map(option => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
-                                </Select>
-                            </div>
-                            {agent.model && <PopoverClose asChild>
-                                <Button variant="ghost" size="sm" onClick={() => agent.setModel("")}>跟随画布文本模型</Button>
-                            </PopoverClose>}
-                        </PopoverContent>
-                    </Popover>
+                    <AgentModelSettingsPopover key={open ? agent.selectedModel : null} settings={agent.settings} theme={theme} open={open}
+                        busy={busy || agent.history.saving} canCompact={agent.canCompact}
+                        update={patch => void agent.updateSettings(patch)} onCompact={() => void agent.compact()}
+                        onOpenChange={visible => { if (visible) agent.refreshSettings(); }}>
+                        {agent.model && <PopoverClose asChild>
+                            <Button variant="ghost" size="sm" disabled={busy} onClick={() => agent.setModel("")}>跟随画布文本模型</Button>
+                        </PopoverClose>}
+                    </AgentModelSettingsPopover>
                     <div className="min-w-0 flex-1"><ModelPickerControl className={agentComposerModel} disabled={busy} value={agent.selectedModel} onChange={agent.setModel}
                         options={[...modelOptions.keys()]} label={value => modelOptions.get(value)?.name ?? value} description={value => modelOptions.get(value)?.description ?? ""} /></div>
                     <AgentSend running={busy && !agent.history.saving} disabled={agent.history.saving || (!busy && (!ready || !agent.history.canSend || !agent.prompt.trim()))} onClick={busy ? agent.stop : agent.submit} />

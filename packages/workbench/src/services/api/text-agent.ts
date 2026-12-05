@@ -116,8 +116,10 @@ export async function runTextAgent(protocol: TextAgentProtocol, args: RunPluginA
             const contextTokens = steps.length ? usage?.inputTokens !== undefined && usage.outputTokens !== undefined ? usage.inputTokens + usage.outputTokens : undefined : args.contextTokens;
             if (config.agentSettings?.contextWindow && config.agentSettings.autoCompact !== false && contextTokens !== undefined && contextTokens >= config.agentSettings.contextWindow * 0.8) {
                 const history = args.mapAgentStepMessages?.(messages, false) ?? messages;
-                const compacted = await compactAgentContext(summaryModel, history, args);
-                return { messages: args.mapAgentStepMessages?.(compacted, true) ?? compacted };
+                if (history.filter(message => message.role === "user").length > 2) {
+                    const compacted = await compactAgentContext(summaryModel, history, args);
+                    return { messages: args.mapAgentStepMessages?.(compacted, true) ?? compacted };
+                }
             }
             if (args.mapAgentStepMessages) return { messages: args.mapAgentStepMessages(messages, true) };
         },

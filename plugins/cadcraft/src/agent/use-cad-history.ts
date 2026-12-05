@@ -4,7 +4,8 @@ import type { CadAgentResult } from "./task";
 
 export type TurnImage = { name: string; storageKey: string };
 export type Turn = { id: string; prompt: string; delegated: boolean; images?: TurnImage[]; result?: CadAgentResult; error?: string };
-type Thread = { id: string; updatedAt: number; turns: Turn[] };
+export type ThreadContext = { model: string; tokens?: number; summary?: string; throughTurnId?: string };
+type Thread = { id: string; updatedAt: number; turns: Turn[]; context?: ThreadContext };
 type History = { activeId: string | null; threads: Thread[] };
 type WriteMode = "submit" | "finish";
 
@@ -76,7 +77,12 @@ export function useCadHistory(ctx: CanvasNodeContext) {
             const threads = history.threads.filter(thread => thread.id !== id);
             return persist({ activeId: history.activeId === id ? threads[0]?.id ?? null : history.activeId, threads });
         },
-        record(turn: Turn, mode: WriteMode) {
+        saveContext(context: ThreadContext) {
+            const saved = current.current;
+            if (!saved?.activeId) return Promise.resolve(false);
+            return persist({ ...saved, threads: saved.threads.map(thread => thread.id === saved.activeId ? { ...thread, context } : thread) }, "finish");
+        },
+        record(turn: Turn, mode: WriteMode, context?: ThreadContext) {
             const saved = current.current;
             if (!saved) return Promise.resolve(false);
             const thread = saved.threads.find(item => item.id === saved.activeId);
@@ -84,7 +90,7 @@ export function useCadHistory(ctx: CanvasNodeContext) {
             const index = turns.findIndex(item => item.id === turn.id);
             if (index === -1) turns.push(turn);
             else turns[index] = turn;
-            const next = { id: thread?.id ?? crypto.randomUUID(), updatedAt: Date.now(), turns };
+            const next = { id: thread?.id ?? crypto.randomUUID(), updatedAt: Date.now(), turns, context: context ?? thread?.context };
             return persist({ activeId: next.id, threads: [next, ...saved.threads.filter(item => item.id !== next.id)] }, mode);
         },
     };

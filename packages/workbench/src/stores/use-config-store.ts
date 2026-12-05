@@ -382,6 +382,24 @@ export async function importChannelCredentials({ baseUrl, apiKey }: ChannelImpor
     }
 }
 
+export function getTextAgentSettings(config: AiConfig, value: string) {
+    const model = findGroupModel(config, value)?.model;
+    if (!model) return undefined;
+    return { ...model.agentSettings, reasoningEffort: model.agentSettings?.reasoningEffort ?? config.reasoningEffort, gemini: model.scriptId === "gemini-text" };
+}
+
+export async function setTextAgentSettings(value: string, patch: AgentModelSettings) {
+    const { config } = useConfigStore.getState();
+    const target = findGroupModel(config, value);
+    if (!target?.model) throw new Error("模型设置尚未保存，所选模型已不可用。");
+    const name = target.model.name;
+    await updateChannels(config.channels.map((channel) => channel.id !== target.channel.id ? channel : {
+        ...channel, groups: channel.groups.map((group) => group.id !== target.group.id ? group : {
+            ...group, models: group.models.map((model) => model.name !== name ? model : { ...model, agentSettings: { ...model.agentSettings, ...patch } }),
+        }),
+    }));
+}
+
 export function updateChannels(value: ModelChannel[]) {
     value = value.map(createModelChannel);
     useConfigStore.setState((state) => ({ config: withChannels(state.config, value) }));

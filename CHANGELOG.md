@@ -2,6 +2,7 @@
 
 ## Unreleased
 
++ [调整] CADCraft Agent 与画布 Agent 共用模型设置，支持设置上下文上限、思考强度和自动或手动压缩。
 + [修复] CADCraft Agent 发送参考图后随用户消息显示和保存，可从聊天历史重新查看。
 + [调整] CADCraft Agent 出图采用黑白 2D AutoCAD 施工图风格，多图合理平铺，并省略出图时间和设计单位名称。
 

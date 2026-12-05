@@ -1,5 +1,5 @@
 import type { ModelMessage } from "ai";
-import type { GenerateVideoInput, ModelsCapability, ModelCapability, TasksCapability } from "@infinite-canvas/plugin-sdk";
+import type { GenerateVideoInput, ModelsCapability, ModelCapability, RunTextAgentResult, TasksCapability } from "@infinite-canvas/plugin-sdk";
 import type { CapabilityCallContext } from "@infinite-canvas/plugin-sdk/runtime";
 import type { AiTextMessage } from "@infinite-canvas/shared/model-execution";
 import { PluginError, pluginJsonSchema } from "@infinite-canvas/shared/plugins";
@@ -10,7 +10,7 @@ import { callScriptsReady } from "@workbench/stores/use-call-script-store";
 import { requestEdit, requestGeneration, requestImageQuestion } from "@workbench/services/api/image";
 import { requestVideoGeneration, storeGeneratedVideo } from "@workbench/services/api/video";
 import { imageToDataUrl, readImageBlob } from "@workbench/services/image-storage";
-import { channelWrites, getModelConfigIssue, modelOptionLabel, resolveModelRequestConfig, selectableModelsByCapability, useConfigStore, type AiConfig } from "@workbench/stores/use-config-store";
+import { channelWrites, getModelConfigIssue, getTextAgentSettings, modelOptionLabel, resolveModelRequestConfig, selectableModelsByCapability, setTextAgentSettings, useConfigStore, type AiConfig } from "@workbench/stores/use-config-store";
 import { buildGenerationConfig } from "@workbench/lib/canvas/canvas-generation-helpers";
 import { capabilityCaller } from "./capability-caller";
 import { openedWorkSignal } from "./project-data";
@@ -97,6 +97,14 @@ export const workspaceModelMethods: ModelsCapability = {
         signal.throwIfAborted();
         return { text };
     },
+    getTextAgentSettings({ model }, { signal }) {
+        signal.throwIfAborted();
+        return getTextAgentSettings(useConfigStore.getState().config, model);
+    },
+    async setTextAgentSettings({ model, patch }, { signal }) {
+        signal.throwIfAborted();
+        await setTextAgentSettings(model, patch);
+    },
     async runTextAgent(input, context) {
         const signal = input.signal ? AbortSignal.any([context.signal, input.signal]) : context.signal;
         signal.throwIfAborted();
@@ -114,9 +122,12 @@ export const workspaceModelMethods: ModelsCapability = {
         }));
         const messages: ModelMessage[] = [
             { role: "system", content: [call.systemPrompt, input.system].filter(Boolean).join("\n") },
+            ...(input.context?.summary ? [{ role: "system" as const, content: input.context.summary }] : []),
             ...(input.history ?? []),
-            { role: "user", content: images.length ? [{ type: "text", text: input.prompt }, ...images] : input.prompt },
         ];
+        if (!input.compactContext) messages.push({ role: "user", content: images.length ? [{ type: "text", text: input.prompt }, ...images] : input.prompt });
+        if (input.compactContext && messages.filter(message => message.role === "user").length <= 2) throw new Error("至少需要三轮对话才能压缩上下文。");
+        const agentContext: Omit<RunTextAgentResult, "text"> = {};
         const { APICallError, jsonSchema, tool, zodSchema } = await import("ai");
         let stopped = false;
         const tools = Object.fromEntries(Object.entries(input.tools).map(([name, definition]) => [name, tool({
@@ -139,14 +150,29 @@ export const workspaceModelMethods: ModelsCapability = {
         try {
             const result = await runModelCall<TextAgentResult | string>({
                 capability: "text", script: call.script, config: call, messages, tools, signal,
+                contextTokens: input.context?.tokens,
+                compactContext: input.compactContext,
                 onAgentStepStart: () => { started = true; },
+                onAgentEvent: input.context && (event => {
+                    if (event.type !== "finish-step") return;
+                    const { inputTokens, outputTokens } = event.usage;
+                    if (inputTokens !== undefined && outputTokens !== undefined) agentContext.contextTokens = inputTokens + outputTokens;
+                    else delete agentContext.contextTokens;
+                }),
+                onAgentContextCompacted: (input.context || input.compactContext) ? compacted => {
+                    const summary = compacted[1]?.content;
+                    if (typeof summary !== "string") return;
+                    delete agentContext.contextTokens;
+                    agentContext.compaction = { summary, keptTurns: compacted.filter(message => message.role === "user").length };
+                } : undefined,
                 onDelta: input.onDelta,
                 stopWhen: () => stopped,
             });
+            if (input.compactContext && agentContext.compaction) return { text: "", ...agentContext };
             if (!started || typeof result !== "object" || typeof result?.text !== "string" || !Array.isArray(result.messages)) {
                 throw new PluginError("PLUGIN_AGENT_TOOLS_UNSUPPORTED");
             }
-            return { text: result.text };
+            return { text: result.text, ...agentContext };
         } catch (error) {
             signal.throwIfAborted();
             if (APICallError.isInstance(error) && /tools?|function.call/i.test(error.message) && /unsupported|not support|not allowed|不支持/i.test(error.message)) {
