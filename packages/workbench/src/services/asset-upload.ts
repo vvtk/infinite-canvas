@@ -1,18 +1,76 @@
+import { blobSha256 } from "@infinite-canvas/shared/utils/sha256";
 import { PluginError } from "@infinite-canvas/shared/plugins";
-import { useAssetStore, type Asset } from "@workbench/stores/use-asset-store";
+import { findMediaAssetBySha256, useAssetStore, type Asset } from "@workbench/stores/use-asset-store";
+import { storage } from "@workbench/services/storage/runtime";
 import { mediaBlobMetadata, uploadMediaFile } from "./file-storage";
 import { imageBlobDimensions, resolveImageInput, saveImageBlob, uploadImage, type UploadedImage } from "./image-storage";
 
+type MediaKind = "image" | "video" | "audio";
 type AssetDetails = Pick<Asset, "title" | "source" | "note"> & Partial<Pick<Asset, "coverUrl" | "metadata" | "folderId">>;
 
-async function localMediaData(file: Blob, kind: "image" | "video" | "audio", signal?: AbortSignal) {
+const pendingLocalUploads = new Map<string, Promise<string>>();
+const legacyAssetHashes = new Map<string, Promise<string | null>>();
+
+async function localMediaData(file: Blob, kind: MediaKind, signal?: AbortSignal) {
     const meta = kind === "image" ? await imageBlobDimensions(file, signal) : await mediaBlobMetadata(file, signal);
     signal?.throwIfAborted();
     const mimeType = kind === "image" ? (file.type.startsWith("image/") ? file.type : "") : file.type || "application/octet-stream";
     return { width: meta.width ?? 0, height: meta.height ?? 0, mimeType, bytes: file.size };
 }
 
-export async function saveMediaAsset(source: Blob | string | null, kind: "image" | "video" | "audio", details: AssetDetails, signal?: AbortSignal, target?: Asset): Promise<string> {
+function localMediaStore(kind: MediaKind) {
+    return kind === "image" ? storage.images : storage.media;
+}
+
+function storedAssetHash(kind: MediaKind, storageKey: string) {
+    const cacheKey = `${kind}:${storageKey}`;
+    const cached = legacyAssetHashes.get(cacheKey);
+    if (cached) return cached;
+    const task = localMediaStore(kind).getItem<Blob>(storageKey)
+        .then((blob) => blob ? blobSha256(blob) : null)
+        .catch(() => null)
+        .finally(() => { if (legacyAssetHashes.get(cacheKey) === task) legacyAssetHashes.delete(cacheKey); });
+    legacyAssetHashes.set(cacheKey, task);
+    return task;
+}
+
+async function findExistingLocalAsset(kind: MediaKind, file: Blob, sha256: string, signal?: AbortSignal) {
+    const known = findMediaAssetBySha256(kind, sha256);
+    if (known) return known;
+    const candidates = useAssetStore.getState().assets.filter((asset) => asset.kind === kind && !asset.data.sha256 && asset.data.storageKey && asset.data.bytes === file.size);
+    for (const candidate of candidates) {
+        signal?.throwIfAborted();
+        if (await storedAssetHash(kind, candidate.data.storageKey!) === sha256) return candidate;
+    }
+    return undefined;
+}
+
+async function saveLocalMediaAsset(file: Blob, kind: MediaKind, details: AssetDetails, signal: AbortSignal | undefined, sha256: string) {
+    const key = `${kind}:${sha256}`;
+    const pending = pendingLocalUploads.get(key);
+    if (pending) {
+        const id = await pending;
+        signal?.throwIfAborted();
+        return id;
+    }
+    const task = saveLocalMediaAssetOnce(file, kind, details, signal, sha256).finally(() => {
+        if (pendingLocalUploads.get(key) === task) pendingLocalUploads.delete(key);
+    });
+    pendingLocalUploads.set(key, task);
+    return task;
+}
+
+async function saveLocalMediaAssetOnce(file: Blob, kind: MediaKind, details: AssetDetails, signal: AbortSignal | undefined, sha256: string) {
+    signal?.throwIfAborted();
+    const existing = await findExistingLocalAsset(kind, file, sha256, signal);
+    if (existing) return existing.id;
+    const meta = await localMediaData(file, kind, signal);
+    const storageKey = kind === "image" ? await saveImageBlob(file) : (await uploadMediaFile(file, kind, signal)).storageKey;
+    signal?.throwIfAborted();
+    return useAssetStore.getState().addAsset({ coverUrl: "", ...details, kind, data: { ...meta, storageKey, sha256 } });
+}
+
+export async function saveMediaAsset(source: Blob | string | null, kind: MediaKind, details: AssetDetails, signal?: AbortSignal, target?: Asset): Promise<string> {
     signal?.throwIfAborted();
     let data: Asset["data"];
     if (source === null) {
@@ -21,8 +79,10 @@ export async function saveMediaAsset(source: Blob | string | null, kind: "image"
     } else if (kind === "image") {
         const input = typeof source === "string" ? await resolveImageInput(source, { signal }) : { blob: source };
         if ("blob" in input) {
+            const sha256 = await blobSha256(input.blob);
+            if (!target) return saveLocalMediaAsset(input.blob, kind, details, signal, sha256);
             const meta = await localMediaData(input.blob, kind, signal);
-            data = { ...meta, storageKey: await saveImageBlob(input.blob) };
+            data = { ...meta, storageKey: await saveImageBlob(input.blob), sha256 };
         } else {
             const image: UploadedImage = "external" in input ? input.external : await uploadImage(input.url, { signal });
             data = { dataUrl: image.url, storageKey: image.storageKey, width: image.width, height: image.height, bytes: image.bytes, mimeType: image.mimeType };
@@ -31,8 +91,10 @@ export async function saveMediaAsset(source: Blob | string | null, kind: "image"
         const media = await uploadMediaFile(source, kind, signal);
         data = { url: media.url, storageKey: media.storageKey, width: media.width || 0, height: media.height || 0, bytes: media.bytes, mimeType: media.mimeType };
     } else {
+        const sha256 = await blobSha256(source);
+        if (!target) return saveLocalMediaAsset(source, kind, details, signal, sha256);
         const meta = await localMediaData(source, kind, signal);
-        data = { ...meta, storageKey: (await uploadMediaFile(source, kind, signal)).storageKey };
+        data = { ...meta, storageKey: (await uploadMediaFile(source, kind, signal)).storageKey, sha256 };
     }
     signal?.throwIfAborted();
     const store = useAssetStore.getState();

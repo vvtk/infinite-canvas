@@ -6,7 +6,7 @@ import type { ArchiveResource } from "./work-archive.js";
 const text = z.string();
 const number = z.number();
 const key = text.min(1).optional();
-const media = z.object({ storageKey: key, width: number, height: number, bytes: number, mimeType: text });
+const media = z.object({ storageKey: key, sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(), width: number, height: number, bytes: number, mimeType: text });
 const defaultAssetFolderId = "default";
 const asset = z.object({
     id: text.min(1), title: text, coverUrl: text, createdAt: text, updatedAt: text,

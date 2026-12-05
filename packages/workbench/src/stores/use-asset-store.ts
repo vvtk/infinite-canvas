@@ -57,9 +57,10 @@ function resultSource(asset: GeneratedAsset) {
 }
 
 export async function saveGeneratedAsset(asset: GeneratedAsset): Promise<boolean> {
-    const existing = asset.data.storageKey
-        ? useAssetStore.getState().assets.find((item) => item.kind !== "text" && item.data.storageKey === asset.data.storageKey)
-        : undefined;
+    const existing = useAssetStore.getState().assets.find((item) => item.kind === asset.kind && (
+        asset.data.sha256 && item.data.sha256 === asset.data.sha256 ||
+        asset.data.storageKey && item.data.storageKey === asset.data.storageKey
+    ));
     if (existing) return existing.kind === asset.kind;
     const id = useAssetStore.getState().addAsset(asset);
     await flushAssetWrites();
@@ -70,6 +71,7 @@ export async function saveGeneratedAsset(asset: GeneratedAsset): Promise<boolean
 export type MediaAssetInput = {
     kind: "image" | "video" | "audio";
     storageKey?: string;
+    sha256?: string;
     url?: string;
     width: number;
     height: number;
@@ -83,9 +85,18 @@ export type MediaAssetInput = {
 
 function sameMediaAsset(asset: Asset, input: MediaAssetInput) {
     if (asset.kind === "text" || asset.kind !== input.kind) return false;
+    if (input.sha256 && asset.data.sha256 === input.sha256) return true;
     if (input.storageKey) return asset.data.storageKey === input.storageKey;
     if (!input.url) return false;
     return asset.kind === "image" ? asset.data.dataUrl === input.url : asset.data.url === input.url;
+}
+
+export function findMediaAsset(input: MediaAssetInput) {
+    return useAssetStore.getState().assets.find((asset) => sameMediaAsset(asset, input));
+}
+
+export function findMediaAssetBySha256(kind: Exclude<AssetKind, "text">, sha256: string) {
+    return useAssetStore.getState().assets.find((asset) => asset.kind === kind && asset.data.sha256 === sha256);
 }
 
 /** 上传或生成得到的新文件自动进默认文件夹；同一原件只登记一条资产。 */
@@ -112,7 +123,7 @@ async function registerMediaAssetOnce(input: MediaAssetInput): Promise<string | 
         });
     }
     if (!useAssetStore.getState().hydrated) return null;
-    const existing = useAssetStore.getState().assets.find((asset) => sameMediaAsset(asset, input));
+    const existing = findMediaAsset(input);
     if (existing) return existing.id;
     const common = {
         title: input.title?.trim() || (input.kind === "image" ? "画布图片" : input.kind === "video" ? "画布视频" : "画布音频"),
@@ -121,10 +132,10 @@ async function registerMediaAssetOnce(input: MediaAssetInput): Promise<string | 
         ...(input.metadata && { metadata: input.metadata }),
     };
     const asset: GeneratedAsset = input.kind === "image"
-        ? { ...common, kind: "image", data: { storageKey: input.storageKey, dataUrl: input.url, width: input.width, height: input.height, bytes: input.bytes, mimeType: input.mimeType } }
-        : { ...common, kind: input.kind, data: { storageKey: input.storageKey, url: input.url, width: input.width, height: input.height, bytes: input.bytes, mimeType: input.mimeType } };
+        ? { ...common, kind: "image", data: { storageKey: input.storageKey, sha256: input.sha256, dataUrl: input.url, width: input.width, height: input.height, bytes: input.bytes, mimeType: input.mimeType } }
+        : { ...common, kind: input.kind, data: { storageKey: input.storageKey, sha256: input.sha256, url: input.url, width: input.width, height: input.height, bytes: input.bytes, mimeType: input.mimeType } };
     if (!await saveGeneratedAsset(asset)) return null;
-    return useAssetStore.getState().assets.find((item) => sameMediaAsset(item, input))?.id ?? null;
+    return findMediaAsset(input)?.id ?? null;
 }
 
 function assertAssetsLoaded() {
