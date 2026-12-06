@@ -111,7 +111,8 @@ self.onmessage = async ({ data }) => {
         return;
     }
     try {
-        pyodide.globals.set("source_text", data.source ?? null);
+        // Pyodide maps undefined to None and null to JsNull.
+        pyodide.globals.set("source_text", data.source ?? undefined);
         if (data.kind === "geometry") {
             pyodide.globals.set("refs_json", JSON.stringify(data.refs));
             const geometry = JSON.parse(pyodide.runPython("inspect_geometry(source_text, refs_json)"));
