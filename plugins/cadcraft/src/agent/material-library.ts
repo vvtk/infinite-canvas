@@ -70,7 +70,8 @@ export type MaterialSearchResult = {
     items: ReturnType<typeof materialSummary>[];
 };
 export type MaterialDxfResult = ReturnType<typeof materialDxfSummary>;
-export type MaterialPlacement = { assetId: number; insert: [number, number]; rotation?: number };
+export type MaterialPlacement = { assetId: number; insert: [number, number]; rotation?: number; targetWidth?: number; targetDepth?: number };
+export type MaterialSizeCheck = { index: number; originalSize: [number, number]; actualSize: [number, number]; targetSize: [number, number]; mmPerUnit: number };
 export type ResolvedMaterialPlacement = MaterialPlacement & { blockName: string; name: string; source: string };
 
 function materialSummary(item: z.infer<typeof asset>) {

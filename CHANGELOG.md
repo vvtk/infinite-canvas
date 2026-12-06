@@ -2,6 +2,7 @@
 
 ## Unreleased
 
++ [新增] CAD Agent 可按目标尺寸复用素材图块，或参考已下载的 DXF 模板重绘。
 + [调整] CAD Agent 用量栏固定显示四项统计，缺报时保留占位。
 + [新增] CAD Agent 输入框上方显示对话 Token 用量、输出速度与上下文占用。
 + [调整] CAD Agent 直接使用完整绘图说明生成 ezdxf 配方。

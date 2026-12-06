@@ -34,7 +34,7 @@ function summarizeInput(input: unknown) {
         ...pick(data, "query", "id", "assetId", "mode", "series", "category", "status", "limit", "offset", "indexVersion", "minScore", "revision", "stepId", "baseRevision", "start", "end", "layer", "type", "reason", "delivery"),
         ...(Array.isArray(data.steps) ? { steps: data.steps.map(step => pick(fields(step), "id", "title")) } : {}),
         ...(data.candidate ? { candidate: {
-            ...pick(candidate, "kind", "name", "units", "delivery"),
+            ...pick(candidate, "kind", "name", "units", "delivery", "templateAssetIds"),
             ...(typeof candidate.recipe === "string" ? { recipeLength: candidate.recipe.length } : {}),
             ...(Array.isArray(candidate.hunks) ? { changes: candidate.hunks.length } : {}),
             ...(Array.isArray(candidate.placements) ? { placements: candidate.placements.length } : {}),
@@ -49,7 +49,7 @@ function summarizeOutput(name: string, result: TextAgentToolResult) {
     const dxf = fields(data.dxf);
     return {
         ...(!result.ok ? { error: result.error } : {}),
-        ...pick(data, "name", "revision", "nextStepId", "completed", "lineCount", "checks", "loaded", "measurements", "object", "metric", "expectedMm", "actualMm", "differenceMm", "handles", "placements"),
+        ...pick(data, "name", "revision", "nextStepId", "completed", "lineCount", "checks", "loaded", "measurements", "object", "metric", "expectedMm", "actualMm", "differenceMm", "handles", "placements", "templateRedraw"),
         ...(data.search ? { search: { ...pick(search, "retrieval", "mode", "total"),
             label: search.retrieval === "hybrid_rrf" ? "混合检索" : search.mode === "keyword" ? "关键词检索" : search.mode === "semantic" ? "语义检索" : "浏览", } } : {}),
         ...(Array.isArray(data.items) ? { items: data.items.map(item => pick(fields(item), "id", "name", "sizeMm")) } : {}),

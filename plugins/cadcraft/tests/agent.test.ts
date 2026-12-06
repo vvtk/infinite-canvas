@@ -18,7 +18,7 @@ function fixture(runAgent: Run, file: typeof original | null = original) {
         runAgent,
         async generateDxf(recipe: string, units: number, _signal?: AbortSignal, _source?: typeof original) {
             calls.push(["生成", recipe, units]);
-            return encodeDxf(text.replace("100", "300"));
+            return { bytes: encodeDxf(text.replace("100", "300")), sizeChecks: [] };
         },
         async snapshot() { return { file, drawing: { entityCount: 1 } }; },
         async deliverDraft(candidate: typeof original, mode: CadDelivery) { calls.push(["交付", mode, candidate]); },
@@ -254,7 +254,7 @@ test("CAD Agent 改词重查，候选只能放置任务已下载的素材", asyn
             return { summary: { asset: item, dxf: { placeable: true } }, source: text };
         },
     } as unknown as MaterialLibrary;
-    const candidate = { kind: "new", name: "复用桌椅", units: "mm", placements: [{ assetId: 297, insert: [100, 200], rotation: 90 }], delivery: "draft" };
+    const candidate = { kind: "new", name: "复用桌椅", units: "mm", placements: [{ assetId: 297, insert: [100, 200], rotation: 90, targetWidth: 2400 }], delivery: "draft" };
     const io = {
         ...fixture(async ({ system, tools }) => {
             assert.match(system, /不匹配时改词再查/);
@@ -267,18 +267,25 @@ test("CAD Agent 改词重查，候选只能放置任务已下载的素材", asyn
             assert.equal(material.ok, true);
             assert.doesNotMatch(JSON.stringify(material), /ENDSEC/);
             assert.equal((await tools.cad_material_get_dxf.execute({ id: 297 }, signal)).ok, true);
-            const result = await tools.cad_submit_dxf.execute({ candidate }, signal);
+            assert.equal(tools.cad_submit_dxf.inputSchema.safeParse({ candidate: { ...candidate, placements: [{ ...candidate.placements[0], targetWidth: 0 }] } }).success, false);
+            const recipe = JSON.stringify([{ target: "modelspace", method: "add_line", args: [[0, 0], [1, 1]] }]);
+            assert.match(JSON.stringify(await tools.cad_submit_dxf.execute({ candidate: { ...candidate, recipe, templateAssetIds: [298] } }, signal)), /模板素材.*尚未下载/);
+            assert.match(JSON.stringify(await tools.cad_submit_dxf.execute({ candidate: { ...candidate, templateAssetIds: [297] } }, signal)), /须提供绘图配方/);
+            const result = await tools.cad_submit_dxf.execute({ candidate: { ...candidate, recipe, templateAssetIds: [297] } }, signal);
             assert.equal(result.ok, true);
             assert.match(JSON.stringify(result), /Office Desk with Chair/);
-            return { text: "已放置桌椅原始图块" };
+            assert.ok(result.ok);
+            assert.match(JSON.stringify(result.result), /参考模板重绘/);
+            assert.match(JSON.stringify(result.result), /尺寸校核通过/);
+            return { text: "已放置调整尺寸的图块，并参考模板重绘" };
         }),
         materialLibrary,
         async generateDxf(recipe: string, units: number, _signal: AbortSignal, source?: typeof original, placements?: ResolvedMaterialPlacement[]) {
-            assert.equal(recipe, "[]");
+            assert.match(recipe, /add_line/);
             assert.equal(units, 4);
             assert.equal(source, undefined);
             assert.deepEqual(placements, [{ ...candidate.placements[0], blockName: item.blockName, name: item.name, source: text }]);
-            return encodeDxf(text.replace("100", "300"));
+            return { bytes: encodeDxf(text.replace("100", "300")), sizeChecks: [{ index: 0, originalSize: [2000, 1000] as [number, number], actualSize: [2400, 1200] as [number, number], targetSize: [2400, 1200] as [number, number], mmPerUnit: 1 }] };
         },
     };
     const result = await runCadTask({ prompt: "用素材绘制办公桌椅" }, io, signal);
@@ -328,10 +335,10 @@ test("分步新建校验失败不推进版本，追加和补丁接续当前草�
     io.generateDxf = async (_recipe, units, _signal, source) => {
         if (!source) {
             assert.equal(units, 4);
-            return encodeDxf(text.replace("100", "300"));
+            return { bytes: encodeDxf(text.replace("100", "300")), sizeChecks: [] };
         }
         assert.equal(readDxfText(source.bytes), text.replace("100", "300"));
-        return encodeDxf(text.replace("100", "400"));
+        return { bytes: encodeDxf(text.replace("100", "400")), sizeChecks: [] };
     };
     const result = await runCadTask({ prompt: "生成三个成果" }, io, signal, state);
     assert.equal(result.status, "saved");

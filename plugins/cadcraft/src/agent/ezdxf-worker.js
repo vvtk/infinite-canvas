@@ -4,11 +4,13 @@ const generateDxf = String.raw`
 import hashlib
 import io
 import json
+import math
 import sys
 
 sys.path.insert(0, "/ezdxf")
 import ezdxf
-from ezdxf import units as dxf_units, xref
+from ezdxf import bbox, units as dxf_units, xref
+from ezdxf.xclip import XClip
 
 layout_methods = {
     "add_line", "add_circle", "add_arc", "add_ellipse", "add_lwpolyline",
@@ -54,20 +56,85 @@ def import_material(doc, asset_id, material):
     return name, factor
 
 
+# Only measure entities whose planar geometry is represented by ezdxf's extents.
+measurable_types = {"LINE", "ARC", "CIRCLE", "ELLIPSE", "SPLINE", "LWPOLYLINE", "POLYLINE", "SOLID", "TRACE", "3DFACE"}
+
+
+def validate_measurement(entities, ancestors=()):
+    for entity in entities:
+        kind = entity.dxftype()
+        if kind == "INSERT":
+            name = entity.dxf.name.casefold()
+            block = entity.block()
+            if name in ancestors or block is None or entity.attribs or XClip(entity).has_clipping_path:
+                raise ValueError("图块含递归、缺失引用、属性文字或裁剪")
+            validate_measurement(block, (*ancestors, name))
+        elif kind not in measurable_types or getattr(entity, "has_width", False) or getattr(entity.dxf, "thickness", 0):
+            raise ValueError(f"无法可靠测量 {kind} 的外尺寸")
+
+
+def measurable_entities(entities):
+    def skipped(entity, reason):
+        raise ValueError(f"无法转换 {entity.dxftype()}：{reason}")
+
+    for entity in entities:
+        if entity.dxftype() == "INSERT":
+            inserts = entity.multi_insert() if entity.mcount > 1 else (entity,)
+            for insert in inserts:
+                yield from measurable_entities(insert.virtual_entities(skipped_entity_callback=skipped))
+        else:
+            yield entity
+
+
+def measure_size(entities):
+    validate_measurement(entities)
+    bounds = bbox.extents(measurable_entities(entities))
+    size = bounds.size
+    if not bounds.has_data or not all(math.isfinite(value) and value > 0 for value in (size.x, size.y)) or size.z != 0:
+        raise ValueError("图块需要可测量的二维宽深尺寸")
+    return size.x, size.y
+
+
 def place_materials(doc, placement_data):
     layout = doc.modelspace()
     imported = {}
-    for placement in placement_data["placements"]:
+    originals = {}
+    size_checks = []
+    for index, placement in enumerate(placement_data["placements"]):
         asset_id = str(placement["assetId"])
         try:
             if asset_id not in imported:
                 imported[asset_id] = import_material(doc, asset_id, placement_data["materials"][asset_id])
             name, factor = imported[asset_id]
-            layout.add_blockref(name, placement["insert"], dxfattribs={
-                "xscale": factor, "yscale": factor, "zscale": factor, "rotation": placement.get("rotation", 0),
+            target_width = placement.get("targetWidth")
+            target_depth = placement.get("targetDepth")
+            xscale = yscale = factor
+            if target_width is not None or target_depth is not None:
+                if asset_id not in originals:
+                    originals[asset_id] = tuple(value * factor for value in measure_size(doc.blocks[name]))
+                width, depth = originals[asset_id]
+                xratio = target_width / width if target_width is not None else target_depth / depth
+                yratio = target_depth / depth if target_depth is not None else xratio
+                xscale *= xratio
+                yscale *= yratio
+                if not all(math.isfinite(value) and value > 0 for value in (xscale, yscale)):
+                    raise ValueError("目标尺寸无法换算为有效比例")
+            insert = layout.add_blockref(name, placement["insert"], dxfattribs={
+                "xscale": xscale, "yscale": yscale, "zscale": factor, "rotation": placement.get("rotation", 0),
             })
-        except (KeyError, TypeError, ValueError, ezdxf.DXFError) as error:
-            raise ValueError(f"素材 {asset_id} 无法放置：{error}") from error
+            if target_width is not None or target_depth is not None:
+                local = insert.copy()
+                local.dxf.insert = (0, 0, 0)
+                local.dxf.rotation = 0
+                actual = measure_size([local])
+                expected = (width * xratio, depth * yratio)
+                mm_per_unit = dxf_units.conversion_factor(doc.units, dxf_units.MM)
+                if any(abs(measured - target) * mm_per_unit > 0.1 for measured, target in zip(actual, expected)):
+                    raise ValueError(f"缩放外尺寸超差，目标 {expected}，实测 {actual}")
+                size_checks.append({"index": index, "originalSize": (width, depth), "targetSize": expected, "actualSize": actual, "mmPerUnit": mm_per_unit})
+        except (KeyError, TypeError, ValueError, ArithmeticError, ezdxf.DXFError) as error:
+            raise ValueError(f"素材 {asset_id} 无法放置：{error}。可改用可测量素材或参考模板重绘。") from error
+    return size_checks
 
 
 def generate(recipe_text, units, source_text, placement_json):
@@ -103,12 +170,13 @@ def generate(recipe_text, units, source_text, placement_json):
         except (KeyError, TypeError, ValueError, AttributeError, ezdxf.DXFError) as error:
             raise ValueError(f"第 {index} 项：{error}") from error
 
-    place_materials(doc, placement_data)
+    size_checks = place_materials(doc, placement_data)
     audit = doc.audit()
     if audit.errors or audit.fixes:
         issues = [*audit.errors, *audit.fixes]
         raise ValueError("DXF 审计发现问题：" + "；".join(issue.message for issue in issues))
     doc.saveas("/candidate.dxf")
+    return json.dumps(size_checks, allow_nan=False)
 
 
 def inspect_geometry(source_text, refs_json):
@@ -182,10 +250,10 @@ self.onmessage = async ({ data }) => {
                 return placement;
             });
             pyodide.globals.set("placement_json", JSON.stringify({ placements, materials }));
-            pyodide.runPython("generate(recipe_text, units, source_text, placement_json)");
+            const sizeChecks = JSON.parse(pyodide.runPython("generate(recipe_text, units, source_text, placement_json)"));
             const bytes = pyodide.FS.readFile("/candidate.dxf").buffer;
             pyodide.FS.unlink("/candidate.dxf");
-            self.postMessage({ bytes }, [bytes]);
+            self.postMessage({ bytes, sizeChecks }, [bytes]);
         }
     } catch (error) {
         const message = String(error?.message ?? error).trim().split("\n").at(-1);
