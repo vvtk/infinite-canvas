@@ -214,8 +214,10 @@ test("CAD Agent 使用素材资料库 DXF 摘要辅助生成新图", async () =>
             };
         },
     };
+    let systemPrompt = "";
     const io = {
-        ...fixture(async ({ tools }) => {
+        ...fixture(async ({ system, tools }) => {
+            systemPrompt = system;
             await tools.cad_inspect.execute({}, signal);
             const search = await tools.cad_material_search.execute({ query: "办公桌椅" }, signal);
             assert.equal(search.ok, true);
@@ -232,4 +234,6 @@ test("CAD Agent 使用素材资料库 DXF 摘要辅助生成新图", async () =>
     const result = await runCadTask({ prompt: "查询办公桌椅素材并参考它画一张新的 DXF" }, io, signal);
     assert.equal(result.status, "draft");
     assert.match(result.summary, /已参考素材尺寸生成桌椅图纸/);
+    assert.match(systemPrompt, /无需询问用户/);
+    assert.match(systemPrompt, /自动选择最符合者/);
 });
