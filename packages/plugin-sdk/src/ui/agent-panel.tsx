@@ -133,12 +133,12 @@ export function AgentUsageBar({ usage, outputTokensPerSecond, contextTokens, con
         { label: "上下文", icon: ChartPie, display: contextTokens !== undefined && contextWindow ? `${(contextTokens / contextWindow * 100).toFixed(1)}%` : tokens(contextTokens),
             detail: contextTokens === undefined ? undefined : `最近一次上下文：${full(contextTokens)} Token${contextWindow ? ` / ${full(contextWindow)} Token` : "（未设置上限）"}\n包含输入、输出、工具与思考，尚未计入新输入。` },
     ];
-    if (!showMissing && fields.every(field => field.display === undefined)) return null;
+    if (fields.every(field => field.display === undefined)) return null;
     return <div className="mb-2 flex flex-wrap items-center justify-center gap-x-3 whitespace-nowrap px-1 text-xs leading-5 tabular-nums" style={{ color: theme.node.muted }} role="group" aria-label="当前对话用量">
         {fields.map(({ label, icon: Icon, display, detail }) => (showMissing || display !== undefined) && (
             <span key={label} className="inline-flex shrink-0 items-center gap-1" aria-label={label} title={detail ?? `${label}：暂无记录或模型未提供完整数据`}>
                 <Icon className="size-3.5" aria-hidden="true" />
-                <span>{display ?? "—"}</span>
+                <span>{display ?? "0"}</span>
             </span>
         ))}
     </div>;
