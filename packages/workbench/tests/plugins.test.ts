@@ -584,6 +584,29 @@ test("插件 Agent 将工具结果送回模型，并在停止时拦截同轮排�
     assert.equal(partial.contextTokens, undefined);
 });
 
+test("插件 Agent 保存系统渠道模型设置，保存失败恢复上一组设置", async (t) => {
+    const { accountChannelPrefix, channelWrites, defaultConfig, setAccountModels, useConfigStore } = await import("../src/stores/use-config-store");
+    const config = useConfigStore.getState().config;
+    const id = `${accountChannelPrefix}qa`;
+    const groupId = `${id}:models`;
+    const model = `${groupId}::writer`;
+    useConfigStore.setState({ config: { ...defaultConfig, textModel: model, channels: [{ id, name: "系统渠道", baseUrl: "https://model.invalid",
+        groups: [{ id: groupId, name: "账号授权", apiKey: "test", models: [] }],
+    }] } });
+    setAccountModels(groupId, [{ name: "writer", capability: "text" }]);
+    t.after(() => { setAccountModels(null); useConfigStore.setState({ config }); });
+    let fail = false;
+    t.mock.method(channelWrites, "save", async () => { if (fail) throw new Error("存储失败"); });
+    const handle = pluginRegistry.getCapability(points.models, workspaceBinding)!;
+    await handle.setTextAgentSettings({ model, patch: { contextWindow: 123456, reasoningEffort: "high", autoCompact: false } });
+    const expected = { contextWindow: 123456, reasoningEffort: "high", autoCompact: false, gemini: false };
+    assert.deepEqual(handle.getTextAgentSettings({ model }), expected);
+    assert.equal(useConfigStore.getState().config.channels[0].groups[0].models[0].agentSettings?.contextWindow, 123456);
+    fail = true;
+    await assert.rejects(handle.setTextAgentSettings({ model, patch: { contextWindow: 1000000 } }));
+    assert.deepEqual(handle.getTextAgentSettings({ model }), expected);
+});
+
 test("插件 Agent 复用模型设置并压缩上下文，保留最近两轮", async (t) => {
     const { defaultConfig, channelWrites, useConfigStore } = await import("../src/stores/use-config-store");
     const previousConfig = useConfigStore.getState().config;

@@ -141,7 +141,9 @@ function accountModel(groupId: string, name: string) {
 function effectiveChannelModels(group: ModelGroup) {
     if (!group.id.startsWith(accountChannelPrefix)) return group.models;
     if (accountModels?.groupId !== group.id) return [];
-    return Array.from(accountModels.byName.values(), ({ name, capability }) => ({ name, capability }));
+    return Array.from(accountModels.byName.values(), ({ name, capability }) => ({
+        name, capability, agentSettings: group.models.find(model => model.name === name)?.agentSettings,
+    }));
 }
 
 export function findGroupModel(config: AiConfig, value: string) {
@@ -394,7 +396,7 @@ export function getTextAgentSettings(config: AiConfig, value: string) {
     const model = findGroupModel(config, value)?.model;
     if (!model) return undefined;
     const settings = effectiveAgentSettings(model.agentSettings);
-    return { ...settings, reasoningEffort: settings.reasoningEffort ?? config.reasoningEffort, gemini: model.scriptId === "gemini-text" };
+    return { ...settings, reasoningEffort: settings.reasoningEffort ?? config.reasoningEffort, gemini: (model.scriptId ?? defaultCallScriptId(model.name, model.capability)) === "gemini-text" };
 }
 
 export async function setTextAgentSettings(value: string, patch: AgentModelSettings) {
@@ -402,11 +404,23 @@ export async function setTextAgentSettings(value: string, patch: AgentModelSetti
     const target = findGroupModel(config, value);
     if (!target?.model) throw new Error("模型设置尚未保存，所选模型已不可用。");
     const name = target.model.name;
-    await updateChannels(config.channels.map((channel) => channel.id !== target.channel.id ? channel : {
-        ...channel, groups: channel.groups.map((group) => group.id !== target.group.id ? group : {
-            ...group, models: group.models.map((model) => model.name !== name ? model : { ...model, agentSettings: { ...model.agentSettings, ...patch } }),
+    const model = { ...target.model, agentSettings: { ...target.model.agentSettings, ...patch } };
+    const previous = config.channels;
+    const write = updateChannels(previous.map(channel => channel.id !== target.channel.id ? channel : {
+        ...channel, groups: channel.groups.map(group => {
+            if (group.id !== target.group.id) return group;
+            const models = group.models.some(item => item.name === name)
+                ? group.models.map(item => item.name === name ? { ...item, agentSettings: model.agentSettings } : item)
+                : [...group.models, model];
+            return { ...group, models };
         }),
     }));
+    const pending = useConfigStore.getState().config.channels;
+    try { await write; }
+    catch (error) {
+        useConfigStore.setState(state => state.config.channels === pending ? { config: withChannels(state.config, previous) } : state);
+        throw error;
+    }
 }
 
 export function updateChannels(value: ModelChannel[]) {

@@ -204,16 +204,17 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
                     <input ref={picker} type="file" accept="image/*" multiple hidden onChange={event => { referenceInput(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
                     <Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label="添加参考图" title="添加参考图，也可粘贴或拖入" disabled={uploadDisabled} onClick={() => picker.current?.click()}><ImagePlus className="size-4" /></Button>
                     <AgentModelSettingsPopover key={open ? agent.selectedModel : null} settings={agent.settings} theme={theme} open={open}
-                        busy={busy || agent.history.saving} canCompact={agent.canCompact}
+                        busy={busy || agent.history.saving || agent.settingsSaving} canCompact={agent.canCompact}
+                        settingsError={agent.settingsError} compactDisabledReason="至少需要三轮有效对话，且聊天记录可用。"
                         update={patch => void agent.updateSettings(patch)} onCompact={() => void agent.compact()}
                         onOpenChange={visible => { if (visible) agent.refreshSettings(); }}>
                         {agent.model && <PopoverClose asChild>
-                            <Button variant="ghost" size="sm" disabled={busy} onClick={() => agent.setModel("")}>跟随画布文本模型</Button>
+                            <Button variant="ghost" size="sm" disabled={busy || agent.settingsSaving} onClick={() => agent.setModel("")}>跟随画布文本模型</Button>
                         </PopoverClose>}
                     </AgentModelSettingsPopover>
-                    <div className="min-w-0 flex-1"><ModelPickerControl className={agentComposerModel} disabled={busy} value={agent.selectedModel} onChange={agent.setModel}
+                    <div className="min-w-0 flex-1"><ModelPickerControl className={agentComposerModel} disabled={busy || agent.settingsSaving} value={agent.selectedModel} onChange={agent.setModel}
                         options={[...modelOptions.keys()]} label={value => modelOptions.get(value)?.name ?? value} description={value => modelOptions.get(value)?.description ?? ""} /></div>
-                    <AgentSend running={busy && !agent.history.saving} disabled={agent.history.saving || (!busy && (!ready || !agent.history.canSend || (!agent.taskProgress && !agent.prompt.trim())))} onClick={busy ? agent.stop : agent.taskProgress ? agent.continueTask : agent.submit} />
+                    <AgentSend running={busy && !agent.history.saving} disabled={agent.history.saving || agent.settingsSaving || (!busy && (!ready || !agent.history.canSend || (!agent.taskProgress && !agent.prompt.trim())))} onClick={busy ? agent.stop : agent.taskProgress ? agent.continueTask : agent.submit} />
                 </div>
             </AgentComposer>
         </div>}

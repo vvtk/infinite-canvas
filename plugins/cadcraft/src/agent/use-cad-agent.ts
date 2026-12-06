@@ -29,6 +29,8 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     const [model, setModel] = useState("");
     const [, refreshSettings] = useState(0);
     const [settingsError, setSettingsError] = useState("");
+    const [settingsSaving, setSettingsSaving] = useState(false);
+    const savingSettings = useRef(false);
     const [compactNotice, setCompactNotice] = useState("");
     const [prompt, setPrompt] = useState("");
     const [status, setStatus] = useState("");
@@ -84,7 +86,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     }
 
     async function compact() {
-        if (!ctx.models.runTextAgent || running.current || uploading || !history.canSend || !history.canWrite() || contextTurns.length <= 2 || signal.aborted) return;
+        if (!ctx.models.runTextAgent || running.current || savingSettings.current || uploading || !history.canSend || !history.canWrite() || contextTurns.length <= 2 || signal.aborted) return;
         const controller = new AbortController();
         const active = AbortSignal.any([signal, controller.signal]);
         running.current = controller;
@@ -125,7 +127,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
 
     async function start(text: string, delegated: boolean, caller: AbortSignal, resume = false) {
         if (!options.ready) throw new Error("CADCraft 图纸尚未就绪");
-        if (running.current || uploading || !options.canStart()) throw new Error("CADCraft 有正在执行的任务");
+        if (running.current || savingSettings.current || uploading || !options.canStart()) throw new Error("CADCraft 有正在执行的任务");
         if (!history.canWrite()) throw new Error("CAD 聊天记录暂时不可用");
         if (!resume && task.current?.state.plan) throw new Error("请先继续或结束当前 CAD 任务。");
         if (resume && !task.current) return { status: "answered" as const, summary: "当前 CAD 任务已失效。" };
@@ -258,18 +260,24 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     }
 
     return {
-        models, model, selectedModel, setModel, prompt, setPrompt,
-        settings, settingsError, compactNotice, compact, canCompact: contextTurns.length > 2 && history.canSend && !uploading,
+        models, model, selectedModel, setModel: (value: string) => { setSettingsError(""); setModel(value); }, prompt, setPrompt,
+        settings, settingsError, settingsSaving, compactNotice, compact, canCompact: contextTurns.length > 2 && history.canSend && !uploading,
         refreshSettings: () => refreshSettings(revision => revision + 1),
         async updateSettings(patch: Parameters<typeof ctx.models.setTextAgentSettings>[0]["patch"]) {
-            if (!ctx.models.setTextAgentSettings || !selectedModel || running.current) return;
+            if (!ctx.models.setTextAgentSettings || !selectedModel || running.current || savingSettings.current) return;
+            savingSettings.current = true;
+            setSettingsSaving(true);
             setSettingsError("");
             try {
-                const write = ctx.models.setTextAgentSettings({ model: selectedModel, patch });
-                refreshSettings(revision => revision + 1);
-                await write;
-            } catch {
-                if (!signal.aborted) setSettingsError("模型设置尚未保存，请检查连接后重试。");
+                await ctx.models.setTextAgentSettings({ model: selectedModel, patch });
+            } catch (error) {
+                if (!signal.aborted) setSettingsError(`模型设置未保存：${errorText(error)}`);
+            } finally {
+                savingSettings.current = false;
+                if (!signal.aborted) {
+                    refreshSettings(revision => revision + 1);
+                    setSettingsSaving(false);
+                }
             }
         },
         turns: pendingTurn ? [...turns, pendingTurn] : turns,

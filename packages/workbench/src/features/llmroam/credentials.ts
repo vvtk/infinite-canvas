@@ -18,9 +18,11 @@ export function setupAccountChannel() {
         if (!current()) return;
         const id = `${accountChannelPrefix}${session.userId}`;
         // 系统渠道的开放模型和能力由后台目录提供，凭据仅用于执行请求。
-        const group = createModelGroup({ id: `${id}:models`, name: "账号授权", apiKey: credentials.apiKey });
+        const channels = useConfigStore.getState().config.channels;
+        const stored = channels.find(channel => channel.id === id)?.groups.find(group => group.id === `${id}:models`);
+        const group = createModelGroup({ id: `${id}:models`, name: "账号授权", apiKey: credentials.apiKey, models: stored?.models });
         const channel = createModelChannel({ id, name: "LLMRoam", baseUrl: credentials.baseUrl, groups: [group] });
-        await updateChannels([...useConfigStore.getState().config.channels.filter(item => !item.id.startsWith(accountChannelPrefix)), channel]);
+        await updateChannels([...channels.filter(item => !item.id.startsWith(accountChannelPrefix)), channel]);
     })().finally(() => { if (pending?.promise === promise) pending = undefined; });
     pending = { key: session.key, promise };
     return promise;

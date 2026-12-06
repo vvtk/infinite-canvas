@@ -11,7 +11,7 @@ import { Switch } from "./switch";
 
 const effortLabels: Record<ReasoningEffort, string> = { auto: "自动", low: "低", medium: "中", high: "高", xhigh: "极高" };
 
-export function AgentModelSettingsPopover({ settings, theme, open, busy, canCompact, update, onCompact, onOpenChange, children }: {
+export function AgentModelSettingsPopover({ settings, theme, open, busy, canCompact, update, onCompact, onOpenChange, children, compactDisabledReason, settingsError }: {
     settings?: AgentModelSettings & { reasoningEffort: ReasoningEffort; gemini: boolean };
     theme: CanvasTheme;
     open: boolean;
@@ -21,7 +21,12 @@ export function AgentModelSettingsPopover({ settings, theme, open, busy, canComp
     onCompact(): void;
     onOpenChange?(open: boolean): void;
     children?: ReactNode;
+    compactDisabledReason?: string;
+    settingsError?: string;
 }) {
+    const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
+    const [popup, setPopup] = useState<HTMLDivElement | null>(null);
+    const container = trigger?.closest<HTMLElement>('[role="dialog"]');
     const contextId = useId();
     const effortId = useId();
     const efforts = (Object.keys(effortLabels) as ReasoningEffort[]).filter(value => value !== "xhigh" || !settings?.gemini);
@@ -33,11 +38,14 @@ export function AgentModelSettingsPopover({ settings, theme, open, busy, canComp
     return (
         <Popover onOpenChange={onOpenChange}>
             <PopoverTrigger asChild>
-                <Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label="助手模型设置" title="上下文与思考强度" disabled={!settings}><Settings2 className="size-4" /></Button>
+                <Button ref={setTrigger} type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label="助手模型设置" title="上下文与思考强度" disabled={!settings}><Settings2 className="size-4" /></Button>
             </PopoverTrigger>
-            {open && settings && <PopoverContent side="top" align="start" sideOffset={4} onOpenAutoFocus={(event) => {
+            {open && settings && <PopoverContent ref={setPopup} container={container} side="top" align="start" sideOffset={4} onOpenAutoFocus={(event) => {
                 if (!document.activeElement?.matches(":focus-visible")) event.preventDefault();
-            }} onEscapeKeyDown={finishNumberEdit} onPointerDownOutside={finishNumberEdit} aria-label="助手模型设置" data-canvas-shortcuts-ignore
+            }} onCloseAutoFocus={container ? event => {
+                event.preventDefault();
+                trigger?.focus({ preventScroll: true });
+            } : undefined} onEscapeKeyDown={finishNumberEdit} onPointerDownOutside={finishNumberEdit} aria-label="助手模型设置" data-canvas-shortcuts-ignore
                 className="agent-settings-card generation-workspace-controls workbench-dialog space-y-3" style={{ color: theme.node.text }}>
                 <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
@@ -53,7 +61,7 @@ export function AgentModelSettingsPopover({ settings, theme, open, busy, canComp
                     <label htmlFor={effortId} className="text-sm">思考强度</label>
                     <Select disabled={busy} value={settings.reasoningEffort} onValueChange={(value) => update({ reasoningEffort: value as ReasoningEffort })}>
                         <SelectTrigger id={effortId} className="agent-settings-field w-32"><SelectValue /></SelectTrigger>
-                        <SelectContent position="popper" align="start" data-canvas-shortcuts-ignore className="agent-settings-options workbench-dialog">
+                        <SelectContent container={container ? popup : undefined} position="popper" align="start" data-canvas-shortcuts-ignore className="agent-settings-options workbench-dialog">
                             {efforts.map((value) => <SelectItem key={value} value={value}>{effortLabels[value]}</SelectItem>)}
                         </SelectContent>
                     </Select>
@@ -67,6 +75,8 @@ export function AgentModelSettingsPopover({ settings, theme, open, busy, canComp
                         <Button type="button" variant="ghost" size="xs" disabled={busy || !canCompact} onClick={onCompact}>立即压缩</Button>
                     </PopoverPrimitive.Close>
                 </div>
+                {compactDisabledReason && !canCompact && <p className="m-0 text-xs text-muted-foreground">{compactDisabledReason}</p>}
+                {settingsError && <p role="alert" className="m-0 text-xs text-destructive">{settingsError}</p>}
                 {children}
             </PopoverContent>}
         </Popover>
@@ -76,21 +86,18 @@ export function AgentModelSettingsPopover({ settings, theme, open, busy, canComp
 function ContextWindowInput({ id, value, disabled, onChange }: { id: string; value?: number; disabled: boolean; onChange: (value: number | undefined) => void }) {
     const [draft, setDraft] = useState<string | null>(null);
     const commit = (input: HTMLInputElement) => {
-        if (Number.isFinite(input.valueAsNumber)) {
-            const next = Math.max(1, Math.round(input.valueAsNumber));
-            if (next !== value) onChange(next);
-        }
+        if (draft === null) return;
+        const next = input.valueAsNumber;
+        if (!input.validity.badInput && input.value === "") onChange(undefined);
+        else if (Number.isSafeInteger(next) && next > 0 && next !== value) onChange(next);
         setDraft(null);
     };
     return <div className="agent-settings-field flex items-center gap-1">
         <Input id={id} type="number" min={1} step={1} value={draft ?? value ?? ""} placeholder="未设置" disabled={disabled}
-            onChange={(event) => {
-                const input = event.currentTarget;
-                setDraft(input.value);
-                if (!input.value && !input.validity.badInput) onChange(undefined);
-                else if (input.valueAsNumber >= 1) onChange(input.valueAsNumber);
-            }}
-            onBlur={(event) => commit(event.currentTarget)} onKeyDown={(event) => { if (event.key === "Enter") commit(event.currentTarget); }} />
+            onChange={event => setDraft(event.currentTarget.value)}
+            onBlur={event => commit(event.currentTarget)} onKeyDown={event => {
+                if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); }
+            }} />
         <span>Token</span>
     </div>;
 }
