@@ -46,7 +46,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         return node.type === "text" && meta.content ? [{ id: node.id, name: node.title, text: meta.content }] : [];
     }).concat(uploads);
     const models = ctx.models.listModels({ capability: "text" });
-    const materialNetwork = ctx.plugin.capabilities.get(networkCapability, ctx.scope);
+    const materialNetwork = ctx.plugin.capabilities.get(networkCapability, ctx.plugin.scope);
     const materialLibrary = materialNetwork ? createMaterialLibrary(materialNetwork) : undefined;
     const selectedModel = model || ctx.models.defaultModel({ capability: "text" });
     const settings = ctx.models.getTextAgentSettings?.({ model: selectedModel });
