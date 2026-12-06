@@ -1,13 +1,14 @@
 const indexURL = "https://cdn.jsdelivr.net/pyodide/v0.29.4/full/";
 
 const generateDxf = String.raw`
+import hashlib
 import io
 import json
 import sys
 
 sys.path.insert(0, "/ezdxf")
 import ezdxf
-from ezdxf import units as dxf_units
+from ezdxf import units as dxf_units, xref
 
 layout_methods = {
     "add_line", "add_circle", "add_arc", "add_ellipse", "add_lwpolyline",
@@ -16,10 +17,64 @@ layout_methods = {
 }
 
 
-def generate(recipe_text, units, source_text):
+material_appid = "CADCRAFT_MATERIAL"
+
+
+def import_material(doc, asset_id, material):
+    material_doc = ezdxf.read(io.StringIO(material["source"].removeprefix("\ufeff"), newline=None))
+    block_name = material["blockName"]
+    source = material_doc.blocks.get(block_name)
+    if source is None or not len(source):
+        raise ValueError(f"找不到可放置的图块 {block_name}")
+    source_units = source.units or material_doc.units
+    if not source_units or not doc.units:
+        raise ValueError("素材或目标图纸缺少单位，无法按原尺寸放置")
+    factor = dxf_units.conversion_factor(source_units, doc.units)
+    digest = hashlib.sha256(material["source"].encode("utf-8")).hexdigest()
+    prefix = f"CADCRAFT_ASSET_{asset_id}"
+    name = prefix
+    suffix = 0
+    while name in doc.blocks:
+        block = doc.blocks[name].block
+        if block.has_xdata(material_appid) and list(block.get_xdata(material_appid)) == [(1000, digest)]:
+            return name, factor
+        suffix += 1
+        name = f"{prefix}_{suffix}"
+
+    target = doc.blocks.new(name, base_point=source.base_point)
+    target.units = source_units
+    loader = xref.Loader(material_doc, doc, conflict_policy=xref.ConflictPolicy.NUM_PREFIX)
+    loader.load_block_layout_into(source, target)
+    loader.execute()
+    if len(target) != len(source):
+        raise ValueError(f"图块 {block_name} 含有无法导入的图元")
+    if material_appid not in doc.appids:
+        doc.appids.new(material_appid)
+    target.block.set_xdata(material_appid, [(1000, digest)])
+    return name, factor
+
+
+def place_materials(doc, placement_data):
+    layout = doc.modelspace()
+    imported = {}
+    for placement in placement_data["placements"]:
+        asset_id = str(placement["assetId"])
+        try:
+            if asset_id not in imported:
+                imported[asset_id] = import_material(doc, asset_id, placement_data["materials"][asset_id])
+            name, factor = imported[asset_id]
+            layout.add_blockref(name, placement["insert"], dxfattribs={
+                "xscale": factor, "yscale": factor, "zscale": factor, "rotation": placement.get("rotation", 0),
+            })
+        except (KeyError, TypeError, ValueError, ezdxf.DXFError) as error:
+            raise ValueError(f"素材 {asset_id} 无法放置：{error}") from error
+
+
+def generate(recipe_text, units, source_text, placement_json):
     recipe = json.loads(recipe_text)
-    if not isinstance(recipe, list) or not recipe:
-        raise ValueError("生成配方应为非空 JSON 数组")
+    placement_data = json.loads(placement_json)
+    if not isinstance(recipe, list) or (not recipe and not placement_data["placements"]):
+        raise ValueError("请提供绘图配方或素材放置项")
     doc = ezdxf.read(io.StringIO(source_text.removeprefix("\ufeff"), newline=None)) if source_text is not None else ezdxf.new("R2013", setup=True, units=units)
     for index, step in enumerate(recipe, 1):
         try:
@@ -48,6 +103,7 @@ def generate(recipe_text, units, source_text):
         except (KeyError, TypeError, ValueError, AttributeError, ezdxf.DXFError) as error:
             raise ValueError(f"第 {index} 项：{error}") from error
 
+    place_materials(doc, placement_data)
     audit = doc.audit()
     if audit.errors or audit.fixes:
         issues = [*audit.errors, *audit.fixes]
@@ -120,7 +176,13 @@ self.onmessage = async ({ data }) => {
         } else {
             pyodide.globals.set("recipe_text", data.recipe);
             pyodide.globals.set("units", data.units);
-            pyodide.runPython("generate(recipe_text, units, source_text)");
+            const materials = {};
+            const placements = (data.placements ?? []).map(({ source, blockName, name, ...placement }) => {
+                materials[placement.assetId] = { source, blockName };
+                return placement;
+            });
+            pyodide.globals.set("placement_json", JSON.stringify({ placements, materials }));
+            pyodide.runPython("generate(recipe_text, units, source_text, placement_json)");
             const bytes = pyodide.FS.readFile("/candidate.dxf").buffer;
             pyodide.FS.unlink("/candidate.dxf");
             self.postMessage({ bytes }, [bytes]);
@@ -130,5 +192,6 @@ self.onmessage = async ({ data }) => {
         self.postMessage({ error: `ezdxf ${data.kind === "geometry" ? "几何回读" : "生成"}失败：${message}` });
     } finally {
         pyodide.globals.delete("source_text");
+        if (pyodide.globals.has("placement_json")) pyodide.globals.delete("placement_json");
     }
 };

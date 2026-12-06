@@ -47,7 +47,8 @@ function summarizeOutput(result: TextAgentToolResult) {
     return {
         ...(!result.ok ? { error: result.error } : {}),
         ...pick(data, "name", "revision", "nextStepId", "completed", "lineCount", "checks", "loaded", "measurements", "object", "metric", "expectedMm", "actualMm", "differenceMm", "handles", "placements"),
-        ...(data.search ? { search: pick(search, "retrieval", "mode", "total") } : {}),
+        ...(data.search ? { search: { ...pick(search, "retrieval", "mode", "total"),
+            label: search.retrieval === "hybrid_rrf" ? "混合检索" : search.mode === "keyword" ? "关键词检索" : search.mode === "semantic" ? "语义检索" : "浏览", } } : {}),
         ...(Array.isArray(data.items) ? { items: data.items.map(item => pick(fields(item), "id", "name", "sizeMm")) } : {}),
         ...(data.asset ? { asset: pick(fields(data.asset), "id", "name", "blockName", "sizeMm") } : {}),
         ...(Array.isArray(data.lines) ? { lineCount: data.lines.length } : {}),

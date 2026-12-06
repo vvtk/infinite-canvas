@@ -3,8 +3,9 @@ import wheelURL from "cadcraft:ezdxf-wheel";
 import type { CadFile } from "../editor/protocol";
 import { readDxfText } from "./dxf";
 import type { EntityRef, Geometry } from "./geometry";
+import type { ResolvedMaterialPlacement } from "./material-library";
 
-type Request = { kind: "generate"; recipe: string; units: number; source: string | null }
+type Request = { kind: "generate"; recipe: string; units: number; source: string | null; placements?: ResolvedMaterialPlacement[] }
     | { kind: "geometry"; source: string; refs: EntityRef[] };
 type Reply = { bytes: ArrayBuffer } | { geometry: Geometry } | { error: string; fatal?: boolean };
 
@@ -68,10 +69,10 @@ export function createEzdxfRuntime() {
 
     return {
         dispose() { closed = true; terminate(); },
-        async generateDxf(recipe: string, units: number, signal: AbortSignal, file?: CadFile) {
+        async generateDxf(recipe: string, units: number, signal: AbortSignal, file?: CadFile, placements?: ResolvedMaterialPlacement[]) {
             const source = file ? readDxfText(file.bytes) : null;
             if (file && source === null) throw new Error("仅可向文本 DXF 追加绘图配方。");
-            const result = await execute({ kind: "generate", recipe, units, source }, signal);
+            const result = await execute({ kind: "generate", recipe, units, source, placements }, signal);
             if ("bytes" in result) return result.bytes;
             throw new Error("error" in result ? result.error : "ezdxf 未返回图纸。");
         },

@@ -58,7 +58,12 @@ test("素材资料库搜索返回目录摘要和素材元数据", async () => {
     assert.equal(result.items[0].dxfDownloadUrl, "https://rag.llmroam.com/api/assets/297/dxf");
     assert.match(calls[1], /q=%E5%8A%9E%E5%85%AC%E6%A1%8C%E6%A4%85/);
     assert.match(calls[1], /series=seating/);
-    assert.match(calls[1], /index_version=index-1/);
+    assert.match(calls[1], /mode=keyword/);
+    assert.match(calls[1], /status=ready/);
+    assert.doesNotMatch(calls[1], /index_version|min_score/);
+    await library.search({ query: "客厅三人沙发 平面" });
+    assert.match(calls[3], /mode=semantic/);
+    assert.match(calls[3], /status=ready/);
 });
 
 test("素材 DXF 下载后经过文本和结构校验并返回摘要", async () => {
@@ -73,7 +78,9 @@ test("素材 DXF 下载后经过文本和结构校验并返回摘要", async () 
             return new Blob([encodeDxf(text)], { type: "application/dxf" });
         },
     });
-    const result = await library.getDxf(297);
+    const { summary: result, source } = await library.getDxf(297);
+    assert.equal(source, text);
+    assert.equal(result.dxf.placeable, false);
     assert.equal(result.asset.name, "Office Desk with Chair");
     assert.equal(result.asset.sourceUnits, "inch");
     assert.deepEqual(result.asset.sizeMm, { width: 1524, height: 1358.9, depth: 0 });

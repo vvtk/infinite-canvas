@@ -69,6 +69,8 @@ export type MaterialSearchResult = {
     items: ReturnType<typeof materialSummary>[];
 };
 export type MaterialDxfResult = ReturnType<typeof materialDxfSummary>;
+export type MaterialPlacement = { assetId: number; insert: [number, number]; rotation?: number };
+export type ResolvedMaterialPlacement = MaterialPlacement & { blockName: string; name: string; source: string };
 
 function materialSummary(item: z.infer<typeof asset>) {
     return {
@@ -94,7 +96,8 @@ function materialSummary(item: z.infer<typeof asset>) {
 }
 
 function materialDxfSummary(item: z.infer<typeof asset>, bytes: ArrayBuffer, text: string) {
-    const document = parseDxf(text) as { entities?: { type?: string }[]; tables?: { layer?: { layers?: Record<string, unknown> } }; blocks?: Record<string, unknown> };
+    const document = parseDxf(text);
+    const block = Object.values(document.blocks ?? {}).find(block => block.name.toUpperCase() === item.block_name.toUpperCase());
     const entityCounts: Record<string, number> = {};
     for (const entity of document.entities ?? []) {
         const type = entity.type ?? "UNKNOWN";
@@ -112,6 +115,8 @@ function materialDxfSummary(item: z.infer<typeof asset>, bytes: ArrayBuffer, tex
             mtextEntityCount: entityCounts.MTEXT ?? 0,
             layers: Object.keys(document.tables?.layer?.layers ?? {}),
             blocks: Object.keys(document.blocks ?? {}),
+            drawingUnits: typeof document.header?.$INSUNITS === "number" ? document.header.$INSUNITS : null,
+            placeable: !!block?.entities?.length,
         },
     };
 }
@@ -123,12 +128,12 @@ export function createMaterialLibrary(network: MaterialNetwork) {
             if (input.query) params.set("q", input.query);
             if (input.series) params.set("series", input.series);
             if (input.category) params.set("category", input.category);
-            if (input.status) params.set("status", input.status);
+            if (input.status || input.query) params.set("status", input.status ?? "ready");
             if (input.limit !== undefined) params.set("limit", String(input.limit));
             if (input.offset !== undefined) params.set("offset", String(input.offset));
-            if (input.mode) params.set("mode", input.mode);
-            if (input.indexVersion) params.set("index_version", input.indexVersion);
-            if (input.minScore !== undefined) params.set("min_score", String(input.minScore));
+            if (input.query || input.mode) params.set("mode", input.mode ?? "semantic");
+            if (input.indexVersion && input.mode !== "keyword") params.set("index_version", input.indexVersion);
+            if (input.minScore !== undefined && input.mode !== "keyword") params.set("min_score", String(input.minScore));
             const [healthResult, searchResult] = await Promise.all([
                 network.getJson({ url: networkUrl("/api/health") }),
                 network.getJson({ url: networkUrl(`/api/assets?${params}`) }),
@@ -158,10 +163,10 @@ export function createMaterialLibrary(network: MaterialNetwork) {
                 items: search.items.map(materialSummary),
             };
         },
-        async getDxf(id: number): Promise<MaterialDxfResult> {
+        async getDxf(id: number): Promise<{ summary: MaterialDxfResult; source: string }> {
             const detailResult = await network.getJson({ url: networkUrl(`/api/assets/${id}`) });
             const detail = detailResponse.parse(detailResult);
-            if (!detail.ok) throw new Error(`素材 ${id} 不可用。`);
+            if (!detail.ok || detail.item.id !== id) throw new Error(`素材 ${id} 不可用。`);
             const item = detail.item;
             if (item.status !== "ready" && item.status !== "warning") throw new Error(`素材 ${item.display_name} 当前状态为 ${item.status}。`);
             if (!item.dxf_download_url) throw new Error(`素材 ${item.display_name} 没有可下载的 DXF。`);
@@ -169,7 +174,7 @@ export function createMaterialLibrary(network: MaterialNetwork) {
             const bytes = await blob.arrayBuffer();
             const text = readDxfText(bytes);
             if (text === null) throw new Error(`素材 ${item.display_name} 不是可读取的 UTF-8 文本 DXF。`);
-            return materialDxfSummary(item, bytes, text);
+            return { summary: materialDxfSummary(item, bytes, text), source: text };
         },
     };
 }
