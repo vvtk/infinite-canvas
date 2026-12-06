@@ -1,5 +1,5 @@
 import { network } from "@workbench/services/network/runtime";
-import { ToolLoopAgent, wrapLanguageModel, type ModelMessage } from "ai";
+import { experimental_streamTextLowMemory, wrapLanguageModel, type ModelMessage } from "ai";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
@@ -12,7 +12,7 @@ import type { RunPluginArgs } from "./model-plugin";
 import { compactAgentContext } from "./agent-context";
 import { getImageBlob } from "@workbench/services/image-storage";
 
-export type TextAgentSettings = Pick<ConstructorParameters<typeof ToolLoopAgent>[0], "providerOptions" | "maxOutputTokens">;
+export type TextAgentSettings = Pick<Parameters<typeof experimental_streamTextLowMemory>[0], "providerOptions" | "maxOutputTokens">;
 
 export type TextAgentResult = { text: string; messages: ModelMessage[] };
 
@@ -99,8 +99,11 @@ export async function runTextAgent(protocol: TextAgentProtocol, args: RunPluginA
         await compactAgentContext(summaryModel, args.messages as ModelMessage[], args);
         return { text: "", messages: [] };
     }
-    const agent = new ToolLoopAgent({
+    let completed: TextAgentResult | undefined;
+    const result = experimental_streamTextLowMemory({
         model,
+        messages: args.messages as ModelMessage[],
+        abortSignal: signal,
         allowSystemInMessages: true,
         tools: args.tools,
         // 沿用原先的串行执行方式；调用方可以指定在某个工具后暂停，不额外设置轮次上限。
@@ -108,6 +111,7 @@ export async function runTextAgent(protocol: TextAgentProtocol, args: RunPluginA
         toolCallConcurrency: 1,
         onStepStart: args.onAgentStepStart,
         onStepEnd: args.onAgentStepEnd,
+        onEnd: ({ text, responseMessages }) => { completed = { text, messages: responseMessages }; },
         maxRetries: 0,
         maxOutputTokens: settings.maxOutputTokens,
         prepareStep: async ({ messages, steps }) => {
@@ -137,7 +141,6 @@ export async function runTextAgent(protocol: TextAgentProtocol, args: RunPluginA
         })),
         providerOptions: settings.providerOptions,
     });
-    const result = await agent.stream({ messages: args.messages as ModelMessage[], abortSignal: signal });
     let text = "";
     for await (const event of result.fullStream) {
         if (event.type === "error") throw event.error;
@@ -149,6 +152,6 @@ export async function runTextAgent(protocol: TextAgentProtocol, args: RunPluginA
     }
     signal?.throwIfAborted();
     const finishReason = await result.finishReason;
-    if (finishReason === "length" || finishReason === "content-filter" || finishReason === "error") throw new Error("TEXT_INCOMPLETE");
-    return { text: await result.text, messages: await result.responseMessages };
+    if (!completed || finishReason === "length" || finishReason === "content-filter" || finishReason === "error") throw new Error("TEXT_INCOMPLETE");
+    return completed;
 }
