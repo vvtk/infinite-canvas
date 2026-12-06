@@ -55,12 +55,13 @@ const system = `你是 CADCraft 专属 Agent。只处理当前画布节点的 DX
 以黑白线稿表现，省略出图时间和设计单位名称。
 只有本轮任务明确要求新建、修改、保存或下载时才提交候选文件。单独保存或下载当前图纸用 current。缺少关键尺寸时先询问。只读问题直接回答。
 新建 DXF 校验通过后直接载入浏览器编辑器。新建默认用 draft，只有明确要求保存到节点时才用 saved。修改图纸默认用 draft，明确要求下载 DXF 或保存到节点时分别用 downloaded 或 saved。
-需要多个相互依赖的绘图成果时，先用 cad_plan 提交顺序、每步产物和可计算的验收项。已有计划时，先从 cad_inspect 获取当前步骤和 revision，只提交该 stepId 与 baseRevision；失败则修正当前候选，通过则按新版本继续。新图首步用 new，后续可用 append 向已验收 DXF 追加配方；修改已有几何用 patch，按当前版本重新读原文。中间提交不触发交付，最终调用 cad_finish_plan。缺少关键尺寸或定位依据时，已有计划则用 cad_pause 说明缺项，等待用户补充。续做时只有确实补充了缺失依据才用 cad_plan 修订尚未通过的步骤，保留已通过的步骤和交付方式。单步候选通过后结束工具调用。简述候选图纸的实际变化，宿主会追加交付回执。不要声称已保存或下载。工具返回的 loaded 是 CADCraft 试开后对当前空间的统计。文字实体数量不能证明字形可见，也不能用来推断未显示的原因。仅在有文件或回读依据时说明具体修改。`;
+需要多个相互依赖的绘图成果时，先用 cad_plan 提交顺序、每步产物和可计算的验收项。已有计划时，先从 cad_inspect 获取当前步骤和 revision，只提交该 stepId 与 baseRevision；失败则修正当前候选，通过则按新版本继续。新图首步用 new，后续可用 append 向已验收 DXF 追加配方；修改已有几何用 patch，按当前版本重新读原文。每步通过后会在编辑器打开草稿，最终调用 cad_finish_plan 完成复验和交付。缺少关键尺寸或定位依据时，已有计划则用 cad_pause 说明缺项，等待用户补充。续做时只有确实补充了缺失依据才用 cad_plan 修订尚未通过的步骤，保留已通过的步骤和交付方式。单步候选通过后结束工具调用。简述候选图纸的实际变化，宿主会追加交付回执。不要声称已保存或下载。工具返回的 loaded 是 CADCraft 试开后对当前空间的统计。文字实体数量不能证明字形可见，也不能用来推断未显示的原因。仅在有文件或回读依据时说明具体修改。`;
 
 export type CadDelivery = z.infer<typeof delivery>;
 export type CadAgentResult = { summary: string; status: "answered" | CadDelivery };
 export type CadCandidate = {
     loaded: { space: string; counts: Record<string, number> };
+    present(signal: AbortSignal): void;
     deliver(mode: CadDelivery, signal: AbortSignal): Promise<void>;
     dispose(): void;
 };
@@ -69,6 +70,7 @@ export type CadFileSession = {
     assertCurrent?(signal: AbortSignal): void;
     snapshot(signal: AbortSignal): Promise<{ file: CadFile | null; drawing: ToolData }>;
     prepare(file: CadFile, signal: AbortSignal): Promise<CadCandidate>;
+    deliverDraft(file: CadFile, mode: CadDelivery, signal: AbortSignal): Promise<void>;
 };
 export type CadTaskProgress = {
     status: "running" | "paused" | "delivery";
@@ -80,6 +82,7 @@ export type CadTaskState = {
     plan?: z.infer<typeof planInput>;
     completed: number;
     file?: CadFile;
+    loaded?: CadCandidate["loaded"];
     finalized?: boolean;
     sources?: Record<string, Geometry>;
     measurements?: ReturnType<typeof verifyGeometry>;
@@ -182,26 +185,18 @@ export async function runCadTask(
         progress(state.finalized ? "delivery" : "paused", reason);
         return { status: "answered", summary: `任务暂停（已通过 ${state.completed}/${state.plan!.steps.length} 步）。${reason} 请在当前 CAD 编辑器${state.finalized ? "重试交付" : "继续任务"}。` };
     };
-    const deliver = async (candidate: CadCandidate, mode: CadDelivery, summary: string, checks: string) => {
-        runtime.onStatus?.("正在交付 DXF");
-        await candidate.deliver(mode, signal);
-        const { space, counts } = candidate.loaded;
+    const receipt = (mode: CadDelivery, summary: string, checks: string, { space, counts }: CadCandidate["loaded"]) => {
         const readback = `CADCraft 试开回读（${space}）：单行文字 ${counts.Text ?? 0} 个，多行文字 ${counts.MText ?? 0} 个。字形显示需在画布中核对。`;
         return { status: mode, summary: [summary, checks, readback, receipts[mode]].filter(Boolean).join("\n") };
     };
     const deliverPlan = async (summary: string) => {
         runtime.onStatus?.("正在交付 DXF");
-        const candidate = await runtime.prepare(state.file!, signal);
-        try {
-            signal.throwIfAborted();
-            const objects = [...new Set(state.measurements?.map(item => item.object))];
-            const measured = objects.length ? `\n已实测几何：${objects.join("、")}。` : "";
-            const result = await deliver(candidate, state.plan!.delivery, summary, `已通过 ${state.completed} 步的 DXF 结构、验收项和 CADCraft 试开校验。${measured}`);
-            runtime.onProgress?.(null);
-            return result;
-        } finally {
-            candidate.dispose();
-        }
+        const mode = state.plan!.delivery;
+        const objects = [...new Set(state.measurements?.map(item => item.object))];
+        const measured = objects.length ? `\n已实测几何：${objects.join("、")}。` : "";
+        await runtime.deliverDraft(state.file!, mode, signal);
+        runtime.onProgress?.(null);
+        return receipt(mode, summary, `已通过 ${state.completed} 步的 DXF 结构、验收项和 CADCraft 试开校验。${measured}`, state.loaded!);
     };
     progress("running");
     runtime.onStatus?.("正在分析图纸");
@@ -439,7 +434,9 @@ export async function runCadTask(
                                 try {
                                     active.throwIfAborted();
                                     runtime.assertCurrent?.(active);
+                                    candidate.present(active);
                                     file = state.file = nextFile;
+                                    state.loaded = candidate.loaded;
                                     original = text;
                                     lines = dxfLines(text);
                                     state.sources = verified.sources;
@@ -491,7 +488,9 @@ export async function runCadTask(
             return { status: "answered", summary };
         }
         const { candidate, delivery: mode, checks } = accepted;
-        return await deliver(candidate, mode, output.text.trim(), checks);
+        runtime.onStatus?.("正在交付 DXF");
+        await candidate.deliver(mode, signal);
+        return receipt(mode, output.text.trim(), checks, candidate.loaded);
     } catch (error) {
         if (!state.plan) throw error;
         if (signal.aborted) {

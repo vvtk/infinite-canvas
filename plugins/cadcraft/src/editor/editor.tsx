@@ -78,8 +78,9 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
     }, [agentOpen]);
 
     function openFileSession(editor: CadRequest): CadFileSession {
-        const frame = frameId.current;
-        const version = revision.current;
+        let frame = frameId.current;
+        let version = revision.current;
+        let acceptedFile: CadFile | undefined;
         const checkCurrent = (active: AbortSignal) => {
             active.throwIfAborted();
             if (frameId.current !== frame || revision.current !== version) throw new Error("当前图纸已变化，请重新发起任务。");
@@ -97,12 +98,26 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
             },
             async prepare(file, active) {
                 checkCurrent(active);
-                return previewFile(file, active, checkCurrent);
+                return previewFile(file, active, checkCurrent, (nextEditor) => {
+                    editor = nextEditor;
+                    frame = frameId.current;
+                    version = revision.current;
+                    acceptedFile = file;
+                });
+            },
+            async deliverDraft(file, mode, active) {
+                checkCurrent(active);
+                if (acceptedFile !== file || originalDraft.current !== file) throw new Error("当前草稿已变化，请重新发起任务。");
+                if (mode === "downloaded") download(new Blob([file.bytes], { type: mime.dxf }), file.name);
+                if (mode === "saved") {
+                    await saveDrawing(ctx, editor, file, active);
+                    if (!active.aborted && frameId.current === frame && revision.current === version) setDirty(false);
+                }
             },
         };
     }
 
-    async function previewFile(file: CadFile, active: AbortSignal, checkCurrent: (signal: AbortSignal) => void): Promise<CadCandidate> {
+    async function previewFile(file: CadFile, active: AbortSignal, checkCurrent: (signal: AbortSignal) => void, onPresent: (editor: CadRequest) => void): Promise<CadCandidate> {
         const id = ++nextFrame.current;
         const sourceFrame = frameId.current;
         const sourceRevision = revision.current;
@@ -129,9 +144,25 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
         } finally {
             previewWait.abort();
         }
+        function present(draft: boolean) {
+            frameId.current = id;
+            revision.current++;
+            rememberSource(file);
+            onPresent(editor);
+            setRequest(() => editor);
+            setFrameVersion(id);
+            setName(file.name);
+            setNotes([]);
+            setDirty(draft);
+            dispose();
+        }
         return {
             dispose,
             loaded,
+            present(active) {
+                checkCurrent(active);
+                present(true);
+            },
             async deliver(mode, deliverySignal) {
                 checkCurrent(deliverySignal);
                 if (mode === "downloaded") {
@@ -143,15 +174,7 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
                     // 节点已经写入，取消时仍保留成功的交付回执。
                     if (deliverySignal.aborted || frameId.current !== sourceFrame || revision.current !== sourceRevision) return;
                 }
-                frameId.current = id;
-                revision.current++;
-                rememberSource(file);
-                setRequest(() => editor);
-                setFrameVersion(id);
-                setName(file.name);
-                setNotes([]);
-                setDirty(mode === "draft");
-                dispose();
+                present(mode === "draft");
             },
         };
     }
@@ -313,7 +336,7 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
         </header>
         <div className="cadcraft-editor-body flex min-h-0 flex-1">
             <main className="relative min-w-0 flex-1 overflow-hidden" style={{ pointerEvents: agentResizing ? "none" : undefined }}>
-                {(preview ? [frameVersion, preview.id] : [frameVersion]).map(id => <CadFrame key={id} signal={signal}
+                {(preview && preview.id !== frameVersion ? [frameVersion, preview.id] : [frameVersion]).map(id => <CadFrame key={id} signal={signal}
                     hidden={id !== frameVersion} locked={id !== frameVersion || disabled || !!confirm}
                     onEvent={(event, editor) => id === preview?.id && id !== frameId.current
                         ? preview.onEvent(event, editor) : editorEvent(id, event, editor)} />)}

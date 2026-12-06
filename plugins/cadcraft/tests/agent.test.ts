@@ -20,10 +20,12 @@ function fixture(runAgent: Run, file: typeof original | null = original) {
             return encodeDxf(text.replace("100", "300"));
         },
         async snapshot() { return { file, drawing: { entityCount: 1 } }; },
+        async deliverDraft(candidate: typeof original, mode: CadDelivery) { calls.push(["交付", mode, candidate]); },
         async prepare(candidate: typeof original): Promise<CadCandidate> {
             calls.push(["试开", candidate.name, readDxfText(candidate.bytes)]);
             return {
                 loaded: { space: "Model", counts: { Line: 1, Text: 2 } },
+                present() { calls.push(["展示", candidate]); },
                 async deliver(mode: CadDelivery) { calls.push(["交付", mode, candidate]); },
                 dispose() { calls.push("释放预览"); },
             };
@@ -261,6 +263,7 @@ test("分步新建校验失败不推进版本，追加和补丁接续当前草�
             candidate: { kind: "new", name: "样图", units: "mm", recipe: "[]", delivery: "draft" },
         }, signal)).ok, true);
         assert.equal(state.completed, 1);
+        assert.deepEqual(io.calls.filter(call => Array.isArray(call) && call[0] === "展示"), [["展示", state.file]]);
         const append = { stepId: "detail", baseRevision: 1, candidate: { kind: "append", recipe: "detail" } };
         const first = tools.cad_submit_dxf.execute(append, signal);
         assert.equal((await tools.cad_submit_dxf.execute(append, signal)).ok, false);
@@ -269,6 +272,7 @@ test("分步新建校验失败不推进版本，追加和补丁接续当前草�
         assert.match(JSON.stringify(await tools.cad_read_dxf.execute({ revision: 2, match: "400" }, signal)), /400/);
         assert.equal((await tools.cad_submit_dxf.execute(stepPatch("annotation", 2, "300", "500"), signal)).ok, false);
         assert.equal(state.completed, 2);
+        assert.equal(io.calls.filter(call => Array.isArray(call) && call[0] === "展示").length, 2);
         assert.equal((await tools.cad_submit_dxf.execute(stepPatch("annotation", 2, "400", "500"), signal)).ok, true);
         assert.equal((await tools.cad_finish_plan.execute({ revision: 3 }, signal)).ok, true);
         assert.equal(io.calls.filter(call => Array.isArray(call) && call[0] === "交付").length, 0);
@@ -284,6 +288,7 @@ test("分步新建校验失败不推进版本，追加和补丁接续当前草�
     };
     const result = await runCadTask({ prompt: "生成三个成果" }, io, signal, state);
     assert.equal(result.status, "saved");
+    assert.equal(io.calls.filter(call => Array.isArray(call) && call[0] === "试开").length, 3);
     assert.deepEqual(io.calls.filter(call => Array.isArray(call) && call[0] === "交付"), [["交付", "saved", { name: "样图.dxf", bytes: encodeDxf(text.replace("100", "500")) }]]);
 });
 
@@ -307,16 +312,14 @@ test("已有图停止后从最新草稿续做，保存失败后只重试交付",
         assert.equal((await tools.cad_finish_plan.execute({ revision: 3 }, signal)).ok, true);
         return { text: "已绘制" };
     };
-    const prepare = io.prepare;
-    io.prepare = async file => {
-        const candidate = await prepare(file);
-        return { ...candidate, async deliver() { throw new Error("节点写入失败"); } };
-    };
+    const deliverDraft = io.deliverDraft;
+    io.deliverDraft = async () => { throw new Error("节点写入失败"); };
     const paused = await runCadTask({ prompt: "继续" }, io, signal, state);
     assert.equal(paused.status, "answered");
     assert.match(paused.summary, /节点写入失败.*重试交付/);
     io.runAgent = async () => { assert.fail("重试保存不应调用模型"); };
-    io.prepare = prepare;
+    io.prepare = async () => assert.fail("重试保存应复用已显示的草稿");
+    io.deliverDraft = deliverDraft;
     assert.equal((await runCadTask({ prompt: "重试交付" }, io, signal, state)).status, "saved");
 });
 
