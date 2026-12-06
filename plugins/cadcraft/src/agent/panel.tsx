@@ -28,6 +28,13 @@ function ToolCard({ call }: { call: CadToolTrace }) {
     </Collapsible>;
 }
 
+function renderAgentText(text: string) {
+    const parts = text.split(/\[([^\]\r\n]+)\]\((https?:\/\/[^\s)]+)\)/g);
+    return parts.map((part, index) => index % 3 === 0 ? part : index % 3 === 1
+        ? <a key={index} className="underline underline-offset-2" href={parts[index + 1]} target="_blank" rel="noreferrer">{part}</a>
+        : null);
+}
+
 const tabs = [
     { value: "chat", label: "聊天", icon: <MessageSquare className="size-4" /> },
     { value: "history", label: "历史", icon: <History className="size-4" /> },
@@ -142,9 +149,9 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
                         <p className="ml-auto w-fit max-w-[85%] rounded-lg bg-secondary px-4 py-3 whitespace-pre-wrap wrap-anywhere leading-7 text-foreground">{turn.delegated && <span className="mb-1 block text-xs text-muted-foreground">画布 Agent 委派</span>}{turn.prompt}</p>
                         {parts ? parts.map((part, index) => part.kind === "tool"
                             ? <ToolCard key={`tool:${part.call.id}`} call={part.call} />
-                            : part.text.trim() && <div key={`text:${index}`} className="whitespace-pre-wrap wrap-anywhere leading-7">{part.text}</div>) : <>
+                            : part.text.trim() && <div key={`text:${index}`} className="whitespace-pre-wrap wrap-anywhere leading-7">{renderAgentText(part.text)}</div>) : <>
                             {turn.tools?.map(call => <ToolCard key={call.id} call={call} />)}
-                            {turn.result && <div className="whitespace-pre-wrap wrap-anywhere leading-7">{turn.result.summary}</div>}
+                            {turn.result && <div className="whitespace-pre-wrap wrap-anywhere leading-7">{renderAgentText(turn.result.summary)}</div>}
                         </>}
                         {turn.error && <p className="m-0 wrap-anywhere px-1 text-destructive" role="alert">{turn.error}</p>}
                     </div>;
