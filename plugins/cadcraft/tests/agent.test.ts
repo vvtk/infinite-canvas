@@ -192,3 +192,44 @@ test("打开图纸期间取消委派可清除等待，并允许重新委派", as
         assert.equal((await delegateCad("cad-a", "重新委派", scope, project.signal)).summary, "重新委派");
     } finally { release?.(); unregister(); project.abort(); }
 });
+
+
+test("CAD Agent 使用素材资料库 DXF 摘要辅助生成新图", async () => {
+    const recipe = '[{"target":"modelspace","method":"add_lwpolyline","args":[[[0,0],[1524,0],[1524,1358.9],[0,1358.9]]],"kwargs":{"close":true}}]';
+    const materialLibrary = {
+        async search(input: { query?: string }) {
+            assert.equal(input.query, "办公桌椅");
+            return {
+                catalog: { total: 475, ready: 475, warning: 0, failed: 0, stale: 0, seriesCount: 48, categoryCount: 18 },
+                search: { total: 1, limit: 24, offset: 0, mode: "semantic" as const },
+                items: [{ id: 297, name: "Office Desk with Chair", filename: "desk-chair.dxf", sourceUnits: "inch", sizeMm: { width: 1524, height: 1358.9, depth: 0 } }],
+            };
+        },
+        async getDxf(id: number) {
+            assert.equal(id, 297);
+            return {
+                asset: { id: 297, name: "Office Desk with Chair", sourceUnits: "inch", sizeMm: { width: 1524, height: 1358.9, depth: 0 } },
+                dxf: { validated: true, bytes: 100, lineCount: 20, entityCount: 1, entityCounts: { LINE: 1 }, textEntityCount: 0, mtextEntityCount: 0, layers: ["0"], blocks: [],
+                },
+            };
+        },
+    };
+    const io = {
+        ...fixture(async ({ tools }) => {
+            await tools.cad_inspect.execute({}, signal);
+            const search = await tools.cad_material_search.execute({ query: "办公桌椅" }, signal);
+            assert.equal(search.ok, true);
+            const dxf = await tools.cad_material_get_dxf.execute({ id: 297 }, signal);
+            assert.equal(dxf.ok, true);
+            const docs = await tools.cad_ezdxf_docs.execute({ query: "配方" }, signal);
+            assert.equal(docs.ok, true);
+            const result = await tools.cad_submit_dxf.execute({ candidate: { kind: "new", name: "参考桌椅", units: "mm", recipe, delivery: "draft" } }, signal);
+            assert.equal(result.ok, true);
+            return { text: "已参考素材尺寸生成桌椅图纸" };
+        }),
+        materialLibrary,
+    };
+    const result = await runCadTask({ prompt: "查询办公桌椅素材并参考它画一张新的 DXF" }, io, signal);
+    assert.equal(result.status, "draft");
+    assert.match(result.summary, /已参考素材尺寸生成桌椅图纸/);
+});

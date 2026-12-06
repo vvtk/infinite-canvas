@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { CanvasNodeContext, RunTextAgentInput, RunTextAgentResult } from "@infinite-canvas/plugin-sdk";
+import { network as networkCapability } from "@infinite-canvas/plugin-sdk/builtin";
 import { errorText } from "../editor/protocol";
 import { attachCadSession, rejectPendingCadSession } from "./session";
 import { generateDxf } from "./generate-dxf";
 import { runCadTask, type CadFileSession } from "./task";
+import { createMaterialLibrary } from "./material-library";
 import { useCadHistory, type Turn, type ThreadContext } from "./use-cad-history";
 
 type RefImage = NonNullable<RunTextAgentInput["references"]>[number];
@@ -44,6 +46,8 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         return node.type === "text" && meta.content ? [{ id: node.id, name: node.title, text: meta.content }] : [];
     }).concat(uploads);
     const models = ctx.models.listModels({ capability: "text" });
+    const materialNetwork = ctx.plugin.capabilities.get(networkCapability, ctx.scope);
+    const materialLibrary = materialNetwork ? createMaterialLibrary(materialNetwork) : undefined;
     const selectedModel = model || ctx.models.defaultModel({ capability: "text" });
     const settings = ctx.models.getTextAgentSettings?.({ model: selectedModel });
     const storedContext = history.active?.context;
@@ -143,6 +147,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             }, {
                 ...session,
                 generateDxf,
+                materialLibrary,
                 runAgent: async input => {
                     if (!ctx.models.runTextAgent) throw new Error("请更新画布以使用 CAD Agent 工具调用。");
                     const reply = await ctx.models.runTextAgent(input);
