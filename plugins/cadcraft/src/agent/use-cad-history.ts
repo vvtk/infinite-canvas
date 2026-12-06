@@ -2,8 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import type { CanvasNodeContext } from "@infinite-canvas/plugin-sdk";
 import type { CadAgentResult } from "./task";
 
+import type { CadToolTrace } from "./tool-trace";
+
 export type TurnImage = { name: string; storageKey: string };
-export type Turn = { id: string; prompt: string; delegated: boolean; images?: TurnImage[]; result?: CadAgentResult; error?: string };
+export type Turn = { id: string; prompt: string; delegated: boolean; images?: TurnImage[]; tools?: CadToolTrace[]; result?: CadAgentResult; error?: string };
 export type ThreadContext = { model: string; tokens?: number; summary?: string; throughTurnId?: string };
 type Thread = { id: string; updatedAt: number; turns: Turn[]; context?: ThreadContext };
 type History = { activeId: string | null; threads: Thread[] };

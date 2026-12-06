@@ -1,0 +1,78 @@
+import type { RunTextAgentInput, TextAgentToolResult } from "@infinite-canvas/plugin-sdk";
+import { errorText } from "../editor/protocol";
+
+export const toolLabels = {
+    cad_inspect: "读取图纸与进度",
+    cad_read_dxf: "读取 DXF 原文",
+    cad_ezdxf_docs: "查询绘图说明",
+    cad_material_search: "搜索 CAD 素材",
+    cad_material_get_dxf: "下载并校验素材",
+    cad_read_geometry: "读取实体几何",
+    cad_plan: "登记绘图计划",
+    cad_pause: "暂停绘图计划",
+    cad_finish_plan: "复验最终草稿",
+    cad_submit_dxf: "提交并校验草稿",
+};
+
+export type CadToolTrace = {
+    id: number;
+    name: string;
+    status: "running" | "done" | "failed" | "stopped";
+    input: Record<string, unknown>;
+    output?: Record<string, unknown>;
+};
+
+type Fields = Record<string, unknown>;
+const fields = (value: unknown): Fields => value && typeof value === "object" ? value as Fields : {};
+const pick = (data: Fields, ...keys: string[]) => Object.fromEntries(keys.filter(key => data[key] !== undefined).map(key => [key, data[key]]));
+
+function summarizeInput(input: unknown) {
+    const data = fields(input);
+    const candidate = fields(data.candidate);
+    return {
+        ...pick(data, "query", "id", "mode", "series", "category", "status", "offset", "revision", "stepId", "baseRevision", "start", "end", "layer", "type", "reason", "delivery"),
+        ...(Array.isArray(data.steps) ? { steps: data.steps.map(step => pick(fields(step), "id", "title")) } : {}),
+        ...(data.candidate ? { candidate: {
+            ...pick(candidate, "kind", "name", "units", "delivery"),
+            ...(typeof candidate.recipe === "string" ? { recipeLength: candidate.recipe.length } : {}),
+            ...(Array.isArray(candidate.hunks) ? { changes: candidate.hunks.length } : {}),
+            ...(Array.isArray(candidate.placements) ? { placements: candidate.placements.length } : {}),
+        } } : {}),
+    };
+}
+
+function summarizeOutput(result: TextAgentToolResult) {
+    const data = fields(result.result);
+    const search = fields(data.search);
+    return {
+        ...(!result.ok ? { error: result.error } : {}),
+        ...pick(data, "name", "revision", "nextStepId", "completed", "lineCount", "checks", "loaded", "measurements", "object", "metric", "expectedMm", "actualMm", "differenceMm", "handles", "placements"),
+        ...(data.search ? { search: pick(search, "retrieval", "mode", "total") } : {}),
+        ...(Array.isArray(data.items) ? { items: data.items.map(item => pick(fields(item), "id", "name", "sizeMm")) } : {}),
+        ...(data.asset ? { asset: pick(fields(data.asset), "id", "name", "blockName", "sizeMm") } : {}),
+        ...(Array.isArray(data.lines) ? { lineCount: data.lines.length } : {}),
+        ...(Array.isArray(data.entities) ? { entityCount: data.entities.length } : {}),
+    };
+}
+
+export function traceCadTools(input: RunTextAgentInput, signal: AbortSignal, report: (trace: CadToolTrace) => void): RunTextAgentInput {
+    let id = 0;
+    return { ...input, tools: Object.fromEntries(Object.entries(input.tools).map(([name, tool]) => [name, {
+        ...tool,
+        async execute(value, caller) {
+            const active = AbortSignal.any([signal, caller]);
+            active.throwIfAborted();
+            const trace: CadToolTrace = { id: ++id, name, status: "running", input: summarizeInput(value) };
+            report(trace);
+            try {
+                const result = await tool.execute(value, caller);
+                active.throwIfAborted();
+                report({ ...trace, status: result.ok ? "done" : "failed", output: summarizeOutput(result) });
+                return result;
+            } catch (error) {
+                report({ ...trace, status: active.aborted ? "stopped" : "failed", output: { error: active.aborted ? "工具已停止。" : errorText(error) } });
+                throw error;
+            }
+        },
+    }])) };
+}

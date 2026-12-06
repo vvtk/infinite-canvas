@@ -1,7 +1,8 @@
-import { FileText, History, Image, ImagePlus, MessageSquare, PanelRightClose, Plus, Trash2, X } from "lucide-react";
+import { ChevronDown, Wrench, FileText, History, Image, ImagePlus, MessageSquare, PanelRightClose, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type Ref } from "react";
 import type { CanvasTheme } from "@infinite-canvas/plugin-sdk";
 import { AgentComposer, AgentEmptyChat, AgentEmptyHistory, AgentHistoryRow, AgentPanelAction, AgentPanelTabs, AgentPrompt, AgentResizeHandle, AgentSend, agentComposerModel, agentComposerToolbar, agentHistoryList } from "@infinite-canvas/plugin-sdk/ui/agent-panel";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@infinite-canvas/plugin-sdk/ui/collapsible";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@infinite-canvas/plugin-sdk/ui/dialog";
 import { ModelPickerControl, modelOptionDisplay } from "@infinite-canvas/plugin-sdk/ui/model-picker";
@@ -9,6 +10,23 @@ import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@infinite
 import { AgentModelSettingsPopover } from "@infinite-canvas/plugin-sdk/ui/agent-model-settings";
 import type { CadAgent } from "./use-cad-agent";
 import type { TurnImage } from "./use-cad-history";
+import { toolLabels, type CadToolTrace } from "./tool-trace";
+
+const toolStatus = { running: "执行中", done: "完成", failed: "失败", stopped: "已停止" };
+function ToolCards({ calls }: { calls: CadToolTrace[] }) {
+    return calls.map(call => <Collapsible key={call.id} className="group rounded-md border border-border">
+        <CollapsibleTrigger className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-xs hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">
+            <Wrench className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            <span className="flex-1 font-medium">{toolLabels[call.name as keyof typeof toolLabels] ?? call.name}</span>
+            <span className={call.status === "failed" ? "text-destructive" : "text-muted-foreground"}>{toolStatus[call.status]}</span>
+            <ChevronDown className="size-3.5 shrink-0 text-muted-foreground group-data-[state=open]:rotate-180" aria-hidden />
+        </CollapsibleTrigger>
+        <CollapsibleContent className="max-h-64 space-y-2 overflow-auto px-3 pb-3 text-xs">
+            {Object.keys(call.input).length > 0 && <div><span className="text-muted-foreground">参数</span><pre className="m-0 whitespace-pre-wrap wrap-anywhere">{JSON.stringify(call.input, null, 2)}</pre></div>}
+            {call.output && <div><span className="text-muted-foreground">结果</span><pre className="m-0 whitespace-pre-wrap wrap-anywhere">{JSON.stringify(call.output, null, 2)}</pre></div>}
+        </CollapsibleContent>
+    </Collapsible>);
+}
 
 const tabs = [
     { value: "chat", label: "聊天", icon: <MessageSquare className="size-4" /> },
@@ -74,7 +92,7 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
     useEffect(() => { if (busy) setTab("chat"); }, [busy]);
     useEffect(() => {
         if (open && tab === "chat") end.current?.scrollIntoView({ block: "nearest" });
-    }, [open, tab, threadId, agent.turns.length, agent.status, agent.liveText, agent.compactNotice, progress]);
+    }, [open, tab, threadId, agent.turns.length, agent.status, agent.liveText, agent.liveTools.length, agent.compactNotice, progress]);
     useEffect(() => {
         if (!focusHistory.current || agent.history.saving) return;
         focusHistory.current = false;
@@ -115,11 +133,12 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
             {!agent.turns.length && !agent.status ? <div className="flex min-h-0 flex-1 overflow-y-auto">
                 <div className="flex min-h-fit w-full flex-col"><AgentEmptyChat title="查看图纸，或描述要绘制的内容" prompts={suggestions} theme={theme} disabled={busy} onSelect={agent.setPrompt} /></div>
             </div> : <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-5 text-sm" aria-live="polite">
-                {agent.turns.map(turn => <div key={turn.id} className="space-y-2">
+                {agent.turns.map((turn, index) => <div key={turn.id} className="space-y-2">
                     {turn.images?.length ? <div className="ml-auto flex max-w-[85%] flex-wrap justify-end gap-2">
                         {turn.images.map((image, index) => <SavedReferenceImage key={`${image.storageKey}:${index}`} image={image} images={agent.images} signal={agent.signal} />)}
                     </div> : null}
                     <p className="ml-auto w-fit max-w-[85%] rounded-lg bg-secondary px-4 py-3 whitespace-pre-wrap wrap-anywhere leading-7 text-foreground">{turn.delegated && <span className="mb-1 block text-xs text-muted-foreground">画布 Agent 委派</span>}{turn.prompt}</p>
+                    <ToolCards calls={turn.tools ?? (index === agent.turns.length - 1 && !turn.result && !turn.error ? agent.liveTools : [])} />
                     {turn.result && <div className="whitespace-pre-wrap wrap-anywhere leading-7">{turn.result.summary}</div>}
                     {turn.error && <p className="m-0 wrap-anywhere px-1 text-destructive" role="alert">{turn.error}</p>}
                 </div>)}
