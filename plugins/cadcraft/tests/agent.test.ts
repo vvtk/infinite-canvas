@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CanvasNodeContext, RunTextAgentInput } from "@infinite-canvas/plugin-sdk";
-import { runCadTask, type CadCandidate, type CadDelivery } from "../src/agent/task";
+import { runCadTask, type CadCandidate, type CadDelivery, type CadTaskState } from "../src/agent/task";
 import { encodeDxf, readDxfText } from "../src/agent/dxf";
 import { attachCadSession, delegateCad, registerCadPanel } from "../src/agent/session";
 
@@ -10,12 +10,12 @@ const text = ["0", "SECTION", "2", "ENTITIES", "0", "LINE", "8", "0", "10", "0",
 const original = { name: "原图.dxf", bytes: encodeDxf(text) };
 type Run = (input: RunTextAgentInput) => Promise<{ text: string }>;
 
-function fixture(runAgent: Run, file = original) {
+function fixture(runAgent: Run, file: typeof original | null = original) {
     const calls: unknown[] = [];
     return {
         calls,
         runAgent,
-        async generateDxf(recipe: string, units: number) {
+        async generateDxf(recipe: string, units: number, _signal?: AbortSignal, _source?: typeof original) {
             calls.push(["生成", recipe, units]);
             return encodeDxf(text.replace("100", "300"));
         },
@@ -149,7 +149,7 @@ test("节点写入失败时不返回已保存结果", async () => {
 test("二进制 DXF 可读摘要，只读答复不创建候选文件", async () => {
     const io = fixture(async ({ tools }) => {
         const info = await tools.cad_inspect.execute({}, signal);
-        assert.deepEqual(info, { ok: true, result: { drawing: { entityCount: 1 }, name: original.name, patchable: false, lineCount: 0 } });
+        assert.deepEqual(info, { ok: true, result: { drawing: { entityCount: 1 }, name: original.name, patchable: false, lineCount: 0, revision: 0 } });
         assert.equal((await tools.cad_read_dxf.execute({ start: 1, end: 1 }, signal)).ok, false);
         return { text: "有一个实体" };
     }, { name: original.name, bytes: Uint8Array.of(0).buffer });
@@ -236,4 +236,86 @@ test("CAD Agent 使用素材资料库 DXF 摘要辅助生成新图", async () =>
     assert.match(result.summary, /已参考素材尺寸生成桌椅图纸/);
     assert.match(systemPrompt, /无需询问用户/);
     assert.match(systemPrompt, /自动选择最符合者/);
+});
+
+const plan = {
+    steps: ["outline", "detail", "annotation"].map(id => ({
+        id, title: id, goal: id, checks: [{ kind: "entities", type: "LINE", minimum: 1 }],
+    })),
+    delivery: "saved",
+};
+
+const stepPatch = (stepId: string, baseRevision: number, before: string, after: string) => ({
+    stepId, baseRevision, candidate: { ...change.candidate, hunks: [{ line: 14, before, after }] },
+});
+
+test("分步新建校验失败不推进版本，追加和补丁接续当前草稿，只交付最终文件", async () => {
+    const state: CadTaskState = { completed: 0 };
+    const io = fixture(async ({ tools }) => {
+        await tools.cad_inspect.execute({}, signal);
+        assert.equal((await tools.cad_plan.execute(plan, signal)).ok, true);
+        assert.equal((await tools.cad_finish_plan.execute({ revision: 0 }, signal)).ok, false);
+        assert.equal((await tools.cad_submit_dxf.execute(stepPatch("detail", 0, "100", "200"), signal)).ok, false);
+        assert.equal((await tools.cad_submit_dxf.execute({
+            stepId: "outline", baseRevision: 0,
+            candidate: { kind: "new", name: "样图", units: "mm", recipe: "[]", delivery: "draft" },
+        }, signal)).ok, true);
+        assert.equal(state.completed, 1);
+        const append = { stepId: "detail", baseRevision: 1, candidate: { kind: "append", recipe: "detail" } };
+        const first = tools.cad_submit_dxf.execute(append, signal);
+        assert.equal((await tools.cad_submit_dxf.execute(append, signal)).ok, false);
+        assert.equal((await first).ok, true);
+        assert.equal((await tools.cad_read_dxf.execute({ revision: 1, match: "400" }, signal)).ok, false);
+        assert.match(JSON.stringify(await tools.cad_read_dxf.execute({ revision: 2, match: "400" }, signal)), /400/);
+        assert.equal((await tools.cad_submit_dxf.execute(stepPatch("annotation", 2, "300", "500"), signal)).ok, false);
+        assert.equal(state.completed, 2);
+        assert.equal((await tools.cad_submit_dxf.execute(stepPatch("annotation", 2, "400", "500"), signal)).ok, true);
+        assert.equal((await tools.cad_finish_plan.execute({ revision: 3 }, signal)).ok, true);
+        assert.equal(io.calls.filter(call => Array.isArray(call) && call[0] === "交付").length, 0);
+        return { text: "三步完成" };
+    }, null);
+    io.generateDxf = async (_recipe, units, _signal, source) => {
+        if (!source) {
+            assert.equal(units, 4);
+            return encodeDxf(text.replace("100", "300"));
+        }
+        assert.equal(readDxfText(source.bytes), text.replace("100", "300"));
+        return encodeDxf(text.replace("100", "400"));
+    };
+    const result = await runCadTask({ prompt: "生成三个成果" }, io, signal, state);
+    assert.equal(result.status, "saved");
+    assert.deepEqual(io.calls.filter(call => Array.isArray(call) && call[0] === "交付"), [["交付", "saved", { name: "样图.dxf", bytes: encodeDxf(text.replace("100", "500")) }]]);
+});
+
+test("已有图停止后从最新草稿续做，保存失败后只重试交付", async () => {
+    const state: CadTaskState = { completed: 0 };
+    const controller = new AbortController();
+    const io = fixture(async ({ tools }) => {
+        await tools.cad_inspect.execute({}, signal);
+        await tools.cad_plan.execute(plan, signal);
+        assert.equal((await tools.cad_submit_dxf.execute(stepPatch("outline", 0, "100", "200"), signal)).ok, true);
+        controller.abort(new Error("用户停止"));
+        return { text: "" };
+    });
+    await assert.rejects(runCadTask({ prompt: "分三步改图" }, io, controller.signal, state), /用户停止/);
+    assert.equal(state.completed, 1);
+    await assert.rejects(runCadTask({ prompt: "继续" }, { ...io, assertCurrent() { throw new Error("当前图纸已变化"); } }, signal, state), /当前图纸已变化/);
+    io.runAgent = async ({ tools }) => {
+        assert.match(JSON.stringify(await tools.cad_inspect.execute({}, signal)), /"revision":1/);
+        assert.equal((await tools.cad_submit_dxf.execute(stepPatch("detail", 1, "200", "300"), signal)).ok, true);
+        assert.equal((await tools.cad_submit_dxf.execute(stepPatch("annotation", 2, "300", "400"), signal)).ok, true);
+        assert.equal((await tools.cad_finish_plan.execute({ revision: 3 }, signal)).ok, true);
+        return { text: "已绘制" };
+    };
+    const prepare = io.prepare;
+    io.prepare = async file => {
+        const candidate = await prepare(file);
+        return { ...candidate, async deliver() { throw new Error("节点写入失败"); } };
+    };
+    const paused = await runCadTask({ prompt: "继续" }, io, signal, state);
+    assert.equal(paused.status, "answered");
+    assert.match(paused.summary, /节点写入失败.*重试交付/);
+    io.runAgent = async () => { assert.fail("重试保存不应调用模型"); };
+    io.prepare = prepare;
+    assert.equal((await runCadTask({ prompt: "重试交付" }, io, signal, state)).status, "saved");
 });

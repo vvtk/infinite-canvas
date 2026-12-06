@@ -1,7 +1,12 @@
 import workerScript from "cadcraft:ezdxf-worker";
 import wheelURL from "cadcraft:ezdxf-wheel";
 
-export async function generateDxf(recipe: string, units: number, signal: AbortSignal): Promise<ArrayBuffer> {
+import type { CadFile } from "../editor/protocol";
+import { readDxfText } from "./dxf";
+
+export async function generateDxf(recipe: string, units: number, signal: AbortSignal, file?: CadFile): Promise<ArrayBuffer> {
+    const source = file ? readDxfText(file.bytes) : null;
+    if (file && source === null) throw new Error("仅可向文本 DXF 追加绘图配方。");
     const response = await fetch(wheelURL, { signal });
     if (!response.ok) throw new Error(`读取 ezdxf 插件资源失败 (${response.status})`);
     const wheel = await response.arrayBuffer();
@@ -34,6 +39,6 @@ export async function generateDxf(recipe: string, units: number, signal: AbortSi
             if ("error" in data) reject(new Error(data.error));
             else resolve(data.bytes);
         };
-        worker.postMessage({ recipe, units, wheel }, [wheel]);
+        worker.postMessage({ recipe, units, wheel, source }, [wheel]);
     });
 }

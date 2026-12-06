@@ -85,6 +85,7 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
             if (frameId.current !== frame || revision.current !== version) throw new Error("当前图纸已变化，请重新发起任务。");
         };
         return {
+            assertCurrent: checkCurrent,
             async snapshot(active) {
                 checkCurrent(active);
                 const file = originalDraft.current ?? unsupportedSource.current ?? (dirty ? await fileFromEditor(editor, "dxf", name, active) : null);
@@ -139,6 +140,7 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
                 }
                 if (mode === "saved") {
                     await saveDrawing(ctx, editor, file, deliverySignal);
+                    // 节点已经写入，取消时仍保留成功的交付回执。
                     if (deliverySignal.aborted || frameId.current !== sourceFrame || revision.current !== sourceRevision) return;
                 }
                 frameId.current = id;
@@ -210,6 +212,8 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
         if (frameId.current !== id) return;
         switch (event.type) {
             case "failed":
+                agent.invalidateTask();
+                revision.current++;
                 setReady(false);
                 setLoadError(event.error);
                 break;
@@ -229,6 +233,7 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
                 break;
             case "dirty":
                 if (event.dirty) {
+                    agent.invalidateTask();
                     revision.current++;
                     originalDraft.current = null;
                     setDirty(true);
@@ -255,6 +260,7 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
             const result = await editor<{ warnings?: string[] }>({ type: "open", file: drawing }, signal);
             signal.throwIfAborted();
             setNotes(result.warnings ?? []);
+            agent.invalidateTask();
             revision.current++;
             rememberSource(drawing);
             setName(file.name);
@@ -314,7 +320,7 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
                 {(!ready || loadError) && <div className="absolute inset-0 grid place-content-center justify-items-center gap-3 p-8 text-center" style={{ background: ctx.theme.canvas.background }}>
                     {loadError ? <>
                         <p role="alert">CADCraft 未能打开：{loadError}</p>
-                        <Button variant="outline" onClick={() => { setRequest(null); setLoadError(""); setSidebars(false); frameId.current = ++nextFrame.current; setFrameVersion(frameId.current); }}>重新加载</Button>
+                        <Button variant="outline" onClick={() => { agent.invalidateTask(); setRequest(null); setLoadError(""); setSidebars(false); frameId.current = ++nextFrame.current; setFrameVersion(frameId.current); }}>重新加载</Button>
                     </> : <><LoaderCircle className="animate-spin" aria-hidden /><span role="status">正在加载 CADCraft…</span></>}
                 </div>}
                 {(busy || error || notes.length > 0) && <div className="absolute left-2 top-2 z-10 max-w-[calc(100%-1rem)] rounded-lg border px-3 py-2 text-xs"

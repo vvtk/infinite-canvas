@@ -65,15 +65,16 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
     const focusHistory = useRef(false);
     const threadId = agent.history.active?.id;
     const busy = Boolean(agent.status);
+    const progress = agent.taskProgress;
     const modelOptions = new Map(agent.models.map(option => [option.value, modelOptionDisplay(option)] as const));
-    const historyDisabled = busy || agent.history.saving || !agent.history.ready || Boolean(agent.history.error);
+    const historyDisabled = Boolean(agent.taskProgress) || busy || agent.history.saving || !agent.history.ready || Boolean(agent.history.error);
     const uploadDisabled = !ready || busy || agent.uploading;
     const referenceInput = (files: File[]) => { if (!uploadDisabled) void agent.addFiles(files); };
 
     useEffect(() => { if (busy) setTab("chat"); }, [busy]);
     useEffect(() => {
         if (open && tab === "chat") end.current?.scrollIntoView({ block: "nearest" });
-    }, [open, tab, threadId, agent.turns.length, agent.status, agent.liveText, agent.compactNotice]);
+    }, [open, tab, threadId, agent.turns.length, agent.status, agent.liveText, agent.compactNotice, progress]);
     useEffect(() => {
         if (!focusHistory.current || agent.history.saving) return;
         focusHistory.current = false;
@@ -122,6 +123,15 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
                     {turn.result && <div className="whitespace-pre-wrap wrap-anywhere leading-7">{turn.result.summary}</div>}
                     {turn.error && <p className="m-0 wrap-anywhere px-1 text-destructive" role="alert">{turn.error}</p>}
                 </div>)}
+                {progress && <div className="space-y-1 border-l border-border pl-3 text-xs" aria-label="CAD 任务步骤">
+                    <ol className="m-0 list-decimal space-y-1 pl-4">
+                        {progress.steps.map((step, index) => <li key={step.id} aria-current={index === progress.completed ? "step" : undefined}
+                            className={index === progress.completed ? "font-medium text-foreground" : "text-muted-foreground"}>
+                            {step.title}{index < progress.completed && " · 已通过"}
+                        </li>)}
+                    </ol>
+                    {progress.reason && <p className="m-0 text-muted-foreground">{progress.reason}</p>}
+                </div>}
                 {agent.liveText && <div className="whitespace-pre-wrap wrap-anywhere leading-7">{agent.liveText}</div>}
                 {agent.compactNotice && <p role="status" className="m-0 px-1 text-xs text-muted-foreground">{agent.compactNotice}</p>}
                 {agent.status && <p className="m-0 px-1 text-xs text-muted-foreground" role="status">{agent.status}</p>}
@@ -134,6 +144,12 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
         {tab === "chat" && <div className="shrink-0 px-3 pb-3">
             {agent.settingsError && <p role="alert" className="mb-2 text-xs text-destructive">{agent.settingsError}</p>}
             {(agent.referenceError || agent.uploading) && <p role="status" className="mb-2 text-xs" style={{ color: theme.node.muted }}>{agent.uploading ? "正在添加图片…" : agent.referenceError}</p>}
+            {agent.taskProgress && agent.taskProgress.status !== "running" && !busy && <div className="mb-2 flex gap-1">
+                <Button type="button" size="xs" variant="outline" onClick={agent.continueTask} disabled={!ready || !agent.history.canSend || agent.history.saving || agent.uploading}>
+                    {agent.taskProgress.status === "delivery" ? "重试交付" : "继续任务"}
+                </Button>
+                <Button type="button" size="xs" variant="ghost" onClick={agent.invalidateTask}>结束任务</Button>
+            </div>}
             <AgentComposer theme={theme}
                 onDragOver={event => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
                 onDrop={event => {
@@ -157,7 +173,7 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
                         </span>}
                     </div>)}
                 </div>}
-                <AgentPrompt readOnly={agent.history.saving} value={agent.prompt} onChange={event => agent.setPrompt(event.target.value)} onSend={agent.submit} />
+                <AgentPrompt readOnly={agent.history.saving} value={agent.prompt} onChange={event => agent.setPrompt(event.target.value)} onSend={agent.taskProgress ? agent.continueTask : agent.submit} />
                 <div className={agentComposerToolbar}>
                     <input ref={picker} type="file" accept="image/*" multiple hidden onChange={event => { referenceInput(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
                     <Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label="添加参考图" title="添加参考图，也可粘贴或拖入" disabled={uploadDisabled} onClick={() => picker.current?.click()}><ImagePlus className="size-4" /></Button>
@@ -171,7 +187,7 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
                     </AgentModelSettingsPopover>
                     <div className="min-w-0 flex-1"><ModelPickerControl className={agentComposerModel} disabled={busy} value={agent.selectedModel} onChange={agent.setModel}
                         options={[...modelOptions.keys()]} label={value => modelOptions.get(value)?.name ?? value} description={value => modelOptions.get(value)?.description ?? ""} /></div>
-                    <AgentSend running={busy && !agent.history.saving} disabled={agent.history.saving || (!busy && (!ready || !agent.history.canSend || !agent.prompt.trim()))} onClick={busy ? agent.stop : agent.submit} />
+                    <AgentSend running={busy && !agent.history.saving} disabled={agent.history.saving || (!busy && (!ready || !agent.history.canSend || (!agent.taskProgress && !agent.prompt.trim())))} onClick={busy ? agent.stop : agent.taskProgress ? agent.continueTask : agent.submit} />
                 </div>
             </AgentComposer>
         </div>}

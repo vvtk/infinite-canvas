@@ -21,12 +21,24 @@ const materialDxf = z.object({ id: z.number().int().positive() }).strict();
 const delivery = z.enum(["draft", "downloaded", "saved"]);
 const hunk = z.object({ line: z.number().int().positive(), before: z.string().min(1), after: z.string() }).strict();
 const rename = z.object({ from: z.string().min(1), to: z.string().min(1) }).strict();
-const proposal = z.object({ candidate: z.discriminatedUnion("kind", [
+const revisionNumber = z.number().int().nonnegative();
+const label = z.string().trim().min(1);
+const stepCheck = z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("layer"), layer: label }).strict(),
+    z.object({ kind: z.literal("entities"), type: label, layer: label.optional(), minimum: z.number().int().positive() }).strict(),
+]);
+const planInput = z.object({
+    steps: z.array(z.object({ id: label, title: label, goal: label, checks: z.array(stepCheck).nonempty() }).strict()).nonempty(),
+    delivery,
+}).strict();
+const proposal = z.object({ stepId: label.optional(), baseRevision: revisionNumber.optional(), candidate: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("new"), name: z.string().trim().min(1), units: z.enum(["unitless", "mm", "cm", "m", "in", "ft"]), recipe: z.string().min(1), delivery: z.enum(["draft", "saved"]) }).strict(),
     z.object({ kind: z.literal("patch"), hunks: z.array(hunk).nonempty(), renameLayer: rename.nullable(), delivery }).strict(),
+    z.object({ kind: z.literal("append"), recipe: z.string().min(1) }).strict(),
     z.object({ kind: z.literal("current"), delivery: z.enum(["downloaded", "saved"]) }).strict(),
 ]) }).strict();
 const read = z.object({
+    revision: revisionNumber.optional(),
     start: z.number().int().positive().optional(),
     end: z.number().int().positive().optional(),
     match: z.string().min(1).optional(),
@@ -40,7 +52,7 @@ const system = `你是 CADCraft 专属 Agent。只处理当前画布节点的 DX
 以黑白线稿表现，省略出图时间和设计单位名称。
 只有本轮任务明确要求新建、修改、保存或下载时才提交候选文件。单独保存或下载当前图纸用 current。缺少关键尺寸时先询问。只读问题直接回答。
 新建 DXF 校验通过后直接载入浏览器编辑器。新建默认用 draft，只有明确要求保存到节点时才用 saved。修改图纸默认用 draft，明确要求下载 DXF 或保存到节点时分别用 downloaded 或 saved。
-候选校验失败时根据错误调整，所有补丁仍以同一份原始输入为准。校验成功后结束工具调用。简述候选图纸的实际变化，宿主会追加交付回执。不要声称已保存或下载。工具返回的 loaded 是 CADCraft 试开后对当前空间的统计。文字实体数量不能证明字形可见，也不能用来推断未显示的原因。仅在有文件或回读依据时说明具体修改。`;
+需要多个相互依赖的绘图成果时，先用 cad_plan 提交顺序、每步产物和可计算的验收项。已有计划时，先从 cad_inspect 获取当前步骤和 revision，只提交该 stepId 与 baseRevision；失败则修正当前候选，通过则按新版本继续。新图首步用 new，后续可用 append 向已验收 DXF 追加配方；修改已有几何用 patch，按当前版本重新读原文。中间提交不触发交付，最终调用 cad_finish_plan。缺少关键尺寸或定位依据时，已有计划则用 cad_pause 说明缺项，等待用户补充。单步候选通过后结束工具调用。简述候选图纸的实际变化，宿主会追加交付回执。不要声称已保存或下载。工具返回的 loaded 是 CADCraft 试开后对当前空间的统计。文字实体数量不能证明字形可见，也不能用来推断未显示的原因。仅在有文件或回读依据时说明具体修改。`;
 
 export type CadDelivery = z.infer<typeof delivery>;
 export type CadAgentResult = { summary: string; status: "answered" | CadDelivery };
@@ -51,14 +63,29 @@ export type CadCandidate = {
 };
 type ToolData = Extract<TextAgentToolResult, { ok: true }>["result"];
 export type CadFileSession = {
+    assertCurrent?(signal: AbortSignal): void;
     snapshot(signal: AbortSignal): Promise<{ file: CadFile | null; drawing: ToolData }>;
     prepare(file: CadFile, signal: AbortSignal): Promise<CadCandidate>;
 };
+export type CadTaskProgress = {
+    status: "running" | "paused" | "delivery";
+    steps: { id: string; title: string }[];
+    completed: number;
+    reason?: string;
+};
+export type CadTaskState = {
+    plan?: z.infer<typeof planInput>;
+    completed: number;
+    file?: CadFile;
+    finalized?: boolean;
+    summary?: string;
+};
 type AgentRuntime = CadFileSession & {
-    generateDxf(recipe: string, units: number, signal: AbortSignal): Promise<ArrayBuffer>;
+    generateDxf(recipe: string, units: number, signal: AbortSignal, source?: CadFile): Promise<ArrayBuffer>;
     runAgent(input: RunTextAgentInput): Promise<GenerateTextResult>;
     materialLibrary?: MaterialLibrary;
     onStatus?(status: string): void;
+    onProgress?(progress: CadTaskProgress | null): void;
 };
 
 const receipts: Record<CadDelivery, string> = {
@@ -67,40 +94,100 @@ const receipts: Record<CadDelivery, string> = {
     saved: "DXF 和缩略图已保存到节点。",
 };
 
-export async function runCadTask(input: Omit<RunTextAgentInput, "signal" | "system" | "tools">, runtime: AgentRuntime, signal: AbortSignal): Promise<CadAgentResult> {
+function verifySteps(plan: NonNullable<CadTaskState["plan"]>, count: number, doc: ReturnType<typeof parseDxf>) {
+    for (const step of plan.steps.slice(0, count)) {
+        for (const check of step.checks) {
+            if (check.kind === "layer") {
+                if (!Object.keys(doc.tables?.layer?.layers ?? {}).some(layer => layer.toUpperCase() === check.layer.toUpperCase())) {
+                    throw new Error(`「${step.title}」缺少图层 ${check.layer}。`);
+                }
+                continue;
+            }
+            const actual = (doc.entities ?? []).filter(entity => entity.type === check.type.toUpperCase() && !entity.inPaperSpace
+                && (!check.layer || entity.layer?.toUpperCase() === check.layer.toUpperCase())).length;
+            if (actual < check.minimum) throw new Error(`「${step.title}」${check.layer ?? "模型空间"}需要至少 ${check.minimum} 个 ${check.type}，实测 ${actual} 个。`);
+        }
+    }
+}
+
+export async function runCadTask(
+    input: Omit<RunTextAgentInput, "signal" | "system" | "tools">,
+    runtime: AgentRuntime,
+    signal: AbortSignal,
+    state: CadTaskState = { completed: 0 },
+): Promise<CadAgentResult> {
     signal.throwIfAborted();
+    runtime.assertCurrent?.(signal);
     runtime.onStatus?.("正在读取图纸");
-    const { file, drawing } = await runtime.snapshot(signal);
+    const { file: initial, drawing } = state.file ? { file: state.file, drawing: null } : await runtime.snapshot(signal);
     signal.throwIfAborted();
-    const original = file ? readDxfText(file.bytes) : null;
-    const lines = original === null ? [] : dxfLines(original);
+    let file = initial;
+    let original = file ? readDxfText(file.bytes) : null;
+    let lines = original === null ? [] : dxfLines(original);
     let inspected = false;
     let rejection: string | undefined;
     let blocked = false;
     let preparing = false;
+    let pauseReason: string | undefined;
     const rejected = new Set<string>();
     let accepted: { candidate: CadCandidate; delivery: CadDelivery; checks: string } | undefined;
     const discard = () => { accepted?.candidate.dispose(); accepted = undefined; };
+    const progress = (status: CadTaskProgress["status"], reason?: string) => {
+        if (!state.plan) return;
+        runtime.onProgress?.({ status, completed: state.completed, steps: state.plan.steps.map(({ id, title }) => ({ id, title })), reason });
+    };
+    const pause = (reason: string): CadAgentResult => {
+        progress(state.finalized ? "delivery" : "paused", reason);
+        return { status: "answered", summary: `任务暂停（已通过 ${state.completed}/${state.plan!.steps.length} 步）。${reason} 请在当前 CAD 编辑器${state.finalized ? "重试交付" : "继续任务"}。` };
+    };
+    const deliver = async (candidate: CadCandidate, mode: CadDelivery, summary: string, checks: string) => {
+        runtime.onStatus?.("正在交付 DXF");
+        await candidate.deliver(mode, signal);
+        const { space, counts } = candidate.loaded;
+        const readback = `CADCraft 试开回读（${space}）：单行文字 ${counts.Text ?? 0} 个，多行文字 ${counts.MText ?? 0} 个。字形显示需在画布中核对。`;
+        return { status: mode, summary: [summary, checks, readback, receipts[mode]].filter(Boolean).join("\n") };
+    };
+    const deliverPlan = async (summary: string) => {
+        runtime.onStatus?.("正在交付 DXF");
+        const candidate = await runtime.prepare(state.file!, signal);
+        try {
+            signal.throwIfAborted();
+            const result = await deliver(candidate, state.plan!.delivery, summary, `已通过 ${state.completed} 步的 DXF 结构、验收项和 CADCraft 试开校验。`);
+            runtime.onProgress?.(null);
+            return result;
+        } finally {
+            candidate.dispose();
+        }
+    };
+    progress("running");
     runtime.onStatus?.("正在分析图纸");
     try {
+        if (state.finalized) return await deliverPlan(state.summary ?? "");
         const output = await runtime.runAgent({
             ...input, system, signal,
             tools: {
                 cad_inspect: {
-                    description: "读取本轮固定的图纸摘要、文件名、是否可补丁和文本总行数。",
+                    description: "读取当前已验收草稿、版本 revision 及已登记的计划进度。",
                     inputSchema: z.object({}).strict(),
                     async execute(_, caller) {
                         AbortSignal.any([signal, caller]).throwIfAborted();
                         inspected = true;
-                        return { ok: true, result: { drawing, name: file?.name ?? null, patchable: original !== null, lineCount: lines.length } };
+                        return { ok: true, result: {
+                            drawing: state.completed ? null : drawing, name: file?.name ?? null,
+                            patchable: original !== null, lineCount: lines.length, revision: state.completed,
+                            ...(state.plan ? { plan: state.plan, completed: state.completed } : {}),
+                        } };
                     },
                 },
                 cad_read_dxf: {
-                    description: "读取固定输入 DXF 的带行号原文。使用 start 和 end 读取范围（从 1 开始，包含结束行），或单独用 match 搜索包含指定文字的行。text 保留原始空格，ending 单独返回原始换行。",
+                    description: "分步时须提供当前 revision。读取当前草稿 DXF 的带行号原文。使用 start 和 end 读取范围（从 1 开始，包含结束行），或单独用 match 搜索包含指定文字的行。text 保留原始空格，ending 单独返回原始换行。",
                     inputSchema: read,
                     async execute(value, caller) {
                         AbortSignal.any([signal, caller]).throwIfAborted();
-                        const { start, end, match } = read.parse(value);
+                        const { start, end, match, revision } = read.parse(value);
+                        if ((state.plan || revision !== undefined) && revision !== state.completed) {
+                            return { ok: false, error: `草稿版本不匹配，当前 revision 为 ${state.completed}。` };
+                        }
                         if (!inspected) return { ok: false, error: "请先用 cad_inspect 读取图纸摘要。" };
                         if (original === null) return { ok: false, error: "当前没有可读取的文本 DXF。二进制或传统编码图纸需先转换为纯 ASCII 或 UTF-8 文本 DXF。" };
                         if (match !== undefined && start === undefined && end === undefined) {
@@ -150,27 +237,85 @@ export async function runCadTask(input: Omit<RunTextAgentInput, "signal" | "syst
                         }
                     },
                 },
+                cad_plan: {
+                    description: "登记按顺序执行的绘图计划及最终交付方式。checks 按图层或模型空间实体数量验收，每步至少一项。",
+                    inputSchema: planInput,
+                    async execute(value, caller) {
+                        const active = AbortSignal.any([signal, caller]);
+                        active.throwIfAborted();
+                        if (!inspected || preparing || accepted || state.plan) return { ok: false, error: "请在读图后、提交候选之前登记一次计划；已有计划用 cad_inspect 读取。" };
+                        const plan = planInput.parse(value);
+                        if (new Set(plan.steps.map(step => step.id)).size !== plan.steps.length) return { ok: false, error: "步骤 ID 不得重复。" };
+                        state.plan = plan;
+                        progress("running");
+                        return { ok: true, result: { revision: 0, nextStepId: plan.steps[0].id } };
+                    },
+                },
+                cad_pause: {
+                    description: "当前计划缺少关键尺寸或定位依据时暂停，说明具体需要补充什么。",
+                    inputSchema: z.object({ reason: label }).strict(),
+                    async execute(value, caller) {
+                        AbortSignal.any([signal, caller]).throwIfAborted();
+                        if (!state.plan || state.finalized || preparing) return { ok: false, error: "当前没有可以暂停的计划。" };
+                        pauseReason = (value as { reason: string }).reason;
+                        return { ok: false, error: pauseReason, stop: true };
+                    },
+                },
+                cad_finish_plan: {
+                    description: "所有步骤通过后复验最终草稿并请求交付。",
+                    inputSchema: z.object({ revision: revisionNumber }).strict(),
+                    async execute(value, caller) {
+                        const active = AbortSignal.any([signal, caller]);
+                        active.throwIfAborted();
+                        const { revision } = value as { revision: number };
+                        if (preparing || blocked || pauseReason || !state.plan || state.completed !== state.plan.steps.length || revision !== state.completed || original === null) {
+                            return { ok: false, error: `计划尚未完成或版本不匹配，当前 revision 为 ${state.completed}。` };
+                        }
+                        runtime.assertCurrent?.(active);
+                        try {
+                            verifySteps(state.plan, state.completed, parseDxf(original));
+                        } catch (error) {
+                            return { ok: false, error: errorText(error) };
+                        }
+                        state.finalized = true;
+                        return { ok: true, result: { revision, readyForDelivery: true } };
+                    },
+                },
                 cad_submit_dxf: {
-                    description: "提交 ezdxf 新建配方，校验通过后直接打开图纸。修改已有图纸时，提交基于原始文件的精确行补丁。返回结构校验和 CADCraft 试开后当前空间的实体统计。宿主在本轮结束后交付。",
+                    description: "提交新建配方、分步追加配方或当前版本的行补丁。分步须传 stepId 和 baseRevision，交付方式以计划为准。",
                     inputSchema: proposal,
                     async execute(value, caller) {
                         const active = AbortSignal.any([signal, caller]);
                         active.throwIfAborted();
+                        if (state.finalized) return { ok: false, error: "最终草稿已锁定，等待交付。" };
+                        if (pauseReason) return { ok: false, error: pauseReason, stop: true };
                         if (blocked) return { ok: false, error: rejection!, stop: true };
                         if (accepted) return { ok: false, error: "候选 DXF 已通过校验，等待本轮交付。" };
                         if (preparing) return { ok: false, error: "已有候选 DXF 正在校验。" };
                         preparing = true;
                         try {
                             if (!inspected) throw new Error("请先用 cad_inspect 读取图纸摘要。");
-                            const { candidate: data } = proposal.parse(value);
+                            const { candidate: data, stepId, baseRevision } = proposal.parse(value);
+                            const plan = state.plan;
+                            const step = plan?.steps[state.completed];
+                            if (plan && (!step || step.id !== stepId || baseRevision !== state.completed)) {
+                                return { ok: false, error: `只能提交当前步骤 ${step?.id ?? "（已完成）"}，当前 revision 为 ${state.completed}。` };
+                            }
+                            if (!plan && (stepId !== undefined || baseRevision !== undefined || data.kind === "append")) {
+                                return { ok: false, error: "请先登记分步计划。" };
+                            }
+                            if (plan && (data.kind === "current" || (data.kind === "new" && state.completed > 0))) {
+                                return { ok: false, error: "请在现有草稿上追加或提交补丁，不能重新生成已验收的图纸。" };
+                            }
                             runtime.onStatus?.("正在生成候选 DXF");
                             if (data.kind !== "new" && original === null) throw new Error("当前没有可写入交付的文本 DXF。二进制或传统编码图纸请先转换为纯 ASCII 或 UTF-8 文本 DXF。");
-                            const generated = data.kind === "new" ? await runtime.generateDxf(data.recipe, dxfUnits[data.units], active) : null;
+                            const generated = data.kind === "new" ? await runtime.generateDxf(data.recipe, dxfUnits[data.units], active)
+                                : data.kind === "append" ? await runtime.generateDxf(data.recipe, 0, active, file!) : null;
                             active.throwIfAborted();
                             const text = data.kind === "patch" ? patchDxf(original!, data.hunks) : generated ? readDxfText(generated) : original;
                             if (text === null) throw new Error("无法读取候选 DXF 的文本内容。");
                             if (data.kind !== "current" && text === original) {
-                                blocked = true;
+                                blocked = !plan;
                                 throw new Error("候选 DXF 与原图一致，没有可交付的改动。");
                             }
                             const name = data.kind === "new" ? `${data.name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").replace(/\.dxf$/i, "") || "未命名图纸"}.dxf` : file!.name;
@@ -187,11 +332,31 @@ export async function runCadTask(input: Omit<RunTextAgentInput, "signal" | "syst
                             const checks = rename
                                 ? "已核对 DXF 结构、CADCraft 试开、图层记录与引用，其他记录原样保留。"
                                 : "已核对 DXF 结构和 CADCraft 试开。";
-                            const candidate = await runtime.prepare({ name, bytes: data.kind === "current" ? file!.bytes : generated ?? encodeDxf(text) }, active);
-                            accepted = { candidate, delivery: data.delivery, checks };
-                            active.throwIfAborted();
+                            if (plan) verifySteps(plan, state.completed + 1, parsed);
+                            const nextFile = { name, bytes: data.kind === "current" ? file!.bytes : generated ?? encodeDxf(text) };
+                            const candidate = await runtime.prepare(nextFile, active);
+                            if (plan) {
+                                try {
+                                    active.throwIfAborted();
+                                    runtime.assertCurrent?.(active);
+                                    file = state.file = nextFile;
+                                    original = text;
+                                    lines = dxfLines(text);
+                                    state.completed++;
+                                    rejected.clear();
+                                    progress("running");
+                                } finally {
+                                    candidate.dispose();
+                                }
+                            } else {
+                                accepted = { candidate, delivery: "delivery" in data ? data.delivery : "draft", checks };
+                                active.throwIfAborted();
+                            }
                             rejection = undefined;
-                            return { ok: true, result: { name, checks, before: before && count(before), after: count(parsed), loaded: candidate.loaded } };
+                            return { ok: true, result: {
+                                name, checks, before: before && count(before), after: count(parsed), loaded: candidate.loaded,
+                                ...(plan ? { revision: state.completed, nextStepId: plan.steps[state.completed]?.id ?? null } : {}),
+                            } };
                         } catch (error) {
                             discard();
                             active.throwIfAborted();
@@ -208,6 +373,14 @@ export async function runCadTask(input: Omit<RunTextAgentInput, "signal" | "syst
             },
         });
         signal.throwIfAborted();
+        if (state.plan) {
+            if (state.finalized) {
+                state.summary = output.text.trim();
+                return await deliverPlan(state.summary);
+            }
+            return pause(pauseReason ?? rejection ?? (state.completed === state.plan.steps.length
+                ? "全部步骤已通过，仍需最终复验。" : `待完成「${state.plan.steps[state.completed].title}」。`));
+        }
         if (!accepted) {
             if (rejection) throw new Error(rejection);
             const summary = output.text.trim();
@@ -215,11 +388,15 @@ export async function runCadTask(input: Omit<RunTextAgentInput, "signal" | "syst
             return { status: "answered", summary };
         }
         const { candidate, delivery: mode, checks } = accepted;
-        runtime.onStatus?.("正在交付 DXF");
-        await candidate.deliver(mode, signal);
-        const { space, counts } = candidate.loaded;
-        const readback = `CADCraft 试开回读（${space}）：单行文字 ${counts.Text ?? 0} 个，多行文字 ${counts.MText ?? 0} 个。字形显示需在画布中核对。`;
-        return { status: mode, summary: [output.text.trim(), checks, readback, receipts[mode]].filter(Boolean).join("\n") };
+        return await deliver(candidate, mode, output.text.trim(), checks);
+    } catch (error) {
+        if (!state.plan) throw error;
+        if (signal.aborted) {
+            progress(state.finalized ? "delivery" : "paused", "任务已停止。");
+            throw error;
+        }
+        runtime.assertCurrent?.(signal);
+        return pause(errorText(error));
     } finally {
         discard();
     }

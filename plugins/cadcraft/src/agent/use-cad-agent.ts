@@ -4,7 +4,7 @@ import { network as networkCapability } from "@infinite-canvas/plugin-sdk/builti
 import { errorText } from "../editor/protocol";
 import { attachCadSession, rejectPendingCadSession } from "./session";
 import { generateDxf } from "./generate-dxf";
-import { runCadTask, type CadFileSession } from "./task";
+import { runCadTask, type CadFileSession, type CadTaskProgress, type CadTaskState } from "./task";
 import { createMaterialLibrary } from "./material-library";
 import { useCadHistory, type Turn, type ThreadContext } from "./use-cad-history";
 
@@ -34,6 +34,14 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     const [uploading, setUploading] = useState(false);
     const [referenceError, setReferenceError] = useState("");
     const running = useRef<AbortController | null>(null);
+    const task = useRef<{ state: CadTaskState; session: CadFileSession; text: string; references: Reference[]; supplements: string[] } | null>(null);
+    const [taskProgress, setTaskProgress] = useState<CadTaskProgress | null>(null);
+
+    function invalidateTask() {
+        if (!task.current) return;
+        task.current = null;
+        setTaskProgress(null);
+    }
     const urls = useRef(new Set<string>());
     useSyncExternalStore(ctx.subscribe, ctx.getSnapshot);
     const references = ctx.getUpstream().flatMap((node): Reference[] => {
@@ -109,18 +117,21 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         urls.current.delete(url);
     }
 
-    async function start(text: string, delegated: boolean, caller: AbortSignal) {
+    async function start(text: string, delegated: boolean, caller: AbortSignal, resume = false) {
         if (!options.ready) throw new Error("CADCraft 图纸尚未就绪");
         if (running.current || uploading || !options.canStart()) throw new Error("CADCraft 有正在执行的任务");
         if (!history.canWrite()) throw new Error("CAD 聊天记录暂时不可用");
+        if (!resume && task.current?.state.plan) throw new Error("请先继续或结束当前 CAD 任务。");
+        if (resume && !task.current) return { status: "answered" as const, summary: "当前 CAD 任务已失效。" };
         const controller = new AbortController();
         const active = AbortSignal.any([signal, caller, controller.signal]);
         active.throwIfAborted();
         running.current = controller;
-        const entry: Turn = { id: crypto.randomUUID(), prompt: text, delegated };
+        const entry: Turn = { id: crypto.randomUUID(), prompt: resume ? text ? `继续任务：${text}` : "继续任务" : text, delegated };
         let accepted = delegated;
         if (delegated) setPendingTurn(entry);
         let nextContext: ThreadContext | undefined;
+        let currentTask = resume ? task.current : null;
         setCompactNotice("");
         setLiveText("");
         setStatus(delegated ? "正在分析图纸" : "正在保存消息");
@@ -136,16 +147,21 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
                 setStatus("正在分析图纸");
             }
             active.throwIfAborted();
-            const session = options.openSession();
+            currentTask ??= { state: { completed: 0 }, session: options.openSession(), text, references, supplements: [] };
+            task.current = currentTask;
+            const attempt = currentTask;
+            if (resume && text) attempt.supplements.push(text);
+            if (resume) attempt.references = [...new Map([...attempt.references, ...references].map(ref => [ref.id, ref])).values()];
+            const instruction = resume ? `原始任务：${attempt.text}\n继续已登记计划，先用 cad_inspect 读取步骤和最新版本。${attempt.supplements.length ? `\n用户补充：${JSON.stringify(attempt.supplements)}` : ""}` : text;
             const contextTokens = storedContext?.model === selectedModel ? storedContext?.tokens : undefined;
-            const material = references.flatMap(ref => ref.text ? [{ title: ref.name, text: ref.text }] : []);
+            const material = attempt.references.flatMap(ref => ref.text ? [{ title: ref.name, text: ref.text }] : []);
             const result = await runCadTask({
-                prompt: material.length ? `参考文本：${JSON.stringify(material)}\n用户任务：${text}` : text,
+                prompt: material.length ? `参考文本：${JSON.stringify(material)}\n用户任务：${instruction}` : instruction,
                 history: contextMessages(), context: { summary: storedContext?.summary, tokens: contextTokens },
-                references: references.flatMap(ref => ref.image ? [ref.image] : []), model: selectedModel,
+                references: attempt.references.flatMap(ref => ref.image ? [ref.image] : []), model: selectedModel,
                 onDelta: reply => { if (!active.aborted) setLiveText(reply); },
             }, {
-                ...session,
+                ...attempt.session,
                 generateDxf,
                 materialLibrary,
                 runAgent: async input => {
@@ -155,7 +171,9 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
                     return reply;
                 },
                 onStatus: setStatus,
-            }, active);
+                onProgress: progress => { if (!signal.aborted && task.current === attempt) setTaskProgress(progress); },
+            }, active, attempt.state);
+            if (result.status !== "answered" || !attempt.state.plan) invalidateTask();
             if (!signal.aborted) {
                 setPendingTurn(null);
                 const saved = await history.record({ ...entry, result }, "finish", nextContext);
@@ -165,6 +183,13 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             }
             return result;
         } catch (error) {
+            if (currentTask && task.current === currentTask) {
+                if (!currentTask.state.plan || signal.aborted) invalidateTask();
+                else if (!active.aborted) {
+                    try { currentTask.session.assertCurrent?.(signal); }
+                    catch { invalidateTask(); }
+                }
+            }
             if (accepted && !signal.aborted) {
                 setPendingTurn(null);
                 await history.record({ ...entry, error: active.aborted ? "任务已停止。" : errorText(error) }, "finish");
@@ -222,17 +247,22 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             }
         },
         turns: pendingTurn ? [...turns, pendingTurn] : turns,
-        history, status, liveText, references, uploading, referenceError,
+        history, status, liveText, references, uploading, referenceError, taskProgress, invalidateTask,
         images: ctx.images, signal,
         async selectChat(id: string | null) {
-            if (running.current || !await history.select(id)) return false;
+            if (running.current || task.current?.state.plan || !await history.select(id)) return false;
             setPrompt("");
             setCompactNotice("");
             return true;
         },
         isRunning: () => Boolean(running.current),
         stop: () => running.current?.abort(new Error("用户停止了 CAD 任务")),
+        continueTask() {
+            if (running.current || !task.current?.state.plan || uploading || !ready || !history.canSend || !history.canWrite() || !options.canStart() || signal.aborted) return;
+            void start(task.current.state.finalized ? "" : prompt.trim(), false, signal, true).catch(() => {});
+        },
         submit() {
+            if (task.current?.state.plan) return;
             const text = prompt.trim();
             if (!text || running.current || uploading || !ready || !history.canSend || !history.canWrite() || !options.canStart() || signal.aborted) return;
             void start(text, false, signal).catch(() => {});

@@ -1,6 +1,7 @@
 const indexURL = "https://cdn.jsdelivr.net/pyodide/v0.29.4/full/";
 
 const generateDxf = String.raw`
+import io
 import json
 import sys
 
@@ -18,7 +19,7 @@ def generate(recipe_text, units):
     recipe = json.loads(recipe_text)
     if not isinstance(recipe, list) or not recipe:
         raise ValueError("生成配方应为非空 JSON 数组")
-    doc = ezdxf.new("R2013", setup=True, units=units)
+    doc = ezdxf.read(io.StringIO(source_text)) if source_text is not None else ezdxf.new("R2013", setup=True, units=units)
     for index, step in enumerate(recipe, 1):
         try:
             target, method = step["target"], step["method"]
@@ -70,6 +71,7 @@ self.onmessage = async ({ data }) => {
     try {
         pyodide.globals.set("recipe_text", data.recipe);
         pyodide.globals.set("units", data.units);
+        pyodide.globals.set("source_text", data.source ?? null);
         pyodide.runPython(generateDxf);
         const bytes = pyodide.FS.readFile("/candidate.dxf").buffer;
         self.postMessage({ bytes }, [bytes]);
