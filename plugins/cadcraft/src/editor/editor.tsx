@@ -88,7 +88,9 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
             async snapshot(active) {
                 checkCurrent(active);
                 const file = originalDraft.current ?? unsupportedSource.current ?? (dirty ? await fileFromEditor(editor, "dxf", name, active) : null);
-                const drawing = await editor<Awaited<ReturnType<CadFileSession["snapshot"]>>["drawing"]>({ type: "inspect" }, active);
+                const drawing = await editor<Awaited<ReturnType<CadFileSession["snapshot"]>>["drawing"]>({
+                    type: "inspect", entities: file !== null && file === unsupportedSource.current,
+                }, active);
                 checkCurrent(active);
                 return { file, drawing };
             },
