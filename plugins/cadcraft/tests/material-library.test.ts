@@ -87,6 +87,7 @@ test("素材 DXF 下载后经过文本和结构校验并返回摘要", async () 
     assert.equal(result.dxf.validated, true);
     assert.equal(result.dxf.entityCounts.LINE, 1);
     assert.equal(result.dxf.entityCount, 1);
+    assert.equal(result.dxf.lineCount, 20);
 });
 
 test("素材 DXF 为二进制或无效文本时拒绝作为参考", async () => {

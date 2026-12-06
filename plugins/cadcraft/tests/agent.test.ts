@@ -197,6 +197,43 @@ test("打开图纸期间取消委派可清除等待，并允许重新委派", as
 });
 
 
+test("CAD Agent 按行完整读取已下载素材，素材与当前草稿各自独立", async () => {
+    const first = "  0\r\nSECTION\n  2\rENTITIES\n  0\nENDSEC\n  0\nEOF";
+    const second = first.replace("ENTITIES", "BLOCKS");
+    const materialLibrary = {
+        async getDxf(id: number) {
+            return { summary: { dxf: { lineCount: 8 } }, source: id === 1 ? first : second };
+        },
+    } as unknown as MaterialLibrary;
+    await runCadTask({ prompt: "读取两个素材" }, {
+        ...fixture(async ({ tools }) => {
+            const read = (input: unknown) => tools.cad_read_dxf.execute(input, signal);
+            assert.match(JSON.stringify(await read({ assetId: 1, start: 1, end: 1 })), /尚未下载.*cad_material_get_dxf/);
+            const downloaded = await tools.cad_material_get_dxf.execute({ id: 1 }, signal);
+            assert.ok(downloaded.ok);
+            assert.deepEqual(downloaded.result, { dxf: { lineCount: 8 }, readWith: { tool: "cad_read_dxf", assetId: 1 } });
+            const parts = [await read({ assetId: 1, start: 1, end: 4 }), await read({ assetId: 1, start: 5, end: 8 })];
+            const reconstructed = parts.flatMap(part => {
+                assert.ok(part.ok);
+                const { lines } = part.result as { lines: { text: string; ending: string }[] };
+                return lines.map(({ text, ending }) => text + ending);
+            }).join("");
+            assert.equal(reconstructed, first);
+            assert.equal((await read({ assetId: 1, start: 1, end: 9 })).ok, false);
+            await tools.cad_material_get_dxf.execute({ id: 2 }, signal);
+            const match = await read({ assetId: 2, match: "BLOCKS" });
+            assert.ok(match.ok);
+            assert.deepEqual(match.result, { lines: [{ line: 4, text: "BLOCKS", ending: "\n" }] });
+            await tools.cad_inspect.execute({}, signal);
+            const current = await read({ match: "100" });
+            assert.ok(current.ok);
+            assert.deepEqual(current.result, { lines: [{ line: 14, text: "100", ending: "\n" }] });
+            return { text: "已读取" };
+        }),
+        materialLibrary,
+    }, signal);
+});
+
 test("CAD Agent 改词重查，候选只能放置任务已下载的素材", async () => {
     const queries: string[] = [];
     let downloads = 0;

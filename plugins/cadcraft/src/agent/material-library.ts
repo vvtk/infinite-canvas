@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { CapabilityHandle, NetworkCapability } from "@infinite-canvas/plugin-sdk";
-import { parseDxf, readDxfText } from "./dxf";
+import { dxfLines, parseDxf, readDxfText } from "./dxf";
 
 const baseUrl = "https://rag.llmroam.com";
 const networkUrl = (path: string) => new URL(path, baseUrl).href;
@@ -108,7 +108,7 @@ function materialDxfSummary(item: z.infer<typeof asset>, bytes: ArrayBuffer, tex
         dxf: {
             validated: true,
             bytes: bytes.byteLength,
-            lineCount: text.split(/\r\n|\r|\n/).length,
+            lineCount: dxfLines(text).length,
             entityCount: document.entities?.length ?? 0,
             entityCounts,
             textEntityCount: entityCounts.TEXT ?? 0,
