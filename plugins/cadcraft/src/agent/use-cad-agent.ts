@@ -188,7 +188,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
                         showParts();
                     }));
                     modelText = reply.text;
-                    metrics = { usage: reply.usage ?? {}, outputTokensPerSecond: reply.outputTokensPerSecond };
+                    metrics = { usage: reply.usage, outputTokensPerSecond: reply.outputTokensPerSecond };
                     nextContext = updatedContext(reply, [...contextTurns, entry]);
                     return reply;
                 },

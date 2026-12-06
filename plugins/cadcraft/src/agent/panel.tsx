@@ -175,7 +175,7 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
                 </Button>
                 <Button type="button" size="xs" variant="ghost" onClick={agent.invalidateTask}>结束任务</Button>
             </div>}
-            <AgentUsageBar theme={theme} usage={agent.usage} outputTokensPerSecond={agent.outputTokensPerSecond} contextTokens={agent.contextTokens} contextWindow={agent.contextWindow} />
+            <AgentUsageBar showMissing theme={theme} usage={agent.usage} outputTokensPerSecond={agent.outputTokensPerSecond} contextTokens={agent.contextTokens} contextWindow={agent.contextWindow} />
             <AgentComposer theme={theme}
                 onDragOver={event => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
                 onDrop={event => {
