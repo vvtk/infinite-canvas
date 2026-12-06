@@ -242,6 +242,13 @@ export const models = defineCapability<ModelsCapability>({
                 tools: z.record(z.string().regex(/^[a-zA-Z0-9_-]+$/), textAgentTool),
             }).refine(input => input.compactContext || Object.keys(input.tools).length > 0),
             output: textResult.extend({
+                usage: z.object({
+                    inputTokens: z.number().nonnegative().optional(),
+                    outputTokens: z.number().nonnegative().optional(),
+                    reasoningTokens: z.number().nonnegative().optional(),
+                    cacheReadTokens: z.number().nonnegative().optional(),
+                }).optional(),
+                outputTokensPerSecond: z.number().finite().nonnegative().optional(),
                 contextTokens: z.number().nonnegative().optional(),
                 compaction: z.object({ summary: z.string(), keptTurns: z.number().int().nonnegative() }).optional(),
             }),

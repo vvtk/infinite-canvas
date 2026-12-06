@@ -1,5 +1,5 @@
 import type { ModelMessage } from "ai";
-import type { AgentTokenUsage } from "@workbench/lib/agent/agent-chat-usage";
+import type { AgentTokenUsage } from "@infinite-canvas/plugin-sdk";
 import { storage } from "@workbench/services/storage/runtime";
 import type { ReferenceImage } from "@workbench/types/image";
 import { notifyCreateSessionsChanged } from "@workbench/lib/create-sessions-events";

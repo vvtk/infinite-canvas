@@ -8,7 +8,7 @@ import { CreateAgentGenerationCard } from "./create-agent-generation-card";
 import { readPlanSteps } from "../create-agent-plan";
 import { collectCreateAgentImages, type CreateAgentImage } from "../create-agent-images";
 import type { ReferenceImage } from "@workbench/types/image";
-import { getAgentUsage } from "@workbench/lib/agent/agent-chat-usage";
+import { getAgentUsage } from "@infinite-canvas/plugin-sdk";
 import { CreateEntry, type CreateEntryActions } from "./create-entry";
 import { ImageThumbnail } from "@workbench/components/image-thumbnail";
 import { Shimmer } from "@workbench/components/ai-elements/shimmer";

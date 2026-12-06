@@ -7,7 +7,7 @@ import type { ArchiveThread } from "@infinite-canvas/shared/chat";
 import { nextRecordUpdatedAt, sameChatSyncRecord, storedChatSyncRecord, StorageError, type ChatSyncRecord } from "@infinite-canvas/shared/storage-data";
 import { useCanvasStore } from "./canvas/use-canvas-store";
 import type { ModelMessage } from "ai";
-import type { AgentTokenUsage } from "@workbench/lib/agent/agent-chat-usage";
+import type { AgentTokenUsage } from "@infinite-canvas/plugin-sdk";
 
 export type AgentChatImage = { storageKey: string; name: string; width: number; height: number; bytes: number; mimeType: string };
 export type AgentChatItem = { id: string; role: "user" | "assistant" | "tool" | "error" | "notice"; text: string; images?: AgentChatImage[]; toolName?: string; toolInput?: unknown; toolOutput?: unknown; status?: "running" | "done" | "failed"; usage?: AgentTokenUsage; outputTokensPerSecond?: number };

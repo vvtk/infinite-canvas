@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { nanoid } from "nanoid";
 import { channelWrites, getModelConfigIssue, resolveModelRequestConfig, type AiConfig } from "@workbench/stores/use-config-store";
 import { callScriptsReady } from "@workbench/stores/use-call-script-store";
-import type { AgentTokenUsage } from "@workbench/lib/agent/agent-chat-usage";
+import type { AgentTokenUsage } from "@infinite-canvas/plugin-sdk";
 import { runModelCall } from "@workbench/services/api/model-plugin";
 import type { FilePart, ModelMessage } from "ai";
 import type { TextAgentResult } from "@workbench/services/api/text-agent";

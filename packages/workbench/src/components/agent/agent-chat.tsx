@@ -3,8 +3,8 @@ import { useMatch } from "react-router-dom";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { nanoid } from "nanoid";
-import { AgentComposer, AgentEmptyChat, AgentPrompt, AgentSend, agentComposerModel, agentComposerToolbar } from "@infinite-canvas/plugin-sdk/ui/agent-panel";
-import { ArrowDownLeft, ArrowUpRight, ChartPie, Gauge, ImagePlus } from "lucide-react";
+import { AgentComposer, AgentEmptyChat, AgentPrompt, AgentSend, AgentUsageBar, agentComposerModel, agentComposerToolbar } from "@infinite-canvas/plugin-sdk/ui/agent-panel";
+import { ImagePlus } from "lucide-react";
 import { Conversation, ConversationContent, ConversationScrollButton } from "@workbench/components/ai-elements/conversation";
 import { Message, MessageContent, MessageResponse } from "@workbench/components/ai-elements/message";
 import { Shimmer } from "@workbench/components/ai-elements/shimmer";
@@ -12,7 +12,7 @@ import { Tool, ToolContent, ToolHeader, ToolInput, ToolOutput } from "@workbench
 
 import { ModelPicker } from "@workbench/components/model-picker";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
-import { getAgentUsage } from "@workbench/lib/agent/agent-chat-usage";
+import { getAgentUsage } from "@infinite-canvas/plugin-sdk";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import { findGroupModel, useConfigStore } from "@workbench/stores/use-config-store";
 import { useAgentStore } from "@workbench/stores/use-agent-store";
@@ -22,8 +22,6 @@ import { AgentChatSettings } from "./agent-chat-settings";
 import { AgentChatImages } from "./agent-chat-images";
 import { useAgentImages } from "./use-agent-images";
 import "./agent-chat.css";
-
-const tokenCountFormat = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 
 const starterPrompts = ["帮我整理当前画布上的节点", "根据画布内容写一段分镜文案", "用现有图片生成一组风格统一的新图"];
 
@@ -68,10 +66,6 @@ export function AgentChat() {
     const usage = useMemo(() => getAgentUsage(items?.flatMap((item) => item.usage ? [item.usage] : []) ?? []), [items]);
     const outputTokensPerSecond = items?.findLast((item) => item.usage)?.outputTokensPerSecond;
     const contextWindow = findGroupModel(config, config.textModel)?.model?.agentSettings?.contextWindow;
-    const usageFields = [
-        { label: "输入", value: usage.inputTokens, icon: ArrowDownLeft, detail: ["输入总量（包含缓存命中）", usage.cacheReadTokens !== undefined ? `缓存命中：${usage.cacheReadTokens.toLocaleString("zh-CN")} Token` : null, usage.cacheHitRate !== undefined ? `缓存率：${usage.cacheHitRate.toFixed(1)}%` : null].filter(Boolean).join("\n") },
-        { label: "输出", value: usage.outputTokens, icon: ArrowUpRight, detail: ["输出总量（包含思考）", usage.reasoningTokens !== undefined ? `思考：${usage.reasoningTokens.toLocaleString("zh-CN")} Token` : null].filter(Boolean).join("\n") },
-    ];
 
     useLayoutEffect(() => {
         pending.current = undefined;
@@ -140,28 +134,7 @@ export function AgentChat() {
             </Conversation>}
             <div className="shrink-0 px-3 pb-3">
                 {saveError || storageError ? <p role="alert" className="mb-2 text-xs" style={{ color: theme.node.muted }}>{saveError || "聊天记录暂时无法读取或保存，请检查存储后重试。"}{storageError && <Button type="button" variant="ghost" size="xs" onClick={() => void useAgentChatStore.getState().flush().catch((error) => console.error("[agent] retry chat storage", error))}>重试聊天记录</Button>}</p> : null}
-                {usageFields.some(({ value }) => value !== undefined) || outputTokensPerSecond !== undefined || thread?.contextTokens !== undefined ? (
-                    <div className="mb-2 flex flex-nowrap items-center justify-center gap-3 whitespace-nowrap px-1 text-xs leading-5 tabular-nums" style={{ color: theme.node.muted }} role="group" aria-label="当前对话用量">
-                        {usageFields.map(({ label, value, icon: Icon, detail }) => value === undefined ? null : (
-                            <span key={label} className="inline-flex shrink-0 items-center gap-1" aria-label={label} title={`${label}：${value.toLocaleString("zh-CN")} Token\n${detail}`}>
-                                <Icon className="size-3.5" aria-hidden="true" />
-                                <span>{tokenCountFormat.format(value)}</span>
-                            </span>
-                        ))}
-                        {outputTokensPerSecond !== undefined ? (
-                            <span className="inline-flex shrink-0 items-center gap-1" aria-label="输出速度" title="最近一轮每秒输出的 Token 数，包含思考；不计首个输出前的等待和画布操作耗时">
-                                <Gauge className="size-3.5" aria-hidden="true" />
-                                <span>{outputTokensPerSecond.toFixed(1)} TPS</span>
-                            </span>
-                        ) : null}
-                        {thread?.contextTokens !== undefined ? (
-                            <span className="inline-flex shrink-0 items-center gap-1" aria-label="上下文" title={`最近一轮上下文：${thread.contextTokens.toLocaleString("zh-CN")} Token${contextWindow ? ` / ${contextWindow.toLocaleString("zh-CN")} Token` : "（未设置上限）"}\n包含输入、输出、工具与思考，尚未计入新输入。`}>
-                                <ChartPie className="size-3.5" aria-hidden="true" />
-                                <span>{contextWindow ? `${(thread.contextTokens / contextWindow * 100).toFixed(1)}%` : tokenCountFormat.format(thread.contextTokens)}</span>
-                            </span>
-                        ) : null}
-                    </div>
-                ) : null}
+                <AgentUsageBar theme={theme} usage={usage} outputTokensPerSecond={outputTokensPerSecond} contextTokens={thread?.contextTokens} contextWindow={contextWindow} />
                 {imageError || adding ? <p role="status" className="mb-2 text-xs" style={{ color: theme.node.muted }}>{adding ? "正在添加图片…" : imageError}</p> : null}
                 <AgentComposer theme={theme} onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.stopPropagation(); } }} onDrop={(event) => { if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); void addImages(Array.from(event.dataTransfer.files)); } }} onPaste={(event) => { const files = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith("image/")); if (files.length) { event.preventDefault(); event.stopPropagation(); void addImages(files); } }}>
                     {images.length ? <AgentChatImages key={`${projectId}:${threadId}`} images={images} activePreview={activeImagePreview} onRemove={removeImage} removeDisabled={saving} /> : null}

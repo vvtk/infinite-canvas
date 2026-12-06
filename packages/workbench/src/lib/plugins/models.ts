@@ -1,5 +1,6 @@
 import type { ModelMessage } from "ai";
 import type { GenerateVideoInput, ModelsCapability, ModelCapability, RunTextAgentResult, TasksCapability } from "@infinite-canvas/plugin-sdk";
+import { getAgentUsage, type AgentTokenUsage } from "@infinite-canvas/plugin-sdk";
 import type { CapabilityCallContext } from "@infinite-canvas/plugin-sdk/runtime";
 import type { AiTextMessage } from "@infinite-canvas/shared/model-execution";
 import { PluginError, pluginJsonSchema } from "@infinite-canvas/shared/plugins";
@@ -128,6 +129,7 @@ export const workspaceModelMethods: ModelsCapability = {
         if (!input.compactContext) messages.push({ role: "user", content: images.length ? [{ type: "text", text: input.prompt }, ...images] : input.prompt });
         if (input.compactContext && messages.filter(message => message.role === "user").length <= 2) throw new Error("至少需要三轮对话才能压缩上下文。");
         const agentContext: Omit<RunTextAgentResult, "text"> = {};
+        const stepUsages: AgentTokenUsage[] = [];
         const { APICallError, jsonSchema, tool, zodSchema } = await import("ai");
         let stopped = false;
         const tools = Object.fromEntries(Object.entries(input.tools).map(([name, definition]) => [name, tool({
@@ -153,12 +155,18 @@ export const workspaceModelMethods: ModelsCapability = {
                 contextTokens: input.context?.tokens,
                 compactContext: input.compactContext,
                 onAgentStepStart: () => { started = true; },
-                onAgentEvent: input.context && (event => {
+                onAgentEvent: event => {
                     if (event.type !== "finish-step") return;
-                    const { inputTokens, outputTokens } = event.usage;
-                    if (inputTokens !== undefined && outputTokens !== undefined) agentContext.contextTokens = inputTokens + outputTokens;
+                    const { inputTokens, outputTokens, inputTokenDetails, outputTokenDetails } = event.usage;
+                    stepUsages.push({ inputTokens, outputTokens, cacheReadTokens: inputTokenDetails.cacheReadTokens, reasoningTokens: outputTokenDetails.reasoningTokens });
+                    const { outputTokensPerSecond, timeToFirstOutputMs, responseTimeMs } = event.performance;
+                    if (outputTokens !== undefined && timeToFirstOutputMs !== undefined && responseTimeMs > timeToFirstOutputMs
+                        && outputTokensPerSecond !== undefined && Number.isFinite(outputTokensPerSecond)) {
+                        agentContext.outputTokensPerSecond = outputTokensPerSecond;
+                    } else delete agentContext.outputTokensPerSecond;
+                    if (input.context && inputTokens !== undefined && outputTokens !== undefined) agentContext.contextTokens = inputTokens + outputTokens;
                     else delete agentContext.contextTokens;
-                }),
+                },
                 onAgentContextCompacted: (input.context || input.compactContext) ? compacted => {
                     const summary = compacted[1]?.content;
                     if (typeof summary !== "string") return;
@@ -172,6 +180,8 @@ export const workspaceModelMethods: ModelsCapability = {
             if (!started || typeof result !== "object" || typeof result?.text !== "string" || !Array.isArray(result.messages)) {
                 throw new PluginError("PLUGIN_AGENT_TOOLS_UNSUPPORTED");
             }
+            const usage = getAgentUsage(stepUsages);
+            if (Object.values(usage).some(value => value !== undefined)) agentContext.usage = usage;
             return { text: result.text, ...agentContext };
         } catch (error) {
             signal.throwIfAborted();

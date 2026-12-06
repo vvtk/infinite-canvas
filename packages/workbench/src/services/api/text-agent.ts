@@ -144,7 +144,24 @@ export async function runTextAgent(protocol: TextAgentProtocol, args: RunPluginA
     let text = "";
     for await (const event of result.fullStream) {
         if (event.type === "error") throw event.error;
-        args.onAgentEvent?.(event);
+        if (event.type === "finish-step" && protocol === "chat-completions" && event.usage.raw) {
+            // The Chat provider normalizes missing usage fields to zero. Preserve reported zeroes and leave missing fields unknown.
+            const raw = event.usage.raw as {
+                prompt_tokens?: number | null;
+                completion_tokens?: number | null;
+                prompt_tokens_details?: { cached_tokens?: number | null } | null;
+                completion_tokens_details?: { reasoning_tokens?: number | null } | null;
+            };
+            args.onAgentEvent?.({ ...event, usage: {
+                ...event.usage,
+                inputTokens: raw.prompt_tokens ?? undefined,
+                outputTokens: raw.completion_tokens ?? undefined,
+                inputTokenDetails: { ...event.usage.inputTokenDetails, cacheReadTokens: raw.prompt_tokens_details?.cached_tokens ?? undefined },
+                outputTokenDetails: { ...event.usage.outputTokenDetails, reasoningTokens: raw.completion_tokens_details?.reasoning_tokens ?? undefined },
+            } });
+        } else {
+            args.onAgentEvent?.(event);
+        }
         if (event.type === "text-delta") {
             text += event.text;
             args.onDelta?.(text);

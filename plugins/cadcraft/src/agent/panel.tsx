@@ -1,7 +1,7 @@
 import { ChevronDown, Wrench, FileText, History, Image, ImagePlus, MessageSquare, PanelRightClose, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type Ref } from "react";
 import type { CanvasTheme } from "@infinite-canvas/plugin-sdk";
-import { AgentComposer, AgentEmptyChat, AgentEmptyHistory, AgentHistoryRow, AgentPanelAction, AgentPanelTabs, AgentPrompt, AgentResizeHandle, AgentSend, agentComposerModel, agentComposerToolbar, agentHistoryList } from "@infinite-canvas/plugin-sdk/ui/agent-panel";
+import { AgentComposer, AgentEmptyChat, AgentEmptyHistory, AgentHistoryRow, AgentPanelAction, AgentPanelTabs, AgentPrompt, AgentResizeHandle, AgentSend, AgentUsageBar, agentComposerModel, agentComposerToolbar, agentHistoryList } from "@infinite-canvas/plugin-sdk/ui/agent-panel";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@infinite-canvas/plugin-sdk/ui/collapsible";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@infinite-canvas/plugin-sdk/ui/dialog";
@@ -175,6 +175,7 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
                 </Button>
                 <Button type="button" size="xs" variant="ghost" onClick={agent.invalidateTask}>结束任务</Button>
             </div>}
+            <AgentUsageBar theme={theme} usage={agent.usage} outputTokensPerSecond={agent.outputTokensPerSecond} contextTokens={agent.contextTokens} contextWindow={agent.contextWindow} />
             <AgentComposer theme={theme}
                 onDragOver={event => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
                 onDrop={event => {

@@ -1,5 +1,6 @@
 import { useRef, type ComponentProps, type PointerEvent, type ReactNode } from "react";
-import { ArrowUp, Square } from "lucide-react";
+import { ArrowDownLeft, ArrowUp, ArrowUpRight, ChartPie, Gauge, Square } from "lucide-react";
+import type { getAgentUsage } from "../agent-usage";
 import type { CanvasTheme } from "../types";
 import { Button } from "./button";
 import { Textarea } from "./textarea";
@@ -103,4 +104,41 @@ export const agentHistoryList = "min-h-0 flex-1 overflow-y-auto p-3";
 
 export function AgentEmptyHistory({ theme }: { theme: CanvasTheme }) {
     return <div className="py-10 text-center text-sm" style={{ color: theme.node.muted }}>还没有聊天记录</div>;
+}
+
+const tokenCountFormat = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
+
+export function AgentUsageBar({ usage, outputTokensPerSecond, contextTokens, contextWindow, theme }: {
+    usage: ReturnType<typeof getAgentUsage>;
+    outputTokensPerSecond?: number;
+    contextTokens?: number;
+    contextWindow?: number;
+    theme: CanvasTheme;
+}) {
+    const usageFields = [
+        { label: "输入", value: usage.inputTokens, icon: ArrowDownLeft, detail: ["输入总量（包含缓存命中）", usage.cacheReadTokens !== undefined ? `缓存命中：${usage.cacheReadTokens.toLocaleString("zh-CN")} Token` : null, usage.cacheHitRate !== undefined ? `缓存率：${usage.cacheHitRate.toFixed(1)}%` : null].filter(Boolean).join("\n") },
+        { label: "输出", value: usage.outputTokens, icon: ArrowUpRight, detail: ["输出总量（包含思考）", usage.reasoningTokens !== undefined ? `思考：${usage.reasoningTokens.toLocaleString("zh-CN")} Token` : null].filter(Boolean).join("\n") },
+    ];
+    return usageFields.some(({ value }) => value !== undefined) || outputTokensPerSecond !== undefined || contextTokens !== undefined ? (
+        <div className="mb-2 flex flex-nowrap items-center justify-center gap-3 whitespace-nowrap px-1 text-xs leading-5 tabular-nums" style={{ color: theme.node.muted }} role="group" aria-label="当前对话用量">
+            {usageFields.map(({ label, value, icon: Icon, detail }) => value === undefined ? null : (
+                <span key={label} className="inline-flex shrink-0 items-center gap-1" aria-label={label} title={`${label}：${value.toLocaleString("zh-CN")} Token\n${detail}`}>
+                    <Icon className="size-3.5" aria-hidden="true" />
+                    <span>{tokenCountFormat.format(value)}</span>
+                </span>
+            ))}
+            {outputTokensPerSecond !== undefined ? (
+                <span className="inline-flex shrink-0 items-center gap-1" aria-label="输出速度" title="最近一次模型请求每秒输出的 Token 数，包含思考；不计首个输出前的等待和工具执行耗时">
+                    <Gauge className="size-3.5" aria-hidden="true" />
+                    <span>{outputTokensPerSecond.toFixed(1)} TPS</span>
+                </span>
+            ) : null}
+            {contextTokens !== undefined ? (
+                <span className="inline-flex shrink-0 items-center gap-1" aria-label="上下文" title={`最近一次上下文：${contextTokens.toLocaleString("zh-CN")} Token${contextWindow ? ` / ${contextWindow.toLocaleString("zh-CN")} Token` : "（未设置上限）"}\n包含输入、输出、工具与思考，尚未计入新输入。`}>
+                    <ChartPie className="size-3.5" aria-hidden="true" />
+                    <span>{contextWindow ? `${(contextTokens / contextWindow * 100).toFixed(1)}%` : tokenCountFormat.format(contextTokens)}</span>
+                </span>
+            ) : null}
+        </div>
+    ) : null;
 }

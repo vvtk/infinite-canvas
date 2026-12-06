@@ -530,6 +530,7 @@ test("插件 Agent 将工具结果送回模型，并在停止时拦截同轮排�
     t.after(() => useConfigStore.setState({ config: previousConfig }));
     let reject = false;
     let requests = 0;
+    let omitFinalOutput = false;
     const calls: string[] = [];
     const deltas: string[] = [];
     t.mock.method(modelRuntime.models, "fetchText", async (_config, _protocol, _url, init: RequestInit) => {
@@ -541,18 +542,29 @@ test("插件 Agent 将工具结果送回模型，并在停止时拦截同轮排�
             ? { tool_calls: reject ? [call("write"), call("read", 1)] : [call("read")] }
             : { content: "图纸有一个图层。" };
         if ("content" in delta) assert.match(JSON.stringify(body.messages.at(-1)), /图层-A/);
-        const chunk = (value: object, finish_reason: string | null) => `data: ${JSON.stringify({ id: "completion", object: "chat.completion.chunk", model: "writer", created: 1, choices: [{ index: 0, delta: value, finish_reason }] })}\n\n`;
+        const usage = reject ? undefined : { prompt_tokens: requests * 100,
+            completion_tokens: requests === 2 && omitFinalOutput ? undefined : requests * 5,
+            prompt_tokens_details: { cached_tokens: 0 },
+            completion_tokens_details: requests === 2 && omitFinalOutput ? undefined : { reasoning_tokens: requests },
+        };
+        const chunk = (value: object, finish_reason: string | null) => `data: ${JSON.stringify({ id: "completion", object: "chat.completion.chunk", model: "writer", created: 1, choices: [{ index: 0, delta: value, finish_reason }], usage: finish_reason ? usage : undefined })}\n\n`;
         return new Response(chunk(delta, null) + chunk({}, "tool_calls" in delta ? "tool_calls" : "stop") + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
     });
     const handle = pluginRegistry.getCapability(points.models, workspaceBinding)!;
     const input = {
-        prompt: "读图", onDelta: (text: string) => deltas.push(text),
+        prompt: "读图", context: {}, onDelta: (text: string) => deltas.push(text),
         tools: {
             read: { description: "读图", inputSchema: z.object({}).strict(), execute: async () => { calls.push("read"); return { ok: true as const, result: "图层-A" }; } },
             write: { description: "写入", inputSchema: z.object({}).strict(), execute: async () => { calls.push("write"); return { ok: false as const, stop: true, error: "已拒绝" }; } },
         },
     };
-    assert.deepEqual(await handle.runTextAgent(input), { text: "图纸有一个图层。" });
+    const first = await handle.runTextAgent(input);
+    assert.equal(first.text, "图纸有一个图层。");
+    assert.equal(first.usage?.inputTokens, 300);
+    assert.equal(first.usage?.outputTokens, 15);
+    assert.equal(first.usage?.cacheReadTokens, 0);
+    assert.equal(first.usage?.reasoningTokens, 3);
+    assert.equal(first.contextTokens, 210);
     assert.deepEqual(deltas, ["图纸有一个图层。"]);
     assert.equal(requests, 2);
     assert.deepEqual(calls, ["read"]);
@@ -561,6 +573,15 @@ test("插件 Agent 将工具结果送回模型，并在停止时拦截同轮排�
     assert.deepEqual(await handle.runTextAgent(input), { text: "" });
     assert.equal(requests, 1);
     assert.deepEqual(calls, ["read", "write"]);
+    reject = false;
+    requests = 0;
+    omitFinalOutput = true;
+    const partial = await handle.runTextAgent(input);
+    assert.equal(partial.usage?.inputTokens, 300);
+    assert.equal(partial.usage?.outputTokens, undefined);
+    assert.equal(partial.usage?.reasoningTokens, undefined);
+    assert.equal(partial.outputTokensPerSecond, undefined);
+    assert.equal(partial.contextTokens, undefined);
 });
 
 test("插件 Agent 复用模型设置并压缩上下文，保留最近两轮", async (t) => {

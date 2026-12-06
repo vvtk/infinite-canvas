@@ -5,19 +5,19 @@ export type AgentTokenUsage = {
     /**
      * 输入总量，包含缓存命中。
      */
-    inputTokens: number | undefined;
+    inputTokens?: number;
     /**
      * 输出总量，包含思考。
      */
-    outputTokens: number | undefined;
+    outputTokens?: number;
     /**
      * 输出中的思考用量。
      */
-    reasoningTokens: number | undefined;
+    reasoningTokens?: number;
     /**
      * 输入中命中缓存的用量。
      */
-    cacheReadTokens: number | undefined;
+    cacheReadTokens?: number;
 };
 
 /**

@@ -1,3 +1,4 @@
+import type { AgentTokenUsage } from "./agent-usage";
 import type { z } from "zod";
 import type { AgentModelSettings, ReasoningEffort } from "@infinite-canvas/shared/model-execution";
 // 插件公共契约。画布、模型与插件公共类型引用 shared。
@@ -165,6 +166,8 @@ export type RunTextAgentInput = GenerateTextInput & {
 
 export type TextAgentSettings = AgentModelSettings & { reasoningEffort: ReasoningEffort; gemini: boolean };
 export type RunTextAgentResult = GenerateTextResult & {
+    usage?: AgentTokenUsage;
+    outputTokensPerSecond?: number;
     contextTokens?: number;
     compaction?: { summary: string; keptTurns: number };
 };

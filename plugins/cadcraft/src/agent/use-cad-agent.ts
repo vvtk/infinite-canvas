@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { CanvasNodeContext, RunTextAgentInput, RunTextAgentResult } from "@infinite-canvas/plugin-sdk";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { getAgentUsage, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult } from "@infinite-canvas/plugin-sdk";
 import { network as networkCapability } from "@infinite-canvas/plugin-sdk/builtin";
 import { errorText } from "../editor/protocol";
 import { attachCadSession, rejectPendingCadSession } from "./session";
@@ -61,6 +61,10 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     const selectedModel = model || ctx.models.defaultModel({ capability: "text" });
     const settings = ctx.models.getTextAgentSettings?.({ model: selectedModel });
     const storedContext = history.active?.context;
+    const usage = useMemo(() => getAgentUsage(history.active?.turns.flatMap(turn => turn.metrics?.usage ? [turn.metrics.usage] : []) ?? []), [history.active?.turns]);
+    const latestMetrics = turns.findLast(turn => turn.metrics)?.metrics;
+    const contextWindow = storedContext?.model === selectedModel ? settings?.contextWindow
+        : storedContext && ctx.models.getTextAgentSettings?.({ model: storedContext.model })?.contextWindow;
     const boundary = storedContext?.throughTurnId ? turns.findIndex(turn => turn.id === storedContext.throughTurnId) : -1;
     const contextTurns = turns.slice(boundary + 1).filter(turn => turn.result);
     const contextMessages = (): NonNullable<RunTextAgentInput["history"]> => contextTurns.flatMap(turn => [
@@ -139,6 +143,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         if (delegated) setPendingTurn(entry);
         let nextContext: ThreadContext | undefined;
         let modelText = "";
+        let metrics: Turn["metrics"];
         let currentTask = resume ? task.current : null;
         const ezdxf = createEzdxfRuntime();
         setCompactNotice("");
@@ -183,6 +188,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
                         showParts();
                     }));
                     modelText = reply.text;
+                    metrics = { usage: reply.usage ?? {}, outputTokensPerSecond: reply.outputTokensPerSecond };
                     nextContext = updatedContext(reply, [...contextTurns, entry]);
                     return reply;
                 },
@@ -193,7 +199,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             if (!signal.aborted) {
                 parts.finish(result.summary, modelText);
                 setPendingTurn(null);
-                const saved = await history.record({ ...entry, result, parts: parts.snapshot("failed") }, "finish", nextContext);
+                const saved = await history.record({ ...entry, result, metrics, parts: parts.snapshot("failed") }, "finish", nextContext);
                 if (saved && !signal.aborted && nextContext && nextContext.throughTurnId !== storedContext?.throughTurnId) {
                     setCompactNotice("已总结较早内容，保留最近两轮原文。完整聊天记录仍可查看。");
                 }
@@ -209,7 +215,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             }
             if (accepted && !signal.aborted) {
                 setPendingTurn(null);
-                await history.record({ ...entry, parts: parts.snapshot(active.aborted ? "stopped" : "failed"),
+                await history.record({ ...entry, metrics, parts: parts.snapshot(active.aborted ? "stopped" : "failed"),
                     error: active.aborted ? "任务已停止。" : errorText(error) }, "finish");
             }
             throw error;
@@ -267,7 +273,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             }
         },
         turns: pendingTurn ? [...turns, pendingTurn] : turns,
-        history, status, liveTurn, references, uploading, referenceError, taskProgress, invalidateTask,
+        history, status, liveTurn, references, usage, outputTokensPerSecond: latestMetrics?.outputTokensPerSecond, contextTokens: storedContext?.tokens, contextWindow, uploading, referenceError, taskProgress, invalidateTask,
         images: ctx.images, signal,
         async selectChat(id: string | null) {
             if (running.current || task.current?.state.plan || !await history.select(id)) return false;
