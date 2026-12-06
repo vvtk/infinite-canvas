@@ -536,6 +536,10 @@ export type PluginResourceRef = Readonly<{ kind: "canvas" | "work"; id: string; 
 export type ResourcesCapability = {
     read(ref: PluginResourceRef, context: CapabilityCallContext): Promise<Blob>;
 };
+export type NetworkCapability = {
+    getJson(input: { url: string }, context: CapabilityCallContext): Promise<unknown>;
+    getBlob(input: { url: string }, context: CapabilityCallContext): Promise<Blob>;
+};
 export type PluginProjectDataSnapshot<T> = { value: T; resources: readonly PluginResourceRef[] };
 /** 项目由当前视图绑定；域必须由本插件声明，文件按域内槽位访问。 */
 export type PluginProjectData = {

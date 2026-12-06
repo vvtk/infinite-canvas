@@ -10,7 +10,7 @@ import type { PluginAgentTool } from "./types";
 import { projectDomainDeclarationSchema, type PluginProjectDomainDeclaration, type PluginScopeKind } from "@infinite-canvas/shared/plugins";
 import { canvasDocumentOpSchema } from "@infinite-canvas/shared/canvas/ops/apply";
 import { modelCapabilities, type CallScript } from "@infinite-canvas/shared/models";
-import type { PluginSyncTransport, ResourcesCapability } from "./types";
+import type { NetworkCapability, PluginSyncTransport, ResourcesCapability } from "./types";
 import { syncTransportFieldKeySchema, syncTransportIdSchema } from "@infinite-canvas/shared/workspace-config";
 
 const callback = z.custom<(...args: any[]) => any>((value) => typeof value === "function");
@@ -65,6 +65,13 @@ export const resources = defineCapability<ResourcesCapability>({
             input: z.object({ kind: z.enum(["canvas", "work"]), id: id, domain: projectDomainDeclarationSchema.shape.id, dataVersion: projectDomainDeclarationSchema.shape.dataVersion, slot: id, revision: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
             output: z.instanceof(Blob),
         },
+    },
+});
+export const network = defineCapability<NetworkCapability>({
+    id: "builtin:network", scope: "workspace",
+    methods: {
+        getJson: { input: z.object({ url: z.string().url() }).strict(), output: z.unknown() },
+        getBlob: { input: z.object({ url: z.string().url() }).strict(), output: z.instanceof(Blob) },
     },
 });
 export const menus = point<PluginMenu>("menus", "project", z.object({ id, locations: z.array(menuLocations), transform: callback }).strict() as z.ZodType<PluginMenu>);

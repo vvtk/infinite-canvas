@@ -1211,3 +1211,22 @@ test("节点静态和动态登记都约束类型身份，其他点值保留自�
     release();
     assert.equal(getNodeDefinition(first.type), undefined);
 });
+
+
+test("插件网络能力经过当前 NetworkAdapter 读取 JSON 和 Blob", async (t) => {
+    await activate("export default {};");
+    t.after(() => deactivatePlugin("test"));
+    const calls: { url: string; cache?: RequestCache; credentials?: RequestCredentials }[] = [];
+    t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        calls.push({ url: String(input), cache: init?.cache, credentials: init?.credentials });
+        return String(input).endsWith(".dxf") ? new Response("DXF", { status: 200 }) : Response.json({ ok: true });
+    });
+    const context = getPluginContext("test")!;
+    const api = context.capabilities.get(points.network, context.scope)!;
+    assert.deepEqual(await api.getJson({ url: "https://rag.llmroam.com/api/health" }), { ok: true });
+    assert.equal(await (await api.getBlob({ url: "https://rag.llmroam.com/api/assets/1/dxf" })).text(), "DXF");
+    assert.deepEqual(calls, [
+        { url: "https://rag.llmroam.com/api/health", cache: "no-store", credentials: "omit" },
+        { url: "https://rag.llmroam.com/api/assets/1/dxf", cache: "no-store", credentials: "omit" },
+    ]);
+});

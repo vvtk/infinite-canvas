@@ -6,9 +6,9 @@ import * as jsxDevRuntime from "react/jsx-dev-runtime";
 import * as radix from "radix-ui";
 import { PluginScope } from "@infinite-canvas/plugin-sdk/scope";
 import { readonlySnapshot } from "@infinite-canvas/plugin-sdk/readonly-snapshot";
-import type { CanvasChangeSource, CanvasNodeDefinition, CanvasPlugin, CanvasSession, CanvasSessionCapability, ModelsCapability, PluginAppearance, PluginCanvas, PluginCanvasEvents, PluginCommand, PluginContext, PluginEvents } from "@infinite-canvas/plugin-sdk";
+import type { CanvasChangeSource, CanvasNodeDefinition, CanvasPlugin, CanvasSession, CanvasSessionCapability, ModelsCapability, NetworkCapability, PluginAppearance, PluginCanvas, PluginCanvasEvents, PluginCommand, PluginContext, PluginEvents } from "@infinite-canvas/plugin-sdk";
 import { assertBinding, type CapabilityCallContext, type ExtensionPoint, type RegistryInstance, type RegisteredContribution, type ScopeBinding } from "@infinite-canvas/plugin-sdk/runtime";
-import { layouts, themes, nodes, commands, models, projectData, canvasSession, canvasApply, canvasUndo, canvasRedo, canvasSelect, canvasViewport, resources, tasks } from "@infinite-canvas/plugin-sdk/builtin";
+import { layouts, themes, nodes, commands, models, projectData, canvasSession, canvasApply, canvasUndo, canvasRedo, canvasSelect, canvasViewport, resources, tasks, network as networkCapability } from "@infinite-canvas/plugin-sdk/builtin";
 import { PluginError, type InstalledPlugin, type PluginErrorCode, type PluginPackage, type PluginRuntimeStatus } from "@infinite-canvas/shared/plugins";
 import { builtinPlugin, pluginRegistry, workspaceBinding } from "./registry";
 import { workspaceModelMethods, workspaceTaskMethods } from "./models";
@@ -21,6 +21,7 @@ import { canExecuteCommand, executeCommand } from "./commands";
 import { initializeThemes } from "./themes";
 import { initializeCallScripts } from "./call-scripts";
 import { storage } from "@workbench/services/storage/runtime";
+import { network as networkRuntime } from "@workbench/services/network/runtime";
 import { hostTransactions } from "@workbench/lib/canvas/host-transaction";
 import type { CanvasSession as WorkbenchCanvasSession } from "@workbench/lib/canvas/canvas-session";
 import { usePluginStore } from "@workbench/stores/use-plugin-store";
@@ -526,9 +527,24 @@ const canvasMethods: CanvasSessionCapability = {
     viewport: (viewport, context) => capabilityCanvas(context).setViewport(viewport, { kind: "plugin", id: context.callerId }),
     flush: (_, context) => capabilityCanvas(context).flush(),
 };
+async function fetchNetwork(url: string, signal: AbortSignal) {
+    const target = networkRuntime.url(url);
+    const response = await fetch(target, {
+        signal,
+        cache: "no-store",
+        credentials: networkRuntime.kind === "server" && target !== url ? "same-origin" : "omit",
+    });
+    if (!response.ok) throw new Error(`远程请求失败 (${response.status})`);
+    return response;
+}
+const networkMethods: NetworkCapability = {
+    async getJson({ url }, context) { return (await fetchNetwork(url, context.signal)).json(); },
+    async getBlob({ url }, context) { return (await fetchNetwork(url, context.signal)).blob(); },
+};
 builtinPlugin.capabilities.provide(models, workspaceModelMethods);
 builtinPlugin.capabilities.provide(tasks, workspaceTaskMethods);
 builtinPlugin.capabilities.provide(resources, resourceMethods);
+builtinPlugin.capabilities.provide(networkCapability, networkMethods);
 builtinPlugin.capabilities.provide(canvasSession, canvasMethods);
 const canvasCommands: PluginCommand<any, any>[] = [
     { command: canvasApply, title: "修改画布", run: ({ ops, ...options }, { canvas }) => canvas!.transact(ops, options) },
