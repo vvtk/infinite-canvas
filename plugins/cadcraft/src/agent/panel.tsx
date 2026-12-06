@@ -13,8 +13,8 @@ import type { TurnImage } from "./use-cad-history";
 import { toolLabels, type CadToolTrace } from "./tool-trace";
 
 const toolStatus = { running: "执行中", done: "完成", failed: "失败", stopped: "已停止" };
-function ToolCards({ calls }: { calls: CadToolTrace[] }) {
-    return calls.map(call => <Collapsible key={call.id} className="group rounded-md border border-border">
+function ToolCard({ call }: { call: CadToolTrace }) {
+    return <Collapsible className="group rounded-md border border-border">
         <CollapsibleTrigger className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-xs hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">
             <Wrench className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
             <span className="flex-1 font-medium">{toolLabels[call.name as keyof typeof toolLabels] ?? call.name}</span>
@@ -25,7 +25,7 @@ function ToolCards({ calls }: { calls: CadToolTrace[] }) {
             {Object.keys(call.input).length > 0 && <div><span className="text-muted-foreground">参数</span><pre className="m-0 whitespace-pre-wrap wrap-anywhere">{JSON.stringify(call.input, null, 2)}</pre></div>}
             {call.output && <div><span className="text-muted-foreground">结果</span><pre className="m-0 whitespace-pre-wrap wrap-anywhere">{JSON.stringify(call.output, null, 2)}</pre></div>}
         </CollapsibleContent>
-    </Collapsible>);
+    </Collapsible>;
 }
 
 const tabs = [
@@ -92,7 +92,7 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
     useEffect(() => { if (busy) setTab("chat"); }, [busy]);
     useEffect(() => {
         if (open && tab === "chat") end.current?.scrollIntoView({ block: "nearest" });
-    }, [open, tab, threadId, agent.turns.length, agent.status, agent.liveText, agent.liveTools.length, agent.compactNotice, progress]);
+    }, [open, tab, threadId, agent.turns.length, agent.status, agent.liveTurn, agent.compactNotice, progress]);
     useEffect(() => {
         if (!focusHistory.current || agent.history.saving) return;
         focusHistory.current = false;
@@ -133,15 +133,22 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
             {!agent.turns.length && !agent.status ? <div className="flex min-h-0 flex-1 overflow-y-auto">
                 <div className="flex min-h-fit w-full flex-col"><AgentEmptyChat title="查看图纸，或描述要绘制的内容" prompts={suggestions} theme={theme} disabled={busy} onSelect={agent.setPrompt} /></div>
             </div> : <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-5 text-sm" aria-live="polite">
-                {agent.turns.map((turn, index) => <div key={turn.id} className="space-y-2">
-                    {turn.images?.length ? <div className="ml-auto flex max-w-[85%] flex-wrap justify-end gap-2">
-                        {turn.images.map((image, index) => <SavedReferenceImage key={`${image.storageKey}:${index}`} image={image} images={agent.images} signal={agent.signal} />)}
-                    </div> : null}
-                    <p className="ml-auto w-fit max-w-[85%] rounded-lg bg-secondary px-4 py-3 whitespace-pre-wrap wrap-anywhere leading-7 text-foreground">{turn.delegated && <span className="mb-1 block text-xs text-muted-foreground">画布 Agent 委派</span>}{turn.prompt}</p>
-                    <ToolCards calls={turn.tools ?? (index === agent.turns.length - 1 && !turn.result && !turn.error ? agent.liveTools : [])} />
-                    {turn.result && <div className="whitespace-pre-wrap wrap-anywhere leading-7">{turn.result.summary}</div>}
-                    {turn.error && <p className="m-0 wrap-anywhere px-1 text-destructive" role="alert">{turn.error}</p>}
-                </div>)}
+                {agent.turns.map(turn => {
+                    const parts = turn.parts ?? (turn.id === agent.liveTurn?.id ? agent.liveTurn.parts : undefined);
+                    return <div key={turn.id} className="space-y-2">
+                        {turn.images?.length ? <div className="ml-auto flex max-w-[85%] flex-wrap justify-end gap-2">
+                            {turn.images.map((image, index) => <SavedReferenceImage key={`${image.storageKey}:${index}`} image={image} images={agent.images} signal={agent.signal} />)}
+                        </div> : null}
+                        <p className="ml-auto w-fit max-w-[85%] rounded-lg bg-secondary px-4 py-3 whitespace-pre-wrap wrap-anywhere leading-7 text-foreground">{turn.delegated && <span className="mb-1 block text-xs text-muted-foreground">画布 Agent 委派</span>}{turn.prompt}</p>
+                        {parts ? parts.map((part, index) => part.kind === "tool"
+                            ? <ToolCard key={`tool:${part.call.id}`} call={part.call} />
+                            : part.text.trim() && <div key={`text:${index}`} className="whitespace-pre-wrap wrap-anywhere leading-7">{part.text}</div>) : <>
+                            {turn.tools?.map(call => <ToolCard key={call.id} call={call} />)}
+                            {turn.result && <div className="whitespace-pre-wrap wrap-anywhere leading-7">{turn.result.summary}</div>}
+                        </>}
+                        {turn.error && <p className="m-0 wrap-anywhere px-1 text-destructive" role="alert">{turn.error}</p>}
+                    </div>;
+                })}
                 {progress && <div className="space-y-1 border-l border-border pl-3 text-xs" aria-label="CAD 任务步骤">
                     <ol className="m-0 list-decimal space-y-1 pl-4">
                         {progress.steps.map((step, index) => <li key={step.id} aria-current={index === progress.completed ? "step" : undefined}
@@ -151,7 +158,6 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
                     </ol>
                     {progress.reason && <p className="m-0 text-muted-foreground">{progress.reason}</p>}
                 </div>}
-                {agent.liveText && <div className="whitespace-pre-wrap wrap-anywhere leading-7">{agent.liveText}</div>}
                 {agent.compactNotice && <p role="status" className="m-0 px-1 text-xs text-muted-foreground">{agent.compactNotice}</p>}
                 {agent.status && <p className="m-0 px-1 text-xs text-muted-foreground" role="status">{agent.status}</p>}
                 <div ref={end} />

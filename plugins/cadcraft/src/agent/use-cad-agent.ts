@@ -6,7 +6,8 @@ import { attachCadSession, rejectPendingCadSession } from "./session";
 import { createEzdxfRuntime } from "./generate-dxf";
 import { runCadTask, type CadFileSession, type CadTaskProgress, type CadTaskState } from "./task";
 import { createMaterialLibrary } from "./material-library";
-import { traceCadTools, type CadToolTrace } from "./tool-trace";
+import { traceCadTools } from "./tool-trace";
+import { createCadTurnParts, type CadTurnPart } from "./turn-parts";
 import { useCadHistory, type Turn, type ThreadContext } from "./use-cad-history";
 
 type RefImage = NonNullable<RunTextAgentInput["references"]>[number];
@@ -24,14 +25,13 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     const history = useCadHistory(ctx);
     const [pendingTurn, setPendingTurn] = useState<Turn | null>(null);
     const turns = history.active?.turns ?? [];
-    const [liveTools, setLiveTools] = useState<CadToolTrace[]>([]);
+    const [liveTurn, setLiveTurn] = useState<{ id: string; parts: CadTurnPart[] } | null>(null);
     const [model, setModel] = useState("");
     const [, refreshSettings] = useState(0);
     const [settingsError, setSettingsError] = useState("");
     const [compactNotice, setCompactNotice] = useState("");
     const [prompt, setPrompt] = useState("");
     const [status, setStatus] = useState("");
-    const [liveText, setLiveText] = useState("");
     const [uploads, setUploads] = useState<Upload[]>([]);
     const [uploading, setUploading] = useState(false);
     const [referenceError, setReferenceError] = useState("");
@@ -130,18 +130,18 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         active.throwIfAborted();
         running.current = controller;
         const entry: Turn = { id: crypto.randomUUID(), prompt: resume ? text ? `继续任务：${text}` : "继续任务" : text, delegated };
-        const calls = new Map<number, CadToolTrace>();
-        const finishedTools = () => [...calls.values()].map((call): CadToolTrace => call.status === "running"
-            ? { ...call, status: active.aborted ? "stopped" : "failed" } : call);
-        const showStoppedTools = () => { if (!signal.aborted) setLiveTools(finishedTools()); };
-        active.addEventListener("abort", showStoppedTools, { once: true });
+        const parts = createCadTurnParts();
+        const showParts = () => {
+            if (!signal.aborted) setLiveTurn({ id: entry.id, parts: parts.snapshot(active.aborted ? "stopped" : undefined) });
+        };
+        active.addEventListener("abort", showParts, { once: true });
         let accepted = delegated;
         if (delegated) setPendingTurn(entry);
         let nextContext: ThreadContext | undefined;
+        let modelText = "";
         let currentTask = resume ? task.current : null;
         const ezdxf = createEzdxfRuntime();
         setCompactNotice("");
-        setLiveText("");
         setStatus(delegated ? "正在分析图纸" : "正在保存消息");
         try {
             if (!delegated) {
@@ -167,7 +167,11 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
                 prompt: material.length ? `参考文本：${JSON.stringify(material)}\n用户任务：${instruction}` : instruction,
                 history: contextMessages(), context: { summary: storedContext?.summary, tokens: contextTokens },
                 references: attempt.references.flatMap(ref => ref.image ? [ref.image] : []), model: selectedModel,
-                onDelta: reply => { if (!active.aborted) setLiveText(reply); },
+                onDelta: reply => {
+                    if (active.aborted) return;
+                    parts.onText(reply);
+                    showParts();
+                },
             }, {
                 ...attempt.session,
                 ...ezdxf,
@@ -175,9 +179,10 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
                 runAgent: async input => {
                     if (!ctx.models.runTextAgent) throw new Error("请更新画布以使用 CAD Agent 工具调用。");
                     const reply = await ctx.models.runTextAgent(traceCadTools(input, active, call => {
-                        calls.set(call.id, call);
-                        if (!signal.aborted) setLiveTools(active.aborted ? finishedTools() : [...calls.values()]);
+                        parts.onTool(call);
+                        showParts();
                     }));
+                    modelText = reply.text;
                     nextContext = updatedContext(reply, [...contextTurns, entry]);
                     return reply;
                 },
@@ -186,8 +191,9 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             }, active, attempt.state);
             if (result.status !== "answered" || !attempt.state.plan) invalidateTask();
             if (!signal.aborted) {
+                parts.finish(result.summary, modelText);
                 setPendingTurn(null);
-                const saved = await history.record({ ...entry, result, tools: finishedTools() }, "finish", nextContext);
+                const saved = await history.record({ ...entry, result, parts: parts.snapshot("failed") }, "finish", nextContext);
                 if (saved && !signal.aborted && nextContext && nextContext.throughTurnId !== storedContext?.throughTurnId) {
                     setCompactNotice("已总结较早内容，保留最近两轮原文。完整聊天记录仍可查看。");
                 }
@@ -203,16 +209,16 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             }
             if (accepted && !signal.aborted) {
                 setPendingTurn(null);
-                await history.record({ ...entry, tools: finishedTools(), error: active.aborted ? "任务已停止。" : errorText(error) }, "finish");
+                await history.record({ ...entry, parts: parts.snapshot(active.aborted ? "stopped" : "failed"),
+                    error: active.aborted ? "任务已停止。" : errorText(error) }, "finish");
             }
             throw error;
         } finally {
-            active.removeEventListener("abort", showStoppedTools);
+            active.removeEventListener("abort", showParts);
             ezdxf.dispose();
             running.current = null;
             if (!signal.aborted) {
-                setLiveTools([]);
-                setLiveText("");
+                setLiveTurn(null);
                 setStatus("");
             }
         }
@@ -261,7 +267,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             }
         },
         turns: pendingTurn ? [...turns, pendingTurn] : turns,
-        history, status, liveText, liveTools, references, uploading, referenceError, taskProgress, invalidateTask,
+        history, status, liveTurn, references, uploading, referenceError, taskProgress, invalidateTask,
         images: ctx.images, signal,
         async selectChat(id: string | null) {
             if (running.current || task.current?.state.plan || !await history.select(id)) return false;
