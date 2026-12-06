@@ -32,8 +32,6 @@ const sections = [
     },
 ];
 
-export function queryEzdxfManual(query: string) {
-    const key = query.trim().toLowerCase();
-    const topics = sections.filter(({ topic, text }) => `${topic} ${text}`.toLowerCase().includes(key));
-    return { version: "1.4.5", topics, available: sections.map(({ topic }) => topic) };
-}
+export const ezdxfManual = sections.map(({ topic, text, example, source }) => [
+    `### ${topic}`, text, example && `示例：${example}`, `参考：${source}`,
+].filter(Boolean).join("\n")).join("\n\n");

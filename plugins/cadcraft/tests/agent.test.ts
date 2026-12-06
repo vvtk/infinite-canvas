@@ -37,13 +37,17 @@ function fixture(runAgent: Run, file: typeof original | null = original) {
 const change = { candidate: { kind: "patch", hunks: [{ line: 14, before: "100\n", after: "200\n" }], renameLayer: null, delivery: "draft" } };
 
 for (const mode of ["draft", "saved"] as const) {
-    test(`CAD Agent 查询说明书，以 ezdxf 生成并校验后交付 ${mode}`, async () => {
-        const recipe = '[{"target":"modelspace","method":"add_line","args":[[0,0],[300,0]]}]';
-        const io = fixture(async ({ tools }) => {
+    test(`CAD Agent 直接用完整说明，以 ezdxf 生成并校验后交付 ${mode}`, async () => {
+        const recipe = JSON.stringify([
+            { target: "layers", method: "new", args: ["WALL"] },
+            { target: "modelspace", method: "add_arc", args: [[0, 0], 100, 0, 90], kwargs: { dxfattribs: { layer: "WALL" } } },
+            { target: "modelspace", method: "add_text", args: ["测试"], kwargs: { height: 10 } },
+        ]);
+        const io = fixture(async ({ system, tools }) => {
             await tools.cad_inspect.execute({}, signal);
-            const manual = await tools.cad_ezdxf_docs.execute({ query: "add_line" }, signal);
-            assert.equal(manual.ok, true);
-            assert.match(JSON.stringify(manual), /add_line\(start, end\)/);
+            assert.match(system ?? "", /配方与单位[\s\S]*几何[\s\S]*文本与标注[\s\S]*图层[\s\S]*图块与布局/);
+            assert.match(system ?? "", /add_lwpolyline[\s\S]*add_arc[\s\S]*add_text[\s\S]*add_blockref/);
+            assert.ok(!tools.cad_ezdxf_docs);
             const candidate = { kind: "new", name: "新图", units: "mm", recipe, delivery: mode };
             assert.equal(tools.cad_submit_dxf.inputSchema.safeParse({ candidate: { ...candidate, delivery: "downloaded" } }).success, false);
             const result = await tools.cad_submit_dxf.execute({ candidate }, signal);
