@@ -25,7 +25,7 @@ import { storage } from "@workbench/services/storage/runtime";
 import { readImageBlob } from "@workbench/services/image-storage";
 import { readMediaBlob } from "@workbench/services/file-storage";
 import { saveGeneratedAsset } from "@workbench/stores/use-asset-store";
-import { findGroupModel, useConfigStore, useEffectiveConfig, type AiConfig } from "@workbench/stores/use-config-store";
+import { getTextAgentSettings, useConfigStore, useEffectiveConfig, type AiConfig } from "@workbench/stores/use-config-store";
 import { nanoid } from "nanoid";
 import { takeCreateDraft } from "@workbench/services/create/draft";
 import type { ReferenceImage } from "@workbench/types/image";
@@ -99,7 +99,7 @@ export default function CreatePage() {
     const sessions = useMemo(() => mergeSessions(createSessions(logs), agent.threads.map(agentSession)), [logs, agent.threads]);
     const entries = useMemo(() => sessionLogs(logs, activeSessionId), [logs, activeSessionId]);
     const agentRunning = agent.runningSession === activeSessionId;
-    const contextWindow = findGroupModel(effectiveConfig, effectiveConfig.textModel)?.model?.agentSettings?.contextWindow;
+    const contextWindow = getTextAgentSettings(effectiveConfig, effectiveConfig.textModel)?.contextWindow;
     const running = Boolean(generation.runningSessions[activeSessionId]) || Boolean(agent.runningSession);
 
     const applySessionMode = useCallback((id: string) => {

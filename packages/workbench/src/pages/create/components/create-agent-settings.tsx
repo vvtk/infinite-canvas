@@ -9,25 +9,18 @@ import { Switch } from "@infinite-canvas/plugin-sdk/ui/switch";
 import type { AgentModelSettings, ReasoningEffort } from "@infinite-canvas/shared/model-execution";
 import { reasoningEffortLabel } from "@workbench/components/text-settings-panel";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
-import { findGroupModel, updateChannels, useConfigStore } from "@workbench/stores/use-config-store";
+import { getTextAgentSettings, setTextAgentSettings, useConfigStore } from "@workbench/stores/use-config-store";
 
 /** Agent 模式的上下文上限与自动压缩设置，保存在所选文本模型上。 */
 export function CreateAgentSettings() {
     const config = useConfigStore((state) => state.config);
-    const target = findGroupModel(config, config.textModel);
-    const settings = target?.model?.agentSettings;
+    const settings = getTextAgentSettings(config, config.textModel);
     const [draft, setDraft] = useState<string | null>(null);
     const update = (patch: Partial<AgentModelSettings>) => {
-        const current = useConfigStore.getState().config;
-        if (!target?.model || current.textModel !== config.textModel) return;
-        const name = target.model.name;
-        void updateChannels(current.channels.map((channel) => channel.id !== target.channel.id ? channel : {
-            ...channel, groups: channel.groups.map((group) => group.id !== target.group.id ? group : {
-                ...group, models: group.models.map((model) => model.name !== name ? model : { ...model, agentSettings: { ...model.agentSettings, ...patch } }),
-            }),
-        })).catch(() => toast.error("模型设置尚未保存，请检查连接后重试。", { ...workbenchMessageOptions.error, id: "create-agent-model-save" }));
+        if (!settings || useConfigStore.getState().config.textModel !== config.textModel) return;
+        void setTextAgentSettings(config.textModel, patch).catch(() => toast.error("模型设置尚未保存，请检查连接后重试。", { ...workbenchMessageOptions.error, id: "create-agent-model-save" }));
     };
-    const efforts: ReasoningEffort[] = target?.model?.scriptId === "gemini-text" ? ["auto", "low", "medium", "high"] : ["auto", "low", "medium", "high", "xhigh"];
+    const efforts: ReasoningEffort[] = settings?.gemini ? ["auto", "low", "medium", "high"] : ["auto", "low", "medium", "high", "xhigh"];
     const commit = (input: HTMLInputElement) => {
         if (Number.isFinite(input.valueAsNumber)) {
             const next = Math.max(1, Math.round(input.valueAsNumber));
@@ -38,7 +31,7 @@ export function CreateAgentSettings() {
     return (
         <Popover>
             <PopoverTrigger asChild>
-                <Button type="button" variant="ghost" size="icon-sm" aria-label="Agent 设置" title="上下文、思考层级与自动压缩" disabled={!target?.model}><Settings2 className="size-4" /></Button>
+                <Button type="button" variant="ghost" size="icon-sm" aria-label="Agent 设置" title="上下文、思考层级与自动压缩" disabled={!settings}><Settings2 className="size-4" /></Button>
             </PopoverTrigger>
             <PopoverContent side="top" align="start" sideOffset={6} className="w-72 space-y-3 p-3">
                 <div className="space-y-2">
@@ -55,7 +48,6 @@ export function CreateAgentSettings() {
                         min={1}
                         step={1}
                         value={draft ?? settings?.contextWindow ?? ""}
-                        placeholder="未设置，不自动压缩"
                         onChange={(event) => {
                             const input = event.currentTarget;
                             setDraft(input.value);

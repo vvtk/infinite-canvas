@@ -323,7 +323,7 @@ function buildModelCall(config: AiConfig, channel: ModelChannel, group: ModelGro
         reasoningEffort: config.reasoningEffort,
         scriptId,
         script,
-        agentSettings: model.agentSettings,
+        agentSettings: model.capability === "text" ? effectiveAgentSettings(model.agentSettings) : model.agentSettings,
     };
 }
 
@@ -382,10 +382,19 @@ export async function importChannelCredentials({ baseUrl, apiKey }: ChannelImpor
     }
 }
 
+function effectiveAgentSettings(settings?: AgentModelSettings) {
+    return {
+        ...settings,
+        contextWindow: settings?.contextWindow ?? 200_000,
+        autoCompact: settings?.autoCompact ?? true,
+    };
+}
+
 export function getTextAgentSettings(config: AiConfig, value: string) {
     const model = findGroupModel(config, value)?.model;
     if (!model) return undefined;
-    return { ...model.agentSettings, reasoningEffort: model.agentSettings?.reasoningEffort ?? config.reasoningEffort, gemini: model.scriptId === "gemini-text" };
+    const settings = effectiveAgentSettings(model.agentSettings);
+    return { ...settings, reasoningEffort: settings.reasoningEffort ?? config.reasoningEffort, gemini: model.scriptId === "gemini-text" };
 }
 
 export async function setTextAgentSettings(value: string, patch: AgentModelSettings) {
