@@ -2,6 +2,7 @@ import type { RunTextAgentInput, TextAgentToolResult } from "@infinite-canvas/pl
 import { errorText } from "../editor/protocol";
 
 export const toolLabels = {
+    web_search: "联网搜索",
     cad_inspect: "读取图纸与进度",
     cad_read_dxf: "读取 DXF 原文",
     cad_ezdxf_docs: "查询绘图说明",
@@ -60,9 +61,16 @@ function summarizeOutput(name: string, result: TextAgentToolResult) {
     };
 }
 
-export function traceCadTools(input: RunTextAgentInput, signal: AbortSignal, report: (trace: CadToolTrace) => void): RunTextAgentInput {
+export function traceCadTools(input: RunTextAgentInput, signal: AbortSignal, report: (trace: CadToolTrace) => void, webSearch?: boolean): RunTextAgentInput {
     let id = 0;
-    return { ...input, tools: Object.fromEntries(Object.entries(input.tools).map(([name, tool]) => [name, {
+    let searchId = 0;
+    const onWebSearch: RunTextAgentInput["onWebSearch"] = ({ query, status }) => {
+        if (status === "running") searchId = ++id;
+        report({ id: searchId, name: "web_search", status, input: { query },
+            ...(status === "failed" ? { output: { error: "联网搜索未完成。" } } : {}),
+        });
+    };
+    return { ...input, ...(webSearch && { onWebSearch }), tools: Object.fromEntries(Object.entries(input.tools).map(([name, tool]) => [name, {
         ...tool,
         async execute(value, caller) {
             const active = AbortSignal.any([signal, caller]);

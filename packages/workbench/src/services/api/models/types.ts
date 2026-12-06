@@ -30,5 +30,6 @@ export interface ModelAdapter {
     generateAudio(request: AudioModelRequest, options?: ModelRequestOptions): Promise<Blob | string>;
     createVideoTask(request: VideoModelRequest, options?: ModelRequestOptions): Promise<VideoTaskSubmission>;
     queryVideoTask(request: VideoTaskQuery, options?: ModelRequestOptions): Promise<VideoGenerationTaskState>;
+    searchWeb(config: ModelExecutionConfig, query: string, signal?: AbortSignal): Promise<unknown>;
     fetchText(config: ModelExecutionConfig, protocol: TextAgentProtocol, url: string, init?: RequestInit): Promise<Response>;
 }

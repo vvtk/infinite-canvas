@@ -236,6 +236,15 @@ export function createHttpModels(): ModelAdapter {
             const asset = task.result as ModelAsset;
             return { status: "completed", result: { url: modelAssetUrl(asset), mimeType: asset.mimeType } };
         },
+        async searchWeb({ groupId, model }, query, signal) {
+            await channelWrites.flush();
+            signal?.throwIfAborted();
+            const response = await taskRequest("/api/models/web-search", {
+                method: "POST", headers: { "content-type": "application/json" }, signal,
+                body: JSON.stringify({ groupId, model, query }),
+            });
+            return response.json();
+        },
         async fetchText(config, protocol, url, init) {
             await channelWrites.flush();
             const headers = new Headers(init?.headers);

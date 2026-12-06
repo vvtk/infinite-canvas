@@ -3,6 +3,18 @@ import { test } from "node:test";
 import { z } from "zod";
 import { traceCadTools, type CadToolTrace } from "../src/agent/tool-trace";
 
+test("CAD 联网搜索状态复用工具卡片并原位更新", () => {
+    const trace: CadToolTrace[] = [];
+    const { onWebSearch } = traceCadTools({ prompt: "查询标准", tools: {} }, new AbortController().signal, event => trace.push(event), true);
+    assert.ok(onWebSearch);
+    onWebSearch({ query: "绘图标准", status: "running" });
+    onWebSearch({ query: "绘图标准", status: "failed" });
+    assert.deepEqual(trace, [
+        { id: 1, name: "web_search", status: "running", input: { query: "绘图标准" } },
+        { id: 1, name: "web_search", status: "failed", input: { query: "绘图标准" }, output: { error: "联网搜索未完成。" } },
+    ]);
+});
+
 test("素材目录卡片保留完整系列和分类选项", async () => {
     const signal = new AbortController().signal;
     const result = { series: [{ slug: "seating", name: "座椅" }], categories: [{ slug: "residential-furniture", name: "住宅家具" }] };

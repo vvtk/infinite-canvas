@@ -185,10 +185,11 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
                 materialLibrary,
                 runAgent: async input => {
                     if (!ctx.models.runTextAgent) throw new Error("请更新画布以使用 CAD Agent 工具调用。");
+                    const webSearch = ctx.models.getTextAgentSettings?.({ model: selectedModel })?.webSearch;
                     const reply = await ctx.models.runTextAgent(traceCadTools(input, active, call => {
                         parts.onTool(call);
                         showParts();
-                    }));
+                    }, webSearch));
                     modelText = reply.text;
                     metrics = { usage: reply.usage, outputTokensPerSecond: reply.outputTokensPerSecond };
                     nextContext = updatedContext(reply, [...contextTurns, entry]);

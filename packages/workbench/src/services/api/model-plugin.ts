@@ -10,6 +10,7 @@ import type { ModelCall, ModelExecutionConfig } from "@infinite-canvas/shared/mo
 
 import type { GenerateTextOnStepEndCallback, LanguageModelUsage, ModelMessage, StopCondition, TextStreamPart, ToolSet } from "ai";
 import type { TextAgentProtocol } from "@infinite-canvas/shared/model-execution";
+import type { AgentWebSearchEvent } from "@infinite-canvas/plugin-sdk";
 
 export type RunPluginArgs = {
     capability: ModelCapability;
@@ -29,6 +30,8 @@ export type RunPluginArgs = {
     onReasoningDelta?: (text: string) => void;
     contextTokens?: number;
     compactContext?: boolean;
+    canSearchWeb?: () => boolean;
+    onWebSearch?: (event: AgentWebSearchEvent) => void;
     onAgentCompacting?: (compacting: boolean) => void;
     onAgentContextCompacted?: (messages: ModelMessage[], usage: LanguageModelUsage) => void;
     options?: Record<string, unknown>;

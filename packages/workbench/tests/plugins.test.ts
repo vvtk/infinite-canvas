@@ -31,7 +31,7 @@ const modelRuntime = await import("../src/services/api/models/runtime");
 const unusedModel = async () => { throw new Error("UNUSED"); };
 modelRuntime.initializeModels({
     generateText: unusedModel, generateImages: unusedModel, generateAudio: unusedModel,
-    createVideoTask: unusedModel, queryVideoTask: unusedModel, fetchText: unusedModel,
+    createVideoTask: unusedModel, queryVideoTask: unusedModel, fetchText: unusedModel, searchWeb: unusedModel,
 });
 const { CanvasSession } = await import("../src/lib/canvas/canvas-session");
 initializeWorkspaceConfig(createMemoryWorkspaceConfig());
@@ -598,12 +598,13 @@ test("插件 Agent 保存系统渠道模型设置，保存失败恢复上一组�
     let fail = false;
     t.mock.method(channelWrites, "save", async () => { if (fail) throw new Error("存储失败"); });
     const handle = pluginRegistry.getCapability(points.models, workspaceBinding)!;
-    await handle.setTextAgentSettings({ model, patch: { contextWindow: 123456, reasoningEffort: "high", autoCompact: false } });
-    const expected = { contextWindow: 123456, reasoningEffort: "high", autoCompact: false, gemini: false };
+    assert.equal(handle.getTextAgentSettings({ model })?.webSearch, true);
+    await handle.setTextAgentSettings({ model, patch: { contextWindow: 123456, reasoningEffort: "high", autoCompact: false, webSearch: false } });
+    const expected = { contextWindow: 123456, reasoningEffort: "high", autoCompact: false, webSearch: false, gemini: false };
     assert.deepEqual(handle.getTextAgentSettings({ model }), expected);
     assert.equal(useConfigStore.getState().config.channels[0].groups[0].models[0].agentSettings?.contextWindow, 123456);
     fail = true;
-    await assert.rejects(handle.setTextAgentSettings({ model, patch: { contextWindow: 1000000 } }));
+    await assert.rejects(handle.setTextAgentSettings({ model, patch: { contextWindow: 1000000, webSearch: true } }));
     assert.deepEqual(handle.getTextAgentSettings({ model }), expected);
 });
 
@@ -615,14 +616,16 @@ test("插件 Agent 复用模型设置并压缩上下文，保留最近两轮", a
     t.after(() => useConfigStore.setState({ config: previousConfig }));
     t.mock.method(channelWrites, "save", async () => {});
     const handle = pluginRegistry.getCapability(points.models, workspaceBinding)!;
-    await handle.setTextAgentSettings({ model, patch: { contextWindow: 200000, reasoningEffort: "high", autoCompact: true } });
-    assert.deepEqual(handle.getTextAgentSettings({ model }), { contextWindow: 200000, reasoningEffort: "high", autoCompact: true, gemini: false });
+    assert.equal(handle.getTextAgentSettings({ model })?.webSearch, false);
+    await handle.setTextAgentSettings({ model, patch: { contextWindow: 200000, reasoningEffort: "high", autoCompact: true, webSearch: true } });
+    assert.deepEqual(handle.getTextAgentSettings({ model }), { contextWindow: 200000, reasoningEffort: "high", autoCompact: true, webSearch: true, gemini: false });
     let summaries = 0;
     let replies = 0;
     t.mock.method(modelRuntime.models, "fetchText", async (_config, _protocol, _url, init: RequestInit) => {
         const body = JSON.parse(String(init.body));
         if (!body.stream) {
             summaries++;
+            assert.equal(body.tools, undefined);
             assert.match(JSON.stringify(body.messages.at(-1)), /旧目标/);
             assert.doesNotMatch(JSON.stringify(body.messages.at(-1)), /刚完成|当前请求/);
             return Response.json({ id: "summary", object: "chat.completion", model: "writer", created: 1,
@@ -631,6 +634,7 @@ test("插件 Agent 复用模型设置并压缩上下文，保留最近两轮", a
             });
         }
         replies++;
+        assert.ok(body.tools.some(({ function: definition }) => definition.name === "web_search"));
         assert.match(JSON.stringify(body.messages), /旧目标的摘要/);
         assert.match(JSON.stringify(body.messages), /刚完成/);
         assert.match(JSON.stringify(body.messages), /当前请求/);
@@ -655,6 +659,54 @@ test("插件 Agent 复用模型设置并压缩上下文，保留最近两轮", a
     assert.equal(auto.text, "继续");
     assert.equal(auto.compaction?.keptTurns, 2);
     assert.equal(auto.contextTokens, 165);
+});
+
+test("插件 Agent 按模型开关注册联网搜索，并在搜索失败后继续回答", async (t) => {
+    const { defaultConfig, useConfigStore } = await import("../src/stores/use-config-store");
+    const { config } = useConfigStore.getState();
+    const model = "group::writer";
+    const configure = (webSearch: boolean) => useConfigStore.setState({ config: { ...defaultConfig, textModel: model,
+        channels: [{ id: "channel", name: "测试", baseUrl: "https://model.invalid", groups: [{ id: "group", name: "组", apiKey: "test",
+            models: [{ name: "writer", capability: "text", scriptId: "openai-chat-text", agentSettings: { webSearch } }],
+        }] }],
+    } });
+    t.after(() => useConfigStore.setState({ config }));
+    const search = t.mock.method(modelRuntime.models, "searchWeb", async (_config, query, signal) => {
+        assert.equal(query, "绘图标准");
+        assert.ok(signal && !signal.aborted);
+        throw new Error("模拟搜索失败");
+    });
+    let enabled = false;
+    let receivedError = false;
+    t.mock.method(modelRuntime.models, "fetchText", async (_config, _protocol, _url, init: RequestInit) => {
+        const body = JSON.parse(String(init.body));
+        assert.equal(body.tools.some(({ function: definition }) => definition.name === "web_search"), enabled);
+        const result = body.messages.find(message => message.role === "tool");
+        const chunk = (delta: object, finish_reason: string | null) => `data: ${JSON.stringify({ id: "reply", object: "chat.completion.chunk", model: "writer", created: 1, choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+        if (result) {
+            assert.match(JSON.stringify(result.content), /联网搜索未完成/);
+            receivedError = true;
+        }
+        const stream = enabled && !result
+            ? chunk({ tool_calls: [{ index: 0, id: "search-1", type: "function", function: { name: "web_search", arguments: JSON.stringify({ query: "绘图标准" }) } }] }, null) + chunk({}, "tool_calls")
+            : chunk({ content: "继续回答" }, null) + chunk({}, "stop");
+        return new Response(stream + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
+    });
+    const handle = pluginRegistry.getCapability(points.models, workspaceBinding)!;
+    const statuses: string[] = [];
+    const send = () => handle.runTextAgent({ model, prompt: "查绘图标准", signal: new AbortController().signal,
+        tools: { read: { description: "读图", inputSchema: z.object({}), execute: async () => ({ ok: true, result: null }) } },
+        onWebSearch: ({ status }) => statuses.push(status),
+    });
+    configure(false);
+    assert.equal((await send()).text, "继续回答");
+    assert.equal(search.mock.callCount(), 0);
+    enabled = true;
+    configure(true);
+    assert.equal((await send()).text, "继续回答");
+    assert.equal(search.mock.callCount(), 1);
+    assert.deepEqual(statuses, ["running", "failed"]);
+    assert.ok(receivedError);
 });
 
 test("浏览器从 npm 解析版本、验证包与完整性；失败保留原安装", async (t) => {

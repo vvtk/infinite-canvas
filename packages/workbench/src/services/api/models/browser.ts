@@ -1,5 +1,6 @@
 import { network } from "@workbench/services/network/runtime";
 import { executeModel } from "@infinite-canvas/model-runtime/execute";
+import { searchWeb } from "@infinite-canvas/model-runtime/web-search";
 import type { ModelCall } from "@infinite-canvas/shared/model-execution";
 import { modelRuntimeScripts } from "@workbench/stores/use-config-store";
 import { createBrowserScriptHost } from "../model-plugin";
@@ -45,6 +46,7 @@ function browserRun(call: ModelCall, options?: ModelRequestOptions) {
 
 export function createBrowserModels(): ModelAdapter {
     return observeModels({
+        searchWeb: (config, query, signal) => searchWeb(config, query, signal, network.url),
         async fetchText(config, protocol, url, init) {
             const target = network.url(url);
             try { return await fetch(target, init); }

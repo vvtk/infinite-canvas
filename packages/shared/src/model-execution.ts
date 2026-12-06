@@ -16,6 +16,7 @@ export type AgentModelSettings = {
      * 是否自动总结较早的聊天内容。
      */
     autoCompact?: boolean;
+    webSearch?: boolean;
 };
 
 /**

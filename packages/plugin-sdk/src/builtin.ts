@@ -4,7 +4,7 @@ import { isValidElement, type ElementType } from "react";
 import type { CanvasNodeAppearance, CanvasNodeDefinition, CanvasNodeResource, NodeResourceContribution, NodeToolContribution, ResolvedNodeTool, ModelsCapability, PluginCommand, PluginMenu, PluginMenuItem, PluginPanel, PluginSettings, PluginCanvasSideTab, PluginPage, PluginLayout, PluginNavigation, PluginNavigationItem, PluginAppearance, PluginApplicationAction, PluginApplicationActions } from "./types";
 import type { CanvasSessionCapability, CanvasSnapshot, CanvasSelection } from "./canvas";
 import { defineCapability, defineHostPoint, defineExtensionPoint } from "./runtime/contracts";
-import type { TasksCapability, TextAgentTool } from "./types";
+import type { RunTextAgentInput, TasksCapability, TextAgentTool } from "./types";
 import { commandSchema, defineCommand } from "./commands";
 import type { PluginAgentTool } from "./types";
 import { projectDomainDeclarationSchema, type PluginProjectDomainDeclaration, type PluginScopeKind } from "@infinite-canvas/shared/plugins";
@@ -193,7 +193,7 @@ export const tasks = defineCapability<TasksCapability>({
 });
 
 const reasoningEffort = z.enum(["auto", "low", "medium", "high", "xhigh"]);
-const agentSettings = z.object({ contextWindow: z.number().int().positive().optional(), reasoningEffort: reasoningEffort.optional(), autoCompact: z.boolean().optional() }).strict();
+const agentSettings = z.object({ contextWindow: z.number().int().positive().optional(), reasoningEffort: reasoningEffort.optional(), autoCompact: z.boolean().optional(), webSearch: z.boolean().optional() }).strict();
 const textInput = z.object({
     ...generationInput,
     references: z.array(z.object({ storageKey: z.string().min(1).optional(), url: z.string().min(1).optional() }).strict().refine(ref => ref.storageKey || ref.url)).optional(),
@@ -239,6 +239,7 @@ export const models = defineCapability<ModelsCapability>({
                 history: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string() }).strict()).optional(),
                 context: z.object({ summary: z.string().optional(), tokens: z.number().nonnegative().optional() }).strict().optional(),
                 compactContext: z.boolean().optional(),
+                onWebSearch: z.custom<NonNullable<RunTextAgentInput["onWebSearch"]>>(value => typeof value === "function").optional(),
                 tools: z.record(z.string().regex(/^[a-zA-Z0-9_-]+$/), textAgentTool),
             }).refine(input => input.compactContext || Object.keys(input.tools).length > 0),
             output: textResult.extend({

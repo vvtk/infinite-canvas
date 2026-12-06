@@ -154,7 +154,10 @@ export type TextAgentTool = {
     execute(input: unknown, signal: AbortSignal): Promise<TextAgentToolResult>;
 };
 
+export type AgentWebSearchEvent = { query: string; status: "running" | "done" | "failed" };
+
 export type RunTextAgentInput = GenerateTextInput & {
+    onWebSearch?: (event: AgentWebSearchEvent) => void;
     history?: { role: "user" | "assistant"; content: string }[];
     /** 提供时同时返回本轮上下文用量和压缩结果。 */
     context?: { summary?: string; tokens?: number };

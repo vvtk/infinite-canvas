@@ -38,7 +38,7 @@ export function AgentModelSettingsPopover({ settings, theme, open, busy, canComp
     return (
         <Popover onOpenChange={onOpenChange}>
             <PopoverTrigger asChild>
-                <Button ref={setTrigger} type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label="助手模型设置" title="上下文与思考强度" disabled={!settings}><Settings2 className="size-4" /></Button>
+                <Button ref={setTrigger} type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label="助手模型设置" title="上下文、思考强度与联网搜索" disabled={!settings}><Settings2 className="size-4" /></Button>
             </PopoverTrigger>
             {open && settings && <PopoverContent ref={setPopup} container={container} side="top" align="start" sideOffset={4} onOpenAutoFocus={(event) => {
                 if (!document.activeElement?.matches(":focus-visible")) event.preventDefault();
@@ -66,6 +66,10 @@ export function AgentModelSettingsPopover({ settings, theme, open, busy, canComp
                         </SelectContent>
                     </Select>
                 </div>
+                <label className="flex items-center justify-between gap-3 text-sm">
+                    联网搜索
+                    <Switch size="sm" aria-label="联网搜索" checked={settings.webSearch ?? false} disabled={busy || settings.webSearch === undefined} onCheckedChange={(webSearch) => update({ webSearch })} />
+                </label>
                 <div className="flex items-center justify-between gap-3">
                     <label className="flex items-center gap-2 text-sm">
                         自动压缩

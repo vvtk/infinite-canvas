@@ -3,6 +3,8 @@ import { z } from "zod";
 import { createParser } from "eventsource-parser";
 import { fetchChannelModels } from "@infinite-canvas/model-runtime/channels";
 import { buildModelApiUrl } from "@infinite-canvas/model-runtime/script";
+import { searchWeb } from "@infinite-canvas/model-runtime/web-search";
+import { accountChannelPrefix } from "@infinite-canvas/shared/models";
 import { channelsSchema, type ModelChannel } from "@infinite-canvas/shared/channels";
 import { taskSubmissionSchema, localModelRequestSchema, modelErrorMessages, ModelExecutionError } from "@infinite-canvas/shared/model-http";
 import { StorageError } from "@infinite-canvas/shared/storage-data";
@@ -108,6 +110,26 @@ export function mountModels(app: Express, storage: FsStorage, tasks: ModelTasks)
             }
         } finally {
             res.end();
+        }
+    });
+    app.post("/api/models/web-search", async (req, res) => {
+        const input = z.object({ groupId: z.string().min(1), model: z.string().min(1), query: z.string().trim().min(1) }).strict().safeParse(req.body);
+        if (!input.success) return void res.status(400).json({ error: { code: "MODEL_CONFIG_MISSING" } });
+        const signal = requestSignal(res);
+        const { groupId, model, query } = input.data;
+        try {
+            const { channel, group } = await findChannelGroup(storage, groupId);
+            const system = groupId.startsWith(accountChannelPrefix);
+            if (!group.apiKey || !channel.baseUrl || (!system && !group.models.some(item => item.name === model && item.capability === "text"))) {
+                throw new ModelExecutionError("MODEL_CONFIG_MISSING");
+            }
+            const result = await searchWeb({ baseUrl: channel.baseUrl, apiKey: group.apiKey, groupId, model }, query, signal);
+            if (!signal.aborted) res.json(result);
+        } catch (error) {
+            if (signal.aborted) return;
+            const detail = error instanceof Error ? error.message : "failed";
+            await logModelFailure(storage, `web search ${detail}`);
+            res.status(502).json({ error: modelErrorInfo(error) });
         }
     });
     app.post("/api/models/agent", async (req, res) => {

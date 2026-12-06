@@ -24,6 +24,7 @@ const toolLabels: Record<string, string> = {
     list_session_images: "查找会话图片",
     view_session_image: "查看图片",
     search_prompts: "搜索提示词",
+    web_search: "联网搜索",
     add_asset: "写入资产",
     update_plan: "任务规划",
 };

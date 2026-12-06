@@ -180,11 +180,15 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
                 } else if (event.type === "tool-call") {
                     const id = nanoid();
                     toolItemIds.set(event.toolCallId, id);
-                    items = [...items, { id, role: "tool", text: "正在操作画布", toolName: event.toolName, toolInput: event.input, status: "running" }];
+                    items = [...items, { id, role: "tool", text: event.toolName === "web_search" ? "正在联网搜索" : "正在操作画布", toolName: event.toolName, toolInput: event.input, status: "running" }];
                     agent.setAgentState({ liveItems: items });
                 } else if (event.type === "tool-result") {
                     const failed = (event.output as { ok: boolean }).ok === false;
-                    updateItem(toolItemIds.get(event.toolCallId)!, { status: failed ? "failed" : "done", text: failed ? "操作未完成，请检查画布后继续。" : "操作完成", toolOutput: event.output });
+                    const search = event.toolName === "web_search";
+                    const text = failed
+                        ? (search ? "联网搜索未完成。" : "操作未完成，请检查画布后继续。")
+                        : (search ? "联网搜索完成" : "操作完成");
+                    updateItem(toolItemIds.get(event.toolCallId)!, { status: failed ? "failed" : "done", text, toolOutput: event.output });
                 } else if (event.type === "tool-error") {
                     updateItem(toolItemIds.get(event.toolCallId)!, { status: "failed", text: "操作未完成，请检查画布后继续。" });
                 }

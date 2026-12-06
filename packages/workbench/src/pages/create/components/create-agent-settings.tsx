@@ -11,7 +11,7 @@ import { reasoningEffortLabel } from "@workbench/components/text-settings-panel"
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { getTextAgentSettings, setTextAgentSettings, useConfigStore } from "@workbench/stores/use-config-store";
 
-/** Agent 模式的上下文上限与自动压缩设置，保存在所选文本模型上。 */
+/** Agent 设置保存在所选文本模型上。 */
 export function CreateAgentSettings() {
     const config = useConfigStore((state) => state.config);
     const settings = getTextAgentSettings(config, config.textModel);
@@ -31,7 +31,7 @@ export function CreateAgentSettings() {
     return (
         <Popover>
             <PopoverTrigger asChild>
-                <Button type="button" variant="ghost" size="icon-sm" aria-label="Agent 设置" title="上下文、思考层级与自动压缩" disabled={!settings}><Settings2 className="size-4" /></Button>
+                <Button type="button" variant="ghost" size="icon-sm" aria-label="Agent 设置" title="上下文、思考层级、联网搜索与自动压缩" disabled={!settings}><Settings2 className="size-4" /></Button>
             </PopoverTrigger>
             <PopoverContent side="top" align="start" sideOffset={6} className="w-72 space-y-3 p-3">
                 <div className="space-y-2">
@@ -69,6 +69,10 @@ export function CreateAgentSettings() {
                     </Select>
                 </div>
                 <p className="text-[11px] leading-5 text-muted-foreground">选择具体层级后会请求模型的思考摘要；「自动」不强制发送 reasoning，兼容不支持该参数的网关。</p>
+                <label className="flex items-center justify-between gap-3 text-sm">
+                    联网搜索
+                    <Switch size="sm" aria-label="联网搜索" checked={settings?.webSearch ?? false} disabled={!settings} onCheckedChange={(webSearch) => update({ webSearch })} />
+                </label>
                 <label className="flex items-center justify-between gap-3 text-sm">
                     自动压缩
                     <Switch

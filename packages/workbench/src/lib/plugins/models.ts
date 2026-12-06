@@ -154,6 +154,8 @@ export const workspaceModelMethods: ModelsCapability = {
                 capability: "text", script: call.script, config: call, messages, tools, signal,
                 contextTokens: input.context?.tokens,
                 compactContext: input.compactContext,
+                canSearchWeb: () => !stopped,
+                onWebSearch: input.onWebSearch,
                 onAgentStepStart: () => { started = true; },
                 onAgentEvent: event => {
                     if (event.type !== "finish-step") return;
