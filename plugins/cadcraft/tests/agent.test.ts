@@ -319,3 +319,48 @@ test("已有图停止后从最新草稿续做，保存失败后只重试交付",
     io.prepare = prepare;
     assert.equal((await runCadTask({ prompt: "重试交付" }, io, signal, state)).status, "saved");
 });
+
+test("跨图实测失败后修正，后续不能通过改源平面绕过已通过的校核", async () => {
+    const state: CadTaskState = { completed: 0 };
+    const crossPlan = {
+        steps: [
+            { id: "outline", title: "补立面", goal: "核对门洞", checks: [{
+                kind: "elevationOpening", object: "入口门", planAxes: [{ handle: "A" }, { handle: "B" }],
+                viewAxes: [{ handle: "E" }, { handle: "F" }], planEdges: [{ handle: "C" }, { handle: "D" }],
+                viewEdges: [{ layer: "DOOR_L" }, { layer: "DOOR_R" }],
+            }] },
+            plan.steps[2],
+        ], delivery: "draft",
+    };
+    const io = {
+        ...fixture(async ({ tools }) => {
+            await tools.cad_inspect.execute({}, signal);
+            assert.equal((await tools.cad_read_geometry.execute({ revision: 0, handles: ["A"] }, signal)).ok, true);
+            assert.equal((await tools.cad_plan.execute(crossPlan, signal)).ok, true);
+            const failed = await tools.cad_submit_dxf.execute(stepPatch("outline", 0, "100", "850"), signal);
+            assert.ok(!failed.ok);
+            assert.match(failed.error, /预期 900 mm，实测 850 mm，差 50 mm/);
+            assert.match(JSON.stringify(failed.result), /"differenceMm":50/);
+            assert.equal(state.completed, 0);
+            assert.equal((await tools.cad_submit_dxf.execute(stepPatch("outline", 0, "100", "900"), signal)).ok, true);
+            const changedSource = await tools.cad_submit_dxf.execute(stepPatch("annotation", 1, "900", "901"), signal);
+            assert.ok(!changedSource.ok);
+            assert.match(changedSource.error, /已锁定的源图/);
+            assert.equal(state.completed, 1);
+            assert.equal((await tools.cad_submit_dxf.execute(stepPatch("annotation", 1, "900", "902"), signal)).ok, true);
+            assert.equal((await tools.cad_finish_plan.execute({ revision: 2 }, signal)).ok, true);
+            return { text: "立面与标注完成" };
+        }),
+        async readGeometry(source: string, refs: import("../src/agent/geometry").EntityRef[]) {
+            const line = (handle: string, x: number, layer = "0"): import("../src/agent/geometry").GeometryEntity => ({
+                handle, layer, type: "LINE", points: [[x, 0, 0], [x, 3000, 0]],
+            });
+            const entities = [line("A", 0), line("B", 6000), line("C", 1000), line("D", source.includes("901") ? 1901 : 1900),
+                line("E", 10000), line("F", 16000), line("10", 11000, "DOOR_L"), line("11", source.includes("850") ? 11850 : 11900, "DOOR_R")];
+            return { mmPerUnit: 1, entities: entities.filter(entity => refs.some(ref => ref.handle === entity.handle || ref.layer === entity.layer)) };
+        },
+    };
+    const result = await runCadTask({ prompt: "补立面并校核门洞" }, io, signal, state);
+    assert.equal(result.status, "draft");
+    assert.match(result.summary, /已实测几何：入口门/);
+});

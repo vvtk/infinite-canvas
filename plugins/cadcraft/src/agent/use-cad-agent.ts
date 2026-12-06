@@ -3,7 +3,7 @@ import type { CanvasNodeContext, RunTextAgentInput, RunTextAgentResult } from "@
 import { network as networkCapability } from "@infinite-canvas/plugin-sdk/builtin";
 import { errorText } from "../editor/protocol";
 import { attachCadSession, rejectPendingCadSession } from "./session";
-import { generateDxf } from "./generate-dxf";
+import { createEzdxfRuntime } from "./generate-dxf";
 import { runCadTask, type CadFileSession, type CadTaskProgress, type CadTaskState } from "./task";
 import { createMaterialLibrary } from "./material-library";
 import { useCadHistory, type Turn, type ThreadContext } from "./use-cad-history";
@@ -132,6 +132,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         if (delegated) setPendingTurn(entry);
         let nextContext: ThreadContext | undefined;
         let currentTask = resume ? task.current : null;
+        const ezdxf = createEzdxfRuntime();
         setCompactNotice("");
         setLiveText("");
         setStatus(delegated ? "正在分析图纸" : "正在保存消息");
@@ -162,7 +163,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
                 onDelta: reply => { if (!active.aborted) setLiveText(reply); },
             }, {
                 ...attempt.session,
-                generateDxf,
+                ...ezdxf,
                 materialLibrary,
                 runAgent: async input => {
                     if (!ctx.models.runTextAgent) throw new Error("请更新画布以使用 CAD Agent 工具调用。");
@@ -196,6 +197,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             }
             throw error;
         } finally {
+            ezdxf.dispose();
             running.current = null;
             if (!signal.aborted) {
                 setLiveText("");
