@@ -66,6 +66,40 @@ test("素材资料库搜索返回目录摘要和素材元数据", async () => {
     assert.match(calls[3], /status=ready/);
 });
 
+test("系列和分类返回接口的所有选项，可独立或组合筛选", async () => {
+    const series = Array.from({ length: 48 }, (_, i) => ({ slug: `series-${i}`, name: `系列 ${i}` }));
+    const categories = Array.from({ length: 18 }, (_, i) => ({ slug: `category-${i}`, name: `分类 ${i}` }));
+    const requests: URLSearchParams[] = [];
+    let catalogOffline = false;
+    const library = createMaterialLibrary({
+        async getJson({ url }) {
+            const { pathname, searchParams } = new URL(url);
+            if (pathname === "/api/series") {
+                if (catalogOffline) throw new Error("目录离线");
+                return { ok: true, items: series };
+            }
+            if (pathname === "/api/categories") return { ok: true, items: categories };
+            if (pathname === "/api/health") return responses().health;
+            requests.push(searchParams);
+            return responses().search;
+        },
+        async getBlob() { throw new Error("未预期的 DXF 请求"); },
+    });
+    assert.deepEqual(await library.listFilters(), { series, categories });
+    catalogOffline = true;
+    await assert.rejects(library.listFilters(), /目录离线/);
+    await library.search({ query: "沙发" });
+    await library.search({ query: "sofa", series: "seating" });
+    await library.search({ query: "sofa", category: "residential-furniture" });
+    await library.search({ query: "sofa", series: "seating", category: "residential-furniture" });
+    assert.deepEqual(requests.map(params => [params.get("q"), params.get("series"), params.get("category"), params.get("mode")]), [
+        ["沙发", null, null, "semantic"],
+        ["sofa", "seating", null, "semantic"],
+        ["sofa", null, "residential-furniture", "semantic"],
+        ["sofa", "seating", "residential-furniture", "semantic"],
+    ]);
+});
+
 test("素材 DXF 下载后经过文本和结构校验并返回摘要", async () => {
     const values = responses();
     const library = createMaterialLibrary({

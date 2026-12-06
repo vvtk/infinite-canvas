@@ -5,6 +5,7 @@ export const toolLabels = {
     cad_inspect: "读取图纸与进度",
     cad_read_dxf: "读取 DXF 原文",
     cad_ezdxf_docs: "查询绘图说明",
+    cad_material_list_filters: "查询素材系列与分类",
     cad_material_search: "搜索 CAD 素材",
     cad_material_get_dxf: "下载并校验素材",
     cad_read_geometry: "读取实体几何",
@@ -30,7 +31,7 @@ function summarizeInput(input: unknown) {
     const data = fields(input);
     const candidate = fields(data.candidate);
     return {
-        ...pick(data, "query", "id", "assetId", "mode", "series", "category", "status", "offset", "revision", "stepId", "baseRevision", "start", "end", "layer", "type", "reason", "delivery"),
+        ...pick(data, "query", "id", "assetId", "mode", "series", "category", "status", "limit", "offset", "indexVersion", "minScore", "revision", "stepId", "baseRevision", "start", "end", "layer", "type", "reason", "delivery"),
         ...(Array.isArray(data.steps) ? { steps: data.steps.map(step => pick(fields(step), "id", "title")) } : {}),
         ...(data.candidate ? { candidate: {
             ...pick(candidate, "kind", "name", "units", "delivery"),
@@ -41,8 +42,9 @@ function summarizeInput(input: unknown) {
     };
 }
 
-function summarizeOutput(result: TextAgentToolResult) {
+function summarizeOutput(name: string, result: TextAgentToolResult) {
     const data = fields(result.result);
+    if (name === "cad_material_list_filters" && result.ok) return pick(data, "series", "categories");
     const search = fields(data.search);
     const dxf = fields(data.dxf);
     return {
@@ -70,7 +72,7 @@ export function traceCadTools(input: RunTextAgentInput, signal: AbortSignal, rep
             try {
                 const result = await tool.execute(value, caller);
                 active.throwIfAborted();
-                report({ ...trace, status: result.ok ? "done" : "failed", output: summarizeOutput(result) });
+                report({ ...trace, status: result.ok ? "done" : "failed", output: summarizeOutput(name, result) });
                 return result;
             } catch (error) {
                 report({ ...trace, status: active.aborted ? "stopped" : "failed", output: { error: active.aborted ? "工具已停止。" : errorText(error) } });

@@ -3,6 +3,17 @@ import { test } from "node:test";
 import { z } from "zod";
 import { traceCadTools, type CadToolTrace } from "../src/agent/tool-trace";
 
+test("素材目录卡片保留完整系列和分类选项", async () => {
+    const signal = new AbortController().signal;
+    const result = { series: [{ slug: "seating", name: "座椅" }], categories: [{ slug: "residential-furniture", name: "住宅家具" }] };
+    const trace: CadToolTrace[] = [];
+    const { tools } = traceCadTools({ prompt: "查询目录", tools: {
+        cad_material_list_filters: { description: "列出选项", inputSchema: z.object({}), async execute() { return { ok: true, result }; } },
+    } }, signal, event => trace.push(event));
+    await tools.cad_material_list_filters.execute({}, signal);
+    assert.deepEqual(trace.at(-1)?.output, result);
+});
+
 test("读取素材原文的工具卡片仅记录范围和行数", async () => {
     const signal = new AbortController().signal;
     const trace: CadToolTrace[] = [];

@@ -258,8 +258,29 @@ export async function runCadTask(
                         return { ok: true, result: queryEzdxfManual(manualQuery.parse(value).query) };
                     },
                 },
+                cad_material_list_filters: {
+                    description: "列出素材库全部系列和分类的名称及 slug。填搜索工具的 series 或 category 之前先调用本工具，使用目录 slug。额外的 series=unassigned 查询仅来自 ZIP 的未归档素材。",
+                    inputSchema: z.object({}).strict(),
+                    async execute(_value, caller) {
+                        const active = AbortSignal.any([signal, caller]);
+                        active.throwIfAborted();
+                        if (!runtime.materialLibrary) return { ok: false, error: "当前宿主没有提供素材资料库网络能力。" };
+                        try {
+                            return { ok: true, result: await runtime.materialLibrary.listFilters() };
+                        } catch (error) {
+                            active.throwIfAborted();
+                            return { ok: false, error: `无法读取系列和分类。可省略筛选继续搜索。${errorText(error)}` };
+                        }
+                    },
+                },
                 cad_material_search: {
-                    description: "查询 CADdillo DXF 素材资料库，默认用混合检索查找 ready 素材，支持更换查询、分类和索引。混合不可用可选 keyword。返回实际模式、目录摘要和素材元数据。",
+                    description: [
+                        "搜索 DXF 素材。query 是自然语言搜索词，省略则浏览。带 query 时默认 status=ready、mode=semantic（混合检索），也可切换 keyword。",
+                        "series 和 category 各接收一个目录 slug，可单用、合用或省略。填写前先用 cad_material_list_filters 读取完整选项。目录不可用时省略筛选。",
+                        "limit 是页大小，offset 是偏移。混合检索翻页可传上一页的 indexVersion，也可用 minScore 筛相关度。",
+                        '沙发示例：先用 {"query":"沙发"}。若混入餐椅，查目录后用 {"query":"sofa","series":"seating","category":"residential-furniture"}。核对结果尺寸和视图，再用 cad_material_get_dxf 校验。',
+                        "零结果时检查 slug、放宽筛选或换同义词。返回实际检索模式、目录摘要和素材元数据。",
+                    ].join("\n"),
                     inputSchema: materialSearch,
                     async execute(value, caller) {
                         const active = AbortSignal.any([signal, caller]);

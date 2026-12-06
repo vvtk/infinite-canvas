@@ -49,6 +49,7 @@ const searchResponse = z.object({
     min_score: z.number().min(0).max(1).optional(),
     items: z.array(asset),
 }).passthrough();
+const filterOptions = z.object({ ok: z.literal(true), items: z.array(z.object({ slug: z.string().min(1), name: z.string().min(1) })) });
 const detailResponse = z.object({ ok: z.boolean(), item: asset }).passthrough();
 
 export type MaterialNetwork = Pick<CapabilityHandle<NetworkCapability>, "getJson" | "getBlob">;
@@ -123,6 +124,13 @@ function materialDxfSummary(item: z.infer<typeof asset>, bytes: ArrayBuffer, tex
 
 export function createMaterialLibrary(network: MaterialNetwork) {
     return {
+        async listFilters() {
+            const [series, categories] = await Promise.all([
+                network.getJson({ url: networkUrl("/api/series") }),
+                network.getJson({ url: networkUrl("/api/categories") }),
+            ]);
+            return { series: filterOptions.parse(series).items, categories: filterOptions.parse(categories).items };
+        },
         async search(input: MaterialSearchInput): Promise<MaterialSearchResult> {
             const params = new URLSearchParams();
             if (input.query) params.set("q", input.query);
