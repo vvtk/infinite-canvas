@@ -9,6 +9,7 @@ test("联网搜索按渠道选择模型，浏览器代理与本地服务复用�
     const upstream = { results: [{ title: "示例", url: "https://source.invalid/" }] };
     const request = t.mock.method(globalThis, "fetch", async (_url: string, _init: RequestInit) => Response.json(upstream));
     const signal = new AbortController().signal;
+    const ids = new Set<string>();
     for (const [groupId, mapped, model] of [[`${accountChannelPrefix}test:models`, true, "gpt-6.2-sol"], ["private", false, "chat-model"]] as const) {
         const mapUrl = mapped ? (url: string) => `https://proxy.invalid/${url}` : undefined;
         assert.deepEqual(await searchWeb({ ...channel, groupId }, "绘图标准", signal, mapUrl), upstream);
@@ -16,9 +17,17 @@ test("联网搜索按渠道选择模型，浏览器代理与本地服务复用�
         assert.equal(url, `${mapped ? "https://proxy.invalid/" : ""}https://search.invalid/gateway/v1/alpha/search`);
         assert.equal(init.method, "POST");
         assert.deepEqual(init.headers, { Authorization: "Bearer test-key", "Content-Type": "application/json" });
-        assert.deepEqual(JSON.parse(String(init.body)), { model, commands: { search_query: [{ q: "绘图标准" }] } });
+        const { id, ...body } = JSON.parse(String(init.body));
+        assert.match(id, /^req_[0-9a-f]{32}$/);
+        ids.add(id);
+        assert.deepEqual(body, {
+            model,
+            input: [{ role: "user", content: "绘图标准" }],
+            commands: { search_query: [{ q: "绘图标准" }] },
+        });
         assert.equal(init.signal, signal);
     }
+    assert.equal(ids.size, 2);
 });
 
 test("联网搜索拒绝上游失败，并将停止信号传给正在进行的请求", async t => {
