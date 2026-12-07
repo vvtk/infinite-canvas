@@ -119,3 +119,4 @@
 - 开发插件每次构建与重新加载都要使用最新构建产物，客户端代码、名称说明、介绍和图标同步更新，禁止混用新代码与旧文件。
 - 本地启动或浏览器验收时不要关闭用户已经打开的浏览器窗口或标签页；需要自动化验证时使用独立测试页面，避免打断用户当前页面和对话状态。
 - 本仓库 Docker 镜像发布目标为 Docker Hub 的 `llmroam/infinite-canvas`，部署示例使用 `llmroam/infinite-canvas:latest`；源码仓库仍为 `vvtk/infinite-canvas`，不要把运行镜像发布到 `basketikun/infinite-canvas` 或其他 GHCR 地址。
+- Docker 镜像必须在本地构建并发布到 Docker Hub；服务器只允许拉取已发布镜像并执行部署，禁止在服务器执行 docker build、docker compose ... --build 或其他镜像构建命令。
