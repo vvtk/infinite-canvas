@@ -121,10 +121,18 @@ export const workspaceModelMethods: ModelsCapability = {
             const blob = await readImageBlob(storageKey, url, { signal });
             return { type: "file" as const, mediaType: blob.type || "image/png", data: new Uint8Array(await blob.arrayBuffer()) };
         }));
+        const history: ModelMessage[] = await Promise.all((input.history ?? []).map(async message => {
+            if (message.role !== "user" || !message.references?.length) return { role: message.role, content: message.content };
+            const files = await Promise.all(message.references.map(async ({ storageKey, url }) => {
+                const blob = await readImageBlob(storageKey, url, { signal });
+                return { type: "file" as const, mediaType: blob.type || "image/png", data: new Uint8Array(await blob.arrayBuffer()) };
+            }));
+            return { role: "user" as const, content: [{ type: "text" as const, text: message.content }, ...files] };
+        }));
         const messages: ModelMessage[] = [
             { role: "system", content: [call.systemPrompt, input.system].filter(Boolean).join("\n") },
             ...(input.context?.summary ? [{ role: "system" as const, content: input.context.summary }] : []),
-            ...(input.history ?? []),
+            ...history,
         ];
         if (!input.compactContext) messages.push({ role: "user", content: images.length ? [{ type: "text", text: input.prompt }, ...images] : input.prompt });
         if (input.compactContext && messages.filter(message => message.role === "user").length <= 2) throw new Error("至少需要三轮对话才能压缩上下文。");

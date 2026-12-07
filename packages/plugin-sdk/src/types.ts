@@ -158,7 +158,7 @@ export type AgentWebSearchEvent = { query: string; status: "running" | "done" | 
 
 export type RunTextAgentInput = GenerateTextInput & {
     onWebSearch?: (event: AgentWebSearchEvent) => void;
-    history?: { role: "user" | "assistant"; content: string }[];
+    history?: { role: "user" | "assistant"; content: string; references?: { storageKey?: string; url?: string }[] }[];
     /** 提供时同时返回本轮上下文用量和压缩结果。 */
     context?: { summary?: string; tokens?: number };
     /** 仅总结 history，不新增用户消息或执行工具。 */

@@ -16,7 +16,7 @@ import type { OpenNodePanel } from "../src/pages/canvas/hooks/use-plugin-host";
 import { PLUGIN_PACKAGE_MAX_BYTES, getPluginErrorMessage, PluginError, pluginErrorMessages, pluginPackageSchema, type InstalledPlugin, type PluginPackage } from "@infinite-canvas/shared/plugins";
 import { createMemoryCollection, createMemoryStorage, createMemoryWorkspaceConfig } from "./helpers/storage";
 import { initializeWorkspaceConfig } from "../src/services/workspace-config/runtime";
-import { initializeStorage } from "../src/services/storage/runtime";
+import { initializeStorage, storage } from "../src/services/storage/runtime";
 import { initializeNetwork } from "../src/services/network/runtime";
 import { createBrowserPlugins } from "../src/services/plugins/browser";
 import { initializePlugins } from "../src/services/plugins/runtime";
@@ -659,6 +659,36 @@ test("插件 Agent 复用模型设置并压缩上下文，保留最近两轮", a
     assert.equal(auto.text, "继续");
     assert.equal(auto.compaction?.keptTurns, 2);
     assert.equal(auto.contextTokens, 165);
+});
+
+test("插件 Agent 将历史图片 storageKey 重新读取并作为图像内容送入模型", async (t) => {
+    const { defaultConfig, useConfigStore } = await import("../src/stores/use-config-store");
+    const previousConfig = useConfigStore.getState().config;
+    const model = "group::writer";
+    useConfigStore.setState({ config: { ...defaultConfig, textModel: model, channels: [{ id: "channel", name: "测试", baseUrl: "https://model.invalid",
+        groups: [{ id: "group", name: "组", apiKey: "test", models: [{ name: "writer", capability: "text", scriptId: "openai-chat-text" }] }],
+    }] } });
+    t.after(() => useConfigStore.setState({ config: previousConfig }));
+    const storageKey = "image:cad-history-reference";
+    await storage.images.setItem(storageKey, new Blob([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], { type: "image/png" }));
+    let requests = 0;
+    t.mock.method(modelRuntime.models, "fetchText", async (_config, _protocol, _url, init: RequestInit) => {
+        requests++;
+        const body = JSON.parse(String(init.body));
+        const historical = body.messages.find((message: { role: string; content: unknown }) => message.role === "user" && JSON.stringify(message.content).includes("这张图是什么"));
+        assert.ok(historical);
+        const content = JSON.stringify(historical.content);
+        assert.match(content, /data:image\/png;base64,iVBORw0KGgo=/);
+        const chunk = (delta: object, finish_reason: string | null) => `data: ${JSON.stringify({ id: "reply", object: "chat.completion.chunk", model: "writer", created: 1, choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+        return new Response(chunk({ content: "这是平面图" }, null) + chunk({}, "stop") + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
+    });
+    const handle = pluginRegistry.getCapability(points.models, workspaceBinding)!;
+    const result = await handle.runTextAgent({ model, prompt: "之前上传的图片是什么？", history: [
+        { role: "user", content: "这张图是什么？", references: [{ storageKey }] },
+        { role: "assistant", content: "任务已停止。" },
+    ], tools: { read: { description: "读取图纸", inputSchema: z.object({}), execute: async () => ({ ok: true as const, result: "空白图纸" }) } } });
+    assert.equal(result.text, "这是平面图");
+    assert.equal(requests, 1);
 });
 
 test("插件 Agent 按模型开关注册联网搜索，并在搜索失败后继续回答", async (t) => {

@@ -236,7 +236,10 @@ export const models = defineCapability<ModelsCapability>({
         },
         runTextAgent: {
             input: textInput.extend({
-                history: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string() }).strict()).optional(),
+                history: z.array(z.object({
+                    role: z.enum(["user", "assistant"]), content: z.string(),
+                    references: z.array(z.object({ storageKey: z.string().min(1).optional(), url: z.string().min(1).optional() }).strict().refine(ref => ref.storageKey || ref.url)).optional(),
+                }).strict()).optional(),
                 context: z.object({ summary: z.string().optional(), tokens: z.number().nonnegative().optional() }).strict().optional(),
                 compactContext: z.boolean().optional(),
                 onWebSearch: z.custom<NonNullable<RunTextAgentInput["onWebSearch"]>>(value => typeof value === "function").optional(),

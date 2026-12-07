@@ -133,6 +133,12 @@ test("工作区模型契约无需画布，单对象调用保留本次取消与�
         text: "", compaction: { summary: "新摘要", keptTurns: 2 },
     });
     assert.equal(models.methods.runTextAgent.input.safeParse({ prompt: "问题", tools: {} }).success, false);
+    assert.equal(models.methods.runTextAgent.input.safeParse({ prompt: "问题", tools: {}, compactContext: true, history: [
+        { role: "user", content: "看这张图", references: [{ storageKey: "image:floorplan" }] },
+    ] }).success, true);
+    assert.equal(models.methods.runTextAgent.input.safeParse({ prompt: "问题", tools: {}, compactContext: true, history: [
+        { role: "user", content: "看这张图", references: [{ storageKey: "" }] },
+    ] }).success, false);
     assert.equal(models.methods.runTextAgent.input.safeParse({
         prompt: "问题", tools: { read: { description: "读图", inputSchema: {}, execute: () => {} } },
     }).success, false);

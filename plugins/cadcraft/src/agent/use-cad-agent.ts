@@ -68,10 +68,10 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     const contextWindow = storedContext?.model === selectedModel ? settings?.contextWindow
         : storedContext && ctx.models.getTextAgentSettings?.({ model: storedContext.model })?.contextWindow;
     const boundary = storedContext?.throughTurnId ? turns.findIndex(turn => turn.id === storedContext.throughTurnId) : -1;
-    const contextTurns = turns.slice(boundary + 1).filter(turn => turn.result);
+    const contextTurns = turns.slice(boundary + 1).filter(turn => turn.result || turn.images?.length || turn.error);
     const contextMessages = (): NonNullable<RunTextAgentInput["history"]> => contextTurns.flatMap(turn => [
-        { role: "user", content: turn.prompt },
-        { role: "assistant", content: turn.result!.summary },
+        { role: "user" as const, content: turn.prompt, ...(turn.images?.length ? { references: turn.images.map(({ storageKey }) => ({ storageKey })) } : {}) },
+        ...(turn.result ? [{ role: "assistant" as const, content: turn.result.summary }] : turn.error ? [{ role: "assistant" as const, content: turn.error }] : []),
     ]);
 
     function updatedContext(result: RunTextAgentResult, sentTurns: Turn[]): ThreadContext {
