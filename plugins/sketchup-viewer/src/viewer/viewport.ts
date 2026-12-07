@@ -66,6 +66,7 @@ export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activate
     let meshes = new Map<Mesh, Material | Material[]>();
     let materials = new Set<Material>();
     let selection: BoxHelper | undefined;
+    let selectedName: string | null = null;
     let tool: Tool = "orbit";
     let display: DisplayState | undefined;
     let camera: PerspectiveCamera | OrthographicCamera = new PerspectiveCamera(42, 1, 0.1, 100);
@@ -238,6 +239,7 @@ export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activate
             selection.dispose();
             selection = undefined;
         }
+        selectedName = null;
         select(null);
     }
 
@@ -254,9 +256,30 @@ export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activate
         if (object === model) object = hit.object;
         selection = new BoxHelper(object, 0x418cce);
         modelRoot.add(selection);
-        select(names.get(object) ?? "未命名对象");
+        selectedName = names.get(object) ?? "未命名对象";
+        select(selectedName);
     }
     canvas.addEventListener("click", pick);
+
+    function selectObject(name: string) {
+        const object = [...names.entries()].find(([, objectName]) => objectName === name)?.[0];
+        if (!object) throw new Error(`找不到名称为“${name}”的对象`);
+        clearSelection();
+        selection = new BoxHelper(object, 0x418cce);
+        modelRoot.add(selection);
+        selectedName = name;
+        select(name);
+    }
+
+    function cameraState(): CameraState {
+        return {
+            projection: camera instanceof PerspectiveCamera ? "perspective" : "orthographic",
+            position: camera.position.toArray(),
+            target: controls?.target.toArray() ?? center.toArray(),
+            zoom: camera.zoom,
+            height,
+        };
+    }
 
     function releaseModel() {
         if (!model) return;
@@ -322,7 +345,8 @@ export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activate
             return prepareSketchUp(meshes, doc, signal);
         },
         setCamera,
-        fit, setTool, setDisplay, clearSelection, failCapture,
+        fit, setTool, setDisplay, clearSelection, selectObject, failCapture,
+        getState() { return { camera: cameraState(), display: display!, selection: selectedName, tool }; },
         capture() {
             return new Promise<{ image: Blob; camera: CameraState }>((resolve, reject) => {
                 screenshot = { resolve, reject };
@@ -338,10 +362,7 @@ export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activate
             const pending = screenshot;
             screenshot = undefined;
             try {
-                const frameCamera: CameraState = {
-                    projection: camera instanceof PerspectiveCamera ? "perspective" : "orthographic",
-                    position: camera.position.toArray(), target: controls!.target.toArray(), zoom: camera.zoom, height,
-                };
+                const frameCamera = cameraState();
                 canvas.toBlob(blob => {
                     if (blob) pending.resolve({ image: blob, camera: frameCamera });
                     else pending.reject(new Error("无法读取视窗截图"));

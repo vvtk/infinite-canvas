@@ -1,0 +1,14 @@
+.sketchup-workspace { display: flex; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; }
+.sketchup-viewer { flex: 1; min-width: 0; min-height: 0; }
+.sketchup-agent { position: relative; width: var(--sketchup-agent-width); max-width: 60%; flex-shrink: 0; border-left-width: 1px; }
+.sketchup-agent-resize { position: absolute; z-index: 10; top: 0; bottom: 0; left: -4px; width: 8px; cursor: col-resize; touch-action: none; }
+.sketchup-agent-resize:hover, .sketchup-agent-resize:focus-visible { background: color-mix(in srgb, currentColor 12%, transparent); outline: none; }
+.sketchup-viewer header { display: flex; }
+.sketchup-viewer .close { margin-left: 0; }
+.sketchup-viewer .agent-open { display: grid; place-items: center; width: 34px; min-width: 34px; height: 34px; padding: 0; border-radius: 6px; }
+@media (width < 48rem) {
+    .sketchup-workspace { flex-direction: column; }
+    .sketchup-viewer { flex: 1 1 45%; }
+    .sketchup-agent { width: auto; max-width: none; height: min(55%, 24rem); flex: 0 0 min(55%, 24rem); border-left-width: 0; border-top-width: 1px; }
+    .sketchup-agent-resize { display: none; }
+}

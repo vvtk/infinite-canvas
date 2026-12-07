@@ -1,0 +1,77 @@
+import DxfParser from "dxf-parser";
+
+export type DxfReadOptions = { start?: number; end?: number; match?: string };
+
+const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+export function readDxfText(bytes: ArrayBuffer) {
+    try {
+        const text = decoder.decode(bytes);
+        return text.includes("\0") ? null : text;
+    } catch {
+        return null;
+    }
+}
+
+export const dxfLines = (text: string) => text.match(/[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$/g) ?? [];
+
+export function parseDxf(text: string) {
+    if (text.includes("\0")) throw new Error("文本 DXF 含有无效的 NUL 字符。");
+    const clean = text.replace(/^\uFEFF/, "");
+    const lines = clean.split(/\r\n|\r|\n/);
+    if (lines.at(-1) === "") lines.pop();
+    if (lines.length % 2 || lines.at(-2)?.trim() !== "0" || lines.at(-1)?.trim() !== "EOF") {
+        throw new Error("DXF 缺少完整的组码、值或 EOF 记录。");
+    }
+    let section = false;
+    let hasSection = false;
+    for (let index = 0; index < lines.length - 2; index += 2) {
+        const code = lines[index].trim();
+        const value = lines[index + 1].trim();
+        if (!/^\d+$/.test(code)) throw new Error(`第 ${index + 1} 行的 DXF 组码无效。`);
+        if (code === "0" && value === "SECTION" && !section && lines[index + 2]?.trim() === "2") {
+            section = hasSection = true;
+        } else if (code === "0" && value === "ENDSEC" && section) {
+            section = false;
+        } else if ((!section && code !== "999") || (code === "0" && ["SECTION", "ENDSEC", "EOF"].includes(value))) {
+            throw new Error(`第 ${index + 1} 行的 DXF 段落边界无效。`);
+        }
+    }
+    if (section || !hasSection) throw new Error("DXF 段落缺失或未结束。");
+    const document = new DxfParser().parseSync(lines.join("\n"));
+    if (!document) throw new Error("无法解析 DXF。");
+    return document;
+}
+
+export function summarizeDxf(text: string) {
+    const document = parseDxf(text) as { entities?: Array<{ type?: string; layer?: string }>; tables?: { layer?: { layers?: Record<string, unknown> } } };
+    const entities = document.entities ?? [];
+    const layers = new Set<string>();
+    const types = new Map<string, number>();
+    for (const entity of entities) {
+        if (entity.layer) layers.add(entity.layer);
+        const type = entity.type ?? "UNKNOWN";
+        types.set(type, (types.get(type) ?? 0) + 1);
+    }
+    const tableLayers = Object.keys(document.tables?.layer?.layers ?? {});
+    return {
+        lineCount: dxfLines(text).length,
+        entityCount: entities.length,
+        layers: [...new Set([...tableLayers, ...layers])].sort(),
+        entityTypes: Object.fromEntries([...types.entries()].sort(([a], [b]) => a.localeCompare(b))),
+    };
+}
+
+export function readDxf(text: string, options: DxfReadOptions = {}) {
+    const lines = dxfLines(text);
+    if (options.match !== undefined) {
+        return lines.flatMap((line, index) => line.includes(options.match!) ? [{ line: index + 1, text: line.replace(/\r?\n$/, "") }] : []);
+    }
+    if (options.start === undefined && options.end === undefined) return undefined;
+    const start = options.start ?? options.end;
+    const end = options.end ?? options.start;
+    if (!start || !end || start < 1 || end < start || end > lines.length) {
+        throw new Error(`请指定 1 至 ${lines.length} 行以内的起止行，或单独提供搜索文字。`);
+    }
+    return lines.slice(start - 1, end).map((line, index) => ({ line: start + index, text: line.replace(/\r?\n$/, "") }));
+}

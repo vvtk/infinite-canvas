@@ -1,14 +1,19 @@
-import { useCallback, useRef } from "react";
+import { useCallback, useRef, useState } from "react";
 import type { CanvasNodePanelProps } from "@infinite-canvas/plugin-sdk";
 import { canvasImportMedia } from "@infinite-canvas/plugin-sdk/builtin";
 import type { SavedView, ViewerAction } from "../session";
 import { Viewer } from "../viewer/viewer";
 import { takeModelImport } from "./model-import";
 import "../viewer/viewer.css";
+import "../viewer/agent-layout.css";
+import type { ViewerBridge } from "../agent/viewer-bridge";
+import { useSketchupAgent } from "../agent/use-sketchup-agent";
 
 export default function ViewerPanel({ ctx, onClose }: CanvasNodePanelProps) {
     const current = useRef({ ctx, onClose });
     current.current = { ctx, onClose };
+    const bridge = useRef<ViewerBridge | null>(null);
+    const [viewerReady, setViewerReady] = useState(false);
     const request = useCallback(async (action: ViewerAction, signal: AbortSignal) => {
         const { ctx: owner, onClose: close } = current.current;
         signal.throwIfAborted();
@@ -55,5 +60,6 @@ export default function ViewerPanel({ ctx, onClose }: CanvasNodePanelProps) {
                 close();
         }
     }, []);
-    return <Viewer key={ctx.node.id} scope={ctx.scope.signal} request={request} />;
+    const agent = useSketchupAgent(ctx, { bridge, ready: viewerReady });
+    return <Viewer ctx={ctx} request={request} scope={ctx.scope.signal} agent={agent} bridgeRef={bridge} onReadyChange={setViewerReady} />;
 }
