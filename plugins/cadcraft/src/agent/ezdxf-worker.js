@@ -58,6 +58,7 @@ def import_material(doc, asset_id, material):
 
 # Only measure entities whose planar geometry is represented by ezdxf's extents.
 measurable_types = {"LINE", "ARC", "CIRCLE", "ELLIPSE", "SPLINE", "LWPOLYLINE", "POLYLINE", "SOLID", "TRACE", "3DFACE"}
+annotation_types = {"TEXT", "MTEXT"}
 
 
 def validate_measurement(entities, ancestors=()):
@@ -69,20 +70,23 @@ def validate_measurement(entities, ancestors=()):
             if name in ancestors or block is None or entity.attribs or XClip(entity).has_clipping_path:
                 raise ValueError("图块含递归、缺失引用、属性文字或裁剪")
             validate_measurement(block, (*ancestors, name))
+        elif kind in annotation_types:
+            continue
         elif kind not in measurable_types or getattr(entity, "has_width", False) or getattr(entity.dxf, "thickness", 0):
             raise ValueError(f"无法可靠测量 {kind} 的外尺寸")
 
 
 def measurable_entities(entities):
     def skipped(entity, reason):
-        raise ValueError(f"无法转换 {entity.dxftype()}：{reason}")
+        if entity.dxftype() not in annotation_types:
+            raise ValueError(f"无法转换 {entity.dxftype()}：{reason}")
 
     for entity in entities:
         if entity.dxftype() == "INSERT":
             inserts = entity.multi_insert() if entity.mcount > 1 else (entity,)
             for insert in inserts:
                 yield from measurable_entities(insert.virtual_entities(skipped_entity_callback=skipped))
-        else:
+        elif entity.dxftype() not in annotation_types:
             yield entity
 
 
