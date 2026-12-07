@@ -17,11 +17,12 @@ export type SketchupTurn = {
     id: string;
     prompt: string;
     images?: Array<{ name: string; storageKey: string }>;
-    attachments?: Array<{ name: string; storageKey: string; mimeType: string }>;
+    attachments?: Array<{ name: string; storageKey: string; mimeType: string; modelStorageKey?: string }>;
     parts?: SketchupTurnPart[];
     metrics?: Pick<RunTextAgentResult, "usage" | "outputTokensPerSecond">;
     result?: { summary: string };
     error?: string;
+    retryable?: boolean;
 };
 export type SketchupThreadContext = { model: string; tokens?: number; summary?: string; throughTurnId?: string };
 

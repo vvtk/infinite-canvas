@@ -2,15 +2,29 @@ import DxfParser from "dxf-parser";
 
 export type DxfReadOptions = { start?: number; end?: number; match?: string };
 
-const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+export type DecodedDxf = { text: string; encoding: "UTF-8" | "GB18030" };
+export type DxfTextResult = DecodedDxf | { error: string };
 
-export function readDxfText(bytes: ArrayBuffer) {
+export function decodeDxfText(bytes: ArrayBuffer): DxfTextResult {
+    const data = new Uint8Array(bytes);
+    if (!data.length) return { error: "DXF 文件为空。" };
+    if (data.includes(0)) return { error: "DXF 文件包含 NUL 字节，疑似二进制文件。" };
     try {
-        const text = decoder.decode(bytes);
-        return text.includes("\0") ? null : text;
+        const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+        return text.trim() ? { text, encoding: "UTF-8" } : { error: "DXF 文件为空。" };
     } catch {
-        return null;
+        try {
+            const text = new TextDecoder("gb18030", { fatal: true }).decode(bytes);
+            return text.trim() && !text.includes("\0") ? { text, encoding: "GB18030" } : { error: "DXF 文件为空。" };
+        } catch {
+            return { error: "DXF 文件不是有效的 UTF-8 或 GB18030 文本。" };
+        }
     }
+}
+
+export function readDxfText(bytes: ArrayBuffer): DecodedDxf | null {
+    const result = decodeDxfText(bytes);
+    return "text" in result ? result : null;
 }
 
 export const dxfLines = (text: string) => text.match(/[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$/g) ?? [];
@@ -20,9 +34,8 @@ export function parseDxf(text: string) {
     const clean = text.replace(/^\uFEFF/, "");
     const lines = clean.split(/\r\n|\r|\n/);
     if (lines.at(-1) === "") lines.pop();
-    if (lines.length % 2 || lines.at(-2)?.trim() !== "0" || lines.at(-1)?.trim() !== "EOF") {
-        throw new Error("DXF 缺少完整的组码、值或 EOF 记录。");
-    }
+    if (lines.length % 2) throw new Error(`第 ${lines.length} 行缺少 DXF 组码对应的值。`);
+    if (lines.at(-2)?.trim() !== "0" || lines.at(-1)?.trim() !== "EOF") throw new Error("DXF 缺少 EOF 结束记录。遗失或截断的文件无法生成摘要。");
     let section = false;
     let hasSection = false;
     for (let index = 0; index < lines.length - 2; index += 2) {

@@ -4,7 +4,7 @@ import { z } from "zod";
 import { isModelFile } from "../viewer/model-format";
 import type { Axis, DisplayState } from "../session";
 import type { ViewerBridge } from "./viewer-bridge";
-import { parseDxf, readDxf, readDxfText, summarizeDxf } from "./dxf";
+import { decodeDxfText, readDxf, summarizeDxf } from "./dxf";
 import { useSketchupHistory, type AgentAttachment, type SketchupTurn } from "./history";
 import { createSketchupTurnParts } from "./turn-parts";
 import type { SketchupTurnPart } from "./turn-parts";
@@ -29,6 +29,10 @@ function fileType(name: string, mimeType?: string) {
 }
 function isDxf(name: string) { return name.toLowerCase().endsWith(".dxf"); }
 function attachmentId(source: AgentAttachment["source"], id: string) { return `${source}:${id}`; }
+function isModelBusy(error: unknown) {
+    const message = errorText(error).toLowerCase();
+    return message.includes("model_busy") || message.includes("503") || message.includes("overloaded") || message.includes("service unavailable");
+}
 
 function upstreamAttachments(ctx: CanvasNodeContext): AgentAttachment[] {
     return ctx.getUpstream().flatMap(node => {
@@ -117,35 +121,43 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         }
         return ctx.media.read(attachment.storageKey, undefined, active);
     }
-    function resolveAttachment(id: string) {
-        const attachment = references.find(item => item.id === id);
+    function resolveAttachment(id: string, availableReferences: AgentAttachment[]) {
+        const attachment = availableReferences.find(item => item.id === id);
         if (!attachment) throw new Error(`找不到附件 ${id}，请先调用 sketchup_list_attachments。`);
         return attachment;
     }
     function attachmentResult(attachment: AgentAttachment) {
         return { id: attachment.id, name: attachment.name, mimeType: attachment.mimeType, source: attachment.source, ...(attachment.nodeId ? { nodeId: attachment.nodeId } : {}) };
     }
-    function createTools(active: AbortSignal) {
+    function createTools(active: AbortSignal, availableReferences = references) {
         const tool = (description: string, inputSchema: z.ZodTypeAny, execute: (value: any, signal: AbortSignal) => Promise<TextAgentToolResult>): TextAgentTool => ({ description, inputSchema, execute });
         return {
-            sketchup_list_attachments: tool("列出当前聊天、当前模型和上游节点中的可读取附件。", z.object({}).strict(), async () => ({ ok: true, result: { items: references.map(attachmentResult) } })),
+            sketchup_list_attachments: tool("列出当前聊天、当前模型和上游节点中的可读取附件。", z.object({}).strict(), async () => ({ ok: true, result: { items: availableReferences.map(attachmentResult) } })),
             sketchup_read_dxf: tool("读取指定 DXF 的摘要、实体统计、图层、行范围或关键词。", z.object({ attachmentId: z.string().min(1), start: z.number().int().positive().optional(), end: z.number().int().positive().optional(), match: z.string().min(1).optional() }).strict(), async (value, caller) => {
                 const signal = AbortSignal.any([active, caller]);
-                const attachment = resolveAttachment(value.attachmentId);
+                const attachment = resolveAttachment(value.attachmentId, availableReferences);
                 if (!isDxf(attachment.name)) return { ok: false, error: `${attachment.name} 不是 DXF 文件。` };
-                const text = readDxfText(await readAttachment(attachment, signal).then(file => file.arrayBuffer()));
-                if (text === null) return { ok: false, error: "这个 DXF 不是可读取的 UTF-8 文本文件，当前只支持读取纯文本 DXF。" };
+                let decoded: ReturnType<typeof decodeDxfText>;
+                try { decoded = decodeDxfText(await readAttachment(attachment, signal).then(file => file.arrayBuffer())); }
+                catch (error) { return { ok: false, error: `读取 ${attachment.name} 失败：${errorText(error)}` }; }
+                if ("error" in decoded) return { ok: false, error: `无法读取 ${attachment.name}：${decoded.error}` };
                 try {
-                    const summary = summarizeDxf(text);
-                    const lines = readDxf(text, value);
-                    return { ok: true, result: { ...summary, ...(lines ? { lines } : {}), ...(value.start === undefined && value.end === undefined && value.match === undefined ? { parsed: Boolean(parseDxf(text)) } : {}) } };
+                    const lines = readDxf(decoded.text, value);
+                    try {
+                        const summary = summarizeDxf(decoded.text);
+                        return { ok: true, result: { ...summary, encoding: decoded.encoding, parsed: true, ...(lines ? { lines } : {}) } };
+                    } catch (error) {
+                        const parseError = errorText(error);
+                        if (lines) return { ok: true, result: { encoding: decoded.encoding, parsed: false, parseError, lines } };
+                        return { ok: false, error: `${attachment.name} 解析失败：${parseError}` };
+                    }
                 } catch (error) {
-                    return { ok: false, error: errorText(error) };
+                    return { ok: false, error: `${attachment.name} 读取失败：${errorText(error)}` };
                 }
             }),
             sketchup_import_model: tool("从附件导入并在当前 SketchUp 查看器中打开模型。", z.object({ attachmentId: z.string().min(1) }).strict(), async (value, caller) => {
                 const signal = AbortSignal.any([active, caller]);
-                const attachment = resolveAttachment(value.attachmentId);
+                const attachment = resolveAttachment(value.attachmentId, availableReferences);
                 if (!isModelFile(attachment.name)) return { ok: false, error: "请选择 .skp 或 .glb 模型附件。" };
                 const file = await readAttachment(attachment, signal);
                 const view = await options.bridge.current?.importModel(new File([file], attachment.name, { type: attachment.mimeType }), signal);
@@ -197,7 +209,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         }
     }
 
-    async function start(text: string, caller: AbortSignal) {
+    async function start(text: string, caller: AbortSignal, retryUploads = uploads) {
         if (!options.ready) throw new Error("SketchUp 查看器尚未就绪");
         if (!ctx.models.runTextAgent || running.current || settingsSaving || uploading || !history.canWrite() || !history.canSend) throw new Error("SketchUp Agent 当前不可用");
         const controller = new AbortController();
@@ -214,17 +226,18 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         setCompactNotice("");
         setStatus("正在分析模型");
         try {
-            const uploaded = uploads.map(({ name, storageKey, mimeType }) => ({ name, storageKey, mimeType }));
+            const uploaded = retryUploads.map(({ name, storageKey, mimeType, modelStorageKey }) => ({ name, storageKey, mimeType, ...(modelStorageKey ? { modelStorageKey } : {}) }));
             entry.attachments = uploaded;
-            entry.images = uploads.filter(item => item.mimeType.startsWith("image/") && item.modelStorageKey).map(({ name, modelStorageKey }) => ({ name, storageKey: modelStorageKey! }));
+            entry.images = retryUploads.filter(item => item.mimeType.startsWith("image/") && item.modelStorageKey).map(({ name, modelStorageKey }) => ({ name, storageKey: modelStorageKey! }));
             if (!await history.record(entry, "submit")) throw new Error("SketchUp Agent 消息尚未保存");
             accepted = true;
             setPrompt("");
             setUploads([]);
             for (const upload of uploads) if (upload.preview) { URL.revokeObjectURL(upload.preview); urls.current.delete(upload.preview); }
             setReferenceError("");
-            const attachmentText = references.length ? `\n当前附件：${references.map(item => `${item.id}=${item.name}`).join("、")}` : "";
-            const input: RunTextAgentInput = { prompt: `${text}${attachmentText}`, model: selectedModel, system, history: contextMessages(), context: { summary: storedContext?.summary, tokens: storedContext?.tokens }, references: uploads.filter(item => item.mimeType.startsWith("image/") && item.modelStorageKey).map(item => ({ storageKey: item.modelStorageKey! })), tools: createTools(active), onDelta: reply => { if (!active.aborted) { parts.onText(reply); showParts(); } } };
+            const turnReferences = [...currentAttachment(ctx), ...upstreamAttachments(ctx), ...retryUploads];
+            const attachmentText = turnReferences.length ? `\n当前附件：${turnReferences.map(item => `${item.id}=${item.name}`).join("、")}` : "";
+            const input: RunTextAgentInput = { prompt: `${text}${attachmentText}`, model: selectedModel, system, history: contextMessages(), context: { summary: storedContext?.summary, tokens: storedContext?.tokens }, references: retryUploads.filter(item => item.mimeType.startsWith("image/") && item.modelStorageKey).map(item => ({ storageKey: item.modelStorageKey! })), tools: createTools(active, turnReferences), onDelta: reply => { if (!active.aborted) { parts.onText(reply); showParts(); } } };
             const webSearch = settings?.webSearch;
             const result = await ctx.models.runTextAgent(traceSketchupTools(input, active, call => { parts.onTool(call); showParts(); }, webSearch));
             modelText = result.text;
@@ -236,7 +249,12 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
             }
             return result;
         } catch (error) {
-            if (accepted && !signal.aborted) await history.record({ ...entry, metrics, parts: parts.snapshot(active.aborted ? "stopped" : "failed"), error: active.aborted ? "任务已停止。" : errorText(error) }, "finish");
+            if (accepted && !signal.aborted) {
+                const stopped = active.aborted;
+                const detail = errorText(error);
+                const busy = !stopped && isModelBusy(error);
+                await history.record({ ...entry, metrics, parts: parts.snapshot(stopped ? "stopped" : "failed"), error: stopped ? "任务已停止。" : busy ? `服务繁忙，请稍后重试（原始错误：${detail}）` : detail, ...(busy ? { retryable: true } : {}) }, "finish");
+            }
             throw error;
         } finally {
             active.removeEventListener("abort", showParts);
@@ -264,6 +282,11 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         isRunning: () => Boolean(running.current),
         stop: () => running.current?.abort(new Error("用户停止了 SketchUp Agent 任务")),
         submit: () => { const text = prompt.trim(); if (text && !running.current) void start(text, signal).catch(() => {}); },
+        retry: (turn: SketchupTurn) => {
+            if (running.current || turn.retryable !== true) return;
+            const attachments = (turn.attachments ?? []).map(item => ({ id: attachmentId("upload", item.storageKey), ...item, source: "upload" as const, modelStorageKey: item.modelStorageKey }));
+            void start(turn.prompt, signal, attachments).catch(() => {});
+        },
         addFiles,
         removeUpload(ref: AgentAttachment) { if (running.current || ref.source !== "upload") return; if (ref.preview) { URL.revokeObjectURL(ref.preview); urls.current.delete(ref.preview); } setUploads(list => list.filter(item => item.id !== ref.id)); },
     };

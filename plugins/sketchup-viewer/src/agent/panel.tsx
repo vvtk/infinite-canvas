@@ -75,11 +75,39 @@ function SavedReferenceImage({ image, agent }: { image: { name: string; storageK
     }, [agent.images, agent.signal, image.name, image.storageKey]);
     return <ReferenceImage name={image.name} src={src} size="size-16" />;
 }
-function AttachmentCard({ attachment, removable, onRemove }: { attachment: AgentAttachment; removable: boolean; onRemove(): void }) {
+function AttachmentImage({ attachment, agent }: { attachment: AgentAttachment; agent: SketchupAgent }) {
+    const [src, setSrc] = useState(attachment.preview);
+    useEffect(() => {
+        if (src) return;
+        const controller = new AbortController();
+        void (async () => {
+            try {
+                const blob = await agent.images.preview(attachment.storageKey, controller.signal) ?? await agent.images.read(attachment.storageKey, undefined, controller.signal);
+                if (!controller.signal.aborted && blob) setSrc(URL.createObjectURL(blob));
+            } catch {
+                // ReferenceImage displays the unavailable state.
+            }
+        })();
+        return () => {
+            controller.abort();
+            setSrc(current => {
+                if (current && current !== attachment.preview) URL.revokeObjectURL(current);
+                return current === attachment.preview ? current : undefined;
+            });
+        };
+    }, [agent.images, attachment.preview, attachment.storageKey]);
+    return <ReferenceImage name={attachment.name} src={src} size="size-12" />;
+}
+function AttachmentCard({ attachment, agent, removable, onRemove }: { attachment: AgentAttachment; agent: SketchupAgent; removable: boolean; onRemove(): void }) {
     const image = attachment.mimeType.startsWith("image/");
+    const source = attachment.source === "upload" ? "聊天上传" : attachment.source === "current" ? "当前模型" : "上游节点";
+    const extension = attachment.name.split(".").pop()?.toUpperCase() ?? "文件";
     return <div className="relative" title={attachment.name}>
-        {image ? <ReferenceImage name={attachment.name} src={attachment.preview} size="size-12" /> : <span className="flex max-w-48 items-center gap-1 rounded-md border px-1.5 py-1 text-xs"><FileText className="size-3.5 shrink-0" /><span className="truncate">{attachment.name}</span></span>}
-        {removable && <button type="button" className="absolute -top-1 -right-1 rounded-full p-0.5" aria-label={`移除附件：${attachment.name}`} onClick={onRemove}><X className="size-3.5" /></button>}
+        {image ? <AttachmentImage attachment={attachment} agent={agent} /> : <span className="flex size-12 flex-col items-center justify-center gap-0.5 overflow-hidden rounded-lg border border-border px-1 text-center" role="img" aria-label={`${source}附件：${attachment.name}，${extension}文件`}>
+            <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+            <span className="max-w-full truncate text-[9px] leading-3 text-muted-foreground">{attachment.name}</span>
+        </span>}
+        {removable && <button type="button" className="absolute -top-1 -right-1 rounded-full p-0.5" aria-label={`移除附件：${attachment.name}`} onClick={event => { event.preventDefault(); event.stopPropagation(); onRemove(); }}><X className="size-3.5" /></button>}
     </div>;
 }
 
@@ -131,7 +159,7 @@ export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClos
                         {turn.images?.length ? <div className="ml-auto flex max-w-[85%] flex-wrap justify-end gap-2">{turn.images.map((image, index) => <SavedReferenceImage key={`${image.storageKey}:${index}`} image={image} agent={agent} />)}</div> : null}
                         <p className="ml-auto w-fit max-w-[85%] rounded-lg bg-secondary px-4 py-3 whitespace-pre-wrap wrap-anywhere leading-7 text-foreground">{turn.prompt}</p>
                         {parts ? parts.map((part, index) => part.kind === "tool" ? <ToolCard key={`tool:${part.call.id}`} call={part.call} /> : part.text.trim() && <div key={`text:${index}`} className="whitespace-pre-wrap wrap-anywhere leading-7">{renderAgentText(part.text)}</div>) : turn.result && <div className="whitespace-pre-wrap wrap-anywhere leading-7">{renderAgentText(turn.result.summary)}</div>}
-                        {turn.error && <p className="m-0 wrap-anywhere px-1 text-destructive" role="alert">{turn.error}</p>}
+                        {turn.error && <p className="m-0 wrap-anywhere px-1 text-destructive" role="alert">{turn.error}{turn.retryable && <Button type="button" size="xs" variant="ghost" className="ml-2" disabled={busy || agent.history.saving} onClick={() => agent.retry(turn)}>重试</Button>}</p>}
                     </div>;
                 })}
                 {agent.compactNotice && <p role="status" className="m-0 px-1 text-xs text-muted-foreground">{agent.compactNotice}</p>}
@@ -145,7 +173,7 @@ export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClos
             {(agent.referenceError || agent.uploading) && <p role="status" className="mb-2 text-xs" style={{ color: theme.node.muted }}>{agent.uploading ? "正在添加附件…" : agent.referenceError}</p>}
             <AgentUsageBar showMissing theme={theme} usage={agent.usage} outputTokensPerSecond={agent.outputTokensPerSecond} contextTokens={agent.contextTokens} contextWindow={agent.contextWindow} />
             <AgentComposer theme={theme} onDragOver={event => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }} onDrop={event => { if (!event.dataTransfer.files.length) return; event.preventDefault(); referenceInput(Array.from(event.dataTransfer.files)); }} onPaste={event => { const files = Array.from(event.clipboardData.files); if (!files.length) return; event.preventDefault(); referenceInput(files); }}>
-                {agent.references.filter(item => item.source === "upload").length > 0 && <div className="mb-2 flex max-h-24 flex-wrap items-center gap-2 overflow-y-auto p-1">{agent.references.filter(item => item.source === "upload").map(reference => <AttachmentCard key={reference.id} attachment={reference} removable onRemove={() => agent.removeUpload(reference)} />)}</div>}
+                {agent.references.length > 0 && <div className="mb-2 flex max-h-24 flex-wrap items-center gap-2 overflow-y-auto p-1">{agent.references.map(reference => <AttachmentCard key={reference.id} attachment={reference} agent={agent} removable={reference.source === "upload"} onRemove={() => agent.removeUpload(reference)} />)}</div>}
                 <AgentPrompt readOnly={agent.history.saving} value={agent.prompt} onChange={event => agent.setPrompt(event.target.value)} onSend={agent.submit} />
                 <div className={agentComposerToolbar}>
                     <input ref={picker} type="file" accept="image/*,.dxf,.skp,.glb" multiple hidden onChange={event => { referenceInput(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
