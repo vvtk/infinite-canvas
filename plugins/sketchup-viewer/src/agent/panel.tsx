@@ -102,10 +102,12 @@ function AttachmentCard({ attachment, agent, removable, onRemove }: { attachment
     const image = attachment.mimeType.startsWith("image/");
     const source = attachment.source === "upload" ? "聊天上传" : attachment.source === "current" ? "当前模型" : "上游节点";
     const extension = attachment.name.split(".").pop()?.toUpperCase() ?? "文件";
+    const shortName = attachment.name.replace(/\.[^.]+$/, "") || attachment.name;
     return <div className="relative" title={attachment.name}>
-        {image ? <AttachmentImage attachment={attachment} agent={agent} /> : <span className="flex size-12 flex-col items-center justify-center gap-0.5 overflow-hidden rounded-lg border border-border px-1 text-center" role="img" aria-label={`${source}附件：${attachment.name}，${extension}文件`}>
+        {image ? <AttachmentImage attachment={attachment} agent={agent} /> : <span className="flex size-12 flex-col items-center justify-center gap-0.5 overflow-hidden rounded-lg border border-border px-1 text-center hover:bg-accent" role="img" aria-label={`${source}附件：${attachment.name}，${extension}文件`}>
             <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-            <span className="max-w-full truncate text-[9px] leading-3 text-muted-foreground">{attachment.name}</span>
+            <span className="text-[9px] font-medium leading-3 text-muted-foreground">{extension}</span>
+            <span className="max-w-full truncate text-[9px] leading-3 text-muted-foreground">{shortName}</span>
         </span>}
         {removable && <button type="button" className="absolute -top-1 -right-1 rounded-full p-0.5" aria-label={`移除附件：${attachment.name}`} onClick={event => { event.preventDefault(); event.stopPropagation(); onRemove(); }}><X className="size-3.5" /></button>}
     </div>;
