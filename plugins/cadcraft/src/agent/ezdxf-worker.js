@@ -148,9 +148,13 @@ def generate(recipe_text, units, source_text, placement_json):
         raise ValueError("请提供绘图配方或素材放置项")
     doc = ezdxf.read(io.StringIO(source_text.removeprefix("\ufeff"), newline=None)) if source_text is not None else ezdxf.new("R2013", setup=True, units=units)
     for index, step in enumerate(recipe, 1):
+        location = f"第 {index} 项"
         try:
             target, method = step["target"], step["method"]
+            location += f"（{target}.{method}）"
             args, kwargs = step.get("args", []), step.get("kwargs", {})
+            if not isinstance(args, list) or not isinstance(kwargs, dict):
+                raise ValueError("args 须为位置参数数组，kwargs 须为命名参数对象")
             if target == "layers" and method == "new":
                 doc.layers.new(*args, **kwargs)
             elif target == "blocks" and method == "new":
@@ -172,7 +176,14 @@ def generate(recipe_text, units, source_text, placement_json):
             else:
                 raise ValueError("此方法不在生成说明书的支持范围内")
         except (KeyError, TypeError, ValueError, AttributeError, ezdxf.DXFError) as error:
-            raise ValueError(f"第 {index} 项：{error}") from error
+            detail = str(error)
+            if isinstance(error, TypeError) and ("has no len()" in detail or "is not iterable" in detail):
+                detail += "。坐标须写为 [x,y] 或 [x,y,z]，不能用单个数字"
+                if method in ("add_lwpolyline", "add_polyline3d", "add_spline"):
+                    detail += "。点列表作为一个参数，args 形如 [[[0,0],[100,0],[100,50]]]"
+                elif method == "add_linear_dim":
+                    detail += "。base、p1、p2 都是坐标点，args 形如 [[0,-100],[0,0],[100,0]]"
+            raise ValueError(f"{location}：{detail}") from error
 
     size_checks = place_materials(doc, placement_data)
     audit = doc.audit()

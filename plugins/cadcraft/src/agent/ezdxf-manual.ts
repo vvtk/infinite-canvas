@@ -5,18 +5,19 @@ const layoutDocs = `${docs}layouts/layouts.html`;
 const sections = [
     {
         topic: "配方与单位 recipe units",
-        text: "recipe 是 JSON 数组字符串。每项包含 target、method，可选 args（位置参数数组）、kwargs（命名参数对象）。单位通过新建候选的 units 指定。坐标和长度直接使用该单位，角度用度，省略 Z 的点位于 XY 平面。输出格式为 DXF R2013。",
+        text: "recipe 是 JSON 数组字符串。每项包含 target、method，可选 args（位置参数数组）、kwargs（命名参数对象）。单位通过新建候选的 units 指定。坐标点必须是 [x,y] 或 [x,y,z]，不能传单个数字。坐标和长度直接使用该单位，角度用度，省略 Z 的点位于 XY 平面。输出格式为 DXF R2013。",
         example: '[{"target":"modelspace","method":"add_lwpolyline","args":[[[0,0],[100,0],[100,50],[0,50]]],"kwargs":{"close":true}}]',
         source: `${docs}tutorials/simple_drawings.html`,
     },
     {
         topic: "几何 line circle arc ellipse polyline spline point",
-        text: "target 可为 modelspace、block:图块名或 layout:布局名。支持 add_line(start, end)、add_circle(center, radius)、add_arc(center, radius, start_angle, end_angle)、add_ellipse(center, major_axis, ratio)、add_lwpolyline(points, close=True)、add_polyline3d(points, close=True)、add_spline(fit_points, degree=3) 和 add_point(location)。每个方法均可通过 kwargs.dxfattribs 指定图层、颜色等。闭合轮廓用 close=true，无需重复首点。",
+        text: "target 可为 modelspace、block:图块名或 layout:布局名。支持 add_line(start, end)、add_circle(center, radius)、add_arc(center, radius, start_angle, end_angle)、add_ellipse(center, major_axis, ratio)、add_lwpolyline(points, close=True)、add_polyline3d(points, close=True)、add_spline(fit_points, degree=3) 和 add_point(location)。每个方法均可通过 kwargs.dxfattribs 指定图层、颜色等。多段线和样条曲线的点列表都是一个参数，args 形如 [[[0,0],[100,0],[100,50]]]。闭合轮廓用 kwargs.close=true，无需重复首点。",
         source: layoutDocs,
     },
     {
         topic: "文本与标注 text mtext dimension",
-        text: "add_text(text, height=...) 可通过 kwargs.dxfattribs.insert 指定位置。add_mtext(text) 可通过 dxfattribs.insert、char_height、width 指定插入点、字高和宽度。add_linear_dim(base, p1, p2, angle=0) 创建线性标注，生成器会调用 render()。",
+        text: "add_text 的 args 只放文字，字高用 kwargs.height，位置用 kwargs.dxfattribs.insert。add_mtext(text) 可通过 kwargs.dxfattribs 的 insert、char_height、width 指定插入点、字高和宽度。add_linear_dim 的 base、p1、p2 都是坐标点，分别为标注线经过点和两个测量点，角度填 kwargs.angle，生成器会调用 render()。",
+        example: '{"target":"modelspace","method":"add_linear_dim","args":[[0,-100],[0,0],[100,0]],"kwargs":{"angle":0}}',
         source: layoutDocs,
     },
     {
