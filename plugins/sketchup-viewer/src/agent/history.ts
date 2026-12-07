@@ -10,14 +10,22 @@ export type AgentAttachment = {
     modelStorageKey?: string;
     source: "upload" | "upstream" | "current";
     nodeId?: string;
-    preview?: string;
+};
+export type SketchupTurnAttachment = {
+    id?: string;
+    name: string;
+    storageKey: string;
+    mimeType: string;
+    modelStorageKey?: string;
+    source?: AgentAttachment["source"];
+    nodeId?: string;
 };
 export type SketchupTurnPart = { kind: "text"; text: string } | { kind: "tool"; call: SketchupToolTrace };
 export type SketchupTurn = {
     id: string;
     prompt: string;
     images?: Array<{ name: string; storageKey: string }>;
-    attachments?: Array<{ name: string; storageKey: string; mimeType: string; modelStorageKey?: string }>;
+    attachments?: SketchupTurnAttachment[];
     parts?: SketchupTurnPart[];
     metrics?: Pick<RunTextAgentResult, "usage" | "outputTokensPerSecond">;
     result?: { summary: string };

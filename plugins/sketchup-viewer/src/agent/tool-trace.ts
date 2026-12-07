@@ -2,7 +2,6 @@ import type { RunTextAgentInput, TextAgentToolResult } from "@infinite-canvas/pl
 
 export const toolLabels = {
     web_search: "联网搜索",
-    sketchup_list_attachments: "列出附件",
     sketchup_read_dxf: "读取 DXF",
     sketchup_import_model: "导入模型",
     sketchup_get_view: "读取当前视图",

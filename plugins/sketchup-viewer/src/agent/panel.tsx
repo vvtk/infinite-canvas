@@ -1,14 +1,13 @@
-import { ChevronDown, FileText, History, Image, ImagePlus, MessageSquare, PanelRightClose, Plus, Trash2, Upload, Wrench, X } from "lucide-react";
+import { ChevronDown, History, ImagePlus, MessageSquare, PanelRightClose, Paperclip, Plus, Trash2, Upload, Wrench, X } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type Ref } from "react";
 import type { CanvasTheme } from "@infinite-canvas/plugin-sdk";
 import { AgentComposer, AgentEmptyChat, AgentEmptyHistory, AgentHistoryRow, AgentPanelAction, AgentPanelTabs, AgentPrompt, AgentResizeHandle, AgentSend, AgentUsageBar, agentComposerModel, agentComposerToolbar, agentHistoryList } from "@infinite-canvas/plugin-sdk/ui/agent-panel";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@infinite-canvas/plugin-sdk/ui/collapsible";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
-import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@infinite-canvas/plugin-sdk/ui/dialog";
 import { ModelPickerControl, modelOptionDisplay } from "@infinite-canvas/plugin-sdk/ui/model-picker";
 import { AgentModelSettingsPopover } from "@infinite-canvas/plugin-sdk/ui/agent-model-settings";
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
-import type { AgentAttachment } from "./history";
+import type { AgentAttachment, SketchupTurn } from "./history";
 import type { SketchupAgent } from "./use-sketchup-agent";
 import { toolLabels, type SketchupToolTrace } from "./tool-trace";
 
@@ -43,74 +42,24 @@ function ToolCard({ call }: { call: SketchupToolTrace }) {
         </CollapsibleContent>
     </Collapsible>;
 }
-function ReferenceImage({ name, src, size }: { name: string; src?: string; size: string }) {
-    const [failed, setFailed] = useState(false);
-    if (!src || failed) return <span className={`flex items-center justify-center ${size}`} role="img" aria-label={`参考图不可用：${name}`} title={name}><Image className="size-5 opacity-60" aria-hidden /></span>;
-    return <Dialog>
-        <DialogTrigger asChild><button type="button" className={`block overflow-hidden rounded-lg ${size}`} aria-label={`预览参考图：${name}`} title={name}><img className="size-full object-contain" src={src} alt="" onError={() => setFailed(true)} /></button></DialogTrigger>
-        <DialogContent aria-describedby={undefined} onKeyDown={event => event.stopPropagation()}><DialogTitle className="truncate pr-8">{name}</DialogTitle><img className="mx-auto max-h-[70dvh] object-contain" src={src} alt={name} /></DialogContent>
-    </Dialog>;
-}
-function SavedReferenceImage({ image, agent }: { image: { name: string; storageKey: string }; agent: SketchupAgent }) {
-    const [src, setSrc] = useState<string>();
-    useEffect(() => {
-        const controller = new AbortController();
-        void (async () => {
-            try {
-                const blob = await agent.images.preview(image.storageKey, controller.signal) ?? await agent.images.read(image.storageKey, undefined, controller.signal);
-                if (controller.signal.aborted) return;
-                const url = URL.createObjectURL(blob);
-                setSrc(url);
-            } catch (error) {
-                if (!controller.signal.aborted) console.error("[sketchup-viewer] 读取 Agent 图片失败", error);
-            }
-        })();
-        return () => {
-            controller.abort();
-            setSrc(url => {
-                if (url) URL.revokeObjectURL(url);
-                return undefined;
-            });
-        };
-    }, [agent.images, agent.signal, image.name, image.storageKey]);
-    return <ReferenceImage name={image.name} src={src} size="size-16" />;
-}
-function AttachmentImage({ attachment, agent }: { attachment: AgentAttachment; agent: SketchupAgent }) {
-    const [src, setSrc] = useState(attachment.preview);
-    useEffect(() => {
-        if (src) return;
-        const controller = new AbortController();
-        void (async () => {
-            try {
-                const blob = await agent.images.preview(attachment.storageKey, controller.signal) ?? await agent.images.read(attachment.storageKey, undefined, controller.signal);
-                if (!controller.signal.aborted && blob) setSrc(URL.createObjectURL(blob));
-            } catch {
-                // ReferenceImage displays the unavailable state.
-            }
-        })();
-        return () => {
-            controller.abort();
-            setSrc(current => {
-                if (current && current !== attachment.preview) URL.revokeObjectURL(current);
-                return current === attachment.preview ? current : undefined;
-            });
-        };
-    }, [agent.images, attachment.preview, attachment.storageKey]);
-    return <ReferenceImage name={attachment.name} src={src} size="size-12" />;
-}
-function AttachmentCard({ attachment, agent, removable, onRemove }: { attachment: AgentAttachment; agent: SketchupAgent; removable: boolean; onRemove(): void }) {
-    const image = attachment.mimeType.startsWith("image/");
+function AttachmentCard({ attachment, removable, onRemove }: { attachment: AgentAttachment; removable: boolean; onRemove?: () => void }) {
     const source = attachment.source === "upload" ? "聊天上传" : attachment.source === "current" ? "当前模型" : "上游节点";
-    const extension = attachment.name.split(".").pop()?.toUpperCase() ?? "文件";
-    const shortName = attachment.name.replace(/\.[^.]+$/, "") || attachment.name;
-    return <div className="relative" title={attachment.name}>
-        {image ? <AttachmentImage attachment={attachment} agent={agent} /> : <span className="flex size-12 flex-col items-center justify-center gap-0.5 overflow-hidden rounded-lg border border-border px-1 text-center hover:bg-accent" role="img" aria-label={`${source}附件：${attachment.name}，${extension}文件`}>
-            <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-            <span className="text-[9px] font-medium leading-3 text-muted-foreground">{extension}</span>
-            <span className="max-w-full truncate text-[9px] leading-3 text-muted-foreground">{shortName}</span>
-        </span>}
-        {removable && <button type="button" className="absolute -top-1 -right-1 rounded-full p-0.5" aria-label={`移除附件：${attachment.name}`} onClick={event => { event.preventDefault(); event.stopPropagation(); onRemove(); }}><X className="size-3.5" /></button>}
+    const type = attachment.mimeType.startsWith("image/") ? "图片" : attachment.name.split(".").pop()?.toUpperCase() ?? "文件";
+    return <div className="relative size-12" title={attachment.name}>
+        <span className="flex size-12 items-center justify-center rounded-lg border border-border text-muted-foreground transition-colors hover:bg-accent" role="img" aria-label={`${source}${type}附件：${attachment.name}`}>
+            <Paperclip className="size-[18px]" aria-hidden />
+        </span>
+        {removable && onRemove && <button type="button" className="absolute -top-1.5 -right-1.5 flex size-4 items-center justify-center rounded-full border border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground" aria-label={`移除附件：${attachment.name}`} onClick={event => { event.preventDefault(); event.stopPropagation(); onRemove(); }}><X className="size-3" /></button>}
     </div>;
+}
+
+function savedAttachments(turn: Pick<SketchupTurn, "attachments" | "images">): AgentAttachment[] {
+    if (turn.attachments?.length) return turn.attachments.map(attachment => ({
+        ...attachment,
+        id: attachment.id ?? `upload:${attachment.storageKey}`,
+        source: attachment.source ?? "upload",
+    }));
+    return (turn.images ?? []).map(image => ({ id: `upload:${image.storageKey}`, name: image.name, mimeType: "image/*", storageKey: image.storageKey, source: "upload" as const }));
 }
 
 export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClose, onResizingChange }: {
@@ -157,8 +106,9 @@ export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClos
             {!agent.turns.length && !agent.status ? <div className="flex min-h-0 flex-1 overflow-y-auto"><div className="flex min-h-fit w-full flex-col"><AgentEmptyChat title="查看模型，或描述要读取的 DXF 内容" prompts={suggestions} theme={theme} disabled={busy} onSelect={agent.setPrompt} /></div></div> : <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-5 text-sm" aria-live="polite">
                 {agent.turns.map(turn => {
                     const parts = turn.parts ?? (turn.id === agent.liveTurn?.id ? agent.liveTurn.parts : undefined);
+                    const attachments = savedAttachments(turn);
                     return <div key={turn.id} className="space-y-2">
-                        {turn.images?.length ? <div className="ml-auto flex max-w-[85%] flex-wrap justify-end gap-2">{turn.images.map((image, index) => <SavedReferenceImage key={`${image.storageKey}:${index}`} image={image} agent={agent} />)}</div> : null}
+                        {attachments.length ? <div className="ml-auto flex max-w-[85%] flex-wrap justify-end gap-2">{attachments.map(attachment => <AttachmentCard key={attachment.id} attachment={attachment} removable={false} />)}</div> : null}
                         <p className="ml-auto w-fit max-w-[85%] rounded-lg bg-secondary px-4 py-3 whitespace-pre-wrap wrap-anywhere leading-7 text-foreground">{turn.prompt}</p>
                         {parts ? parts.map((part, index) => part.kind === "tool" ? <ToolCard key={`tool:${part.call.id}`} call={part.call} /> : part.text.trim() && <div key={`text:${index}`} className="whitespace-pre-wrap wrap-anywhere leading-7">{renderAgentText(part.text)}</div>) : turn.result && <div className="whitespace-pre-wrap wrap-anywhere leading-7">{renderAgentText(turn.result.summary)}</div>}
                         {turn.error && <p className="m-0 wrap-anywhere px-1 text-destructive" role="alert">{turn.error}{turn.retryable && <Button type="button" size="xs" variant="ghost" className="ml-2" disabled={busy || agent.history.saving} onClick={() => agent.retry(turn)}>重试</Button>}</p>}
@@ -175,7 +125,7 @@ export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClos
             {(agent.referenceError || agent.uploading) && <p role="status" className="mb-2 text-xs" style={{ color: theme.node.muted }}>{agent.uploading ? "正在添加附件…" : agent.referenceError}</p>}
             <AgentUsageBar showMissing theme={theme} usage={agent.usage} outputTokensPerSecond={agent.outputTokensPerSecond} contextTokens={agent.contextTokens} contextWindow={agent.contextWindow} />
             <AgentComposer theme={theme} onDragOver={event => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }} onDrop={event => { if (!event.dataTransfer.files.length) return; event.preventDefault(); referenceInput(Array.from(event.dataTransfer.files)); }} onPaste={event => { const files = Array.from(event.clipboardData.files); if (!files.length) return; event.preventDefault(); referenceInput(files); }}>
-                {agent.references.length > 0 && <div className="mb-2 flex max-h-24 flex-wrap items-center gap-2 overflow-y-auto p-1">{agent.references.map(reference => <AttachmentCard key={reference.id} attachment={reference} agent={agent} removable={reference.source === "upload"} onRemove={() => agent.removeUpload(reference)} />)}</div>}
+                {agent.references.length > 0 && <div className="mb-2 flex max-h-24 flex-wrap items-center gap-2 overflow-y-auto p-1">{agent.references.map(reference => <AttachmentCard key={reference.id} attachment={reference} removable onRemove={() => agent.removeReference(reference)} />)}</div>}
                 <AgentPrompt readOnly={agent.history.saving} value={agent.prompt} onChange={event => agent.setPrompt(event.target.value)} onSend={agent.submit} />
                 <div className={agentComposerToolbar}>
                     <input ref={picker} type="file" accept="image/*,.dxf,.skp,.glb" multiple hidden onChange={event => { referenceInput(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
