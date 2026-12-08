@@ -3,6 +3,12 @@ import type { RunTextAgentInput, TextAgentToolResult } from "@infinite-canvas/pl
 export const toolLabels = {
     web_search: "联网搜索",
     sketchup_read_dxf: "读取 DXF",
+    sketchup_plan: "登记任务计划",
+    sketchup_complete_analysis: "记录分析结果",
+    sketchup_pause: "暂停等待补充",
+    sketchup_inspect_model: "读取参考模型",
+    sketchup_generate_glb: "生成 GLB",
+    sketchup_convert_dxf_to_glb: "转换 DXF 为 GLB",
     sketchup_import_model: "导入模型",
     sketchup_get_view: "读取当前视图",
     sketchup_set_view: "调整模型视图",
@@ -22,14 +28,14 @@ const fields = (value: unknown): Fields => value && typeof value === "object" ? 
 const pick = (data: Fields, ...keys: string[]) => Object.fromEntries(keys.filter(key => data[key] !== undefined).map(key => [key, data[key]]));
 
 function summarizeInput(input: unknown) {
-    return pick(fields(input), "id", "attachmentId", "name", "source", "start", "end", "match", "view", "tool", "axis", "offset", "reversed", "wireframe", "materials", "background", "shadows");
+    return pick(fields(input), "id", "attachmentId", "name", "source", "goal", "steps", "stepId", "artifactId", "baseArtifactId", "evidence", "reason", "millimetersPerUnit", "assumptions", "start", "end", "match", "view", "tool", "axis", "offset", "reversed", "wireframe", "materials", "background", "shadows");
 }
 
-function summarizeOutput(result: TextAgentToolResult) {
+export function summarizeOutput(result: TextAgentToolResult) {
     const data = fields(result.result);
     return {
         ...(!result.ok ? { error: result.error } : {}),
-        ...pick(data, "name", "mimeType", "source", "lineCount", "entityCount", "layers", "entityTypes", "encoding", "parsed", "parseError", "model", "camera", "display", "selection", "saved"),
+        ...pick(data, "name", "mimeType", "source", "lineCount", "entityCount", "layers", "entityTypes", "encoding", "parsed", "parseError", "model", "camera", "display", "selection", "saved", "loaded", "nextStepId", "artifactId", "unit", "dimensions", "meshes", "triangles", "lineSegments", "parts", "partIds", "assumptions", "planar", "skipped", "evidence"),
         ...(Array.isArray(data.items) ? { items: data.items.map(item => pick(fields(item), "id", "name", "mimeType", "source", "nodeId")) } : {}),
         ...(Array.isArray(data.lines) ? { lineCount: data.lines.length } : {}),
     };

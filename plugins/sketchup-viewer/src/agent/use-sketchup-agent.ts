@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { getAgentUsage, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult, type TextAgentTool, type TextAgentToolResult } from "@infinite-canvas/plugin-sdk";
+import { getAgentUsage, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult, type TextAgentToolResult } from "@infinite-canvas/plugin-sdk";
 import { z } from "zod";
-import { isModelFile } from "../viewer/model-format";
 import type { Axis, DisplayState } from "../session";
 import type { ViewerBridge } from "./viewer-bridge";
 import { formatAttachmentContext, historicalFileAttachments, resolveAttachment, savedAttachments } from "./attachments";
@@ -10,15 +9,22 @@ import { useSketchupHistory, type AgentAttachment, type SketchupTurn } from "./h
 import { createSketchupTurnParts } from "./turn-parts";
 import type { SketchupTurnPart } from "./turn-parts";
 import { traceSketchupTools } from "./tool-trace";
+import { createSketchupTask, stepIdSchema, type SketchupTask } from "./task";
+import { generateAgentGlb, readModel } from "../viewer/parse-model";
+import { createTaskTools, importArtifact, sketchupTool as tool } from "./task-tools";
 
 const imageTypes = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 const extensionMime: Record<string, string> = { ".dxf": "application/dxf", ".skp": "application/octet-stream", ".glb": "model/gltf-binary" };
 const system = [
     "你是 SketchUp 查看器专属 Agent，只处理当前查看器、当前会话附件和上游连接内容。",
-    "你可以读取和分析 DXF，导入并查看 SKP 或 GLB，调整当前模型视图和截图。",
-    "不要生成绘图配方，不要修改 DXF，不要修改模型几何，不要伪造未读取到的文件内容。",
+    "你可以读取 DXF 和参考模型、从文字或参考资料生成独立 GLB、导入 SKP 或 GLB、调整视图和截图。",
+    "原附件和节点几何保持原样。请勿伪造文件内容、尺寸、验证结果或保存状态。",
     "本轮消息会提供当前附件和同一对话中已发送的历史文件。读取或导入文件时，直接使用对应的 attachmentId。",
     "回答模型结构或 DXF 细节前先调用读取工具。",
+    "用户要求创建三维模型、生成或转换 GLB 并打开查看器时，先用 sketchup_plan 自行制定符合目标和参考资料的有序步骤，每步标明可检查的产出。普通查看、读取和直接导入附件无需计划。",
+    "步骤可以是分析参考图片、推导尺寸、读 DXF、查询参考模型、分部件建模、转换、导入或回读视图。只选择当前任务需要的操作。逐步调用匹配的工具并提供计划的 stepId；analysis 步骤提交具体依据或核对结果。工具成功后才能推进；根据实际结果修订未完成的步骤，逐字保留已完成步骤。",
+    "文字和参考图可直接制定参数化建模步骤。照片用于判断轮廓、比例、部件和颜色。参考 SKP／GLB 通过 sketchup_inspect_model 查看。DXF 原样转换用 sketchup_convert_dxf_to_glb。用户给出的尺寸优先，推断列在 assumptions，不把估算冒充测量。缺少会改变结果的关键尺寸时用 sketchup_pause，告诉用户要补充什么。",
+    "模型生成成功后，用生成的 artifactId 和导入步骤的 stepId 调用 sketchup_import_model。工具确认 loaded 后才能说已在左侧打开。导入失败时保留产物，说明可以直接重试导入。",
 ].join("\n");
 
 function errorText(error: unknown) {
@@ -72,6 +78,10 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
     const [uploading, setUploading] = useState(false);
     const [referenceError, setReferenceError] = useState("");
     const running = useRef<AbortController | null>(null);
+    useEffect(() => () => running.current?.abort(), [signal]);
+    const tasks = useRef(new Map<string, SketchupTask>());
+    const [, renderTask] = useState(0);
+    const currentTask = history.active && tasks.current.get(history.active.id);
     const turns = history.active?.turns ?? [];
     const models = ctx.models.listModels({ capability: "text" });
     const selectedModel = model || ctx.models.defaultModel({ capability: "text" });
@@ -137,50 +147,56 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         }
         return ctx.media.read(attachment.storageKey, undefined, active);
     }
-    function createTools(active: AbortSignal, availableReferences: AgentAttachment[]) {
-        const tool = (description: string, inputSchema: z.ZodTypeAny, execute: (value: any, signal: AbortSignal) => Promise<TextAgentToolResult>): TextAgentTool => ({ description, inputSchema, execute });
+    function createTools(active: AbortSignal, availableReferences: AgentAttachment[], task: SketchupTask) {
         return {
-            sketchup_read_dxf: tool("读取指定 DXF 的摘要、实体统计、图层、行范围或关键词。", z.object({ attachmentId: z.string().min(1), start: z.number().int().positive().optional(), end: z.number().int().positive().optional(), match: z.string().min(1).optional() }).strict(), async (value, caller) => {
+            ...createTaskTools({ active, attachments: availableReferences, task, bridge: () => options.bridge.current, readAttachment, generate: generateAgentGlb, readModel }),
+            sketchup_read_dxf: tool("读取指定 DXF 的摘要、实体统计、图层、行范围或关键词。", z.object({ attachmentId: z.string().min(1), start: z.number().int().positive().optional(), end: z.number().int().positive().optional(), match: z.string().min(1).optional(), stepId: stepIdSchema.optional() }).strict(), async (value, caller) => {
                 const signal = AbortSignal.any([active, caller]);
-                const attachment = resolveAttachment(value.attachmentId, availableReferences);
-                if (!isDxf(attachment.name)) return { ok: false, error: `${attachment.name} 不是 DXF 文件。` };
-                let decoded: ReturnType<typeof decodeDxfText>;
-                try { decoded = decodeDxfText(await readAttachment(attachment, signal).then(file => file.arrayBuffer())); }
-                catch (error) { return { ok: false, error: `读取 ${attachment.name} 失败：${errorText(error)}` }; }
-                if ("error" in decoded) return { ok: false, error: `无法读取 ${attachment.name}：${decoded.error}` };
-                try {
-                    const lines = readDxf(decoded.text, value);
+                return task.step(value.stepId, "read_dxf", signal, async () => {
+                    const attachment = resolveAttachment(value.attachmentId, availableReferences);
+                    if (!isDxf(attachment.name)) return { ok: false, error: `${attachment.name} 不是 DXF 文件。` };
+                    let decoded: ReturnType<typeof decodeDxfText>;
+                    try { decoded = decodeDxfText(await readAttachment(attachment, signal).then(file => { signal.throwIfAborted(); return file.arrayBuffer(); })); }
+                    catch (error) { return { ok: false, error: `读取 ${attachment.name} 失败：${errorText(error)}` }; }
+                    signal.throwIfAborted();
+                    if ("error" in decoded) return { ok: false, error: `无法读取 ${attachment.name}：${decoded.error}` };
                     try {
-                        const summary = summarizeDxf(decoded.text);
-                        return { ok: true, result: { ...summary, encoding: decoded.encoding, parsed: true, ...(lines ? { lines } : {}) } } as TextAgentToolResult;
+                        const lines = readDxf(decoded.text, value);
+                        try {
+                            const summary = summarizeDxf(decoded.text);
+                            return { ok: true, result: { ...summary, encoding: decoded.encoding, parsed: true, ...(lines ? { lines } : {}) } } as TextAgentToolResult;
+                        } catch (error) {
+                            const parseError = errorText(error);
+                            if (lines) return { ok: true, result: { encoding: decoded.encoding, parsed: false, parseError, lines } } as TextAgentToolResult;
+                            return { ok: false, error: `${attachment.name} 解析失败：${parseError}` };
+                        }
                     } catch (error) {
-                        const parseError = errorText(error);
-                        if (lines) return { ok: true, result: { encoding: decoded.encoding, parsed: false, parseError, lines } } as TextAgentToolResult;
-                        return { ok: false, error: `${attachment.name} 解析失败：${parseError}` };
+                        return { ok: false, error: `${attachment.name} 读取失败：${errorText(error)}` };
                     }
-                } catch (error) {
-                    return { ok: false, error: `${attachment.name} 读取失败：${errorText(error)}` };
-                }
+                }, "已读取 DXF");
             }),
-            sketchup_import_model: tool("从附件导入并在当前 SketchUp 查看器中打开模型。", z.object({ attachmentId: z.string().min(1) }).strict(), async (value, caller) => {
+            sketchup_get_view: tool("读取当前模型、相机、显示和选择状态。", z.object({ stepId: stepIdSchema.optional() }).strict(), async (value, caller) => {
                 const signal = AbortSignal.any([active, caller]);
-                const attachment = resolveAttachment(value.attachmentId, availableReferences);
-                if (!isModelFile(attachment.name)) return { ok: false, error: "请选择 .skp 或 .glb 模型附件。" };
-                const file = await readAttachment(attachment, signal);
-                const view = await options.bridge.current?.importModel(new File([file], attachment.name, { type: attachment.mimeType }), signal);
-                return view ? { ok: true, result: view } : { ok: false, error: "查看器尚未准备好。" };
+                return task.step(value.stepId, "get_view", signal, async () => {
+                    const view = await options.bridge.current?.getView(signal);
+                    return view ? { ok: true, result: view } : { ok: false, error: "查看器尚未准备好。" };
+                });
             }),
-            sketchup_get_view: tool("读取当前模型、相机、显示和选择状态。", z.object({}).strict(), async (_value, caller) => {
-                const view = await options.bridge.current?.getView(AbortSignal.any([active, caller]));
-                return view ? { ok: true, result: view } : { ok: false, error: "查看器尚未准备好。" };
+            sketchup_set_view: tool("调整当前模型的视图、显示项或剖切设置。", z.object({ preset: z.enum(["front", "back", "left", "right", "top", "fit"]).optional(), tool: z.enum(["select", "orbit", "pan"]).optional(), selection: z.string().min(1).optional(), wireframe: z.boolean().optional(), materials: z.boolean().optional(), background: z.boolean().optional(), shadows: z.boolean().optional(), section: z.object({ axis: z.enum(["x", "y", "z"]), offset: z.number().min(0).max(1).optional(), reversed: z.boolean().optional() }).nullable().optional(), stepId: stepIdSchema.optional() }).strict(), async (value, caller) => {
+                const signal = AbortSignal.any([active, caller]);
+                return task.step(value.stepId, "set_view", signal, async () => {
+                    const view = await options.bridge.current?.setView({ preset: value.preset, tool: value.tool, selection: value.selection, display: { wireframe: value.wireframe, materials: value.materials, background: value.background, shadows: value.shadows } as Partial<DisplayState>, section: value.section as { axis: Axis; offset?: number; reversed?: boolean } | null | undefined }, signal);
+                    return view ? { ok: true, result: view } : { ok: false, error: "查看器尚未准备好。" };
+                });
             }),
-            sketchup_set_view: tool("调整当前模型的视图、显示项或剖切设置。", z.object({ preset: z.enum(["front", "back", "left", "right", "top", "fit"]).optional(), tool: z.enum(["select", "orbit", "pan"]).optional(), selection: z.string().min(1).optional(), wireframe: z.boolean().optional(), materials: z.boolean().optional(), background: z.boolean().optional(), shadows: z.boolean().optional(), section: z.object({ axis: z.enum(["x", "y", "z"]), offset: z.number().min(0).max(1).optional(), reversed: z.boolean().optional() }).nullable().optional() }).strict(), async (value, caller) => {
-                const view = await options.bridge.current?.setView({ preset: value.preset, tool: value.tool, selection: value.selection, display: { wireframe: value.wireframe, materials: value.materials, background: value.background, shadows: value.shadows } as Partial<DisplayState>, section: value.section as { axis: Axis; offset?: number; reversed?: boolean } | null | undefined }, AbortSignal.any([active, caller]));
-                return view ? { ok: true, result: view } : { ok: false, error: "查看器尚未准备好。" };
-            }),
-            sketchup_capture_view: tool("截取当前视角并添加到画布。", z.object({}).strict(), async (_value, caller) => {
-                await options.bridge.current?.capture(AbortSignal.any([active, caller]));
-                return { ok: true, result: { captured: true } };
+            sketchup_capture_view: tool("截取当前视角并添加到画布。", z.object({ stepId: stepIdSchema.optional() }).strict(), async (value, caller) => {
+                const signal = AbortSignal.any([active, caller]);
+                return task.step(value.stepId, "capture_view", signal, async () => {
+                    const bridge = options.bridge.current;
+                    if (!bridge) return { ok: false, error: "查看器尚未准备好。" };
+                    await bridge.capture(signal);
+                    return { ok: true, result: { captured: true } };
+                });
             }),
         };
     }
@@ -225,17 +241,26 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         active.addEventListener("abort", showParts, { once: true });
         running.current = controller;
         let accepted = false;
+        let task: SketchupTask | undefined;
         let modelText = "";
         let metrics: SketchupTurn["metrics"];
         let nextContext;
         setCompactNotice("");
-        setStatus("正在分析模型");
+        setStatus("Agent 正在处理");
         try {
             const turnReferences = draftReferences;
             entry.attachments = turnReferences.map(({ id, name, storageKey, mimeType, modelStorageKey, source, nodeId }) => ({ id, name, storageKey, mimeType, ...(modelStorageKey ? { modelStorageKey } : {}), source, ...(nodeId ? { nodeId } : {}) }));
             entry.images = turnReferences.filter(item => item.mimeType.startsWith("image/")).map(({ name, storageKey, modelStorageKey }) => ({ name, storageKey: modelStorageKey ?? storageKey }));
             if (!await history.record(entry, "submit")) throw new Error("SketchUp Agent 消息尚未保存");
             accepted = true;
+            const threadId = history.activeId()!;
+            task = tasks.current.get(threadId);
+            if (!task) {
+                task = createSketchupTask(() => { if (!signal.aborted) renderTask(value => value + 1); });
+                tasks.current.set(threadId, task);
+            }
+            active.throwIfAborted();
+            task.begin();
             setPrompt("");
             setUploads([]);
             setRemovedDefaultIds(defaultReferences.map(reference => reference.id));
@@ -244,19 +269,20 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
             const historyFiles = historicalFileAttachments(turns, turnReferences);
             const attachmentText = formatAttachmentContext("当前附件", turnReferences) + formatAttachmentContext("本对话历史文件", historyFiles);
             const input: RunTextAgentInput = {
-                prompt: `${text}${attachmentText}`,
+                prompt: `${text}${attachmentText}${task.describe()}`,
                 model: selectedModel,
                 system,
                 history: contextMessages(),
                 context: { summary: storedContext?.summary, tokens: storedContext?.tokens },
                 references: turnReferences.filter(item => item.mimeType.startsWith("image/")).map(item => ({ storageKey: item.modelStorageKey ?? item.storageKey })),
-                tools: createTools(active, [...turnReferences, ...historyFiles]),
+                tools: createTools(active, [...turnReferences, ...historyFiles], task),
                 onDelta: reply => {
                     if (!active.aborted) { parts.onText(reply); showParts(); }
                 },
             };
             const webSearch = settings?.webSearch;
             const result = await ctx.models.runTextAgent(traceSketchupTools(input, active, call => { parts.onTool(call); showParts(); }, webSearch));
+            active.throwIfAborted();
             modelText = result.text;
             metrics = { usage: result.usage, outputTokensPerSecond: result.outputTokensPerSecond };
             nextContext = updatedContext(result, [...contextTurns, entry]);
@@ -274,13 +300,35 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
             }
             throw error;
         } finally {
+            task?.end(active.aborted ? "任务已停止，可以从下一步继续。" : "任务尚未完成，可以继续执行。");
             active.removeEventListener("abort", showParts);
+            controller.abort();
             running.current = null;
             if (!signal.aborted) { setLiveTurn(null); setStatus(""); }
         }
     }
 
+    async function retryImport() {
+        const retry = currentTask?.snapshot()?.retry;
+        if (!currentTask || !retry || !options.ready || running.current || !history.canWrite() || signal.aborted) return;
+        const controller = new AbortController();
+        const active = AbortSignal.any([signal, controller.signal]);
+        running.current = controller;
+        setStatus("正在重试导入 GLB");
+        currentTask.begin();
+        try { await importArtifact(currentTask, options.bridge.current, retry.artifactId, retry.stepId, active); }
+        catch (error) { currentTask.end(active.aborted ? "导入已停止。" : errorText(error)); }
+        finally {
+            currentTask.end("GLB 已导入，可以继续执行后续步骤。");
+            running.current = null;
+            if (!signal.aborted) setStatus("");
+        }
+    }
+
     return {
+        task: currentTask?.snapshot(), retryImport,
+        continueTask: () => { if (!running.current && currentTask?.snapshot()) void start(prompt.trim() || "继续任务", signal).catch(() => {}); },
+        async removeChat(id: string) { if (!running.current && await history.remove(id)) tasks.current.delete(id); },
         models, model, selectedModel, setModel: (value: string) => { setSettingsError(""); setModel(value); }, settings, settingsError, settingsSaving,
         compactNotice, compact, canCompact: contextTurns.length > 2 && history.canSend && !uploading, refreshSettings: () => undefined,
         async updateSettings(patch: Parameters<typeof ctx.models.setTextAgentSettings>[0]["patch"]) {

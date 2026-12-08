@@ -17,7 +17,7 @@ const tabs = [
     { value: "chat", label: "聊天", icon: <MessageSquare className="size-4" /> },
     { value: "history", label: "历史", icon: <History className="size-4" /> },
 ] as const;
-const suggestions = ["概括当前模型和可见对象", "读取上游 DXF 的图层和实体统计", "把当前模型切换到前视图并打开材质显示"];
+const suggestions = ["生成一个 500 毫米宽的座椅并打开查看器", "概括当前模型和可见对象", "读取上游 DXF 的图层和实体统计", "把当前模型切换到前视图并打开材质显示"];
 const dateFormat = new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeStyle: "medium" });
 
 function errorText(error: unknown) {
@@ -126,16 +126,41 @@ export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClos
             <AgentPanelAction label="新对话" disabled={historyDisabled} onClick={async () => { if (await agent.selectChat(null)) setTab("chat"); }}><Plus className="size-4" /></AgentPanelAction>
             <AgentPanelAction label="收起面板" onClick={onClose}><PanelRightClose className="size-4" /></AgentPanelAction>
         </>} />
+        {tab === "chat" && agent.task && <Collapsible defaultOpen key={threadId} className="mx-3 mt-2 shrink-0 rounded-md border border-border">
+            <CollapsibleTrigger className="group flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-xs hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">
+                <span className="min-w-0 flex-1 truncate font-medium" title={agent.task.goal}>{agent.task.goal}</span>
+                <span className="shrink-0 text-muted-foreground" role="status">{agent.task.done ? "任务完成" : agent.task.paused ? "等待补充" : agent.task.running ? "执行中" : "任务进度"} · {Object.keys(agent.task.completed).length}/{agent.task.steps.length}</span>
+                <ChevronDown className="size-3.5 shrink-0 text-muted-foreground group-data-[state=open]:rotate-180" aria-hidden />
+            </CollapsibleTrigger>
+            <CollapsibleContent className="max-h-[min(23dvh,13rem)] space-y-2 overflow-y-auto px-3 pb-2 text-xs">
+                <ol className="m-0 list-decimal space-y-2 pl-4">
+                    {agent.task.steps.map(({ id, title, expected }) => {
+                        const completed = Object.hasOwn(agent.task!.completed, id);
+                        return <li key={id} className="wrap-anywhere">
+                            <span className="font-medium">{title}</span>
+                            <span className="ml-2 text-muted-foreground">{completed ? "已完成" : agent.task?.running === id ? "执行中" : "待执行"}</span>
+                            <div className="text-muted-foreground">{expected}</div>
+                            {completed && agent.task!.completed[id] !== "工具执行成功" && <div className="text-muted-foreground">{agent.task!.completed[id]}</div>}
+                        </li>;
+                    })}
+                </ol>
+                {agent.task.reason && <p className="m-0 wrap-anywhere text-muted-foreground" role="status">{agent.task.reason}</p>}
+                {!busy && !agent.task.done && <div className="flex flex-wrap gap-2">
+                    {agent.task.retry && <Button type="button" size="xs" variant="outline" disabled={!ready || agent.history.saving} onClick={() => void agent.retryImport()}>重试导入</Button>}
+                    {(agent.task.reason || agent.task.retry) && <Button type="button" size="xs" variant="ghost" disabled={!ready || !agent.history.canSend || agent.history.saving} onClick={agent.continueTask}>继续任务</Button>}
+                </div>}
+            </CollapsibleContent>
+        </Collapsible>}
         {tab === "history" ? <div ref={historyList} className={agentHistoryList}>
             {!agent.history.threads.length && <AgentEmptyHistory theme={theme} />}
             {agent.history.threads.map(thread => {
                 const title = thread.turns[0]?.prompt ?? "新对话";
                 return <AgentHistoryRow key={thread.id} title={title} date={dateFormat.format(thread.updatedAt)} theme={theme} selected={thread.id === threadId} disabled={historyDisabled} onSelect={async () => { if (await agent.selectChat(thread.id)) setTab("chat"); }}>
-                    <Popover><PopoverTrigger asChild><Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label={`删除对话：${title}`} disabled={historyDisabled}><Trash2 className="size-3.5" /></Button></PopoverTrigger><PopoverContent side="top" role="alertdialog" aria-label="删除这段对话？" className="agent-history-confirm generation-workspace-controls workbench-dialog" onKeyDown={event => event.stopPropagation()}><strong className="font-semibold">删除这段对话？</strong><p className="mt-1 text-xs">模型和图纸内容会保留。</p><div className="mt-2 flex justify-end gap-2"><PopoverClose asChild><Button size="xs" variant="outline">取 消</Button></PopoverClose><PopoverClose asChild><Button size="xs" onClick={() => { focusHistory.current = true; void agent.history.remove(thread.id); }}>删 除</Button></PopoverClose></div></PopoverContent></Popover>
+                    <Popover><PopoverTrigger asChild><Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label={`删除对话：${title}`} disabled={historyDisabled}><Trash2 className="size-3.5" /></Button></PopoverTrigger><PopoverContent side="top" role="alertdialog" aria-label="删除这段对话？" className="agent-history-confirm generation-workspace-controls workbench-dialog" onKeyDown={event => event.stopPropagation()}><strong className="font-semibold">删除这段对话？</strong><p className="mt-1 text-xs">模型和图纸内容会保留。</p><div className="mt-2 flex justify-end gap-2"><PopoverClose asChild><Button size="xs" variant="outline">取 消</Button></PopoverClose><PopoverClose asChild><Button size="xs" onClick={() => { focusHistory.current = true; void agent.removeChat(thread.id); }}>删 除</Button></PopoverClose></div></PopoverContent></Popover>
                 </AgentHistoryRow>;
             })}
         </div> : <>
-            {!agent.turns.length && !agent.status ? <div className="flex min-h-0 flex-1 overflow-y-auto"><div className="flex min-h-fit w-full flex-col"><AgentEmptyChat title="查看模型，或描述要读取的 DXF 内容" prompts={suggestions} theme={theme} disabled={busy} onSelect={agent.setPrompt} /></div></div> : <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-5 text-sm" aria-live="polite">
+            {!agent.turns.length && !agent.status ? <div className="flex min-h-0 flex-1 overflow-y-auto"><div className="flex min-h-fit w-full flex-col"><AgentEmptyChat title="生成模型，或读取参考图和附件" prompts={suggestions} theme={theme} disabled={busy} onSelect={agent.setPrompt} /></div></div> : <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-5 text-sm" aria-live="polite">
                 {agent.turns.map(turn => {
                     const parts = turn.parts ?? (turn.id === agent.liveTurn?.id ? agent.liveTurn.parts : undefined);
                     const attachments = savedAttachments(turn);

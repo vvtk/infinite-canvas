@@ -3,6 +3,9 @@ import { test } from "node:test";
 import { buildDxfModel } from "./dxf-model";
 import { buildRecipe, exportAgentGlb } from "./model-geometry";
 import { modelStats } from "./model-stats";
+import { createSketchupTask } from "./task";
+import { createTaskTools } from "./task-tools";
+import type { AgentAttachment } from "./history";
 import { disposeModel, loadLocalGlb } from "../viewer/local-model";
 
 // GLTFExporter uses the browser FileReader API in both windows and workers.
@@ -26,7 +29,10 @@ const recipe = {
 test("参数化 GLB 可重新加载并保留部件、重复和米制尺寸", async t => {
     const original = Object.getOwnPropertyDescriptor(globalThis, "FileReader");
     Object.defineProperty(globalThis, "FileReader", { configurable: true, value: TestFileReader });
-    t.after(() => original ? Object.defineProperty(globalThis, "FileReader", original) : Reflect.deleteProperty(globalThis, "FileReader"));
+    t.after(() => {
+        if (original) Object.defineProperty(globalThis, "FileReader", original);
+        else Reflect.deleteProperty(globalThis, "FileReader");
+    });
     const { bytes, stats } = await exportAgentGlb(buildRecipe(recipe));
     assert.equal(stats.meshes, 5);
     assert.ok(stats.parts.includes("座面 2"));
@@ -35,6 +41,18 @@ test("参数化 GLB 可重新加载并保留部件、重复和米制尺寸", asy
         const reloaded = modelStats(scene);
         assert.equal(reloaded.triangles, stats.triangles);
         reloaded.dimensions.forEach((size, index) => assert.ok(Math.abs(size - stats.dimensions[index]) < 1e-6));
+        const signal = new AbortController().signal;
+        const files = ["glb", "skp"].map(format => ({ id: format, name: `旧座椅.${format}`, storageKey: format, source: "upload", mimeType: "application/octet-stream" } satisfies AgentAttachment));
+        const tools = createTaskTools({
+            active: signal, task: createSketchupTask(() => {}), attachments: files, bridge: () => null,
+            readAttachment: async attachment => new Blob([attachment.id === "glb" ? bytes : new Uint8Array([1])]),
+            readModel: async (file, name) => name.endsWith(".skp") ? bytes : file.arrayBuffer(),
+            generate: async () => { throw new Error("统计参考模型不应生成文件"); },
+        });
+        for (const file of files) {
+            const inspected = await tools.sketchup_inspect_model.execute({ attachmentId: file.id }, signal);
+            assert.deepEqual(inspected, { ok: true, result: { name: file.name, ...reloaded } });
+        }
     } finally { disposeModel(scene); }
 });
 
@@ -85,4 +103,9 @@ test("DXF 弧线和三维面保留空间坐标", () => {
         assert.equal(planar, false);
         assert.match(assumptions[0], /毫米/);
     } finally { disposeModel(root); }
+});
+
+test("缺少 SEQEND 的旧式 DXF 多段线会报错", () => {
+    const bytes = dxf(0, "SECTION", 2, "ENTITIES", 0, "POLYLINE", 70, 0, 0, "VERTEX", 10, 0, 20, 0, 0, "ENDSEC");
+    assert.throws(() => buildDxfModel(bytes), /SEQEND/);
 });

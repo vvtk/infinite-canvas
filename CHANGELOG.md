@@ -2,6 +2,7 @@
 
 ## Unreleased
 
++ [新增] SketchUp Agent 可根据文字、图片及模型附件自主规划任务、生成 GLB 并导入查看器。
 + [修复] SketchUp Agent 可在同一对话的后续消息中继续读取已发送的 DXF 并导入 SKP 或 GLB 附件。
 + [修复] SketchUp Agent 在输入框和聊天记录中展示图片缩略图与模型文件图标，并将草稿附件的移除按钮移至卡片右上角。
 

@@ -38,10 +38,16 @@ export function parseDxf(text: string) {
     if (lines.at(-2)?.trim() !== "0" || lines.at(-1)?.trim() !== "EOF") throw new Error("DXF 缺少 EOF 结束记录。遗失或截断的文件无法生成摘要。");
     let section = false;
     let hasSection = false;
+    let polyline = false;
     for (let index = 0; index < lines.length - 2; index += 2) {
         const code = lines[index].trim();
         const value = lines[index + 1].trim();
         if (!/^\d+$/.test(code)) throw new Error(`第 ${index + 1} 行的 DXF 组码无效。`);
+        if (code === "0") {
+            if (polyline && value !== "VERTEX" && value !== "SEQEND") throw new Error(`第 ${index + 1} 行前的 DXF 多段线缺少 SEQEND。`);
+            if (value === "POLYLINE" && section) polyline = true;
+            if (value === "SEQEND") polyline = false;
+        }
         if (code === "0" && value === "SECTION" && !section && lines[index + 2]?.trim() === "2") {
             section = hasSection = true;
         } else if (code === "0" && value === "ENDSEC" && section) {

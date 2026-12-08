@@ -123,7 +123,8 @@ export function buildDxfModel(bytes: ArrayBuffer, millimetersPerUnit?: number) {
                 const circle = entity as IArcEntity;
                 const start = type === "ARC" ? circle.startAngle : 0;
                 const sweep = type === "ARC" ? circle.endAngle - start : 2 * Math.PI;
-                const angle = sweep < 0 ? sweep % (2 * Math.PI) + 2 * Math.PI : sweep;
+                const turn = 2 * Math.PI;
+                const angle = Math.abs(sweep) >= turn ? turn : sweep < 0 ? sweep + turn : sweep;
                 emitPath(arc(vector(circle.center), circle.radius, start, angle), transform.clone().multiply(ocs(normal)));
                 continue;
             }

@@ -59,6 +59,7 @@ export function Viewer({ ctx, request, scope, agent, bridgeRef, onReadyChange }:
     const [sectionOpen, setSectionOpen] = useState(false);
     const [replacement, setReplacement] = useState<File | null>(null);
     const [source, setSource] = useState<Source | null>(null);
+    const activeSource = useRef<Source | null>(null);
     const busyLock = useRef(false);
     const focusToggle = useRef(false);
     const needsSave = Boolean(source && (dirty || !hasThumbnail));
@@ -100,7 +101,8 @@ export function Viewer({ ctx, request, scope, agent, bridgeRef, onReadyChange }:
         current.setTool("orbit");
         if (saved) current.setCamera(saved.camera); else current.fit(preset);
         current.setDisplay(presentation);
-        setSource({ name: next.name, slot: next.slot, original: file, pending: !saved, convertedGlb: isGlb(next.name) ? undefined : glb });
+        activeSource.current = { name: next.name, slot: next.slot, original: file, pending: !saved, convertedGlb: isGlb(next.name) ? undefined : glb };
+        setSource(activeSource.current);
         setHasThumbnail(savedThumbnail);
         setDisplay(presentation);
         setTool("orbit");
@@ -121,7 +123,8 @@ export function Viewer({ ctx, request, scope, agent, bridgeRef, onReadyChange }:
         signal.throwIfAborted();
         const { image, camera } = await current.capture();
         await request({ action: "save", view: { name: source.name, slot: source.slot, camera, display }, image, file: source.pending ? source.original : undefined }, signal);
-        setSource({ ...source, pending: false });
+        activeSource.current = { ...source, pending: false };
+        setSource(activeSource.current);
         setHasThumbnail(true);
         setDirty(false);
     }
@@ -159,11 +162,17 @@ export function Viewer({ ctx, request, scope, agent, bridgeRef, onReadyChange }:
 
     useEffect(() => {
         if (!ready) { bridgeRef.current = null; return; }
+        const getState = () => {
+            const model = activeSource.current;
+            return {
+                model: model ? { name: model.name, mimeType: isGlb(model.name) ? "model/gltf-binary" : "application/octet-stream", pending: model.pending } : null,
+                view: model ? viewport.current?.getState() ?? null : null,
+            };
+        };
         const bridge: ViewerBridge = {
             async getView(signal) {
                 signal.throwIfAborted();
-                return { model: source ? { name: source.name, mimeType: isGlb(source.name) ? "model/gltf-binary" : "application/octet-stream", pending: source.pending } : null,
-                    view: source ? { ...viewport.current!.getState(), display } : null };
+                return getState();
             },
             async importModel(file, signal, preset) {
                 signal.throwIfAborted();
@@ -171,7 +180,7 @@ export function Viewer({ ctx, request, scope, agent, bridgeRef, onReadyChange }:
                 const active = AbortSignal.any([signal, session.current!]);
                 await run("Agent 正在导入模型…", () => showNewFile(file, active, preset));
                 signal.throwIfAborted();
-                return { model: { name: file.name, mimeType: file.type, pending: true }, view: viewport.current?.getState() ?? null };
+                return getState();
             },
             async setView(input, signal) {
                 signal.throwIfAborted();
@@ -180,18 +189,17 @@ export function Viewer({ ctx, request, scope, agent, bridgeRef, onReadyChange }:
                 else if (input.preset) fit(input.preset);
                 if (input.tool) { viewport.current?.setTool(input.tool); if (input.tool !== "select") viewport.current?.clearSelection(); setTool(input.tool); }
                 if (input.selection) { viewport.current?.setTool("select"); viewport.current?.selectObject(input.selection); setTool("select"); }
-                const nextDisplay = { ...display, ...Object.fromEntries(Object.entries(input.display ?? {}).filter(([, value]) => value !== undefined)) } as DisplayState;
+                const nextDisplay = { ...(viewport.current?.getState().display ?? defaults), ...Object.fromEntries(Object.entries(input.display ?? {}).filter(([, value]) => value !== undefined)) } as DisplayState;
                 if (input.section !== undefined) nextDisplay.section = input.section ? { axis: input.section.axis, offset: input.section.offset ?? 0.5, reversed: input.section.reversed ?? false } : null;
                 if (input.display || input.section !== undefined) setPresentation(nextDisplay);
                 signal.throwIfAborted();
-                const state = source && viewport.current ? viewport.current.getState() : null;
-                return { model: source ? { name: source.name, mimeType: isGlb(source.name) ? "model/gltf-binary" : "application/octet-stream", pending: source.pending } : null,
-                    view: state ? { ...state, display: state.display } : null };
+                return getState();
             },
             async capture(signal) {
                 signal.throwIfAborted();
                 if (busyLock.current) throw new Error("查看器正在执行其他操作");
                 await run("Agent 正在截取当前视图…", async () => {
+                    const source = activeSource.current;
                     if (!source || !viewport.current) throw new Error("请先打开模型");
                     const { image } = await viewport.current.capture();
                     await request({ action: "capture", image, name: `${source.name.replace(/\.(skp|glb)$/i, "")} · Agent 截图.png` }, signal);
@@ -200,7 +208,7 @@ export function Viewer({ ctx, request, scope, agent, bridgeRef, onReadyChange }:
         };
         bridgeRef.current = bridge;
         return () => { if (bridgeRef.current === bridge) bridgeRef.current = null; };
-    }, [ready, source, display, bridgeRef, request]);
+    }, [ready, bridgeRef, request]);
 
     useEffect(() => {
         if (!ready) return;

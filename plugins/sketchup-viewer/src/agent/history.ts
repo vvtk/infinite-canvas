@@ -94,6 +94,7 @@ export function useSketchupHistory(ctx: CanvasNodeContext) {
     return {
         active, threads: history?.threads ?? [], ready: Boolean(history), error: failure?.message ?? "", saving,
         canSend: Boolean(history && (!failure || failure.mode === "submit")),
+        activeId: () => current.current?.activeId,
         canWrite: () => Boolean(current.current && !unsaved.current && !writing.current),
         retry: () => unsaved.current ? persist(unsaved.current, "finish") : history ? setFailure(undefined) : load(),
         select: (id: string | null) => history && !unsaved.current ? persist({ ...history, activeId: id }) : Promise.resolve(false),
@@ -120,6 +121,3 @@ export function useSketchupHistory(ctx: CanvasNodeContext) {
         },
     };
 }
-
-
-
