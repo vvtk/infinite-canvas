@@ -1,0 +1,88 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { buildDxfModel } from "./dxf-model";
+import { buildRecipe, exportAgentGlb } from "./model-geometry";
+import { modelStats } from "./model-stats";
+import { disposeModel, loadLocalGlb } from "../viewer/local-model";
+
+// GLTFExporter uses the browser FileReader API in both windows and workers.
+class TestFileReader {
+    result: ArrayBuffer | null = null;
+    onloadend?: () => void;
+    readAsArrayBuffer(blob: Blob) {
+        void blob.arrayBuffer().then(bytes => { this.result = bytes; this.onloadend?.(); });
+    }
+}
+
+const recipe = {
+    name: "座椅", assumptions: ["以参考图估算颜色"], parts: [
+        { id: "seat", name: "座面", shape: "box", size: [500, 50, 500], repeat: { count: 2, offset: [600, 0, 0] } },
+        { id: "back", name: "靠背", shape: "extrude", outline: [[0, 0], [500, 0], [500, 400], [0, 400]], depth: 30 },
+        { id: "leg", name: "支腿", shape: "cylinder", radius: 25, height: 400 },
+        { id: "knob", name: "球头", shape: "sphere", radius: 10 },
+    ],
+};
+
+test("参数化 GLB 可重新加载并保留部件、重复和米制尺寸", async t => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, "FileReader");
+    Object.defineProperty(globalThis, "FileReader", { configurable: true, value: TestFileReader });
+    t.after(() => original ? Object.defineProperty(globalThis, "FileReader", original) : Reflect.deleteProperty(globalThis, "FileReader"));
+    const { bytes, stats } = await exportAgentGlb(buildRecipe(recipe));
+    assert.equal(stats.meshes, 5);
+    assert.ok(stats.parts.includes("座面 2"));
+    const { scene } = await loadLocalGlb(bytes);
+    try {
+        const reloaded = modelStats(scene);
+        assert.equal(reloaded.triangles, stats.triangles);
+        reloaded.dimensions.forEach((size, index) => assert.ok(Math.abs(size - stats.dimensions[index]) < 1e-6));
+    } finally { disposeModel(scene); }
+});
+
+test("参数校验拒绝无效尺寸、重复 ID 和退化轮廓", () => {
+    assert.throws(() => buildRecipe({ ...recipe, parts: [{ ...recipe.parts[0], size: [1, 0, 1] }] }));
+    assert.throws(() => buildRecipe({ ...recipe, parts: [recipe.parts[0], recipe.parts[0]] }), /ID/);
+    assert.throws(() => buildRecipe({ ...recipe, parts: [{ ...recipe.parts[1], outline: [[0, 0], [1, 1], [2, 2]] }] }), /面积/);
+});
+
+const dxf = (...groups: (string | number)[]) => new TextEncoder().encode([...groups, 0, "EOF"].join("\n")).buffer;
+
+test("DXF 保留嵌套图块基点、旋转、比例和阵列，并报告跳过的实体", () => {
+    const bytes = dxf(
+        0, "SECTION", 2, "HEADER", 9, "$INSUNITS", 70, 4, 0, "ENDSEC",
+        0, "SECTION", 2, "BLOCKS",
+        0, "BLOCK", 2, "INNER", 10, 10, 20, 0, 30, 0,
+        0, "LINE", 10, 10, 20, 0, 11, 110, 21, 0, 0, "ENDBLK",
+        0, "BLOCK", 2, "OUTER", 10, 0, 20, 0, 30, 0,
+        0, "INSERT", 2, "INNER", 10, 0, 20, 0, 41, 2, 50, 90, 0, "ENDBLK", 0, "ENDSEC",
+        0, "SECTION", 2, "ENTITIES",
+        0, "INSERT", 2, "OUTER", 10, 0, 20, 0, 70, 2, 44, 300,
+        0, "HATCH", 8, "0", 0, "ENDSEC",
+    );
+    const { root, planar, skipped, assumptions } = buildDxfModel(bytes);
+    try {
+        assert.equal(planar, true);
+        assert.deepEqual(skipped, { HATCH: 1 });
+        assert.deepEqual(assumptions, []);
+        const stats = modelStats(root);
+        assert.equal(stats.lineSegments, 2);
+        assert.ok(Math.abs(stats.dimensions[0] - 0.3) < 1e-6);
+        assert.ok(Math.abs(stats.dimensions[2] - 0.2) < 1e-6);
+    } finally { disposeModel(root); }
+});
+
+test("DXF 弧线和三维面保留空间坐标", () => {
+    const { root, planar, assumptions } = buildDxfModel(dxf(0, "SECTION", 2, "ENTITIES",
+        0, "CIRCLE", 10, 0, 20, 0, 40, 10,
+        0, "ARC", 10, 0, 20, 0, 40, 10, 50, 350, 51, 10,
+        0, "LWPOLYLINE", 90, 2, 70, 0, 10, 0, 20, 0, 42, 1, 10, 20, 20, 0,
+        0, "3DFACE", 10, 0, 20, 0, 30, 0, 11, 0, 21, 10, 31, 5, 12, 0, 22, 0, 32, 10, 13, 0, 23, 0, 33, 10,
+        0, "ENDSEC"));
+    try {
+        const stats = modelStats(root);
+        assert.equal(stats.triangles, 1);
+        assert.ok(stats.lineSegments > 100);
+        assert.equal(stats.dimensions[1], 0.01);
+        assert.equal(planar, false);
+        assert.match(assumptions[0], /毫米/);
+    } finally { disposeModel(root); }
+});

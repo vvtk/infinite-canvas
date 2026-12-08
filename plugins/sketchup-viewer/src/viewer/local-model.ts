@@ -1,4 +1,4 @@
-import { Material, Mesh, Object3D, Texture } from "three";
+import { Line, Material, Mesh, Object3D, Points, Texture } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
 export class ExternalModelResourceError extends Error {
@@ -26,7 +26,7 @@ export function disposeModel(root: Object3D) {
     const textures = new Set<Texture>();
     const images = new Set<ImageBitmap>();
     root.traverse(object => {
-        if (!(object instanceof Mesh)) return;
+        if (!(object instanceof Mesh || object instanceof Line || object instanceof Points)) return;
         geometry.add(object.geometry);
         for (const material of Array.isArray(object.material) ? object.material : [object.material]) materials.add(material);
     });

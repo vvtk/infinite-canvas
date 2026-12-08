@@ -8,7 +8,7 @@ export type ViewerState = {
 
 export type ViewerBridge = {
     getView(signal: AbortSignal): Promise<ViewerState>;
-    importModel(file: File, signal: AbortSignal): Promise<ViewerState>;
+    importModel(file: File, signal: AbortSignal, preset?: "top"): Promise<ViewerState>;
     setView(input: {
         preset?: "front" | "back" | "left" | "right" | "top" | "fit";
         tool?: Tool;

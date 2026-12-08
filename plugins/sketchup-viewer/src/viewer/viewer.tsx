@@ -85,10 +85,9 @@ export function Viewer({ ctx, request, scope, agent, bridgeRef, onReadyChange }:
         finally { busyLock.current = false; setBusy(""); }
     }
 
-    async function show(file: Blob, next: Pick<SavedView, "slot" | "name">, saved?: SavedView, savedThumbnail = false) {
+    async function show(file: Blob, next: Pick<SavedView, "slot" | "name">, saved?: SavedView, savedThumbnail = false, signal = session.current!, preset?: "top") {
         const current = viewport.current;
         if (!current) throw new Error("当前环境无法创建 3D 视窗，请检查 WebGL 支持");
-        const signal = session.current!;
         const glb = await readModel(file, next.name, signal);
         try { await current.load(glb, signal); }
         catch (error) {
@@ -99,7 +98,7 @@ export function Viewer({ ctx, request, scope, agent, bridgeRef, onReadyChange }:
         }
         const presentation = saved?.display ?? defaults;
         current.setTool("orbit");
-        if (saved) current.setCamera(saved.camera); else current.fit();
+        if (saved) current.setCamera(saved.camera); else current.fit(preset);
         current.setDisplay(presentation);
         setSource({ name: next.name, slot: next.slot, original: file, pending: !saved, convertedGlb: isGlb(next.name) ? undefined : glb });
         setHasThumbnail(savedThumbnail);
@@ -110,10 +109,10 @@ export function Viewer({ ctx, request, scope, agent, bridgeRef, onReadyChange }:
         setSelection(null);
     }
 
-    async function showNewFile(file: File) {
+    async function showNewFile(file: File, signal?: AbortSignal, preset?: "top") {
         if (!isModelFile(file.name)) throw new Error("请选择 .skp 或 .glb 文件");
         const slot = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
-        await show(file, { slot, name: file.name });
+        await show(file, { slot, name: file.name }, undefined, false, signal, preset);
     }
     async function save() {
         const current = viewport.current;
@@ -166,12 +165,13 @@ export function Viewer({ ctx, request, scope, agent, bridgeRef, onReadyChange }:
                 return { model: source ? { name: source.name, mimeType: isGlb(source.name) ? "model/gltf-binary" : "application/octet-stream", pending: source.pending } : null,
                     view: source ? { ...viewport.current!.getState(), display } : null };
             },
-            async importModel(file, signal) {
+            async importModel(file, signal, preset) {
                 signal.throwIfAborted();
                 if (busyLock.current) throw new Error("查看器正在执行其他操作");
-                await run("Agent 正在导入模型…", () => showNewFile(file));
+                const active = AbortSignal.any([signal, session.current!]);
+                await run("Agent 正在导入模型…", () => showNewFile(file, active, preset));
                 signal.throwIfAborted();
-                return { model: { name: file.name, mimeType: file.type, pending: true }, view: viewport.current ? { ...viewport.current.getState(), display } : null };
+                return { model: { name: file.name, mimeType: file.type, pending: true }, view: viewport.current?.getState() ?? null };
             },
             async setView(input, signal) {
                 signal.throwIfAborted();

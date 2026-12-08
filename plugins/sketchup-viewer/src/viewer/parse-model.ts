@@ -1,6 +1,6 @@
 import workerScript from "sketchup:worker";
 import { isGlb } from "./model-format";
-import type { ConversionRequest } from "./parse-worker";
+import type { AgentModelRequest, AgentModelResult, ConversionRequest } from "./parse-worker";
 import type { SketchUpExport } from "./write-sketchup";
 
 export async function readModel(file: Blob, name: string, signal: AbortSignal): Promise<ArrayBuffer> {
@@ -25,8 +25,16 @@ export function exportSketchUp(model: SketchUpExport, signal: AbortSignal) {
     return convert({ format: "skp", model }, signal, [...buffers]);
 }
 
-function convert(request: ConversionRequest, signal: AbortSignal, transfer: Transferable[] = []): Promise<ArrayBuffer> {
-    const loadingError = request.format === "skp" ? "无法启动 SKP 导出，请重试" : "无法启动 SketchUp 模型解析器";
+export function generateAgentGlb(request: AgentModelRequest, signal: AbortSignal) {
+    return runWorker<AgentModelResult>(request, signal, response => response);
+}
+
+function convert(request: ConversionRequest, signal: AbortSignal, transfer?: Transferable[]) {
+    return runWorker<ArrayBuffer>(request, signal, response => response.bytes, transfer);
+}
+
+function runWorker<T>(request: ConversionRequest | AgentModelRequest, signal: AbortSignal, result: (response: AgentModelResult) => T, transfer: Transferable[] = []): Promise<T> {
+    const loadingError = request.format === "skp" ? "无法启动 SKP 导出，请重试" : request.format === "glb" ? "无法启动 SketchUp 模型解析器" : "无法启动 GLB 生成任务";
     return new Promise((resolve, reject) => {
         signal.throwIfAborted();
         const url = URL.createObjectURL(new Blob([workerScript], { type: "text/javascript" }));
@@ -54,10 +62,10 @@ function convert(request: ConversionRequest, signal: AbortSignal, transfer: Tran
         signal.addEventListener("abort", abort, { once: true });
         worker.onerror = fail;
         worker.onmessageerror = fail;
-        worker.onmessage = ({ data }: MessageEvent<{ bytes: ArrayBuffer } | { error: string }>) => {
+        worker.onmessage = ({ data }: MessageEvent<AgentModelResult | { error: string }>) => {
             cleanup();
             if ("error" in data) reject(new Error(data.error));
-            else resolve(data.bytes);
+            else resolve(result(data));
         };
         try {
             worker.postMessage(request, transfer);

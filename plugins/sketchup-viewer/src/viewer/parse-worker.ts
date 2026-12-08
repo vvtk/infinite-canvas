@@ -1,10 +1,34 @@
 import { buildInstancedScene, toInstancedGLB } from "openskp";
 import { NoSketchUpFacesError, writeSketchUp, type SketchUpExport } from "./write-sketchup";
 
+import { buildDxfModel } from "../agent/dxf-model";
+import { buildRecipe, exportAgentGlb } from "../agent/model-geometry";
+import { convertDxfSchema, type ModelRecipe } from "../agent/model-recipe";
+
+export type AgentModelRequest = { format: "agent-model"; recipe: ModelRecipe } | { format: "agent-dxf"; file: Blob; millimetersPerUnit?: number };
+export type AgentModelResult = Awaited<ReturnType<typeof exportAgentGlb>> & {
+    planar?: boolean;
+    skipped?: Record<string, number>;
+    encoding?: string;
+    assumptions: string[];
+};
+
 export type ConversionRequest = { format: "glb"; file: Blob } | { format: "skp"; model: SketchUpExport };
 
-self.onmessage = async ({ data: request }: MessageEvent<ConversionRequest>) => {
+self.onmessage = async ({ data: request }: MessageEvent<ConversionRequest | AgentModelRequest>) => {
     try {
+        if (request.format === "agent-model") {
+            const output = await exportAgentGlb(buildRecipe(request.recipe));
+            self.postMessage({ ...output, assumptions: request.recipe.assumptions }, { transfer: [output.bytes] });
+            return;
+        }
+        if (request.format === "agent-dxf") {
+            const input = convertDxfSchema.parse({ attachmentId: "worker", millimetersPerUnit: request.millimetersPerUnit });
+            const { root, ...details } = buildDxfModel(await request.file.arrayBuffer(), input.millimetersPerUnit);
+            const output = await exportAgentGlb(root);
+            self.postMessage({ ...output, ...details }, { transfer: [output.bytes] });
+            return;
+        }
         let output: Uint8Array;
         if (request.format === "skp") {
             output = await writeSketchUp(request.model);
@@ -19,6 +43,10 @@ self.onmessage = async ({ data: request }: MessageEvent<ConversionRequest>) => {
         const bytes = output.byteOffset === 0 && output.byteLength === output.buffer.byteLength ? output.buffer : output.slice().buffer;
         self.postMessage({ bytes }, { transfer: [bytes as ArrayBuffer] });
     } catch (error) {
+        if (request.format === "agent-model" || request.format === "agent-dxf") {
+            self.postMessage({ error: error instanceof Error ? error.message : "生成 GLB 失败。" });
+            return;
+        }
         console.error("[sketchup-viewer] 转换模型失败", error);
         const message = request.format === "glb" ? "无法打开此 .skp 文件，文件可能已损坏或版本不受支持"
             : error instanceof NoSketchUpFacesError ? error.message : "无法导出此 GLB 为 SKP，请重试";
