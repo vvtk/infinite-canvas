@@ -7,6 +7,7 @@ import type { AgentModelResult } from "../viewer/parse-worker";
 import { resolveAttachment } from "./attachments";
 import type { AgentAttachment } from "./history";
 import { convertDxfSchema, generateSchema, type ModelRecipe } from "./model-recipe";
+import { materials, searchMaterials } from "./material-library";
 import { modelStats } from "./model-stats";
 import { analysisSchema, pauseSchema, planSchema, stepIdSchema, type SketchupTask } from "./task";
 import type { ViewerBridge } from "./viewer-bridge";
@@ -42,9 +43,13 @@ export function createTaskTools({ active, task, attachments, bridge, readAttachm
         const safeName = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/\.glb$/i, "").trim() || "模型";
         const file = new File([output.bytes], `${safeName}.glb`, { type: "model/gltf-binary" });
         const artifactId = task.store({ file, planar: output.planar, recipe });
+        const textures = recipe?.parts.flatMap(({ id: partId, name: partName, texture }) => texture ? [{
+            partId, partName, id: texture.id, name: materials[texture.id].name,
+            tileMm: texture.tileMm ?? materials[texture.id].tileMm, rotationDeg: texture.rotationDeg ?? 0,
+        }] : []);
         return { ok: true, result: { artifactId, name: file.name, ...output.stats, assumptions: output.assumptions,
             ...(output.planar !== undefined ? { planar: output.planar } : {}), ...(output.skipped ? { skipped: output.skipped } : {}),
-            ...(output.encoding ? { encoding: output.encoding } : {}), ...(recipe ? { partIds: recipe.parts.map(part => part.id) } : {}),
+            ...(output.encoding ? { encoding: output.encoding } : {}), ...(textures?.length ? { textures } : {}), ...(recipe ? { partIds: recipe.parts.map(part => part.id) } : {}),
         } };
     }
     const stepId = stepIdSchema;
@@ -73,7 +78,13 @@ export function createTaskTools({ active, task, attachments, bridge, readAttachm
                 } finally { disposeModel(scene); }
             }, "已读取参考模型的尺寸和几何统计");
         }),
-        sketchup_generate_glb: sketchupTool("从结构化参数生成独立 GLB。尺寸和位置使用毫米，Y 轴向上，盒体、圆柱和球体以自身中心为原点，轮廓在局部 XY 平面沿 +Z 拉伸。可用 opacity 分别设置玻璃薄板和不透明框架。引用参数化产物时同 ID 替换、不同 ID 添加。", generateSchema.extend({ stepId }), async ({ stepId, ...input }, caller) => {
+        sketchup_search_materials: sketchupTool("按中文或英文关键词查找离线内置材质。用空格分隔关键词，例如‘深色 木纹’；省略关键词列出全部。返回贴图 ID 和默认铺贴尺寸。", z.object({ query: z.string().optional(), stepId: stepId.optional() }).strict(), async (input, caller) => {
+            const matches = searchMaterials(input.query);
+            return task.step(input.stepId, "search_materials", combined(caller), async () => matches.length
+                ? { ok: true, result: { textures: matches } }
+                : { ok: false, error: "内置材质库未找到匹配。请改用更宽泛的关键词，或省略关键词查看全部。" }, "已找到匹配的内置材质");
+        }),
+        sketchup_generate_glb: sketchupTool("从结构化参数生成独立 GLB。尺寸和位置使用毫米，Y 轴向上，盒体、圆柱和球体以自身中心为原点，轮廓在局部 XY 平面沿 +Z 拉伸。可用 texture 为各部件应用已查到的内置贴图，用 opacity 设置玻璃透明度。引用参数化产物时同 ID 替换、不同 ID 添加。", generateSchema.extend({ stepId }), async ({ stepId, ...input }, caller) => {
             const signal = combined(caller);
             return task.step(stepId, "generate_glb", signal, async () => {
                 const base = input.baseArtifactId ? task.artifact(input.baseArtifactId).recipe : undefined;

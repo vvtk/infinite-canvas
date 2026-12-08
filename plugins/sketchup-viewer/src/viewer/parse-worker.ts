@@ -1,9 +1,10 @@
 import { buildInstancedScene, toInstancedGLB } from "openskp";
 import { NoSketchUpFacesError, writeSketchUp, type SketchUpExport } from "./write-sketchup";
 
+import { loadRecipeTextures } from "../agent/material-images";
 import { buildDxfModel } from "../agent/dxf-model";
 import { buildRecipe, exportAgentGlb } from "../agent/model-geometry";
-import { convertDxfSchema, type ModelRecipe } from "../agent/model-recipe";
+import { convertDxfSchema, generateSchema, type ModelRecipe } from "../agent/model-recipe";
 
 export type AgentModelRequest = { format: "agent-model"; recipe: ModelRecipe } | { format: "agent-dxf"; file: Blob; millimetersPerUnit?: number };
 export type AgentModelResult = Awaited<ReturnType<typeof exportAgentGlb>> & {
@@ -18,8 +19,10 @@ export type ConversionRequest = { format: "glb"; file: Blob } | { format: "skp";
 self.onmessage = async ({ data: request }: MessageEvent<ConversionRequest | AgentModelRequest>) => {
     try {
         if (request.format === "agent-model") {
-            const output = await exportAgentGlb(buildRecipe(request.recipe));
-            self.postMessage({ ...output, assumptions: request.recipe.assumptions }, { transfer: [output.bytes] });
+            const recipe = generateSchema.parse(request.recipe);
+            const textures = await loadRecipeTextures(recipe.parts.flatMap(part => part.texture ? [part.texture.id] : []));
+            const output = await exportAgentGlb(buildRecipe(recipe, textures));
+            self.postMessage({ ...output, assumptions: recipe.assumptions }, { transfer: [output.bytes] });
             return;
         }
         if (request.format === "agent-dxf") {

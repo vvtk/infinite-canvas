@@ -1,5 +1,14 @@
 # Third-party notices
 
+## Poly Haven material textures
+
+The following 1K diffuse JPEGs are distributed under [CC0 1.0](https://polyhaven.com/license).
+
+- [Wood Table](https://polyhaven.com/a/wood_table) by Dimitrios Savva
+- [Wood Table 001](https://polyhaven.com/a/wood_table_001) by Dimitrios Savva and Rico Cilliers
+- [Rough Linen](https://polyhaven.com/a/rough_linen) by colormass and Rico Cilliers
+- [Brown Leather](https://polyhaven.com/a/brown_leather), [Marble 01](https://polyhaven.com/a/marble_01), [Concrete Floor 01](https://polyhaven.com/a/concrete_floor_01) and [Blue Metal Plate](https://polyhaven.com/a/blue_metal_plate) by Rob Tuytel
+
 ## OpenSKP
 
 ```text

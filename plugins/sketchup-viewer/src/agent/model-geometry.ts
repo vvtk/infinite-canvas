@@ -1,16 +1,19 @@
-import { BoxGeometry, CylinderGeometry, ExtrudeGeometry, Group, MathUtils, Mesh, MeshStandardMaterial, Object3D, Shape, SphereGeometry, Vector3 } from "three";
+import { BoxGeometry, CylinderGeometry, ExtrudeGeometry, Group, MathUtils, Mesh, MeshStandardMaterial, Object3D, Shape, SphereGeometry, Vector3, type BufferGeometry, type Texture } from "three";
 import { GLTFExporter } from "three/addons/exporters/GLTFExporter.js";
 import { disposeModel } from "../viewer/local-model";
-import { generateSchema } from "./model-recipe";
+import { materials, type MaterialId } from "./material-library";
+import { generateSchema, type ModelRecipe } from "./model-recipe";
 import { modelStats } from "./model-stats";
 
-export function buildRecipe(input: unknown) {
+export function buildRecipe(input: unknown, textures?: ReadonlyMap<MaterialId, Texture>) {
     const recipe = generateSchema.parse(input);
     if (new Set(recipe.parts.map(part => part.id)).size !== recipe.parts.length) throw new Error("部件 ID 不能重复。");
     const root = new Group();
     root.name = recipe.name;
     try {
         for (const part of recipe.parts) {
+            const map = part.texture && textures?.get(part.texture.id);
+            if (part.texture && !map) throw new Error(`无法读取内置贴图：${part.texture.id}`);
             let geometry;
             switch (part.shape) {
                 case "box": geometry = new BoxGeometry(...part.size); break;
@@ -31,7 +34,9 @@ export function buildRecipe(input: unknown) {
             }
             const opacity = part.opacity ?? 1;
             const material = new MeshStandardMaterial({
-                color: part.color ?? "#b7ada0",
+                color: part.color ?? (map ? "#ffffff" : "#b7ada0"),
+                map: map ?? null,
+                roughness: part.texture ? materials[part.texture.id].roughness : 1,
                 opacity,
                 transparent: opacity < 1,
                 depthWrite: opacity === 1,
@@ -44,12 +49,55 @@ export function buildRecipe(input: unknown) {
                 if (part.rotation) mesh.rotation.set(...part.rotation.map(MathUtils.degToRad) as [number, number, number]);
                 root.add(mesh);
             }
+            if (part.texture) applyTextureUvs(geometry, part, part.texture);
         }
         root.scale.setScalar(0.001);
         return root;
     } catch (error) {
         disposeModel(root);
         throw error;
+    }
+}
+
+type Part = ModelRecipe["parts"][number];
+
+function applyTextureUvs(geometry: BufferGeometry, part: Part, texture: NonNullable<Part["texture"]>) {
+    const [tileU, tileV] = texture.tileMm ?? materials[texture.id].tileMm;
+    const angle = MathUtils.degToRad((texture.rotationDeg ?? 0) % 360);
+    const cos = Math.cos(angle), sin = Math.sin(angle);
+    const uv = geometry.getAttribute("uv");
+    const position = geometry.getAttribute("position");
+    const source = uv.clone();
+    const writeUv = (index: number, u: number, v: number) => {
+        const x = Math.fround((u * cos - v * sin) / tileU);
+        const y = Math.fround((-u * sin - v * cos) / tileV);
+        if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error(`部件 ${part.id} 的铺贴尺寸无效。`);
+        uv.setXY(index, x, y);
+    };
+    if (part.shape === "extrude") {
+        const [caps, sides] = geometry.groups;
+        for (let i = caps.start; i < caps.start + caps.count; i++) writeUv(i, position.getX(i), position.getY(i));
+        // Each side quad is emitted as A B D / B C D. Measure its actual edge length in XY.
+        for (let i = sides.start; i < sides.start + sides.count; i += 6) {
+            const length = Math.hypot(position.getX(i + 1) - position.getX(i), position.getY(i + 1) - position.getY(i));
+            [0, length, 0, length, length, 0].forEach((u, offset) => writeUv(i + offset, u, position.getZ(i + offset)));
+        }
+        return;
+    }
+    if (part.shape === "sphere") {
+        for (let i = 0; i < uv.count; i++) writeUv(i, source.getX(i) * 2 * Math.PI * part.radius, source.getY(i) * Math.PI * part.radius);
+        return;
+    }
+    const index = geometry.index!;
+    for (const group of geometry.groups) {
+        const face = group.materialIndex!;
+        const [width, height] = part.shape === "box"
+            ? [[part.size[2], part.size[1]], [part.size[0], part.size[2]], [part.size[0], part.size[1]]][Math.floor(face / 2)]
+            : face === 0 ? [2 * Math.PI * part.radius, part.height] : [2 * part.radius, 2 * part.radius];
+        for (let i = group.start; i < group.start + group.count; i++) {
+            const vertex = index.getX(i);
+            writeUv(vertex, source.getX(vertex) * width, source.getY(vertex) * height);
+        }
     }
 }
 

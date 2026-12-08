@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Mesh, MeshStandardMaterial } from "three";
+import { Mesh, MeshStandardMaterial, Texture } from "three";
 import { buildDxfModel } from "./dxf-model";
 import { buildRecipe, exportAgentGlb } from "./model-geometry";
 import { modelStats } from "./model-stats";
@@ -65,6 +65,38 @@ test("参数化 GLB 可重新加载并保留部件、重复和米制尺寸", asy
             assert.deepEqual(inspected, { ok: true, result: { name: file.name, ...reloaded } });
         }
     } finally { disposeModel(scene); }
+});
+
+test("内置材质可按关键词查找，贴图按部件表面尺寸和角度生成 UV", async () => {
+    const signal = new AbortController().signal;
+    const tools = createTaskTools({
+        active: signal, task: createSketchupTask(() => {}), attachments: [], bridge: () => null,
+        readAttachment: async () => { throw new Error("搜索不读取附件"); },
+        readModel: async () => { throw new Error("搜索不读取模型"); },
+        generate: async () => { throw new Error("搜索不生成文件"); },
+    });
+    const found = await tools.sketchup_search_materials.execute({ query: "深色 木纹" }, signal);
+    assert.deepEqual(found, { ok: true, result: { textures: [
+        { id: "wood_table_001", name: "深色漆面木纹", tags: "深色 棕红 木纹 木饰面 dark wood", tileMm: [1500, 1500] },
+    ] } });
+    assert.equal((await tools.sketchup_search_materials.execute({ query: "不存在的贴图" }, signal)).ok, false);
+    const part = { ...recipe.parts[0], size: [1000, 100, 250], texture: { id: "wood_table_001", tileMm: [250, 500], rotationDeg: 90 } };
+    const input = { ...recipe, parts: [part] };
+    const map = new Texture();
+    const root = buildRecipe(input, new Map([["wood_table_001", map]]));
+    try {
+        const mesh = root.children[0];
+        assert.ok(mesh instanceof Mesh && mesh.material instanceof MeshStandardMaterial);
+        assert.equal(mesh.material.map, map);
+        assert.equal(mesh.material.color.getHex(), 0xffffff);
+        const uv = mesh.geometry.getAttribute("uv");
+        // The XZ top face spans 1000 × 250 mm so rotating the image swaps the texture axes.
+        const top = [8, 9, 10, 11];
+        assert.ok(Math.abs(Math.min(...top.map(i => uv.getX(i))) + 1) < 1e-6);
+        assert.ok(Math.abs(Math.min(...top.map(i => uv.getY(i))) + 2) < 1e-6);
+        assert.throws(() => buildRecipe(input), /无法读取内置贴图/);
+        assert.throws(() => buildRecipe({ ...input, parts: [{ ...part, texture: { id: "unknown" } }] }));
+    } finally { disposeModel(root); }
 });
 
 test("参数校验拒绝无效尺寸、重复 ID 和退化轮廓", () => {

@@ -13,6 +13,7 @@ const parserWorker = {
             const result = await build({
                 absWorkingDir: root, entryPoints: ["src/viewer/parse-worker.ts"],
                 bundle: true, write: false, metafile: true, minify: true, format: "iife", target: "es2022",
+                loader: { ".jpg": "base64" },
             });
             return {
                 contents: result.outputFiles[0].text, loader: "text",

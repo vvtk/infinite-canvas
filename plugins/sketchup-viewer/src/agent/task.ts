@@ -4,7 +4,7 @@ import type { ModelRecipe } from "./model-recipe";
 import { summarizeOutput } from "./tool-trace";
 
 const id = z.string().trim().min(1);
-const operation = z.enum(["analysis", "read_dxf", "inspect_model", "generate_glb", "convert_dxf_to_glb", "import_model", "get_view", "set_view", "capture_view"]);
+const operation = z.enum(["analysis", "read_dxf", "inspect_model", "search_materials", "generate_glb", "convert_dxf_to_glb", "import_model", "get_view", "set_view", "capture_view"]);
 export const planSchema = z.object({
     goal: id,
     steps: z.array(z.object({ id, title: id, expected: id, operation }).strict()).min(1),
