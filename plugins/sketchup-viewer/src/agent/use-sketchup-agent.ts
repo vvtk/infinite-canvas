@@ -4,6 +4,7 @@ import { z } from "zod";
 import { isModelFile } from "../viewer/model-format";
 import type { Axis, DisplayState } from "../session";
 import type { ViewerBridge } from "./viewer-bridge";
+import { formatAttachmentContext, historicalFileAttachments, resolveAttachment, savedAttachments } from "./attachments";
 import { decodeDxfText, readDxf, summarizeDxf } from "./dxf";
 import { useSketchupHistory, type AgentAttachment, type SketchupTurn } from "./history";
 import { createSketchupTurnParts } from "./turn-parts";
@@ -16,7 +17,7 @@ const system = [
     "你是 SketchUp 查看器专属 Agent，只处理当前查看器、当前会话附件和上游连接内容。",
     "你可以读取和分析 DXF，导入并查看 SKP 或 GLB，调整当前模型视图和截图。",
     "不要生成绘图配方，不要修改 DXF，不要修改模型几何，不要伪造未读取到的文件内容。",
-    "当前消息中的附件已经预先提供，读取或导入文件时直接使用消息中给出的 attachmentId。",
+    "本轮消息会提供当前附件和同一对话中已发送的历史文件。读取或导入文件时，直接使用对应的 attachmentId。",
     "回答模型结构或 DXF 细节前先调用读取工具。",
 ].join("\n");
 
@@ -136,12 +137,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         }
         return ctx.media.read(attachment.storageKey, undefined, active);
     }
-    function resolveAttachment(id: string, availableReferences: AgentAttachment[]) {
-        const attachment = availableReferences.find(item => item.id === id);
-        if (!attachment) throw new Error(`当前消息中找不到附件 ${id}。`);
-        return attachment;
-    }
-    function createTools(active: AbortSignal, availableReferences = references) {
+    function createTools(active: AbortSignal, availableReferences: AgentAttachment[]) {
         const tool = (description: string, inputSchema: z.ZodTypeAny, execute: (value: any, signal: AbortSignal) => Promise<TextAgentToolResult>): TextAgentTool => ({ description, inputSchema, execute });
         return {
             sketchup_read_dxf: tool("读取指定 DXF 的摘要、实体统计、图层、行范围或关键词。", z.object({ attachmentId: z.string().min(1), start: z.number().int().positive().optional(), end: z.number().int().positive().optional(), match: z.string().min(1).optional() }).strict(), async (value, caller) => {
@@ -244,8 +240,21 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
             setUploads([]);
             setRemovedDefaultIds(defaultReferences.map(reference => reference.id));
             setReferenceError("");
-            const attachmentText = turnReferences.length ? `\n当前附件：${turnReferences.map(item => `${item.id}=${item.name}（${item.mimeType}，${item.source}）`).join("、")}` : "";
-            const input: RunTextAgentInput = { prompt: `${text}${attachmentText}`, model: selectedModel, system, history: contextMessages(), context: { summary: storedContext?.summary, tokens: storedContext?.tokens }, references: turnReferences.filter(item => item.mimeType.startsWith("image/")).map(item => ({ storageKey: item.modelStorageKey ?? item.storageKey })), tools: createTools(active, turnReferences), onDelta: reply => { if (!active.aborted) { parts.onText(reply); showParts(); } } };
+            // 压缩只裁剪消息文本，已发送的附件仍属于当前对话。
+            const historyFiles = historicalFileAttachments(turns, turnReferences);
+            const attachmentText = formatAttachmentContext("当前附件", turnReferences) + formatAttachmentContext("本对话历史文件", historyFiles);
+            const input: RunTextAgentInput = {
+                prompt: `${text}${attachmentText}`,
+                model: selectedModel,
+                system,
+                history: contextMessages(),
+                context: { summary: storedContext?.summary, tokens: storedContext?.tokens },
+                references: turnReferences.filter(item => item.mimeType.startsWith("image/")).map(item => ({ storageKey: item.modelStorageKey ?? item.storageKey })),
+                tools: createTools(active, [...turnReferences, ...historyFiles]),
+                onDelta: reply => {
+                    if (!active.aborted) { parts.onText(reply); showParts(); }
+                },
+            };
             const webSearch = settings?.webSearch;
             const result = await ctx.models.runTextAgent(traceSketchupTools(input, active, call => { parts.onTool(call); showParts(); }, webSearch));
             modelText = result.text;
@@ -297,12 +306,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         submit: () => { const text = prompt.trim(); if (text && !running.current) void start(text, signal).catch(() => {}); },
         retry: (turn: SketchupTurn) => {
             if (running.current || turn.retryable !== true) return;
-            const attachments = (turn.attachments ?? []).map(item => ({
-                id: item.id ?? attachmentId(item.source ?? "upload", item.storageKey),
-                ...item,
-                source: item.source ?? "upload",
-            }));
-            void start(turn.prompt, signal, attachments).catch(() => {});
+            void start(turn.prompt, signal, savedAttachments(turn)).catch(() => {});
         },
         addFiles,
         removeReference(ref: AgentAttachment) {

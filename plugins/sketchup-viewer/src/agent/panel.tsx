@@ -7,7 +7,8 @@ import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { ModelPickerControl, modelOptionDisplay } from "@infinite-canvas/plugin-sdk/ui/model-picker";
 import { AgentModelSettingsPopover } from "@infinite-canvas/plugin-sdk/ui/agent-model-settings";
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
-import type { AgentAttachment, SketchupTurn } from "./history";
+import { savedAttachments } from "./attachments";
+import type { AgentAttachment } from "./history";
 import type { SketchupAgent } from "./use-sketchup-agent";
 import { toolLabels, type SketchupToolTrace } from "./tool-trace";
 
@@ -91,15 +92,6 @@ function AttachmentCard({ attachment, images, signal, onRemove }: Pick<SketchupA
             }}
         ><X className="size-3" aria-hidden /></button>}
     </div>;
-}
-
-function savedAttachments(turn: Pick<SketchupTurn, "attachments" | "images">): AgentAttachment[] {
-    if (turn.attachments?.length) return turn.attachments.map(attachment => ({
-        ...attachment,
-        id: attachment.id ?? `upload:${attachment.storageKey}`,
-        source: attachment.source ?? "upload",
-    }));
-    return (turn.images ?? []).map(image => ({ id: `upload:${image.storageKey}`, name: image.name, mimeType: "image/*", storageKey: image.storageKey, source: "upload" as const }));
 }
 
 export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClose, onResizingChange }: {
