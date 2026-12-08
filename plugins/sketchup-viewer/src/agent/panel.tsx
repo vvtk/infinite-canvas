@@ -7,7 +7,7 @@ import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { ModelPickerControl, modelOptionDisplay } from "@infinite-canvas/plugin-sdk/ui/model-picker";
 import { AgentModelSettingsPopover } from "@infinite-canvas/plugin-sdk/ui/agent-model-settings";
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
-import { savedAttachments } from "./attachments";
+import { readAttachmentImage, savedAttachments } from "./attachments";
 import type { AgentAttachment } from "./history";
 import type { SketchupAgent } from "./use-sketchup-agent";
 import { toolLabels, type SketchupToolTrace } from "./tool-trace";
@@ -43,7 +43,9 @@ function ToolCard({ call }: { call: SketchupToolTrace }) {
         </CollapsibleContent>
     </Collapsible>;
 }
-function AttachmentThumbnail({ storageKey, images, signal }: Pick<SketchupAgent, "images" | "signal"> & { storageKey: string }) {
+type AttachmentImageAccess = Pick<SketchupAgent, "images" | "readAttachmentFile" | "signal">;
+
+function AttachmentThumbnail({ storageKey, modelStorageKey, images, readAttachmentFile, signal }: AttachmentImageAccess & Pick<AgentAttachment, "storageKey" | "modelStorageKey">) {
     const [src, setSrc] = useState<string>();
     useEffect(() => {
         const controller = new AbortController();
@@ -51,11 +53,9 @@ function AttachmentThumbnail({ storageKey, images, signal }: Pick<SketchupAgent,
         let url: string | undefined;
         setSrc(undefined);
         void (async () => {
+            const blob = await readAttachmentImage({ storageKey, modelStorageKey }, images, readAttachmentFile, active);
             active.throwIfAborted();
-            const thumbnail = await images.preview(storageKey, active);
-            active.throwIfAborted();
-            const blob = thumbnail ?? await images.read(storageKey, undefined, active);
-            active.throwIfAborted();
+            if (!blob) return;
             url = URL.createObjectURL(blob);
             setSrc(url);
         })().catch(() => {});
@@ -63,13 +63,13 @@ function AttachmentThumbnail({ storageKey, images, signal }: Pick<SketchupAgent,
             controller.abort();
             if (url) URL.revokeObjectURL(url);
         };
-    }, [images, signal, storageKey]);
+    }, [images, modelStorageKey, readAttachmentFile, signal, storageKey]);
     return src
         ? <img src={src} alt="" className="size-full object-contain" onError={() => setSrc(undefined)} />
         : <ImageIcon className="size-[18px]" aria-hidden />;
 }
 
-function AttachmentCard({ attachment, images, signal, onRemove }: Pick<SketchupAgent, "images" | "signal"> & { attachment: AgentAttachment; onRemove?: () => void }) {
+function AttachmentCard({ attachment, images, readAttachmentFile, signal, onRemove }: AttachmentImageAccess & { attachment: AgentAttachment; onRemove?: () => void }) {
     const source = attachment.source === "upload" ? "聊天上传" : attachment.source === "current" ? "当前模型" : "上游节点";
     const isImage = attachment.mimeType.startsWith("image/");
     const type = isImage ? "图片" : attachment.name.split(".").pop()?.toUpperCase() ?? "文件";
@@ -77,7 +77,7 @@ function AttachmentCard({ attachment, images, signal, onRemove }: Pick<SketchupA
     return <div className="relative size-12 shrink-0" title={label}>
         <span className="flex size-full items-center justify-center overflow-hidden rounded-lg border border-border text-muted-foreground transition-colors hover:bg-accent" role="img" aria-label={label}>
             {isImage
-                ? <AttachmentThumbnail key={attachment.storageKey} storageKey={attachment.storageKey} images={images} signal={signal} />
+                ? <AttachmentThumbnail key={attachment.storageKey} storageKey={attachment.storageKey} modelStorageKey={attachment.modelStorageKey} images={images} readAttachmentFile={readAttachmentFile} signal={signal} />
                 : <FileIcon className="size-[18px]" aria-hidden />}
         </span>
         {onRemove && <button
@@ -165,7 +165,7 @@ export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClos
                     const parts = turn.parts ?? (turn.id === agent.liveTurn?.id ? agent.liveTurn.parts : undefined);
                     const attachments = savedAttachments(turn);
                     return <div key={turn.id} className="space-y-2">
-                        {attachments.length ? <div className="ml-auto flex max-w-[85%] flex-wrap justify-end gap-2">{attachments.map(attachment => <AttachmentCard key={attachment.id} attachment={attachment} images={agent.images} signal={agent.signal} />)}</div> : null}
+                        {attachments.length ? <div className="ml-auto flex max-w-[85%] flex-wrap justify-end gap-2">{attachments.map(attachment => <AttachmentCard key={attachment.id} attachment={attachment} images={agent.images} readAttachmentFile={agent.readAttachmentFile} signal={agent.signal} />)}</div> : null}
                         <p className="ml-auto w-fit max-w-[85%] rounded-lg bg-secondary px-4 py-3 whitespace-pre-wrap wrap-anywhere leading-7 text-foreground">{turn.prompt}</p>
                         {parts ? parts.map((part, index) => part.kind === "tool" ? <ToolCard key={`tool:${part.call.id}`} call={part.call} /> : part.text.trim() && <div key={`text:${index}`} className="whitespace-pre-wrap wrap-anywhere leading-7">{renderAgentText(part.text)}</div>) : turn.result && <div className="whitespace-pre-wrap wrap-anywhere leading-7">{renderAgentText(turn.result.summary)}</div>}
                         {turn.error && <p className="m-0 wrap-anywhere px-1 text-destructive" role="alert">{turn.error}{turn.retryable && <Button type="button" size="xs" variant="ghost" className="ml-2" disabled={busy || agent.history.saving} onClick={() => agent.retry(turn)}>重试</Button>}</p>}
@@ -182,7 +182,7 @@ export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClos
             {(agent.referenceError || agent.uploading) && <p role="status" className="mb-2 text-xs" style={{ color: theme.node.muted }}>{agent.uploading ? "正在添加附件…" : agent.referenceError}</p>}
             <AgentUsageBar showMissing theme={theme} usage={agent.usage} outputTokensPerSecond={agent.outputTokensPerSecond} contextTokens={agent.contextTokens} contextWindow={agent.contextWindow} />
             <AgentComposer theme={theme} onDragOver={event => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }} onDrop={event => { if (!event.dataTransfer.files.length) return; event.preventDefault(); referenceInput(Array.from(event.dataTransfer.files)); }} onPaste={event => { const files = Array.from(event.clipboardData.files); if (!files.length) return; event.preventDefault(); referenceInput(files); }}>
-                {agent.references.length > 0 && <div className="mb-2 flex max-h-24 flex-wrap items-center gap-2 overflow-y-auto p-1">{agent.references.map(reference => <AttachmentCard key={`${threadId ?? ""}:${reference.id}`} attachment={reference} images={agent.images} signal={agent.signal} onRemove={() => agent.removeReference(reference)} />)}</div>}
+                {agent.references.length > 0 && <div className="mb-2 flex max-h-24 flex-wrap items-center gap-2 overflow-y-auto p-1">{agent.references.map(reference => <AttachmentCard key={`${threadId ?? ""}:${reference.id}`} attachment={reference} images={agent.images} readAttachmentFile={agent.readAttachmentFile} signal={agent.signal} onRemove={() => agent.removeReference(reference)} />)}</div>}
                 <AgentPrompt readOnly={agent.history.saving} value={agent.prompt} onChange={event => agent.setPrompt(event.target.value)} onSend={agent.submit} />
                 <div className={agentComposerToolbar}>
                     <input ref={picker} type="file" accept="image/*,.dxf,.skp,.glb" multiple hidden onChange={event => { referenceInput(Array.from(event.target.files ?? [])); event.target.value = ""; }} />

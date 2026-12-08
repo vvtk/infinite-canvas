@@ -1,3 +1,4 @@
+import type { PluginContext } from "@infinite-canvas/plugin-sdk";
 import type { AgentAttachment, SketchupTurn } from "./history";
 
 export function savedAttachments(turn: Pick<SketchupTurn, "attachments" | "images">): AgentAttachment[] {
@@ -6,7 +7,23 @@ export function savedAttachments(turn: Pick<SketchupTurn, "attachments" | "image
         id: attachment.id ?? `${attachment.source ?? "upload"}:${attachment.storageKey}`,
         source: attachment.source ?? "upload",
     }));
-    return (turn.images ?? []).map(image => ({ id: `upload:${image.storageKey}`, name: image.name, mimeType: "image/*", storageKey: image.storageKey, source: "upload" }));
+    return (turn.images ?? []).map(image => ({ id: `upload:${image.storageKey}`, name: image.name, mimeType: "image/*", storageKey: image.storageKey, modelStorageKey: image.storageKey, source: "upload" }));
+}
+
+export async function readAttachmentImage({ storageKey, modelStorageKey }: Pick<AgentAttachment, "storageKey" | "modelStorageKey">,
+    images: Pick<PluginContext["images"], "preview" | "read">, readFile: PluginContext["files"]["read"], signal: AbortSignal) {
+    signal.throwIfAborted();
+    if (modelStorageKey) {
+        const preview = await images.preview(modelStorageKey, signal).catch(() => null);
+        signal.throwIfAborted();
+        if (preview?.size) return preview;
+        const image = await images.read(modelStorageKey, undefined, signal).catch(() => null);
+        signal.throwIfAborted();
+        if (image?.size) return image;
+    }
+    const original = await readFile(storageKey);
+    signal.throwIfAborted();
+    return original?.size ? original : null;
 }
 
 export function historicalFileAttachments(turns: readonly SketchupTurn[], current: readonly AgentAttachment[]) {

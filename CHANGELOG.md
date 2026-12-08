@@ -2,6 +2,7 @@
 
 ## Unreleased
 
++ [修复] SketchUp Agent 在输入框和聊天历史中正确显示上传图片的缩略图。
 + [优化] SketchUp Agent 会按家具构造拆分部件、推导尺寸与摆放关系，并按生成回执核对模型。
 + [新增] SketchUp Agent 可根据文字、图片及模型附件自主规划任务、生成 GLB 并导入查看器。
 + [修复] SketchUp Agent 可在同一对话的后续消息中继续读取已发送的 DXF 并导入 SKP 或 GLB 附件。

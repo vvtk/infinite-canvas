@@ -348,7 +348,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
             finally { if (!signal.aborted) setSettingsSaving(false); }
         },
         prompt, setPrompt, turns, history, status, liveTurn, references, usage, outputTokensPerSecond: latestMetrics?.outputTokensPerSecond, contextTokens: storedContext?.tokens, contextWindow,
-        uploading, referenceError, signal, images: ctx.images,
+        uploading, referenceError, signal, images: ctx.images, readAttachmentFile: ctx.plugin.files.read,
         async selectChat(id: string | null) {
             if (running.current || !await history.select(id)) return false;
             setPrompt("");
