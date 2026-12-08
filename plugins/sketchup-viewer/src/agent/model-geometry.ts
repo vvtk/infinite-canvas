@@ -29,7 +29,13 @@ export function buildRecipe(input: unknown) {
                     break;
                 }
             }
-            const material = new MeshStandardMaterial({ color: part.color ?? "#b7ada0" });
+            const opacity = part.opacity ?? 1;
+            const material = new MeshStandardMaterial({
+                color: part.color ?? "#b7ada0",
+                opacity,
+                transparent: opacity < 1,
+                depthWrite: opacity === 1,
+            });
             for (let index = 0; index < (part.repeat?.count ?? 1); index++) {
                 const mesh = new Mesh(geometry, material);
                 mesh.name = part.repeat && part.repeat.count > 1 ? `${part.name} ${index + 1}` : part.name;

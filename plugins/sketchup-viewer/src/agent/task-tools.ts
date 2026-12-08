@@ -73,7 +73,7 @@ export function createTaskTools({ active, task, attachments, bridge, readAttachm
                 } finally { disposeModel(scene); }
             }, "已读取参考模型的尺寸和几何统计");
         }),
-        sketchup_generate_glb: sketchupTool("从结构化参数生成独立 GLB。尺寸和位置使用毫米，Y 轴向上，盒体、圆柱和球体以自身中心为原点，轮廓在局部 XY 平面沿 +Z 拉伸。引用参数化产物时同 ID 替换、不同 ID 添加。", generateSchema.extend({ stepId }), async ({ stepId, ...input }, caller) => {
+        sketchup_generate_glb: sketchupTool("从结构化参数生成独立 GLB。尺寸和位置使用毫米，Y 轴向上，盒体、圆柱和球体以自身中心为原点，轮廓在局部 XY 平面沿 +Z 拉伸。可用 opacity 分别设置玻璃薄板和不透明框架。引用参数化产物时同 ID 替换、不同 ID 添加。", generateSchema.extend({ stepId }), async ({ stepId, ...input }, caller) => {
             const signal = combined(caller);
             return task.step(stepId, "generate_glb", signal, async () => {
                 const base = input.baseArtifactId ? task.artifact(input.baseArtifactId).recipe : undefined;

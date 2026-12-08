@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { Mesh, MeshStandardMaterial } from "three";
 import { buildDxfModel } from "./dxf-model";
 import { buildRecipe, exportAgentGlb } from "./model-geometry";
 import { modelStats } from "./model-stats";
@@ -20,7 +21,7 @@ class TestFileReader {
 const recipe = {
     name: "座椅", assumptions: ["以参考图估算颜色"], parts: [
         { id: "seat", name: "座面", shape: "box", size: [500, 50, 500], repeat: { count: 2, offset: [600, 0, 0] } },
-        { id: "back", name: "靠背", shape: "extrude", outline: [[0, 0], [500, 0], [500, 400], [0, 400]], depth: 30 },
+        { id: "back", name: "透明玻璃靠背", shape: "extrude", opacity: 0.25, outline: [[0, 0], [500, 0], [500, 400], [0, 400]], depth: 30 },
         { id: "leg", name: "支腿", shape: "cylinder", radius: 25, height: 400 },
         { id: "knob", name: "球头", shape: "sphere", radius: 10 },
     ],
@@ -36,8 +37,18 @@ test("参数化 GLB 可重新加载并保留部件、重复和米制尺寸", asy
     const { bytes, stats } = await exportAgentGlb(buildRecipe(recipe));
     assert.equal(stats.meshes, 5);
     assert.ok(stats.parts.includes("座面 2"));
-    const { scene } = await loadLocalGlb(bytes);
+    const { scene, parser } = await loadLocalGlb(bytes);
     try {
+        const glass = scene.getObjectByName("透明玻璃靠背");
+        assert.ok(glass instanceof Mesh && glass.material instanceof MeshStandardMaterial);
+        assert.equal(glass.material.transparent, true);
+        assert.equal(glass.material.opacity, 0.25);
+        const leg = scene.getObjectByName("支腿");
+        assert.ok(leg instanceof Mesh && leg.material instanceof MeshStandardMaterial);
+        assert.equal(leg.material.transparent, false);
+        assert.equal(leg.material.opacity, 1);
+        assert.ok(parser.json.materials.some((material: { alphaMode?: string; pbrMetallicRoughness: { baseColorFactor: number[] } }) =>
+            material.alphaMode === "BLEND" && material.pbrMetallicRoughness.baseColorFactor[3] === 0.25));
         const reloaded = modelStats(scene);
         assert.equal(reloaded.triangles, stats.triangles);
         reloaded.dimensions.forEach((size, index) => assert.ok(Math.abs(size - stats.dimensions[index]) < 1e-6));
@@ -58,6 +69,7 @@ test("参数化 GLB 可重新加载并保留部件、重复和米制尺寸", asy
 
 test("参数校验拒绝无效尺寸、重复 ID 和退化轮廓", () => {
     assert.throws(() => buildRecipe({ ...recipe, parts: [{ ...recipe.parts[0], size: [1, 0, 1] }] }));
+    assert.throws(() => buildRecipe({ ...recipe, parts: [{ ...recipe.parts[0], opacity: 1.1 }] }));
     assert.throws(() => buildRecipe({ ...recipe, parts: [recipe.parts[0], recipe.parts[0]] }), /ID/);
     assert.throws(() => buildRecipe({ ...recipe, parts: [{ ...recipe.parts[1], outline: [[0, 0], [1, 1], [2, 2]] }] }), /面积/);
 });

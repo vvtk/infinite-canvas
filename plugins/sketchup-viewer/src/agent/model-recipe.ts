@@ -11,6 +11,7 @@ const part = {
     position: vector.optional().describe("部件原点 [x,y,z]，单位毫米，Y 朝上"),
     rotation: vector.optional().describe("XYZ 欧拉角，单位度"),
     color: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
+    opacity: number.min(0).max(1).optional().describe("材质不透明度。0 完全透明，1 不透明（默认）。窗玻璃、玻璃栏板等透视部件使用介于 0 和 1 的值。"),
     repeat: z.object({ count: z.number().int().safe().positive(), offset: vector }).strict().optional().describe("总份数（含原件），每份世界坐标位移，单位毫米"),
 };
 export const generateSchema = z.object({
