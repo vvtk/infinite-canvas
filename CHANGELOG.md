@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v1.0.25 - 2026-12-09
+
 + [新增] SketchUp Agent 可查找内置家具和建筑材质，为生成的 GLB 部件自动铺贴。
 + [新增] SketchUp Agent 支持生成透明玻璃等带不透明度参数的 GLB 部件。
 + [修复] SketchUp Agent 在输入框和聊天历史中正确显示上传图片的缩略图。
