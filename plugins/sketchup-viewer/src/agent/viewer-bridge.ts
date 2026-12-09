@@ -5,7 +5,7 @@ import type { inspectLoadedModel, InspectionTarget } from "./model-stats";
 
 export type ViewerState = {
     model: { name: string; mimeType: string; pending: boolean } | null;
-    previousModelName?: string;
+    previousModelName: string | null;
     view: { camera: SavedView["camera"]; display: DisplayState; selection: string | null; tool: Tool } | null;
 };
 

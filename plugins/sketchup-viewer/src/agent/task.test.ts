@@ -56,6 +56,7 @@ function fixture(options: {
             scene = file.name;
             return {
                 model: { name: scene, mimeType: file.type, pending: true },
+                previousModelName: null,
                 view: {
                     camera: { projection: "orthographic", position: [0, 1, 0], target: [0, 0, 0], height: 1, zoom: 1 },
                     display: { background: true, materials: true, shadows: false, wireframe: false, section: null },

@@ -178,7 +178,7 @@ export function Viewer({ ctx, request, scope, agent, bridgeRef, onReadyChange, i
             const model = activeSource.current;
             return {
                 model: model ? { name: model.name, mimeType: isGlb(model.name) ? "model/gltf-binary" : "application/octet-stream", pending: model.pending } : null,
-                previousModelName: previousSource.current?.name,
+                previousModelName: previousSource.current?.name ?? null,
                 view: model ? viewport.current?.getState() ?? null : null,
             };
         };
