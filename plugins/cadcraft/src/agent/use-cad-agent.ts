@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { getAgentUsage, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult } from "@infinite-canvas/plugin-sdk";
+import { attachmentDraftKey, attachmentImageReferences, formatAttachmentContext, getAgentUsage, savedAttachments, upstreamAttachments, type AgentAttachment, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult } from "@infinite-canvas/plugin-sdk";
 import { network as networkCapability } from "@infinite-canvas/plugin-sdk/builtin";
 import { errorText } from "../editor/protocol";
 import { attachCadSession, rejectPendingCadSession } from "./session";
@@ -10,9 +10,9 @@ import { traceCadTools } from "./tool-trace";
 import { createCadTurnParts, type CadTurnPart } from "./turn-parts";
 import { useCadHistory, type Turn, type ThreadContext } from "./use-cad-history";
 
-type RefImage = NonNullable<RunTextAgentInput["references"]>[number];
-type Reference = { id: string; name: string; image?: RefImage; preview?: string; text?: string };
-type Upload = Reference & { image: { storageKey: string }; preview: string };
+import { snapshotAttachments } from "./attachments";
+
+type TextReference = { id: string; title: string; text: string };
 
 export function useCadAgent(ctx: CanvasNodeContext, options: {
     ready: boolean;
@@ -23,7 +23,6 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     const { projectId, signal } = ctx.scope;
     const nodeId = ctx.node.id;
     const history = useCadHistory(ctx);
-    const [pendingTurn, setPendingTurn] = useState<Turn | null>(null);
     const turns = history.active?.turns ?? [];
     const [liveTurn, setLiveTurn] = useState<{ id: string; parts: CadTurnPart[] } | null>(null);
     const [model, setModel] = useState("");
@@ -34,11 +33,12 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     const [compactNotice, setCompactNotice] = useState("");
     const [prompt, setPrompt] = useState("");
     const [status, setStatus] = useState("");
-    const [uploads, setUploads] = useState<Upload[]>([]);
+    const [uploads, setUploads] = useState<AgentAttachment[]>([]);
+    const [hiddenUpstream, setHiddenUpstream] = useState<string[]>([]);
     const [uploading, setUploading] = useState(false);
     const [referenceError, setReferenceError] = useState("");
     const running = useRef<AbortController | null>(null);
-    const task = useRef<{ state: CadTaskState; session: CadFileSession; text: string; references: Reference[]; supplements: string[] } | null>(null);
+    const task = useRef<{ state: CadTaskState; session: CadFileSession; text: string; textReferences: TextReference[]; supplements: string[] } | null>(null);
     const [taskProgress, setTaskProgress] = useState<CadTaskProgress | null>(null);
 
     function invalidateTask() {
@@ -46,17 +46,20 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         task.current = null;
         setTaskProgress(null);
     }
-    const urls = useRef(new Set<string>());
-    useSyncExternalStore(ctx.subscribe, ctx.getSnapshot);
-    const references = ctx.getUpstream().flatMap((node): Reference[] => {
-        const meta = node.metadata;
-        if (!meta) return [];
-        if (node.type === "image" || meta.mediaKind === "image") {
-            const image = meta.storageKey ? { storageKey: meta.storageKey } : meta.content ? { url: meta.content } : undefined;
-            return image ? [{ id: node.id, name: node.title, image }] : [];
-        }
-        return node.type === "text" && meta.content ? [{ id: node.id, name: node.title, text: meta.content }] : [];
-    }).concat(uploads);
+    const snapshot = useSyncExternalStore(ctx.subscribe, ctx.getSnapshot);
+    const upstream = useMemo(() => ctx.getUpstream(), [ctx, snapshot.nodes, snapshot.connections]);
+    const defaults = useMemo(() => upstreamAttachments(upstream), [upstream]);
+    useEffect(() => {
+        const available = new Set(defaults.map(attachmentDraftKey));
+        setHiddenUpstream(keys => {
+            const remaining = keys.filter(key => available.has(key));
+            return remaining.length === keys.length ? keys : remaining;
+        });
+    }, [defaults]);
+    const attachments = [...defaults.filter(item => !hiddenUpstream.includes(attachmentDraftKey(item))), ...uploads];
+    const textReferences = upstream.flatMap(node => node.type === "text" && node.metadata?.content
+        ? [{ id: node.id, title: node.title, text: node.metadata.content }]
+        : []);
     const models = ctx.models.listModels({ capability: "text" });
     const materialNetwork = ctx.plugin.capabilities.get(networkCapability, ctx.plugin.scope);
     const materialLibrary = materialNetwork ? createMaterialLibrary(materialNetwork) : undefined;
@@ -68,11 +71,14 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     const contextWindow = storedContext?.model === selectedModel ? settings?.contextWindow
         : storedContext && ctx.models.getTextAgentSettings?.({ model: storedContext.model })?.contextWindow;
     const boundary = storedContext?.throughTurnId ? turns.findIndex(turn => turn.id === storedContext.throughTurnId) : -1;
-    const contextTurns = turns.slice(boundary + 1).filter(turn => turn.result || turn.images?.length || turn.error);
-    const contextMessages = (): NonNullable<RunTextAgentInput["history"]> => contextTurns.flatMap(turn => [
-        { role: "user" as const, content: turn.prompt, ...(turn.images?.length ? { references: turn.images.map(({ storageKey }) => ({ storageKey })) } : {}) },
-        ...(turn.result ? [{ role: "assistant" as const, content: turn.result.summary }] : turn.error ? [{ role: "assistant" as const, content: turn.error }] : []),
-    ]);
+    const contextTurns = turns.slice(boundary + 1);
+    const contextMessages = (): NonNullable<RunTextAgentInput["history"]> => contextTurns.flatMap(turn => {
+        const attachments = savedAttachments(turn);
+        return [
+            { role: "user" as const, content: turn.prompt + formatAttachmentContext("本轮附件", attachments), references: attachmentImageReferences(attachments) },
+            ...(turn.result ? [{ role: "assistant" as const, content: turn.result.summary }] : turn.error ? [{ role: "assistant" as const, content: turn.error }] : []),
+        ];
+    });
 
     function updatedContext(result: RunTextAgentResult, sentTurns: Turn[]): ThreadContext {
         const compressed = result.compaction;
@@ -107,10 +113,6 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     }
 
     useEffect(() => {
-        const previewUrls = urls.current;
-        return () => { for (const url of previewUrls) URL.revokeObjectURL(url); previewUrls.clear(); };
-    }, []);
-    useEffect(() => {
         const failure = options.loadError || (!history.ready && history.error);
         if (failure) rejectPendingCadSession(projectId, nodeId, new Error(failure));
     }, [nodeId, options.loadError, projectId, history.ready, history.error]);
@@ -119,11 +121,6 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         signal.addEventListener("abort", close, { once: true });
         return () => signal.removeEventListener("abort", close);
     }, [nodeId, projectId, signal]);
-
-    function releasePreview(url: string) {
-        URL.revokeObjectURL(url);
-        urls.current.delete(url);
-    }
 
     async function start(text: string, delegated: boolean, caller: AbortSignal, resume = false) {
         if (!options.ready) throw new Error("CADCraft 图纸尚未就绪");
@@ -136,44 +133,42 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         active.throwIfAborted();
         running.current = controller;
         const entry: Turn = { id: crypto.randomUUID(), prompt: resume ? text ? `继续任务：${text}` : "继续任务" : text, delegated };
+        const sent = snapshotAttachments(entry.id, attachments);
+        if (sent.length) entry.attachments = sent;
         const parts = createCadTurnParts();
         const showParts = () => {
             if (!signal.aborted) setLiveTurn({ id: entry.id, parts: parts.snapshot(active.aborted ? "stopped" : undefined) });
         };
         active.addEventListener("abort", showParts, { once: true });
-        let accepted = delegated;
-        if (delegated) setPendingTurn(entry);
+        let accepted = false;
         let nextContext: ThreadContext | undefined;
         let modelText = "";
         let metrics: Turn["metrics"];
         let currentTask = resume ? task.current : null;
         const ezdxf = createEzdxfRuntime();
         setCompactNotice("");
-        setStatus(delegated ? "正在分析图纸" : "正在保存消息");
+        setStatus("正在保存消息");
         try {
-            if (!delegated) {
-                if (uploads.length) entry.images = uploads.map(({ name, image }) => ({ name, storageKey: image.storageKey }));
-                if (!await history.record(entry, "submit")) throw new Error("CAD 消息尚未保存");
-                accepted = true;
-                setPrompt("");
-                setUploads([]);
-                setReferenceError("");
-                for (const upload of uploads) releasePreview(upload.preview);
-                setStatus("正在分析图纸");
-            }
+            if (!await history.record(entry, "submit")) throw new Error("CAD 消息尚未保存");
+            accepted = true;
+            if (!delegated) setPrompt("");
+            setUploads([]);
+            setHiddenUpstream(keys => [...keys, ...attachments.filter(item => item.source === "upstream").map(attachmentDraftKey)]);
+            setReferenceError("");
             active.throwIfAborted();
-            currentTask ??= { state: { completed: 0 }, session: options.openSession(), text, references, supplements: [] };
+            currentTask ??= { state: { completed: 0 }, session: options.openSession(), text, textReferences, supplements: [] };
             task.current = currentTask;
             const attempt = currentTask;
             if (resume && text) attempt.supplements.push(text);
-            if (resume) attempt.references = [...new Map([...attempt.references, ...references].map(ref => [ref.id, ref])).values()];
+            if (resume) attempt.textReferences = [...new Map([...attempt.textReferences, ...textReferences].map(ref => [ref.id, ref])).values()];
             const instruction = resume ? `原始任务：${attempt.text}\n继续已登记计划，先用 cad_inspect 读取步骤和最新版本。${attempt.supplements.length ? `\n用户补充：${JSON.stringify(attempt.supplements)}` : ""}` : text;
             const contextTokens = storedContext?.model === selectedModel ? storedContext?.tokens : undefined;
-            const material = attempt.references.flatMap(ref => ref.text ? [{ title: ref.name, text: ref.text }] : []);
+            const material = attempt.textReferences.map(({ title, text }) => ({ title, text }));
+            const message = material.length ? `参考文本：${JSON.stringify(material)}\n用户任务：${instruction}` : instruction;
             const result = await runCadTask({
-                prompt: material.length ? `参考文本：${JSON.stringify(material)}\n用户任务：${instruction}` : instruction,
+                prompt: message + formatAttachmentContext("本轮附件", sent),
                 history: contextMessages(), context: { summary: storedContext?.summary, tokens: contextTokens },
-                references: attempt.references.flatMap(ref => ref.image ? [ref.image] : []), model: selectedModel,
+                references: attachmentImageReferences(sent), model: selectedModel,
                 onDelta: reply => {
                     if (active.aborted) return;
                     parts.onText(reply);
@@ -201,7 +196,6 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             if (result.status !== "answered" || !attempt.state.plan) invalidateTask();
             if (!signal.aborted) {
                 parts.finish(result.summary, modelText);
-                setPendingTurn(null);
                 const saved = await history.record({ ...entry, result, metrics, parts: parts.snapshot("failed") }, "finish", nextContext);
                 if (saved && !signal.aborted && nextContext && nextContext.throughTurnId !== storedContext?.throughTurnId) {
                     setCompactNotice("已总结较早内容，保留最近两轮原文。完整聊天记录仍可查看。");
@@ -217,7 +211,6 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
                 }
             }
             if (accepted && !signal.aborted) {
-                setPendingTurn(null);
                 await history.record({ ...entry, metrics, parts: parts.snapshot(active.aborted ? "stopped" : "failed"),
                     error: active.aborted ? "任务已停止。" : errorText(error) }, "finish");
             }
@@ -248,13 +241,10 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             for (const file of files) {
                 if (!file.type.startsWith("image/")) throw new Error("请选择参考图片");
                 const image = await ctx.images.store(file, signal, { thumbnail: true });
-                if (signal.aborted || !image.storageKey) {
-                    URL.revokeObjectURL(image.url);
-                    if (!signal.aborted) throw new Error("参考图片未保存");
-                    return;
-                }
-                urls.current.add(image.url);
-                setUploads(list => [...list, { id: crypto.randomUUID(), name: file.name, image: { storageKey: image.storageKey }, preview: image.url }]);
+                URL.revokeObjectURL(image.url);
+                if (signal.aborted) return;
+                if (!image.storageKey) throw new Error("参考图片未保存");
+                setUploads(list => [...list, { id: crypto.randomUUID(), name: file.name, mimeType: file.type, modelStorageKey: image.storageKey, source: "upload" }]);
             }
         } catch (error) { if (!signal.aborted) setReferenceError(errorText(error)); }
         finally { if (!signal.aborted) setUploading(false); }
@@ -281,12 +271,15 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
                 }
             }
         },
-        turns: pendingTurn ? [...turns, pendingTurn] : turns,
-        history, status, liveTurn, references, usage, outputTokensPerSecond: latestMetrics?.outputTokensPerSecond, contextTokens: storedContext?.tokens, contextWindow, uploading, referenceError, taskProgress, invalidateTask,
-        images: ctx.images, signal,
+        turns,
+        history, status, liveTurn, attachments, textReferences, usage, outputTokensPerSecond: latestMetrics?.outputTokensPerSecond, contextTokens: storedContext?.tokens, contextWindow, uploading, referenceError, taskProgress, invalidateTask,
+        images: ctx.images, readAttachmentFile: ctx.plugin.files.read, signal,
         async selectChat(id: string | null) {
             if (running.current || task.current?.state.plan || !await history.select(id)) return false;
             setPrompt("");
+            setUploads([]);
+            setHiddenUpstream([]);
+            setReferenceError("");
             setCompactNotice("");
             return true;
         },
@@ -303,10 +296,10 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             void start(text, false, signal).catch(() => {});
         },
         addFiles,
-        removeUpload(ref: Reference) {
+        removeAttachment(attachment: AgentAttachment) {
             if (running.current) return;
-            if (ref.preview) releasePreview(ref.preview);
-            setUploads(list => list.filter(item => item.id !== ref.id));
+            if (attachment.source === "upstream") setHiddenUpstream(keys => [...keys, attachmentDraftKey(attachment)]);
+            else setUploads(list => list.filter(item => item.id !== attachment.id));
         },
     };
 }

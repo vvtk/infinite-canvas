@@ -1,15 +1,14 @@
-import { ChevronDown, Wrench, FileText, History, Image, ImagePlus, MessageSquare, PanelRightClose, Plus, Trash2, X } from "lucide-react";
+import { ChevronDown, Wrench, FileText, History, ImagePlus, MessageSquare, PanelRightClose, Plus, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type Ref } from "react";
-import type { CanvasTheme } from "@infinite-canvas/plugin-sdk";
+import { savedAttachments, type CanvasTheme } from "@infinite-canvas/plugin-sdk";
 import { AgentComposer, AgentEmptyChat, AgentEmptyHistory, AgentHistoryRow, AgentPanelAction, AgentPanelTabs, AgentPrompt, AgentResizeHandle, AgentSend, AgentUsageBar, agentComposerModel, agentComposerToolbar, agentHistoryList } from "@infinite-canvas/plugin-sdk/ui/agent-panel";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@infinite-canvas/plugin-sdk/ui/collapsible";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
-import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@infinite-canvas/plugin-sdk/ui/dialog";
+import { AttachmentCard } from "@infinite-canvas/plugin-sdk/ui/agent-attachment";
 import { ModelPickerControl, modelOptionDisplay } from "@infinite-canvas/plugin-sdk/ui/model-picker";
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
 import { AgentModelSettingsPopover } from "@infinite-canvas/plugin-sdk/ui/agent-model-settings";
 import type { CadAgent } from "./use-cad-agent";
-import type { TurnImage } from "./use-cad-history";
 import { toolLabels, type CadToolTrace } from "./tool-trace";
 
 const toolStatus = { running: "执行中", done: "完成", failed: "失败", stopped: "已停止" };
@@ -41,44 +40,6 @@ const tabs = [
 ] as const;
 const suggestions = ["概括当前图纸的主要内容和图层", "检查当前图纸中的尺寸和布局", "按我的尺寸要求绘制一个矩形"];
 const dateFormat = new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeStyle: "medium" });
-function ReferenceImage({ name, src, size }: { name: string; src?: string; size: string }) {
-    const [failed, setFailed] = useState<string>();
-    if (!src || failed === src) return <span className={`flex items-center justify-center ${size}`} role="img" aria-label={`参考图不可用：${name}`} title={name}>
-        <Image className="size-5 opacity-60" aria-hidden />
-    </span>;
-    return <Dialog>
-        <DialogTrigger asChild><button type="button" className={`block overflow-hidden rounded-lg ${size}`} aria-label={`预览参考图：${name}`} title={name}>
-            <img className="size-full object-contain" src={src} alt="" onError={() => setFailed(src)} />
-        </button></DialogTrigger>
-        <DialogContent aria-describedby={undefined} onKeyDown={event => event.stopPropagation()}>
-            <DialogTitle className="truncate pr-8">{name}</DialogTitle>
-            <img className="mx-auto max-h-[70dvh] object-contain" src={src} alt={name} />
-        </DialogContent>
-    </Dialog>;
-}
-
-function SavedReferenceImage({ image, images, signal }: { image: TurnImage } & Pick<CadAgent, "images" | "signal">) {
-    const { name, storageKey } = image;
-    const [src, setSrc] = useState<string>();
-    useEffect(() => {
-        const controller = new AbortController();
-        const active = AbortSignal.any([signal, controller.signal]);
-        let url: string | undefined;
-        setSrc(undefined);
-        void (async () => {
-            const blob = await images.preview(storageKey, active) ?? await images.read(storageKey, undefined, active);
-            active.throwIfAborted();
-            url = URL.createObjectURL(blob);
-            setSrc(url);
-        })().catch(() => {});
-        return () => {
-            controller.abort();
-            if (url) URL.revokeObjectURL(url);
-        };
-    }, [images, signal, storageKey]);
-    return <ReferenceImage name={name} src={src} size="size-16" />;
-}
-
 export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, onResizingChange }: {
     agent: CadAgent; ready: boolean; theme: CanvasTheme; open: boolean; panelRef: Ref<HTMLElement>; onClose: () => void; onResizingChange: (resizing: boolean) => void;
 }) {
@@ -94,6 +55,7 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
     const modelOptions = new Map(agent.models.map(option => [option.value, modelOptionDisplay(option)] as const));
     const historyDisabled = Boolean(agent.taskProgress) || busy || agent.history.saving || !agent.history.ready || Boolean(agent.history.error);
     const uploadDisabled = !ready || busy || agent.uploading;
+    const attachmentAccess = { images: agent.images, readAttachmentFile: agent.readAttachmentFile, signal: agent.signal };
     const referenceInput = (files: File[]) => { if (!uploadDisabled) void agent.addFiles(files); };
 
     useEffect(() => { if (busy) setTab("chat"); }, [busy]);
@@ -142,9 +104,10 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
             </div> : <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-5 text-sm" aria-live="polite">
                 {agent.turns.map(turn => {
                     const parts = turn.parts ?? (turn.id === agent.liveTurn?.id ? agent.liveTurn.parts : undefined);
+                    const attachments = savedAttachments(turn);
                     return <div key={turn.id} className="space-y-2">
-                        {turn.images?.length ? <div className="ml-auto flex max-w-[85%] flex-wrap justify-end gap-2">
-                            {turn.images.map((image, index) => <SavedReferenceImage key={`${image.storageKey}:${index}`} image={image} images={agent.images} signal={agent.signal} />)}
+                        {attachments.length ? <div className="ml-auto flex max-w-[85%] flex-wrap justify-end gap-2">
+                            {attachments.map((attachment, index) => <AttachmentCard key={`${attachment.id}:${index}`} attachment={attachment} {...attachmentAccess} />)}
                         </div> : null}
                         <p className="ml-auto w-fit max-w-[85%] rounded-lg bg-secondary px-4 py-3 whitespace-pre-wrap wrap-anywhere leading-7 text-foreground">{turn.delegated && <span className="mb-1 block text-xs text-muted-foreground">画布 Agent 委派</span>}{turn.prompt}</p>
                         {parts ? parts.map((part, index) => part.kind === "tool"
@@ -196,15 +159,11 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
                     event.preventDefault();
                     referenceInput(files);
                 }}>
-                {agent.references.length > 0 && <div className="mb-2 flex max-h-24 flex-wrap items-center gap-2 overflow-y-auto p-1">
-                    {agent.references.map(reference => <div key={reference.id} className="relative" title={reference.text ?? reference.name}>
-                        {reference.preview ? <>
-                            <ReferenceImage name={reference.name} src={reference.preview} size="size-12" />
-                            <button type="button" disabled={busy} className="absolute -top-1 -right-1 rounded-full p-0.5" style={{ background: theme.toolbar.panel }} aria-label={`移除参考图：${reference.name}`} onClick={() => agent.removeUpload(reference)}><X className="size-3.5" /></button>
-                        </> : <span className="flex max-w-40 items-center gap-1 rounded-md border px-1.5 py-1 text-xs" style={{ borderColor: theme.node.stroke }}>
-                            {reference.image ? <Image className="size-3.5 shrink-0" /> : <FileText className="size-3.5 shrink-0" />}<span className="truncate">{reference.name}</span>
-                        </span>}
-                    </div>)}
+                {(agent.attachments.length > 0 || agent.textReferences.length > 0) && <div className="mb-2 flex max-h-24 flex-wrap items-center gap-2 overflow-y-auto p-1">
+                    {agent.attachments.map(attachment => <AttachmentCard key={attachment.id} attachment={attachment} {...attachmentAccess} disabled={busy} onRemove={() => agent.removeAttachment(attachment)} />)}
+                    {agent.textReferences.map(reference => <span key={reference.id} title={reference.text} className="flex max-w-40 items-center gap-1 rounded-md border px-1.5 py-1 text-xs" style={{ borderColor: theme.node.stroke }}>
+                        <FileText className="size-3.5 shrink-0" aria-hidden /><span className="truncate">{reference.title}</span>
+                    </span>)}
                 </div>}
                 <AgentPrompt readOnly={agent.history.saving} value={agent.prompt} onChange={event => agent.setPrompt(event.target.value)} onSend={agent.taskProgress ? agent.continueTask : agent.submit} />
                 <div className={agentComposerToolbar}>

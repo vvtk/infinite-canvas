@@ -30,7 +30,7 @@ function AttachmentThumbnail({ attachment, images, readAttachmentFile, signal }:
         : <ImageIcon className="size-[18px]" aria-hidden />;
 }
 
-export function AttachmentCard({ attachment, images, readAttachmentFile, signal, onRemove }: AttachmentImageAccess & { attachment: AgentAttachment; onRemove?: () => void }) {
+export function AttachmentCard({ attachment, images, readAttachmentFile, signal, onRemove, disabled }: AttachmentImageAccess & { attachment: AgentAttachment; onRemove?: () => void; disabled?: boolean }) {
     const source = attachment.source === "upload" ? "聊天上传" : attachment.source === "current" ? "当前模型" : "上游节点";
     const kind = attachment.mimeType.split("/")[0];
     const Icon = kind === "video" ? Video : kind === "audio" ? Music2 : FileIcon;
@@ -45,7 +45,8 @@ export function AttachmentCard({ attachment, images, readAttachmentFile, signal,
         </span>
         {onRemove && <button
             type="button"
-            className="flex size-4 items-center justify-center rounded-full border border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+            disabled={disabled}
+            className="flex size-4 items-center justify-center rounded-full border border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
             style={{ position: "absolute", top: 2, right: 2, zIndex: 1 }}
             aria-label={`移除附件：${attachment.name}`}
             onClick={event => {
@@ -56,4 +57,3 @@ export function AttachmentCard({ attachment, images, readAttachmentFile, signal,
         ><X className="size-3" aria-hidden /></button>}
     </div>;
 }
-
