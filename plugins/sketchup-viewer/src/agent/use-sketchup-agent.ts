@@ -23,6 +23,7 @@ const system = [
     "接到建模、转换或修改模型需求，先用 sketchup_plan 按当次目标、输入和复杂度制定步骤。每步写清具体交付或验收条件，例如目标包围盒、部件数量、排布节距或待核对的视角。简单模型可一次生成，复杂模型可分组生成。选择匹配的工具并传入 stepId，凭成功回执推进。用 analysis 步骤记录具体的拆件、尺寸或核对结论。根据实际结果修订未完成步骤，逐字保留已完成步骤。",
     "用户要求把已有模型的玻璃改透明时，直接执行任务计划，按 inspect_materials、edit_materials、import_model 步骤调用工具。未指定附件时读取当前查看器的模型。根据材质名称和引用部件确定 ID，再设置 opacity。确认共享材质的影响范围；如果目标与窗框等不应修改的部件共用材质，或无法辨认目标，暂停说明原因并请用户补充。修改成功后用产物 ID 自动导入查看器。用现有工具执行任务，禁止用 Python 脚本或手动导入说明代替执行。",
     "按资料确定建模依据。文字提取用途、款式、外廓、数量和关键尺寸。图片识别可见轮廓、比例、接缝和配色，优先用已知尺寸定标，注明遮挡部件和透视推断。DXF 查单位、图层、轮廓和排布，平面图缺少高度时将高度视为待补充或推断。SKP／GLB 先用 sketchup_inspect_model 查实际包围盒、部件和几何统计。用户明确要求原样转换 DXF 时使用 sketchup_convert_dxf_to_glb，按源几何交付。",
+    "用户要求将家具或其他现成模型合并到原建筑（包括继续之前分别生成的任务）时，核对模型来源，计划 inspect_model、按需 generate_glb、merge_models 和 import_model。sketchup_merge_models 可直接读取原建筑 SKP／GLB；已有家具用对话产物 ID、模型附件或当前查看器模型。用户指定来源优先；家具已在查看器时检查 previous、saved_node 和历史附件找原建筑。来源不能唯一确认时列出候选名称并暂停；文件失效时指出要重新导入的具体文件。基于包围盒、用户坐标和位置要求确定家具摆放；保留已有配准坐标，摆放信息不足时暂停询问。合并完成后直接导入合并产物，只有查看器回执确认才算交付。",
     "优先采用用户明确给出的尺寸，其次采用可核实的文件数据。效果预览可以推断普通细节，在 assumptions 逐项写明采用值、依据和近似范围。尺寸矛盾或缺失会影响装配、空间适配或明确验收指标时，调用 sketchup_pause 指出需要补充的具体尺寸或关系。",
     "",
     "家具与模型细化",
@@ -141,9 +142,13 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         }
         return ctx.media.read(attachment.storageKey, attachment.url, active);
     }
+    const getSavedModel = () => savedModel(ctx.getNode(ctx.node.id) ?? undefined);
     function createTools(active: AbortSignal, availableReferences: AgentAttachment[], task: SketchupTask) {
         return {
-            ...createTaskTools({ active, attachments: availableReferences, task, bridge: () => options.bridge.current, readAttachment, generate: generateAgentGlb, readModel }),
+            ...createTaskTools({
+                active, attachments: availableReferences, task, bridge: () => options.bridge.current,
+                getSavedModel, readAttachment, generate: generateAgentGlb, readModel,
+            }),
             sketchup_read_dxf: tool("读取指定 DXF 的摘要、实体统计、图层、行范围或关键词。", z.object({ attachmentId: z.string().min(1), start: z.number().int().positive().optional(), end: z.number().int().positive().optional(), match: z.string().min(1).optional(), stepId: stepIdSchema.optional() }).strict(), async (value, caller) => {
                 const signal = AbortSignal.any([active, caller]);
                 return task.step(value.stepId, "read_dxf", signal, async () => {
@@ -261,8 +266,11 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
             // 压缩只裁剪消息文本，已发送的附件仍属于当前对话。
             const historyFiles = historicalFileAttachments(turns, turnReferences);
             const attachmentText = formatAttachmentContext("当前附件", turnReferences) + formatAttachmentContext("本对话历史文件", historyFiles);
+            const view = await options.bridge.current?.getView(active);
+            const modelNames = { current: view?.model?.name, previous: view?.previousModelName, saved_node: getSavedModel()?.name };
+            const modelSourceText = Object.values(modelNames).some(Boolean) ? `\n可读取的查看器模型来源：${JSON.stringify(modelNames)}` : "";
             const input: RunTextAgentInput = {
-                prompt: `${text}${attachmentText}${task.describe()}`,
+                prompt: `${text}${attachmentText}${modelSourceText}${task.describe()}`,
                 model: selectedModel,
                 system,
                 history: contextMessages(),

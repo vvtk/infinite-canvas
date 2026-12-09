@@ -3,12 +3,13 @@ import type { Tool } from "../viewer/viewport";
 
 export type ViewerState = {
     model: { name: string; mimeType: string; pending: boolean } | null;
+    previousModelName?: string;
     view: { camera: SavedView["camera"]; display: DisplayState; selection: string | null; tool: Tool } | null;
 };
 
 export type ViewerBridge = {
     getView(signal: AbortSignal): Promise<ViewerState>;
-    readCurrentGlb(signal: AbortSignal): Promise<{ name: string; bytes: ArrayBuffer }>;
+    readGlb(source: "current" | "previous", signal: AbortSignal): Promise<{ name: string; bytes: ArrayBuffer }>;
     importModel(file: File, signal: AbortSignal, preset?: "top"): Promise<ViewerState>;
     setView(input: {
         preset?: "front" | "back" | "left" | "right" | "top" | "fit";

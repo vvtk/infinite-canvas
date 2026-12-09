@@ -3,10 +3,14 @@ import { NoSketchUpFacesError, writeSketchUp, type SketchUpExport } from "./writ
 
 import { loadRecipeTextures } from "../agent/material-images";
 import { buildDxfModel } from "../agent/dxf-model";
+import { mergeAgentGlb, type MergeModel, type MergeAddition } from "../agent/merge-models";
 import { buildRecipe, exportAgentGlb } from "../agent/model-geometry";
 import { convertDxfSchema, generateSchema, type ModelRecipe } from "../agent/model-recipe";
 
-export type AgentModelRequest = { format: "agent-model"; recipe: ModelRecipe } | { format: "agent-dxf"; file: Blob; millimetersPerUnit?: number };
+export type AgentModelRequest =
+    | { format: "agent-model"; recipe: ModelRecipe }
+    | { format: "agent-dxf"; file: Blob; millimetersPerUnit?: number }
+    | { format: "agent-merge"; base: MergeModel; additions: MergeAddition[] };
 export type AgentModelResult = Awaited<ReturnType<typeof exportAgentGlb>> & {
     planar?: boolean;
     skipped?: Record<string, number>;
@@ -32,6 +36,11 @@ self.onmessage = async ({ data: request }: MessageEvent<ConversionRequest | Agen
             self.postMessage({ ...output, ...details }, { transfer: [output.bytes] });
             return;
         }
+        if (request.format === "agent-merge") {
+            const output = await mergeAgentGlb(request.base, request.additions);
+            self.postMessage({ ...output, assumptions: [] }, { transfer: [output.bytes] });
+            return;
+        }
         let output: Uint8Array;
         if (request.format === "skp") {
             output = await writeSketchUp(request.model);
@@ -46,7 +55,7 @@ self.onmessage = async ({ data: request }: MessageEvent<ConversionRequest | Agen
         const bytes = output.byteOffset === 0 && output.byteLength === output.buffer.byteLength ? output.buffer : output.slice().buffer;
         self.postMessage({ bytes }, { transfer: [bytes as ArrayBuffer] });
     } catch (error) {
-        if (request.format === "agent-model" || request.format === "agent-dxf") {
+        if (request.format === "agent-model" || request.format === "agent-dxf" || request.format === "agent-merge") {
             self.postMessage({ error: error instanceof Error ? error.message : "生成 GLB 失败。" });
             return;
         }

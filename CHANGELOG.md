@@ -2,6 +2,7 @@
 
 ## Unreleased
 
++ [修复] SketchUp Agent 可取回原建筑 SKP／GLB，与已生成家具合并后自动打开查看器。
 + [新增] SketchUp Agent 可读取现有模型的材质，修改玻璃透明度后自动生成 GLB 并导入查看器。
 + [修复] SketchUp Agent 正确显示上游图片缩略图和视频、音频及文件图标，并在聊天历史中保留发送时的附件。
 

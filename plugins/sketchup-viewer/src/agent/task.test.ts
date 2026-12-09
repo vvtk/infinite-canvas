@@ -12,16 +12,25 @@ const part = { id: "seat", name: "座面", shape: "box", size: [500, 50, 500] };
 const dxf: AgentAttachment = { id: "upload:history", name: "cinema-seat-row.dxf", mimeType: "application/dxf", source: "upload", storageKey: "history" };
 const skp: AgentAttachment = { ...dxf, id: "upload:reference", name: "seat.skp", storageKey: "reference" };
 
-function fixture(options: { fail?: boolean; abort?: AbortController; model?: ArrayBuffer } = {}) {
+function fixture(options: {
+    fail?: boolean;
+    abort?: AbortController;
+    model?: ArrayBuffer;
+    previous?: ArrayBuffer;
+    saved?: ArrayBuffer;
+    history?: ArrayBuffer;
+} = {}) {
     const task = createSketchupTask(() => {});
     const attempts: { name: string; preset?: "top" }[] = [];
     const bytes = new ArrayBuffer(12);
     const generated: string[][] = [];
+    const merges: Array<{ base: string; additions: string[] }> = [];
     let scene = "原模型.glb";
     const bridge = {
-        async readCurrentGlb(signal) {
+        async readGlb(source, signal) {
             signal.throwIfAborted();
-            assert.ok(options.model);
+            if (source === "previous" && options.previous) return { name: "原建筑.skp", bytes: options.previous };
+            if (!options.model) throw new Error("当前模型无法读取");
             return { name: scene, bytes: options.model };
         },
         async importModel(file, signal, preset) {
@@ -38,26 +47,35 @@ function fixture(options: { fail?: boolean; abort?: AbortController; model?: Arr
                 },
             };
         },
-    } satisfies Pick<ViewerBridge, "importModel" | "readCurrentGlb"> as ViewerBridge;
+    } satisfies Pick<ViewerBridge, "importModel" | "readGlb"> as ViewerBridge;
     const tools = createTaskTools({
         task, active: options.abort?.signal ?? active, bridge: () => bridge, attachments: [dxf, skp],
-        readAttachment: async reference => { assert.equal(reference.storageKey, dxf.storageKey); return new Blob([bytes]); },
-        readModel: async () => { throw new Error("未提供参考模型"); },
+        getSavedModel: () => ({ name: "节点建筑.skp", storageKey: "saved" }),
+        readAttachment: async reference => {
+            if (reference.storageKey === dxf.storageKey) return new Blob([bytes]);
+            if (reference.storageKey === skp.storageKey && options.history) return new Blob([options.history]);
+            if (reference.storageKey === "saved" && options.saved) return new Blob([options.saved]);
+            throw new Error("附件已失效");
+        },
+        readModel: async file => file.arrayBuffer(),
         generate: async (request, signal) => {
             if (options.abort) {
                 options.abort.abort(new Error("停止转换"));
                 signal.throwIfAborted();
             }
+            if (request.format === "agent-merge") {
+                merges.push({ base: request.base.name, additions: request.additions.map(model => model.name) });
+            }
             const ids = request.format === "agent-model" ? request.recipe.parts.map(({ id }) => id) : [];
             generated.push(ids);
-            return { bytes, stats: { unit: "m", dimensions: [0.5, 0, 0.5], meshes: 0, lineSegments: 1, parts: [], triangles: 0 }, assumptions: [], planar: request.format === "agent-dxf" };
+            return { bytes, stats: { unit: "m", dimensions: [0.5, 0, 0.5], bounds: { min: [0, 0, 0], max: [0.5, 0, 0.5] }, meshes: 0, lineSegments: 1, parts: [], triangles: 0 }, assumptions: [], planar: request.format === "agent-dxf" };
         },
     });
     async function call(name: keyof typeof tools, input: unknown) {
         const definition = tools[name];
         return definition.execute(definition.inputSchema.parse(input), active);
     }
-    return { task, bridge, attempts, generated, call, currentScene: () => scene };
+    return { task, bridge, attempts, generated, merges, call, currentScene: () => scene };
 }
 
 function getArtifactId(result: Awaited<ReturnType<ReturnType<typeof fixture>["call"]>>) {
@@ -150,4 +168,67 @@ test("修改当前模型的玻璃材质后可在同一任务自动导入修订 G
     assert.ok((await call("sketchup_import_model", { stepId: "view", artifactId })).ok);
     assert.equal(task.snapshot()?.done, true);
     assert.equal(currentScene(), "原模型 · 材质修订.glb");
+});
+
+
+test("已完成任务的家具可跨任务复用，家具已打开时从上一份建筑合并", async () => {
+    const { call, task, merges, currentScene } = fixture({ previous: new ArrayBuffer(12) });
+    const generate = makeStep("build", "generate_glb");
+    const view = makeStep("view", "import_model");
+    assert.ok((await call("sketchup_plan", { goal: "生成座面", steps: [generate, view] })).ok);
+    const furniture = getArtifactId(await call("sketchup_generate_glb", { stepId: generate.id, name: "座面", parts: [part], assumptions: [] }));
+    assert.ok((await call("sketchup_import_model", { stepId: view.id, artifactId: furniture })).ok);
+    assert.equal(currentScene(), "座面.glb");
+    assert.ok(task.describe().includes(furniture));
+
+    const merge = makeStep("merge", "merge_models");
+    assert.ok((await call("sketchup_plan", { goal: "把座面放回原建筑", steps: [merge, view] })).ok);
+    const combined = getArtifactId(await call("sketchup_merge_models", {
+        stepId: merge.id, base: { type: "previous" }, additions: [{ source: { type: "artifact", artifactId: furniture } }],
+    }));
+    assert.deepEqual(merges, [{ base: "原建筑.skp", additions: ["座面.glb"] }]);
+    assert.equal((await call("sketchup_import_model", { stepId: view.id, artifactId: furniture })).ok, false);
+    assert.equal(task.snapshot()?.done, false);
+    assert.ok((await call("sketchup_import_model", { stepId: view.id, artifactId: combined })).ok);
+    assert.equal(currentScene(), "原建筑 · 合并.glb");
+    assert.equal(task.snapshot()?.done, true);
+});
+
+test("可从节点保存件、历史 SKP 和当前查看器合并，导入失败时重试同一 GLB", async () => {
+    const model = new ArrayBuffer(12);
+    const { call, task, bridge, merges, attempts, currentScene } = fixture({ fail: true, model, saved: model, history: model });
+    const steps = [makeStep("merge", "merge_models"), makeStep("view", "import_model")];
+    assert.ok((await call("sketchup_plan", { goal: "合并历史与当前模型", steps })).ok);
+    const artifactId = getArtifactId(await call("sketchup_merge_models", {
+        stepId: "merge", base: { type: "saved_node" }, additions: [
+            { source: { type: "attachment", attachmentId: skp.id }, translationMm: [10, 20, 30] },
+            { source: { type: "current" }, rotationYDeg: 90 },
+        ],
+    }));
+    assert.deepEqual(merges, [{ base: "节点建筑.skp", additions: ["seat.skp", "原模型.glb"] }]);
+    assert.equal((await call("sketchup_import_model", { stepId: "view", artifactId })).ok, false);
+    assert.equal(task.snapshot()?.done, false);
+    assert.equal(currentScene(), "原模型.glb");
+    assert.deepEqual(task.snapshot()?.retry, { artifactId, stepId: "view" });
+    assert.ok((await importArtifact(task, bridge, artifactId, "view", active)).ok);
+    assert.deepEqual(attempts.map(item => item.name), ["节点建筑 · 合并.glb", "节点建筑 · 合并.glb"]);
+    assert.equal(merges.length, 1);
+    assert.equal(task.snapshot()?.done, true);
+});
+
+test("合并遇到失效来源或停止时保留当前场景", async () => {
+    const model = new ArrayBuffer(12);
+    const steps = [makeStep("merge", "merge_models"), makeStep("view", "import_model")];
+    const input = { stepId: "merge", base: { type: "saved_node" }, additions: [{ source: { type: "current" } }] };
+    const missing = fixture({ model });
+    assert.ok((await missing.call("sketchup_plan", { goal: "合并失效文件", steps })).ok);
+    assert.deepEqual(await missing.call("sketchup_merge_models", input), { ok: false, error: "无法读取「节点建筑.skp」：附件已失效" });
+    assert.equal(missing.merges.length, 0);
+    assert.equal(missing.currentScene(), "原模型.glb");
+    const stopped = fixture({ model, saved: model, abort: new AbortController() });
+    assert.ok((await stopped.call("sketchup_plan", { goal: "停止合并", steps })).ok);
+    await assert.rejects(stopped.call("sketchup_merge_models", input), /停止转换/);
+    assert.deepEqual(stopped.task.snapshot()?.completed, {});
+    assert.deepEqual(stopped.attempts, []);
+    assert.equal(stopped.currentScene(), "原模型.glb");
 });

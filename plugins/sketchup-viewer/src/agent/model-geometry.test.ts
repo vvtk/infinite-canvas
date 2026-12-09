@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Mesh, MeshStandardMaterial, Texture } from "three";
+import { Box3, BoxGeometry, Group, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, Texture, Vector3 } from "three";
 import { editGlbOpacity, inspectGlbMaterials } from "./glb-materials";
 import { buildDxfModel } from "./dxf-model";
 import { buildRecipe, exportAgentGlb } from "./model-geometry";
+import { mergeAgentGlb } from "./merge-models";
 import { modelStats } from "./model-stats";
 import { createSketchupTask } from "./task";
 import { createTaskTools } from "./task-tools";
@@ -73,6 +74,7 @@ test("参数化 GLB 可重新加载并保留部件、重复和米制尺寸", asy
         const files = ["glb", "skp"].map(format => ({ id: format, name: `旧座椅.${format}`, storageKey: format, source: "upload", mimeType: "application/octet-stream" } satisfies AgentAttachment));
         const tools = createTaskTools({
             active: signal, task: createSketchupTask(() => {}), attachments: files, bridge: () => null,
+            getSavedModel: () => null,
             readAttachment: async attachment => new Blob([attachment.id === "glb" ? bytes : new Uint8Array([1])]),
             readModel: async (file, name) => name.endsWith(".skp") ? bytes : file.arrayBuffer(),
             generate: async () => { throw new Error("统计参考模型不应生成文件"); },
@@ -88,6 +90,7 @@ test("内置材质可按关键词查找，贴图按部件表面尺寸和角度�
     const signal = new AbortController().signal;
     const tools = createTaskTools({
         active: signal, task: createSketchupTask(() => {}), attachments: [], bridge: () => null,
+        getSavedModel: () => null,
         readAttachment: async () => { throw new Error("搜索不读取附件"); },
         readModel: async () => { throw new Error("搜索不读取模型"); },
         generate: async () => { throw new Error("搜索不生成文件"); },
@@ -169,4 +172,54 @@ test("DXF 弧线和三维面保留空间坐标", () => {
 test("缺少 SEQEND 的旧式 DXF 多段线会报错", () => {
     const bytes = dxf(0, "SECTION", 2, "ENTITIES", 0, "POLYLINE", 70, 0, 0, "VERTEX", 10, 0, 20, 0, 0, "ENDSEC");
     assert.throws(() => buildDxfModel(bytes), /SEQEND/);
+});
+
+
+test("合并 GLB 回载后保留建筑坐标、家具摆放、层级和透明玻璃实例", async t => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, "FileReader");
+    Object.defineProperty(globalThis, "FileReader", { configurable: true, value: TestFileReader });
+    t.after(() => {
+        if (original) Object.defineProperty(globalThis, "FileReader", original);
+        else Reflect.deleteProperty(globalThis, "FileReader");
+    });
+
+    const building = new Group();
+    const floor = new Mesh(new BoxGeometry(3, 0.2, 2), new MeshStandardMaterial());
+    floor.name = "原建筑地板";
+    floor.position.set(2, 0.1, 0);
+    const windows = new InstancedMesh(new BoxGeometry(0.5, 1, 0.04), new MeshStandardMaterial({ transparent: true, opacity: 0.25 }), 2);
+    windows.name = "玻璃窗";
+    windows.setMatrixAt(0, new Matrix4().makeTranslation(1, 1, 1));
+    windows.setMatrixAt(1, new Matrix4().makeTranslation(2, 1, 1));
+    building.add(floor, windows);
+    const base = await exportAgentGlb(building);
+    const chair = new Mesh(new BoxGeometry(0.5, 0.2, 1), new MeshStandardMaterial());
+    chair.name = "座椅";
+    chair.position.set(1, 0.1, 0);
+    const furniture = await exportAgentGlb(new Group().add(chair));
+
+    const merged = await mergeAgentGlb({ name: "原建筑.skp", bytes: base.bytes }, [{
+        name: "家具.glb", bytes: furniture.bytes, translationMm: [4000, 0, 2000], rotationYDeg: 90,
+    }]);
+    const { scene } = await loadLocalGlb(merged.bytes);
+    try {
+        assert.equal(merged.stats.meshes, 4);
+        assert.equal(modelStats(scene).triangles, merged.stats.triangles);
+        const baseGroup = scene.getObjectByName("原建筑skp");
+        const reloadedFloor = scene.getObjectByName("原建筑地板");
+        const reloadedChair = scene.getObjectByName("座椅");
+        const reloadedWindows = scene.getObjectByName("玻璃窗");
+        assert.ok(baseGroup && reloadedFloor && reloadedChair);
+        assert.equal(baseGroup.getObjectByName("原建筑地板"), reloadedFloor);
+        assert.deepEqual(reloadedFloor.getWorldPosition(new Vector3()).toArray(), [2, 0.1, 0]);
+        const chairBounds = new Box3().setFromObject(reloadedChair);
+        assert.ok(chairBounds.getCenter(new Vector3()).distanceTo(new Vector3(4, 0.1, 1)) < 1e-6);
+        assert.ok(chairBounds.getSize(new Vector3()).distanceTo(new Vector3(1, 0.2, 0.5)) < 1e-6);
+        assert.ok(reloadedWindows instanceof InstancedMesh && reloadedWindows.material instanceof MeshStandardMaterial);
+        assert.equal(reloadedWindows.count, 2);
+        assert.equal(reloadedWindows.material.transparent, true);
+        assert.equal(reloadedWindows.material.opacity, 0.25);
+        assert.equal(inspectGlbMaterials(base.bytes).find(material => material.alphaMode === "BLEND")?.opacity, 0.25);
+    } finally { disposeModel(scene); }
+    await assert.rejects(mergeAgentGlb({ name: "损坏建筑.glb", bytes: new ArrayBuffer(12) }, []), /无法合并「损坏建筑\.glb」/);
 });

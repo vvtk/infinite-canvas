@@ -60,6 +60,7 @@ export function Viewer({ ctx, request, scope, agent, bridgeRef, onReadyChange }:
     const [replacement, setReplacement] = useState<File | null>(null);
     const [source, setSource] = useState<Source | null>(null);
     const activeSource = useRef<Source | null>(null);
+    const previousSource = useRef<Source | null>(null);
     const busyLock = useRef(false);
     const focusToggle = useRef(false);
     const needsSave = Boolean(source && (dirty || !hasThumbnail));
@@ -101,6 +102,7 @@ export function Viewer({ ctx, request, scope, agent, bridgeRef, onReadyChange }:
         current.setTool("orbit");
         if (saved) current.setCamera(saved.camera); else current.fit(preset);
         current.setDisplay(presentation);
+        previousSource.current = activeSource.current;
         activeSource.current = { name: next.name, slot: next.slot, original: file, pending: !saved, convertedGlb: isGlb(next.name) ? undefined : glb };
         setSource(activeSource.current);
         setHasThumbnail(savedThumbnail);
@@ -166,6 +168,7 @@ export function Viewer({ ctx, request, scope, agent, bridgeRef, onReadyChange }:
             const model = activeSource.current;
             return {
                 model: model ? { name: model.name, mimeType: isGlb(model.name) ? "model/gltf-binary" : "application/octet-stream", pending: model.pending } : null,
+                previousModelName: previousSource.current?.name,
                 view: model ? viewport.current?.getState() ?? null : null,
             };
         };
@@ -174,16 +177,22 @@ export function Viewer({ ctx, request, scope, agent, bridgeRef, onReadyChange }:
                 signal.throwIfAborted();
                 return getState();
             },
-            async readCurrentGlb(signal) {
+            async readGlb(source, signal) {
                 const active = AbortSignal.any([signal, session.current!]);
                 active.throwIfAborted();
                 if (busyLock.current) throw new Error("查看器正在执行其他操作");
-                const model = activeSource.current;
-                if (!model) throw new Error("请先打开或上传模型。");
-                const bytes = model.convertedGlb ?? await readModel(model.original, model.name, active);
-                active.throwIfAborted();
-                if (activeSource.current !== model) throw new Error("当前模型已切换，请重新读取材质。");
-                return { name: model.name, bytes };
+                const selected = source === "current" ? activeSource : previousSource;
+                const model = selected.current;
+                if (!model) throw new Error(source === "current" ? "请先打开或上传模型。" : "本次打开查看器后没有可取回的上一份模型。请重新导入原模型。");
+                try {
+                    const bytes = model.convertedGlb ?? await readModel(model.original, model.name, active);
+                    active.throwIfAborted();
+                    if (selected.current !== model) throw new Error("模型已切换，请重新选择来源。");
+                    return { name: model.name, bytes };
+                } catch (error) {
+                    active.throwIfAborted();
+                    throw new Error(`无法读取「${model.name}」：${error instanceof Error ? error.message : String(error)}`);
+                }
             },
             async importModel(file, signal, preset) {
                 signal.throwIfAborted();

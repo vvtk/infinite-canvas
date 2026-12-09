@@ -21,5 +21,8 @@ export function modelStats(root: Object3D) {
             lineSegments += "isLineSegments" in object ? Math.floor(count / 2) : Math.max(0, count - 1) + Number("isLineLoop" in object);
         }
     });
-    return { unit: "m", dimensions, meshes, triangles, lineSegments, parts: [...parts] };
+    return {
+        unit: "m", dimensions, bounds: { min: bounds.min.toArray(), max: bounds.max.toArray() },
+        meshes, triangles, lineSegments, parts: [...parts],
+    };
 }

@@ -4,7 +4,7 @@ import type { ModelRecipe } from "./model-recipe";
 import { summarizeOutput } from "./tool-trace";
 
 const id = z.string().trim().min(1);
-const operation = z.enum(["analysis", "read_dxf", "inspect_model", "inspect_materials", "edit_materials", "search_materials", "generate_glb", "convert_dxf_to_glb", "import_model", "get_view", "set_view", "capture_view"]);
+const operation = z.enum(["analysis", "read_dxf", "inspect_model", "inspect_materials", "edit_materials", "search_materials", "generate_glb", "convert_dxf_to_glb", "merge_models", "import_model", "get_view", "set_view", "capture_view"]);
 export const planSchema = z.object({
     goal: id,
     steps: z.array(z.object({ id, title: id, expected: id, operation }).strict()).min(1),
@@ -46,13 +46,17 @@ export function createSketchupTask(onChange: () => void) {
             if (state && !state.done && !state.reason) publish({ ...state, reason });
         },
         describe() {
-            if (!state || state.done) return "";
-            return `\n当前未完成任务：${JSON.stringify(state)}\n已完成步骤的工具回执：${JSON.stringify(Object.fromEntries(receipts))}\n当前任务可用生成产物：${JSON.stringify([...artifacts].map(([artifactId, { file, recipe }]) => ({ artifactId, name: file.name, ...(recipe ? { partIds: recipe.parts.map(({ id }) => id) } : {}) })))}`;
+            const progress = state && !state.done
+                ? `\n当前未完成任务：${JSON.stringify(state)}\n已完成步骤的工具回执：${JSON.stringify(Object.fromEntries(receipts))}` : "";
+            const available = [...artifacts].map(([artifactId, { file, recipe }]) => ({
+                artifactId, name: file.name, ...(recipe ? { partIds: recipe.parts.map(({ id }) => id) } : {}),
+            }));
+            return progress + (available.length ? `\n本对话可用生成产物：${JSON.stringify(available)}` : "");
         },
         plan(input: Plan): Result {
             if (state?.running || pausedThisRun) return fail("当前步骤尚未结束，暂不能修改计划。");
             if (new Set(input.steps.map(step => step.id)).size !== input.steps.length) return fail("计划步骤 ID 不能重复。");
-            const lastBuild = input.steps.findLastIndex(step => step.operation === "generate_glb" || step.operation === "convert_dxf_to_glb" || step.operation === "edit_materials");
+            const lastBuild = input.steps.findLastIndex(step => step.operation === "generate_glb" || step.operation === "convert_dxf_to_glb" || step.operation === "edit_materials" || step.operation === "merge_models");
             if (lastBuild < 0 || input.steps.findLastIndex(step => step.operation === "import_model") <= lastBuild) {
                 return fail("计划需包含生成或修改 GLB 的步骤，以及使用该产物的导入步骤。");
             }
@@ -63,7 +67,6 @@ export function createSketchupTask(onChange: () => void) {
             }
             if (!prior) {
                 imported = false;
-                artifacts.clear();
                 receipts.clear();
             }
             const completed = prior?.completed ?? {};
@@ -95,7 +98,10 @@ export function createSketchupTask(onChange: () => void) {
             if (!state || !current || current.id !== stepId || current.operation !== operation) {
                 return fail(current ? `当前步骤为 ${current.id}，对应操作为 ${current.operation}。` : "请先登记有效的任务计划。");
             }
-            if (operation === "import_model" && (!artifactId || !artifacts.has(artifactId))) return fail("任务导入步骤必须使用当前任务生成的产物 ID。");
+            if (operation === "import_model" && (!artifactId || !artifacts.has(artifactId) ||
+                ![...receipts.values()].some(result => result.artifactId === artifactId))) {
+                return fail("任务导入步骤必须使用当前任务生成的产物 ID。");
+            }
             publish({ ...state, reason: undefined, paused: undefined, retry: undefined, running: stepId });
             let result: Result;
             try {

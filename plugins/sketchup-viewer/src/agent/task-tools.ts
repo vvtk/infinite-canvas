@@ -1,5 +1,6 @@
 import type { TextAgentTool, TextAgentToolResult } from "@infinite-canvas/plugin-sdk";
 import { z } from "zod";
+import type { savedModel } from "../nodes/model-resource";
 import { isModelFile } from "../viewer/model-format";
 import type { generateAgentGlb, readModel } from "../viewer/parse-model";
 import { disposeModel, loadLocalGlb } from "../viewer/local-model";
@@ -9,6 +10,7 @@ import { resolveAttachment } from "./attachments";
 import type { AgentAttachment } from "./history";
 import { convertDxfSchema, generateSchema, type ModelRecipe } from "./model-recipe";
 import { materials, searchMaterials } from "./material-library";
+import type { MergeAddition } from "./merge-models";
 import { modelStats } from "./model-stats";
 import { analysisSchema, pauseSchema, planSchema, stepIdSchema, type SketchupTask } from "./task";
 import type { ViewerBridge } from "./viewer-bridge";
@@ -32,8 +34,23 @@ const materialSource = z.discriminatedUnion("type", [
     z.object({ type: z.literal("attachment"), attachmentId: stepIdSchema }).strict(),
 ]);
 
+const modelSource = z.discriminatedUnion("type", [
+    ...materialSource.options,
+    z.object({ type: z.literal("previous") }).strict(),
+    z.object({ type: z.literal("saved_node") }).strict(),
+    z.object({ type: z.literal("artifact"), artifactId: stepIdSchema }).strict(),
+]);
+
+const coordinate = z.number().finite();
+const addition = z.object({
+    source: modelSource,
+    translationMm: z.tuple([coordinate, coordinate, coordinate]).optional(),
+    rotationYDeg: coordinate.optional(),
+}).strict();
+
 type Environment = {
     active: AbortSignal;
+    getSavedModel: () => ReturnType<typeof savedModel>;
     task: SketchupTask;
     attachments: AgentAttachment[];
     bridge: () => ViewerBridge | null;
@@ -42,7 +59,7 @@ type Environment = {
     readAttachment: (attachment: AgentAttachment, signal: AbortSignal) => Promise<Blob>;
 };
 
-export function createTaskTools({ active, task, attachments, bridge, readAttachment, generate, readModel }: Environment) {
+export function createTaskTools({ active, task, attachments, bridge, getSavedModel, readAttachment, generate, readModel }: Environment) {
     const combined = (caller: AbortSignal) => AbortSignal.any([active, caller]);
     const attachment = (id: string) => resolveAttachment(id, attachments);
     function storeGlb(bytes: ArrayBuffer, name: string, details: { planar?: boolean; recipe?: ModelRecipe } = {}) {
@@ -51,16 +68,34 @@ export function createTaskTools({ active, task, attachments, bridge, readAttachm
         const artifactId = task.store({ file, ...details });
         return { artifactId, name: file.name };
     }
-    async function readMaterialSource(source: z.infer<typeof materialSource>, signal: AbortSignal) {
-        if (source.type === "current") {
+    async function readModelSource(source: z.infer<typeof modelSource>, signal: AbortSignal) {
+        signal.throwIfAborted();
+        if (source.type === "current" || source.type === "previous") {
             const viewer = bridge();
             if (!viewer) throw new Error("查看器尚未准备好。");
-            return viewer.readCurrentGlb(signal);
+            return viewer.readGlb(source.type, signal);
         }
-        const reference = attachment(source.attachmentId);
-        if (!isModelFile(reference.name)) throw new Error("请选择 .skp 或 .glb 模型附件。");
-        const bytes = await readModel(await readAttachment(reference, signal), reference.name, signal);
-        return { name: reference.name, bytes };
+        if (source.type === "artifact") {
+            const { file } = task.artifact(source.artifactId);
+            const bytes = await readModel(file, file.name, signal);
+            return { name: file.name, bytes };
+        }
+        let reference: AgentAttachment;
+        if (source.type === "attachment") {
+            reference = attachment(source.attachmentId);
+        } else {
+            const saved = getSavedModel();
+            if (!saved) throw new Error("当前节点没有已保存的模型。请重新导入原建筑的 SKP 或 GLB。");
+            reference = { ...saved, id: "saved_node", mimeType: "application/octet-stream", source: "current" };
+        }
+        if (!isModelFile(reference.name)) throw new Error(`「${reference.name}」不是 SKP 或 GLB 模型。`);
+        try {
+            const bytes = await readModel(await readAttachment(reference, signal), reference.name, signal);
+            return { name: reference.name, bytes };
+        } catch (error) {
+            signal.throwIfAborted();
+            throw new Error(`无法读取「${reference.name}」：${error instanceof Error ? error.message : String(error)}`);
+        }
     }
     function saveArtifact(output: AgentModelResult, name: string, recipe?: ModelRecipe): TextAgentToolResult {
         const artifact = storeGlb(output.bytes, name, { planar: output.planar, recipe });
@@ -86,23 +121,30 @@ export function createTaskTools({ active, task, attachments, bridge, readAttachm
             combined(caller).throwIfAborted();
             return task.pause(reason);
         }),
-        sketchup_inspect_model: sketchupTool("读取参考 SKP／GLB 场景的米制 XYZ 包围盒尺寸、部件名称、实例和几何统计。", z.object({ attachmentId: stepId, stepId: stepId.optional() }).strict(), async (input, caller) => {
+        sketchup_inspect_model: sketchupTool("查看任一可用模型的 XYZ 包围盒坐标和尺寸（米）、部件和几何统计。source.type 为 current、previous、saved_node、attachment 或 artifact。附件也可直接传 attachmentId。", z.object({
+            source: modelSource.optional(), attachmentId: stepId.optional(), stepId: stepId.optional(),
+        }).strict(), async (input, caller) => {
             const signal = combined(caller);
             return task.step(input.stepId, "inspect_model", signal, async () => {
-                const reference = attachment(input.attachmentId);
-                if (!isModelFile(reference.name)) return { ok: false, error: "请选择 .skp 或 .glb 模型附件。" };
-                const bytes = await readModel(await readAttachment(reference, signal), reference.name, signal);
-                const { scene } = await loadLocalGlb(bytes);
+                if (Boolean(input.source) === Boolean(input.attachmentId)) return { ok: false, error: "请指定一个模型来源。" };
+                const source = input.source ?? { type: "attachment", attachmentId: input.attachmentId! };
+                const { name, bytes } = await readModelSource(source, signal);
                 try {
+                    const { scene } = await loadLocalGlb(bytes);
+                    try {
+                        signal.throwIfAborted();
+                        return { ok: true, result: { name, ...modelStats(scene) } };
+                    } finally { disposeModel(scene); }
+                } catch (error) {
                     signal.throwIfAborted();
-                    return { ok: true, result: { name: reference.name, ...modelStats(scene) } };
-                } finally { disposeModel(scene); }
+                    return { ok: false, error: `无法检查「${name}」：${error instanceof Error ? error.message : String(error)}` };
+                }
             }, "已读取参考模型的尺寸和几何统计");
         }),
         sketchup_inspect_materials: sketchupTool("读取当前查看器模型或指定 SKP／GLB 附件的材质 ID、名称、不透明度、透明模式及引用它的网格和节点。修改已有模型的玻璃前先调用此工具。", z.object({ source: materialSource, stepId: stepId.optional() }).strict(), async (input, caller) => {
             const signal = combined(caller);
             return task.step(input.stepId, "inspect_materials", signal, async () => {
-                const { name, bytes } = await readMaterialSource(input.source, signal);
+                const { name, bytes } = await readModelSource(input.source, signal);
                 signal.throwIfAborted();
                 return { ok: true, result: { name, materials: inspectGlbMaterials(bytes) } };
             }, "已读取模型材质");
@@ -114,7 +156,7 @@ export function createTaskTools({ active, task, attachments, bridge, readAttachm
         }).strict(), async (input, caller) => {
             const signal = combined(caller);
             return task.step(input.stepId, "edit_materials", signal, async () => {
-                const { name, bytes } = await readMaterialSource(input.source, signal);
+                const { name, bytes } = await readModelSource(input.source, signal);
                 signal.throwIfAborted();
                 const result = editGlbOpacity(bytes, input.changes);
                 const ids = new Set(input.changes.map(change => change.id));
@@ -153,6 +195,26 @@ export function createTaskTools({ active, task, attachments, bridge, readAttachm
                 signal.throwIfAborted();
                 return saveArtifact(output, input.name ?? reference.name.replace(/\.dxf$/i, ""));
             }, "已转换 DXF 并生成 GLB");
+        }),
+        sketchup_merge_models: sketchupTool("将已有 SKP／GLB 原模型和家具等追加模型合并为一个静态 GLB。base 保持坐标，additions 可按 XYZ 毫米平移（translationMm），并绕各自原点的 Y 轴旋转（rotationYDeg）。省略变换保留坐标。用新产物 ID 导入查看器。", z.object({
+            stepId, name: stepId.optional(), base: modelSource, additions: z.array(addition).min(1),
+        }).strict(), async (input, caller) => {
+            const signal = combined(caller);
+            return task.step(input.stepId, "merge_models", signal, async () => {
+                const base = await readModelSource(input.base, signal);
+                const additions: MergeAddition[] = [];
+                for (const { source, ...placement } of input.additions) {
+                    additions.push({ ...await readModelSource(source, signal), ...placement });
+                }
+                const output = await generate({ format: "agent-merge", base, additions }, signal);
+                signal.throwIfAborted();
+                return { ok: true, result: {
+                    ...storeGlb(output.bytes, input.name ?? `${base.name.replace(/\.(skp|glb)$/i, "")} · 合并`),
+                    base: base.name,
+                    additions: additions.map(({ bytes: _bytes, ...placement }) => placement),
+                    ...output.stats,
+                } };
+            }, "已生成合并 GLB");
         }),
         sketchup_import_model: sketchupTool("打开 SKP／GLB 附件，或使用 artifactId 与 stepId 把任务生成的 GLB 导入当前查看器。", z.object({ attachmentId: stepId.optional(), artifactId: stepId.optional(), stepId: stepId.optional() }).strict(), async (input, caller) => {
             const signal = combined(caller);
