@@ -53,10 +53,10 @@ export const sketchup: CanvasNodeDefinition = {
     type: sketchupType, title: "SketchUp 查看器", description: "打开模型、调整视角并将缩略图接入画布",
     icon: <Box />, defaultSize: { width: 320, height: 200 },
     appearance: { background: "fill", border: "normal", bottomGradient: false },
-    panelPresentation: "fullscreen",
+    panelPresentation: "fullscreen", inlinePanel: true,
     Content: SketchUpContent,
     onDoubleClick: ctx => { ctx.openPanel(); return true; },
     Panel: props => <Suspense fallback={<div className="grid h-full place-content-center gap-3 text-center" role="status">
-        正在打开 SketchUp 查看器…<Button onClick={props.onClose} variant="ghost">返回画布</Button>
+        正在打开 SketchUp 查看器…<Button onClick={props.inline?.minimize ?? props.onClose} variant="ghost">返回画布</Button>
     </div>}><ViewerPanel {...props} /></Suspense>,
 };

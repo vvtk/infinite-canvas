@@ -43,7 +43,8 @@ function ToolCard({ call }: { call: SketchupToolTrace }) {
         </CollapsibleContent>
     </Collapsible>;
 }
-export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClose, onResizingChange }: {
+export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClose, onResizingChange, container }: {
+    container?: HTMLElement | null;
     agent: SketchupAgent; ready: boolean; theme: CanvasTheme; open: boolean; panelRef: Ref<HTMLElement>; onClose: () => void; onResizingChange: (resizing: boolean) => void;
 }) {
     const [tab, setTab] = useState<"chat" | "history">("chat");
@@ -105,7 +106,7 @@ export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClos
             {agent.history.threads.map(thread => {
                 const title = thread.turns[0]?.prompt ?? "新对话";
                 return <AgentHistoryRow key={thread.id} title={title} date={dateFormat.format(thread.updatedAt)} theme={theme} selected={thread.id === threadId} disabled={historyDisabled} onSelect={async () => { if (await agent.selectChat(thread.id)) setTab("chat"); }}>
-                    <Popover><PopoverTrigger asChild><Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label={`删除对话：${title}`} disabled={historyDisabled}><Trash2 className="size-3.5" /></Button></PopoverTrigger><PopoverContent side="top" role="alertdialog" aria-label="删除这段对话？" className="agent-history-confirm generation-workspace-controls workbench-dialog" onKeyDown={event => event.stopPropagation()}><strong className="font-semibold">删除这段对话？</strong><p className="mt-1 text-xs">模型和图纸内容会保留。</p><div className="mt-2 flex justify-end gap-2"><PopoverClose asChild><Button size="xs" variant="outline">取 消</Button></PopoverClose><PopoverClose asChild><Button size="xs" onClick={() => { focusHistory.current = true; void agent.removeChat(thread.id); }}>删 除</Button></PopoverClose></div></PopoverContent></Popover>
+                    <Popover><PopoverTrigger asChild><Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label={`删除对话：${title}`} disabled={historyDisabled}><Trash2 className="size-3.5" /></Button></PopoverTrigger><PopoverContent container={container} side="top" role="alertdialog" aria-label="删除这段对话？" className="agent-history-confirm generation-workspace-controls workbench-dialog" onKeyDown={event => event.stopPropagation()}><strong className="font-semibold">删除这段对话？</strong><p className="mt-1 text-xs">模型和图纸内容会保留。</p><div className="mt-2 flex justify-end gap-2"><PopoverClose asChild><Button size="xs" variant="outline">取 消</Button></PopoverClose><PopoverClose asChild><Button size="xs" onClick={() => { focusHistory.current = true; void agent.removeChat(thread.id); }}>删 除</Button></PopoverClose></div></PopoverContent></Popover>
                 </AgentHistoryRow>;
             })}
         </div> : <>
@@ -132,13 +133,13 @@ export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClos
             <AgentUsageBar showMissing theme={theme} usage={agent.usage} outputTokensPerSecond={agent.outputTokensPerSecond} contextTokens={agent.contextTokens} contextWindow={agent.contextWindow} />
             <AgentComposer theme={theme} onDragOver={event => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }} onDrop={event => { if (!event.dataTransfer.files.length) return; event.preventDefault(); referenceInput(Array.from(event.dataTransfer.files)); }} onPaste={event => { const files = Array.from(event.clipboardData.files); if (!files.length) return; event.preventDefault(); referenceInput(files); }}>
                 {agent.references.length > 0 && <div className="mb-2 flex max-h-24 flex-wrap items-center gap-2 overflow-y-auto p-1">{agent.references.map(reference => <AttachmentCard key={`${threadId ?? ""}:${reference.id}`} attachment={reference} images={agent.images} readAttachmentFile={agent.readAttachmentFile} signal={agent.signal} onRemove={() => agent.removeReference(reference)} />)}</div>}
-                <AgentPrompt readOnly={agent.history.saving} value={agent.prompt} onChange={event => agent.setPrompt(event.target.value)} onSend={agent.submit} />
+                <AgentPrompt readOnly={busy || agent.history.saving} value={agent.prompt} onChange={event => agent.setPrompt(event.target.value)} onSend={() => { if (ready && !busy && !agent.history.saving && agent.history.canSend) agent.submit(); }} />
                 <div className={agentComposerToolbar}>
                     <input ref={picker} type="file" accept="image/*,.dxf,.skp,.glb" multiple hidden onChange={event => { referenceInput(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
                     <Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label="添加附件" title="添加图片、DXF、SKP 或 GLB 附件" disabled={uploadDisabled} onClick={() => picker.current?.click()}><Upload className="size-4" /></Button>
                     <AgentModelSettingsPopover key={open ? agent.selectedModel : null} settings={agent.settings} theme={theme} open={open} busy={busy || agent.history.saving || agent.settingsSaving} canCompact={agent.canCompact} settingsError={agent.settingsError} compactDisabledReason="至少需要三轮有效对话，且聊天记录可用。" update={patch => void agent.updateSettings(patch)} onCompact={() => void agent.compact()}>{agent.model && <PopoverClose asChild><Button variant="ghost" size="sm" disabled={busy || agent.settingsSaving} onClick={() => agent.setModel("")}>跟随画布文本模型</Button></PopoverClose>}</AgentModelSettingsPopover>
                     <div className="min-w-0 flex-1"><ModelPickerControl className={agentComposerModel} disabled={busy || agent.settingsSaving} value={agent.selectedModel} onChange={agent.setModel} options={[...modelOptions.keys()]} label={value => modelOptions.get(value)?.name ?? value} description={value => modelOptions.get(value)?.description ?? ""} /></div>
-                    <AgentSend running={busy && !agent.history.saving} disabled={agent.history.saving || agent.settingsSaving || (!busy && (!ready || !agent.history.canSend || !agent.prompt.trim()))} onClick={busy ? agent.stop : agent.submit} />
+                    <AgentSend running={busy} disabled={!busy && (agent.history.saving || agent.settingsSaving || (!ready || !agent.history.canSend || !agent.prompt.trim()))} onClick={busy ? agent.stop : agent.submit} />
                 </div>
             </AgentComposer>
         </div>}

@@ -1,19 +1,38 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { CanvasNodePanelProps } from "@infinite-canvas/plugin-sdk";
 import { canvasImportMedia } from "@infinite-canvas/plugin-sdk/builtin";
+import { NodeAgentPanel, useInlineAgentRun } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
 import type { SavedView, ViewerAction } from "../session";
-import { Viewer } from "../viewer/viewer";
 import { takeModelImport } from "./model-import";
 import "../viewer/viewer.css";
 import "../viewer/agent-layout.css";
 import type { ViewerBridge } from "../agent/viewer-bridge";
 import { useSketchupAgent } from "../agent/use-sketchup-agent";
 
-export default function ViewerPanel({ ctx, onClose }: CanvasNodePanelProps) {
+export default function ViewerPanel({ ctx, onClose, inline }: CanvasNodePanelProps) {
     const current = useRef({ ctx, onClose });
     current.current = { ctx, onClose };
     const bridge = useRef<ViewerBridge | null>(null);
+    const signal = ctx.scope.signal;
+    const active = !inline || inline.active;
+    const [Viewer, setViewer] = useState<typeof import("../viewer/viewer")["Viewer"]>();
     const [viewerReady, setViewerReady] = useState(false);
+    const [loadError, setLoadError] = useState("");
+    const [busy, setBusy] = useState("");
+    const onReadyChange = useCallback((ready: boolean, error = "") => {
+        setViewerReady(ready);
+        setLoadError(error);
+    }, []);
+    useEffect(() => {
+        if (!active) return;
+        let cancelled = false;
+        void import("../viewer/viewer").then(({ Viewer }) => {
+            if (!cancelled && !signal.aborted) setViewer(() => Viewer);
+        }, error => {
+            if (!cancelled && !signal.aborted) onReadyChange(false, error instanceof Error ? error.message : "无法加载 SketchUp 查看器");
+        });
+        return () => { cancelled = true; };
+    }, [active, onReadyChange, signal]);
     const request = useCallback(async (action: ViewerAction, signal: AbortSignal) => {
         const { ctx: owner, onClose: close } = current.current;
         signal.throwIfAborted();
@@ -61,5 +80,30 @@ export default function ViewerPanel({ ctx, onClose }: CanvasNodePanelProps) {
         }
     }, []);
     const agent = useSketchupAgent(ctx, { bridge, ready: viewerReady });
-    return <Viewer ctx={ctx} request={request} scope={ctx.scope.signal} agent={agent} bridgeRef={bridge} onReadyChange={setViewerReady} />;
+    const queue = useInlineAgentRun({ ready: viewerReady && !busy, error: loadError, send: agent.sendDraft, signal: ctx.scope.signal });
+    const agentStatus = agent.status || (queue.pending ? "正在加载 SketchUp 查看器…" : "");
+    const lastTurn = agent.turns.at(-1);
+    const continuing = Boolean(agent.task && !agent.task.done);
+    const step = agent.task?.steps.find(step => step.id === agent.task?.running);
+    const taskStatus = continuing && agent.task?.reason ? `${agent.task.paused ? "等待补充" : "任务暂停"} · ${agent.task.reason}` : "";
+    const panelStatus = (step && agentStatus ? `${agentStatus} · ${step.title}` : agentStatus)
+        || queue.failure || agent.history.error || loadError || lastTurn?.error || taskStatus || busy || (lastTurn?.result ? "本轮已完成" : "");
+    const stop = () => { queue.stop(); agent.stop(); };
+    const panelAgent = { ...agent, status: agentStatus, stop };
+    return <>
+        {inline?.target && <NodeAgentPanel ctx={ctx} inline={inline} agent={agent} attachments={agent.references} remove={agent.removeReference}
+            fileTypes="image/*,.dxf,.skp,.glb" running={Boolean(agentStatus)} canContinue={continuing}
+            canSend={Boolean(agent.selectedModel) && !busy && agent.history.canSend && !agent.history.saving}
+            status={panelStatus} error={!agentStatus && Boolean(queue.failure || loadError || (lastTurn?.error && lastTurn.error !== "任务已停止。") || agent.history.error)}
+            send={() => queue.submit(agent.snapshotDraft(), inline.activate)} stop={stop} />}
+        {active && (Viewer
+            ? <Viewer ctx={ctx} request={request} scope={signal} agent={panelAgent} bridgeRef={bridge} onReadyChange={onReadyChange}
+                initialized={viewerReady} onBusyChange={setBusy} inline={inline} />
+            : <div className="grid h-full place-content-center gap-3 text-center">
+                <p role={loadError ? "alert" : "status"}>{loadError || "正在加载 SketchUp 查看器…"}</p>
+                {queue.pending && <button type="button" onClick={stop}>停止任务</button>}
+                {inline && <button type="button" onClick={inline.minimize}>返回画布</button>}
+                <button type="button" onClick={onClose}>结束编辑</button>
+            </div>)}
+    </>;
 }
