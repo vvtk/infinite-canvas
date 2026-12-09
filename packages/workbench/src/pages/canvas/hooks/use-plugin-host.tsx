@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
 import { Dialog } from "radix-ui";
 import { PluginBoundary } from "@workbench/components/plugins/plugin-contributions";
 import { usePluginViewScope } from "@workbench/hooks/use-plugin-view-scope";
@@ -12,6 +12,8 @@ import { canvasThemes } from "@workbench/lib/canvas-theme";
 import type { CanvasNodeDefinition, CanvasNodeToolbarItem, CanvasPluginHost } from "@infinite-canvas/plugin-sdk";
 import type { CanvasNodeData } from "@infinite-canvas/shared/canvas/schema/canvas";
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
+import { createInlineNodeSessions } from "./inline-node-sessions";
+import { InlineNodeEditor } from "./inline-node-editor";
 import { CanvasNodePromptPanel } from "@workbench/components/canvas/canvas-node-prompt-panel";
 
 export type OpenNodePanel = { nodeId: string; signal: AbortSignal; close(): void };
@@ -42,6 +44,8 @@ export function createNodePanelSelection(session: CanvasSession, publish: (panel
 
 type PluginHostParams = {
     session: CanvasSession;
+    nodesById: ReadonlyMap<string, CanvasNodeData>;
+    onMinimizeInline: (id: string) => void;
     theme: (typeof canvasThemes)[keyof typeof canvasThemes];
     dialogPanel: OpenNodePanel | null;
     setDialogNodeId: Dispatch<SetStateAction<string | null>>;
@@ -52,7 +56,7 @@ type PluginHostParams = {
 };
 
 /** 节点宿主绑定本次项目会话；模型服务由工作区统一提供。 */
-export function usePluginHost({ session, theme, dialogPanel, setDialogNodeId, isGenerating, expandedNodeIds, setExpandedNodeIds, onImageSettingsOpenChange }: PluginHostParams) {
+export function usePluginHost({ session, nodesById, onMinimizeInline, theme, dialogPanel, setDialogNodeId, isGenerating, expandedNodeIds, setExpandedNodeIds, onImageSettingsOpenChange }: PluginHostParams) {
     const pluginHost = useMemo<CanvasPluginHost>(() => ({
         canvas: session,
         isGenerating,
@@ -70,8 +74,48 @@ export function usePluginHost({ session, theme, dialogPanel, setDialogNodeId, is
         setPluginCanvas(session);
         return () => setPluginCanvas(null);
     }, [session]);
+    const inline = useMemo(() => createInlineNodeSessions(session.signal), [session]);
+    const records = useSyncExternalStore(inline.subscribe, inline.getSnapshot);
+    const foreground = dialogPanel && nodesById.get(dialogPanel.nodeId);
+    const foregroundDefinition = foreground && getNodeDefinition(foreground.type);
+    useLayoutEffect(() => {
+        if (foreground && foregroundDefinition?.inlinePanel) inline.update(foreground.id, foregroundDefinition, { active: true });
+        for (const record of records.values()) {
+            const node = nodesById.get(record.id);
+            if (!node || getNodeDefinition(node.type) !== record.definition) inline.remove(record.id, record.signal);
+        }
+    }, [foreground, foregroundDefinition, inline, nodesById, records]);
+    const attachInline = useCallback((id: string, definition: CanvasNodeDefinition, target: HTMLElement | null) => {
+        inline.update(id, definition, { target });
+    }, [inline]);
+    const inlineEditors = [...records.values()].map(record => {
+        const node = nodesById.get(record.id);
+        if (!node || getNodeDefinition(node.type) !== record.definition) return null;
+        const visible = dialogPanel?.nodeId === node.id;
+        const foregroundPanel = visible ? dialogPanel : null;
+        const ownsSession = () => inline.getSnapshot().get(node.id)?.signal === record.signal && !record.signal.aborted;
+        const minimize = () => {
+            if (foregroundPanel && !foregroundPanel.signal.aborted && ownsSession()) {
+                onMinimizeInline(node.id);
+                foregroundPanel.close();
+            }
+        };
+        const end = () => {
+            if (!ownsSession()) return;
+            const target = inline.getSnapshot().get(node.id)?.target;
+            minimize();
+            inline.remove(node.id, record.signal);
+            if (target?.isConnected) inline.update(node.id, record.definition, { target });
+        };
+        return <PluginBoundary key={`${record.id}:${record.version}`} remountOnReset resetKey={record.definition}
+            pluginId={getNodePluginId(node.type)} contributionId={node.type} callbackName="Panel">
+            <InlineNodeEditor node={node} record={record} visible={visible} host={pluginHost} theme={theme}
+                activate={() => { if (ownsSession()) inline.update(node.id, record.definition, { active: true }); }} minimize={minimize} end={end} />
+        </PluginBoundary>;
+    });
     const renderPluginPanel = useCallback((panelNode: CanvasNodeData) => {
         const definition = getNodeDefinition(panelNode.type);
+        if (definition?.inlinePanel) return <InlineNodeAnchor id={panelNode.id} definition={definition} attach={attachInline} />;
         const pinned = isGenerationPanelPinned(panelNode, useCanvasPreferencesStore.getState().alwaysShowPanels) && definition?.panelPresentation !== "fullscreen";
         const activePanel = dialogPanel?.nodeId === panelNode.id ? dialogPanel : null;
         if ((!pinned && !activePanel) || !definition || (!definition.Panel && !definition.useBuiltinPanel)) return null;
@@ -79,12 +123,21 @@ export function usePluginHost({ session, theme, dialogPanel, setDialogNodeId, is
         return <PluginBoundary key={panelNode.id} remountOnReset resetKey={definition} pluginId={getNodePluginId(panelNode.type)} contributionId={panelNode.type} callbackName="Panel">
             <NodePanel key={activePanel ? "active" : "pinned"} node={panelNode} definition={definition} record={record} host={pluginHost} theme={theme} onImageSettingsOpenChange={onImageSettingsOpenChange} />
         </PluginBoundary>;
-    }, [dialogPanel, pluginHost, theme, onImageSettingsOpenChange, session]);
+    }, [dialogPanel, pluginHost, theme, onImageSettingsOpenChange, session, attachInline]);
     const buildNodeToolbarItems = useCallback((node: CanvasNodeData): CanvasNodeToolbarItem[] => {
         const ctx = buildNodeContext(pluginHost, node, theme, session.getSnapshot().viewport.k);
         return resolveNodeTools(ctx);
     }, [pluginHost, session, theme]);
-    return { pluginHost, renderPluginPanel, buildNodeToolbarItems };
+    return { pluginHost, renderPluginPanel, buildNodeToolbarItems, inlineEditors };
+}
+
+function InlineNodeAnchor({ id, definition, attach }: {
+    id: string;
+    definition: CanvasNodeDefinition;
+    attach(id: string, definition: CanvasNodeDefinition, target: HTMLElement | null): void;
+}) {
+    const ref = useCallback((target: HTMLDivElement | null) => { attach(id, definition, target); }, [id, definition, attach]);
+    return <div ref={ref} />;
 }
 
 function NodePanel({ node, definition, record, host, theme, onImageSettingsOpenChange }: { node: CanvasNodeData; definition: CanvasNodeDefinition; record: OpenNodePanel; host: CanvasPluginHost; theme: PluginHostParams["theme"]; onImageSettingsOpenChange: PluginHostParams["onImageSettingsOpenChange"] }) {

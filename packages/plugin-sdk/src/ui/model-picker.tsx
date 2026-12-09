@@ -117,6 +117,7 @@ export function ModelPickerControl({ id, disabled, value: current = "", onChange
                 </button>
             </PopoverTrigger>
             <PopoverContent
+                container={triggerRef.current?.closest<HTMLElement>('[role="dialog"]')}
                 data-canvas-no-zoom
                 className="z-[1200] max-w-[calc(100vw-24px)] overflow-hidden rounded-md border bg-popover p-0 shadow-md"
                 style={{ width: "max(20rem, var(--radix-popover-trigger-width))" }}

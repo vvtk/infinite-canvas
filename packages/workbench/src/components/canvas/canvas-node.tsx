@@ -364,7 +364,7 @@ export const CanvasNode = React.memo(function CanvasNode({
             {/* Builtin panels follow canvas zoom; custom plugin panels keep their screen size. */}
             {showPanel && !isGroup && renderPanel ? (
                 <div className="absolute left-1/2 top-full z-[70] pt-4" style={{
-                    width: data.type === CanvasNodeType.Config ? data.width : scalesWithCanvas ? GENERATION_PANEL_WIDTH : 600,
+                    width: data.type === CanvasNodeType.Config ? data.width : scalesWithCanvas || definition?.inlinePanel ? GENERATION_PANEL_WIDTH : 600,
                     maxWidth: scalesWithCanvas ? undefined : "calc(100vw - 16px)",
                     transform: scalesWithCanvas ? "translateX(-50%)" : `translateX(-50%) scale(${1 / scale})`,
                     transformOrigin: "top center",

@@ -6,6 +6,7 @@ export const GENERATION_PANEL_WIDTH = 400;
 const LEGACY_PLUGIN_PANEL_WIDTH = 600;
 
 export function generationPanelWidth(nodeType: CanvasNodeData["type"]) {
+    if (getNodeDefinition(nodeType)?.inlinePanel) return GENERATION_PANEL_WIDTH;
     switch (nodeType) {
         case CanvasNodeType.Image:
         case CanvasNodeType.Text:
@@ -28,7 +29,9 @@ export type GenerationPlacement = { panelSize: (node: CanvasNodeData) => PanelSi
 
 export function isGenerationPanelPinned(node: CanvasNodeData, alwaysShowPanels: boolean) {
     if (node.type === CanvasNodeType.Config) return Boolean(node.metadata?.panelPinned);
-    return Boolean(getNodeDefinition(node.type)?.useBuiltinPanel && (node.metadata?.panelPinned ?? alwaysShowPanels));
+    const definition = getNodeDefinition(node.type);
+    if (definition?.inlinePanel) return Boolean(node.metadata?.panelPinned);
+    return Boolean(definition?.useBuiltinPanel && (node.metadata?.panelPinned ?? alwaysShowPanels));
 }
 
 export function readGenerationPanelSizes(container: HTMLElement | null, scale: number) {

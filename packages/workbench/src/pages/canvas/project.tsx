@@ -583,8 +583,10 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
         setContextMenu,
     });
 
-    const { pluginHost, renderPluginPanel, buildNodeToolbarItems } = usePluginHost({
+    const { pluginHost, renderPluginPanel, buildNodeToolbarItems, inlineEditors } = usePluginHost({
         session,
+        nodesById: nodeById,
+        onMinimizeInline: id => setSelectedNodeIds(new Set([id])),
         theme,
         dialogPanel,
         setDialogNodeId,
@@ -1211,7 +1213,7 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
                             isConnectionTarget={connectionTargetNodeId === node.id}
                             isConnecting={Boolean(connectingParams)}
                             referenceSelectionState={!referenceConnectedNodeIds ? undefined : node.id === referencePickerNodeId ? "target" : referenceConnectedNodeIds.has(node.id) || !isCanvasReferenceNode(node, nodes) ? "disabled" : "available"}
-                            showPanel={!fullscreenNode && !isNodeResizing && (dialogNodeId === node.id || isGenerationPanelPinned(node, alwaysShowPanels)) && !referencePickerNodeId && !selectionBox && !getNodeDefinition(node.type)?.hidePanel}
+                            showPanel={!fullscreenNode && !isNodeResizing && (dialogNodeId === node.id || (singleSelectedNodeId === node.id && getNodeDefinition(node.type)?.inlinePanel) || isGenerationPanelPinned(node, alwaysShowPanels)) && !referencePickerNodeId && !selectionBox && !getNodeDefinition(node.type)?.hidePanel}
                             isGroupDropTarget={dropTargetGroupId === node.id}
                             pluginHost={pluginHost}
                             registryVersion={nodeRegistryVersion}
@@ -1273,7 +1275,8 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
                     />
                 ) : null}
 
-                {fullscreenNode && renderPluginPanel(fullscreenNode)}
+                {fullscreenNode && !getNodeDefinition(fullscreenNode.type)?.inlinePanel && renderPluginPanel(fullscreenNode)}
+                {inlineEditors}
                 {!session.tutorial && <PluginPanels />}
                 {view ? <CanvasToolbar session={session} view={view} /> : null}
 

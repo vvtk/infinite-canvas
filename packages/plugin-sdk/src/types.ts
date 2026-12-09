@@ -297,7 +297,17 @@ export type ImageMaskEditParams = {
 };
 
 export type CanvasNodeContentProps = { ctx: CanvasNodeContext };
-export type CanvasNodePanelProps = { ctx: CanvasNodeContext; onClose: () => void };
+export type CanvasInlinePanel = {
+    target: HTMLElement | null;
+    /** 节点曾被打开或收到画布任务，收起全屏后仍保持激活。 */
+    active: boolean;
+    visible: boolean;
+    /** 全屏编辑器内的浮层挂载点。 */
+    container: HTMLElement | null;
+    activate(): void;
+    minimize(): void;
+};
+export type CanvasNodePanelProps = { ctx: CanvasNodeContext; onClose: () => void; inline?: CanvasInlinePanel };
 
 // 复用宿主内置生成面板(与图片/视频/文本节点同一个组件:模型选择、参数设置、
 // 提示词库、运行/停止状态全部一致)。声明它即可获得完整生成体验,无需自写面板。
@@ -336,6 +346,8 @@ export type CanvasNodeDefinition = {
     contentOverflow?: "hidden" | "visible";
     /** 全屏面板由节点操作显式打开。 */
     panelPresentation?: "fullscreen";
+    /** 全屏节点可在宿主提供的节点锚点上显示内联面板。 */
+    inlinePanel?: boolean;
     autoOpenPanel?: boolean; // 为 true 时:单击节点自动打开自定义 Panel(默认仅内置节点单击自动打开)
     // 复用宿主内置生成面板;与自定义 Panel 二选一(同时提供时优先 Panel)
     useBuiltinPanel?: CanvasBuiltinPanelConfig;
