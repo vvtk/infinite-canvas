@@ -1,27 +1,99 @@
-import type { PluginContext } from "@infinite-canvas/plugin-sdk";
+import type { PluginContext, ReadonlyCanvasNode, RunTextAgentInput } from "@infinite-canvas/plugin-sdk";
+import { savedModel, sketchupType } from "../nodes/model-resource";
 import type { AgentAttachment, SketchupTurn } from "./history";
+
+const extensionMime: Record<string, string> = { ".dxf": "application/dxf", ".skp": "application/octet-stream", ".glb": "model/gltf-binary" };
+
+export function attachmentMimeType(name: string, mimeType?: string) {
+    const extension = name.toLowerCase().match(/\.[^.]+$/)?.[0] ?? "";
+    return extensionMime[extension] ?? (mimeType || "application/octet-stream");
+}
+
+export function upstreamAttachments(nodes: readonly ReadonlyCanvasNode[]): AgentAttachment[] {
+    return nodes.flatMap((node): AgentAttachment[] => {
+        const { metadata } = node;
+        if (!metadata) return [];
+        const source = { source: "upstream" as const, nodeId: node.id };
+        const id = `upstream:${node.id}`;
+        if (node.type === sketchupType) {
+            const model = savedModel(node);
+            if (!model) return [];
+            const name = model.name ?? node.title;
+            return [{ ...source, id, name, storageKey: model.storageKey, mimeType: attachmentMimeType(name) }];
+        }
+        if (node.type === "cadcraft:drawing") {
+            const file = metadata.attachments?.find(item => item.slot === metadata.cadSlot);
+            const name = typeof metadata.cadName === "string" ? metadata.cadName : node.title;
+            return file ? [{ ...source, id, name, storageKey: file.storageKey, mimeType: attachmentMimeType(name) }] : [];
+        }
+
+        const attachments = (metadata.attachments ?? []).map(({ slot, storageKey }): AgentAttachment => {
+            const name = /\.[^./\\]+$/.test(slot) ? slot : node.title;
+            return { ...source, id: `${id}:file:${slot}`, name, storageKey, mimeType: attachmentMimeType(name) };
+        });
+        const kind = node.type === "image" || node.type === "video" || node.type === "audio" ? node.type : metadata.mediaKind;
+        if (!kind) return attachments;
+
+        const primary = kind === "image"
+            ? metadata.images?.find(item => item.id === (metadata.primaryImageId ?? metadata.images?.[0]?.id))
+            : metadata.mediaResults?.find(item => item.id === (metadata.primaryMediaId ?? metadata.mediaResults?.[0]?.id));
+        const { storageKey, content, mimeType } = primary ?? metadata;
+        if (!storageKey && !content) return attachments;
+        return [{
+            ...source, id: `${id}:media`, name: node.title,
+            ...(storageKey ? { storageKey } : { url: content }),
+            mimeType: mimeType?.startsWith(`${kind}/`) ? mimeType : `${kind}/*`,
+        }, ...attachments];
+    });
+}
+
+export function attachmentDraftKey({ id, storageKey, url }: AgentAttachment) {
+    return JSON.stringify([id, storageKey, url]);
+}
+
+export function isFileAttachment({ mimeType }: AgentAttachment) {
+    return !/^(image|video|audio)\//.test(mimeType);
+}
 
 export function savedAttachments(turn: Pick<SketchupTurn, "attachments" | "images">): AgentAttachment[] {
     if (turn.attachments?.length) return turn.attachments.map(attachment => ({
         ...attachment,
-        id: attachment.id ?? `${attachment.source ?? "upload"}:${attachment.storageKey}`,
+        id: attachment.id ?? `${attachment.source ?? "upload"}:${attachment.storageKey ?? attachment.url}`,
         source: attachment.source ?? "upload",
     }));
     return (turn.images ?? []).map(image => ({ id: `upload:${image.storageKey}`, name: image.name, mimeType: "image/*", storageKey: image.storageKey, modelStorageKey: image.storageKey, source: "upload" }));
 }
 
-export async function readAttachmentImage({ storageKey, modelStorageKey }: Pick<AgentAttachment, "storageKey" | "modelStorageKey">,
+type ImageSource = Pick<AgentAttachment, "source" | "storageKey" | "modelStorageKey" | "url">;
+
+function imageReference({ source, modelStorageKey, storageKey, url }: ImageSource) {
+    const key = source === "upload" ? modelStorageKey : storageKey;
+    return key ? { storageKey: key } : url ? { url } : undefined;
+}
+
+export function attachmentImageReferences(attachments: readonly AgentAttachment[]): NonNullable<RunTextAgentInput["references"]> {
+    return attachments.flatMap(attachment => {
+        const reference = attachment.mimeType.startsWith("image/") && imageReference(attachment);
+        return reference ? [reference] : [];
+    });
+}
+
+export async function readAttachmentImage(attachment: ImageSource,
     images: Pick<PluginContext["images"], "preview" | "read">, readFile: PluginContext["files"]["read"], signal: AbortSignal) {
     signal.throwIfAborted();
-    if (modelStorageKey) {
-        const preview = await images.preview(modelStorageKey, signal).catch(() => null);
+    const reference = imageReference(attachment);
+    if (reference?.storageKey) {
+        const preview = await images.preview(reference.storageKey, signal).catch(() => null);
         signal.throwIfAborted();
         if (preview?.size) return preview;
-        const image = await images.read(modelStorageKey, undefined, signal).catch(() => null);
+    }
+    if (reference) {
+        const image = await images.read(reference.storageKey, reference.url, signal).catch(() => null);
         signal.throwIfAborted();
         if (image?.size) return image;
     }
-    const original = await readFile(storageKey);
+    if (attachment.source !== "upload" || !attachment.storageKey) return null;
+    const original = await readFile(attachment.storageKey);
     signal.throwIfAborted();
     return original?.size ? original : null;
 }

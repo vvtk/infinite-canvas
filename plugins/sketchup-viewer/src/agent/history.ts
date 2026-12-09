@@ -6,20 +6,13 @@ export type AgentAttachment = {
     id: string;
     name: string;
     mimeType: string;
-    storageKey: string;
+    storageKey?: string;
+    url?: string;
     modelStorageKey?: string;
     source: "upload" | "upstream" | "current";
     nodeId?: string;
 };
-export type SketchupTurnAttachment = {
-    id?: string;
-    name: string;
-    storageKey: string;
-    mimeType: string;
-    modelStorageKey?: string;
-    source?: AgentAttachment["source"];
-    nodeId?: string;
-};
+export type SketchupTurnAttachment = Omit<AgentAttachment, "id" | "source"> & Partial<Pick<AgentAttachment, "id" | "source">>;
 export type SketchupTurnPart = { kind: "text"; text: string } | { kind: "tool"; call: SketchupToolTrace };
 export type SketchupTurn = {
     id: string;
