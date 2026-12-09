@@ -109,7 +109,11 @@ export function createTaskTools({ active, task, attachments, bridge, getSavedMod
         } };
     }
     const stepId = stepIdSchema;
-    const inspectionTarget = z.union([z.literal("selection"), z.object({ name: z.string().min(1) }).strict()]);
+    const inspectionTarget = z.union([
+        z.literal("selection"),
+        z.object({ name: z.string().min(1) }).strict(),
+        z.object({ names: z.array(z.string().min(1)).min(1) }).strict(),
+    ]);
     return {
         sketchup_plan: sketchupTool("登记或修订自主任务计划。每一步声明具体操作和可检验的产出，已完成步骤必须逐字保留。", planSchema, async (input, caller) => {
             combined(caller).throwIfAborted();
@@ -122,7 +126,7 @@ export function createTaskTools({ active, task, attachments, bridge, getSavedMod
             combined(caller).throwIfAborted();
             return task.pause(reason);
         }),
-        sketchup_inspect_model: sketchupTool("直接检查查看器中已打开的模型，省略参数即可读取。返回 XYZ 世界坐标包围盒、尺寸（米）、部件和几何统计。当前模型可传 target 为 selection 检查选中构件，或传 target.name 按完整构件名检查。其他来源用 source.type（previous、saved_node、attachment 或 artifact），附件也可传 attachmentId。", z.object({
+        sketchup_inspect_model: sketchupTool("直接检查查看器中已打开的模型，省略参数即可读取。返回 XYZ 世界坐标包围盒、尺寸（米）、部件和几何统计。当前模型可传 target 为 selection 检查选中构件，或传 target.name 按完整构件名检查。target.names 可传多个完整名称，逐个返回匹配构件的包围盒和尺寸，同名构件分开返回。其他来源用 source.type（previous、saved_node、attachment 或 artifact），附件也可传 attachmentId。", z.object({
             source: modelSource.optional(), attachmentId: stepId.optional(), target: inspectionTarget.optional(), stepId: stepId.optional(),
         }).strict(), async (input, caller) => {
             const signal = combined(caller);

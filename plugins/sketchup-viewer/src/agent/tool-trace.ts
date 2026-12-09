@@ -39,7 +39,7 @@ export function summarizeOutput(result: TextAgentToolResult) {
     const data = fields(result.result);
     return {
         ...(!result.ok ? { error: result.error } : {}),
-        ...pick(data, "name", "mimeType", "source", "lineCount", "entityCount", "layers", "entityTypes", "encoding", "parsed", "parseError", "model", "camera", "display", "selection", "saved", "loaded", "nextStepId", "artifactId", "base", "additions", "unit", "dimensions", "bounds", "meshes", "triangles", "lineSegments", "parts", "partName", "partIds", "textures", "materials", "assumptions", "planar", "skipped", "evidence"),
+        ...pick(data, "name", "mimeType", "source", "lineCount", "entityCount", "layers", "entityTypes", "encoding", "parsed", "parseError", "model", "camera", "display", "selection", "saved", "loaded", "nextStepId", "artifactId", "base", "additions", "unit", "dimensions", "bounds", "meshes", "triangles", "lineSegments", "parts", "partName", "partBounds", "missingParts", "partIds", "textures", "materials", "assumptions", "planar", "skipped", "evidence"),
         ...(Array.isArray(data.items) ? { items: data.items.map(item => pick(fields(item), "id", "name", "mimeType", "source", "nodeId")) } : {}),
         ...(Array.isArray(data.lines) ? { lineCount: data.lines.length } : {}),
     };

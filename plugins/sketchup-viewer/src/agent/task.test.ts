@@ -189,6 +189,14 @@ test("直接检查当前场景，并按原始名称或选中构件返回世界�
     const ambiguous = await call("sketchup_inspect_model", { target });
     assert.equal(ambiguous.ok, false);
     assert.match(ambiguous.error, /找到 2 个/);
+    const batch = await call("sketchup_inspect_model", { target: { names: [target.name, "不存在", target.name] } });
+    assert.ok(batch.ok);
+    assert.deepEqual(batch.result, {
+        name: stats.name, unit: "m", missingParts: ["不存在"], partBounds: [
+            { partName: target.name, measurement: { bounds: stats.bounds, dimensions: stats.dimensions } },
+            { partName: target.name, measurement: { bounds: { min: [16, 6, -2], max: [18, 10, 4] }, dimensions: stats.dimensions } },
+        ],
+    });
     selected = mesh;
     assert.deepEqual(await call("sketchup_inspect_model", { target: "selection" }), measured);
     const noModel = await fixture().call("sketchup_inspect_model", {});
