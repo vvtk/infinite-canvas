@@ -4,7 +4,7 @@ import type { ModelRecipe } from "./model-recipe";
 import { summarizeOutput } from "./tool-trace";
 
 const id = z.string().trim().min(1);
-const operation = z.enum(["analysis", "read_dxf", "inspect_model", "search_materials", "generate_glb", "convert_dxf_to_glb", "import_model", "get_view", "set_view", "capture_view"]);
+const operation = z.enum(["analysis", "read_dxf", "inspect_model", "inspect_materials", "edit_materials", "search_materials", "generate_glb", "convert_dxf_to_glb", "import_model", "get_view", "set_view", "capture_view"]);
 export const planSchema = z.object({
     goal: id,
     steps: z.array(z.object({ id, title: id, expected: id, operation }).strict()).min(1),
@@ -52,9 +52,9 @@ export function createSketchupTask(onChange: () => void) {
         plan(input: Plan): Result {
             if (state?.running || pausedThisRun) return fail("当前步骤尚未结束，暂不能修改计划。");
             if (new Set(input.steps.map(step => step.id)).size !== input.steps.length) return fail("计划步骤 ID 不能重复。");
-            const lastBuild = input.steps.findLastIndex(step => step.operation === "generate_glb" || step.operation === "convert_dxf_to_glb");
+            const lastBuild = input.steps.findLastIndex(step => step.operation === "generate_glb" || step.operation === "convert_dxf_to_glb" || step.operation === "edit_materials");
             if (lastBuild < 0 || input.steps.findLastIndex(step => step.operation === "import_model") <= lastBuild) {
-                return fail("计划需包含生成 GLB 的步骤，以及使用生成产物的导入步骤。");
+                return fail("计划需包含生成或修改 GLB 的步骤，以及使用该产物的导入步骤。");
             }
             const prior = state?.done ? undefined : state;
             if (prior && prior.steps.some((step, index) => Object.hasOwn(prior.completed, step.id) && (

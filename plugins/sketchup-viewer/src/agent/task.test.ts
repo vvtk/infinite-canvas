@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createSketchupTask, planSchema } from "./task";
+import { inspectGlbMaterials } from "./glb-materials";
 import { createTaskTools, importArtifact } from "./task-tools";
 import type { AgentAttachment } from "./history";
 import type { ViewerBridge } from "./viewer-bridge";
@@ -11,13 +12,18 @@ const part = { id: "seat", name: "座面", shape: "box", size: [500, 50, 500] };
 const dxf: AgentAttachment = { id: "upload:history", name: "cinema-seat-row.dxf", mimeType: "application/dxf", source: "upload", storageKey: "history" };
 const skp: AgentAttachment = { ...dxf, id: "upload:reference", name: "seat.skp", storageKey: "reference" };
 
-function fixture(options: { fail?: boolean; abort?: AbortController } = {}) {
+function fixture(options: { fail?: boolean; abort?: AbortController; model?: ArrayBuffer } = {}) {
     const task = createSketchupTask(() => {});
     const attempts: { name: string; preset?: "top" }[] = [];
     const bytes = new ArrayBuffer(12);
     const generated: string[][] = [];
     let scene = "原模型.glb";
     const bridge = {
+        async readCurrentGlb(signal) {
+            signal.throwIfAborted();
+            assert.ok(options.model);
+            return { name: scene, bytes: options.model };
+        },
         async importModel(file, signal, preset) {
             signal.throwIfAborted();
             attempts.push({ name: file.name, preset });
@@ -32,7 +38,7 @@ function fixture(options: { fail?: boolean; abort?: AbortController } = {}) {
                 },
             };
         },
-    } satisfies Pick<ViewerBridge, "importModel"> as ViewerBridge;
+    } satisfies Pick<ViewerBridge, "importModel" | "readCurrentGlb"> as ViewerBridge;
     const tools = createTaskTools({
         task, active: options.abort?.signal ?? active, bridge: () => bridge, attachments: [dxf, skp],
         readAttachment: async reference => { assert.equal(reference.storageKey, dxf.storageKey); return new Blob([bytes]); },
@@ -115,4 +121,33 @@ test("纯文字任务可以直接从建模开始，停止转换不推进步骤�
     await assert.rejects(stopped.call("sketchup_convert_dxf_to_glb", { stepId: convert.id, attachmentId: dxf.id }), /停止转换/);
     assert.deepEqual(stopped.task.snapshot()?.completed, {});
     assert.deepEqual(stopped.attempts, []);
+});
+
+
+test("修改当前模型的玻璃材质后可在同一任务自动导入修订 GLB", async () => {
+    const payload = new TextEncoder().encode(JSON.stringify({ asset: { version: "2.0" }, materials: [{ name: "玻璃" }, { name: "窗框" }] }));
+    const paddedLength = Math.ceil(payload.length / 4) * 4;
+    const model = new ArrayBuffer(20 + paddedLength);
+    const header = new DataView(model);
+    [0x46546c67, 2, model.byteLength, paddedLength, 0x4e4f534a].forEach((value, index) => header.setUint32(index * 4, value, true));
+    const chunk = new Uint8Array(model, 20);
+    chunk.fill(0x20);
+    chunk.set(payload);
+    const { call, task, currentScene } = fixture({ model });
+    const source = { type: "current" };
+    const steps = [makeStep("inspect", "inspect_materials"), makeStep("edit", "edit_materials"), makeStep("view", "import_model")];
+    assert.ok((await call("sketchup_plan", { goal: "把玻璃改透明", steps })).ok);
+    const inspection = await call("sketchup_inspect_materials", { source, stepId: "inspect" });
+    assert.ok(inspection.ok);
+    assert.deepEqual(inspection.result, { name: "原模型.glb", materials: inspectGlbMaterials(model) });
+    const invalid = await call("sketchup_edit_materials", { source, stepId: "edit", changes: [{ id: 10, opacity: 0.25 }] });
+    assert.equal(invalid.ok, false);
+    assert.equal(currentScene(), "原模型.glb");
+    const artifactId = getArtifactId(await call("sketchup_edit_materials", { source, stepId: "edit", changes: [{ id: 0, opacity: 0.25 }] }));
+    const file = task.artifact(artifactId).file;
+    const materials = inspectGlbMaterials(await file.arrayBuffer());
+    assert.deepEqual(materials.map(material => [material.name, material.opacity]), [["玻璃", 0.25], ["窗框", 1]]);
+    assert.ok((await call("sketchup_import_model", { stepId: "view", artifactId })).ok);
+    assert.equal(task.snapshot()?.done, true);
+    assert.equal(currentScene(), "原模型 · 材质修订.glb");
 });

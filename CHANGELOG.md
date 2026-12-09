@@ -2,6 +2,7 @@
 
 ## Unreleased
 
++ [新增] SketchUp Agent 可读取现有模型的材质，修改玻璃透明度后自动生成 GLB 并导入查看器。
 ## v1.0.25 - 2026-12-09
 
 + [新增] SketchUp Agent 可查找内置家具和建筑材质，为生成的 GLB 部件自动铺贴。

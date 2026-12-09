@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Mesh, MeshStandardMaterial, Texture } from "three";
+import { editGlbOpacity, inspectGlbMaterials } from "./glb-materials";
 import { buildDxfModel } from "./dxf-model";
 import { buildRecipe, exportAgentGlb } from "./model-geometry";
 import { modelStats } from "./model-stats";
@@ -49,6 +50,22 @@ test("参数化 GLB 可重新加载并保留部件、重复和米制尺寸", asy
         assert.equal(leg.material.opacity, 1);
         assert.ok(parser.json.materials.some((material: { alphaMode?: string; pbrMetallicRoughness: { baseColorFactor: number[] } }) =>
             material.alphaMode === "BLEND" && material.pbrMetallicRoughness.baseColorFactor[3] === 0.25));
+        const original = inspectGlbMaterials(bytes);
+        const legMaterial = original.find(material => material.usedBy.some(use => use.nodes.includes("支腿")))!;
+        assert.equal(legMaterial.alphaMode, "OPAQUE");
+        const edited = editGlbOpacity(bytes, [{ id: legMaterial.id, opacity: 0.3 }]);
+        assert.deepEqual(inspectGlbMaterials(edited), original.map(material => material.id === legMaterial.id
+            ? { ...material, opacity: 0.3, alphaMode: "BLEND" } : material));
+        const binary = (glb: ArrayBuffer) => new Uint8Array(glb, 20 + new DataView(glb).getUint32(12, true));
+        assert.deepEqual(binary(edited), binary(bytes));
+        assert.equal(inspectGlbMaterials(bytes)[legMaterial.id].opacity, 1);
+        const { scene: editedScene } = await loadLocalGlb(edited);
+        try {
+            const editedLeg = editedScene.getObjectByName("支腿");
+            assert.ok(editedLeg instanceof Mesh && editedLeg.material instanceof MeshStandardMaterial);
+            assert.equal(editedLeg.material.opacity, 0.3);
+            assert.equal(editedLeg.material.transparent, true);
+        } finally { disposeModel(editedScene); }
         const reloaded = modelStats(scene);
         assert.equal(reloaded.triangles, stats.triangles);
         reloaded.dimensions.forEach((size, index) => assert.ok(Math.abs(size - stats.dimensions[index]) < 1e-6));

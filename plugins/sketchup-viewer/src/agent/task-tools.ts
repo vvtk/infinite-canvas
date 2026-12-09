@@ -4,6 +4,7 @@ import { isModelFile } from "../viewer/model-format";
 import type { generateAgentGlb, readModel } from "../viewer/parse-model";
 import { disposeModel, loadLocalGlb } from "../viewer/local-model";
 import type { AgentModelResult } from "../viewer/parse-worker";
+import { editGlbOpacity, inspectGlbMaterials } from "./glb-materials";
 import { resolveAttachment } from "./attachments";
 import type { AgentAttachment } from "./history";
 import { convertDxfSchema, generateSchema, type ModelRecipe } from "./model-recipe";
@@ -26,6 +27,11 @@ export async function importArtifact(task: SketchupTask, bridge: ViewerBridge | 
     }, "查看器已加载 GLB", artifactId);
 }
 
+const materialSource = z.discriminatedUnion("type", [
+    z.object({ type: z.literal("current") }).strict(),
+    z.object({ type: z.literal("attachment"), attachmentId: stepIdSchema }).strict(),
+]);
+
 type Environment = {
     active: AbortSignal;
     task: SketchupTask;
@@ -39,15 +45,30 @@ type Environment = {
 export function createTaskTools({ active, task, attachments, bridge, readAttachment, generate, readModel }: Environment) {
     const combined = (caller: AbortSignal) => AbortSignal.any([active, caller]);
     const attachment = (id: string) => resolveAttachment(id, attachments);
-    function saveArtifact(output: AgentModelResult, name: string, recipe?: ModelRecipe): TextAgentToolResult {
+    function storeGlb(bytes: ArrayBuffer, name: string, details: { planar?: boolean; recipe?: ModelRecipe } = {}) {
         const safeName = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/\.glb$/i, "").trim() || "模型";
-        const file = new File([output.bytes], `${safeName}.glb`, { type: "model/gltf-binary" });
-        const artifactId = task.store({ file, planar: output.planar, recipe });
+        const file = new File([bytes], `${safeName}.glb`, { type: "model/gltf-binary" });
+        const artifactId = task.store({ file, ...details });
+        return { artifactId, name: file.name };
+    }
+    async function readMaterialSource(source: z.infer<typeof materialSource>, signal: AbortSignal) {
+        if (source.type === "current") {
+            const viewer = bridge();
+            if (!viewer) throw new Error("查看器尚未准备好。");
+            return viewer.readCurrentGlb(signal);
+        }
+        const reference = attachment(source.attachmentId);
+        if (!isModelFile(reference.name)) throw new Error("请选择 .skp 或 .glb 模型附件。");
+        const bytes = await readModel(await readAttachment(reference, signal), reference.name, signal);
+        return { name: reference.name, bytes };
+    }
+    function saveArtifact(output: AgentModelResult, name: string, recipe?: ModelRecipe): TextAgentToolResult {
+        const artifact = storeGlb(output.bytes, name, { planar: output.planar, recipe });
         const textures = recipe?.parts.flatMap(({ id: partId, name: partName, texture }) => texture ? [{
             partId, partName, id: texture.id, name: materials[texture.id].name,
             tileMm: texture.tileMm ?? materials[texture.id].tileMm, rotationDeg: texture.rotationDeg ?? 0,
         }] : []);
-        return { ok: true, result: { artifactId, name: file.name, ...output.stats, assumptions: output.assumptions,
+        return { ok: true, result: { ...artifact, ...output.stats, assumptions: output.assumptions,
             ...(output.planar !== undefined ? { planar: output.planar } : {}), ...(output.skipped ? { skipped: output.skipped } : {}),
             ...(output.encoding ? { encoding: output.encoding } : {}), ...(textures?.length ? { textures } : {}), ...(recipe ? { partIds: recipe.parts.map(part => part.id) } : {}),
         } };
@@ -77,6 +98,29 @@ export function createTaskTools({ active, task, attachments, bridge, readAttachm
                     return { ok: true, result: { name: reference.name, ...modelStats(scene) } };
                 } finally { disposeModel(scene); }
             }, "已读取参考模型的尺寸和几何统计");
+        }),
+        sketchup_inspect_materials: sketchupTool("读取当前查看器模型或指定 SKP／GLB 附件的材质 ID、名称、不透明度、透明模式及引用它的网格和节点。修改已有模型的玻璃前先调用此工具。", z.object({ source: materialSource, stepId: stepId.optional() }).strict(), async (input, caller) => {
+            const signal = combined(caller);
+            return task.step(input.stepId, "inspect_materials", signal, async () => {
+                const { name, bytes } = await readMaterialSource(input.source, signal);
+                signal.throwIfAborted();
+                return { ok: true, result: { name, materials: inspectGlbMaterials(bytes) } };
+            }, "已读取模型材质");
+        }),
+        sketchup_edit_materials: sketchupTool("使用查到的材质 ID 修改已有模型的标准 glTF 不透明度，输出新的 GLB 产物。共享材质会影响所有引用它的部件。完成后用 sketchup_import_model 导入产物。", z.object({
+            source: materialSource,
+            stepId,
+            changes: z.array(z.object({ id: z.number().int().nonnegative(), opacity: z.number().finite().min(0).max(1) }).strict()).min(1),
+        }).strict(), async (input, caller) => {
+            const signal = combined(caller);
+            return task.step(input.stepId, "edit_materials", signal, async () => {
+                const { name, bytes } = await readMaterialSource(input.source, signal);
+                signal.throwIfAborted();
+                const result = editGlbOpacity(bytes, input.changes);
+                const ids = new Set(input.changes.map(change => change.id));
+                const materials = inspectGlbMaterials(result).filter(material => ids.has(material.id));
+                return { ok: true, result: { ...storeGlb(result, `${name.replace(/\.(skp|glb)$/i, "")} · 材质修订`), materials } };
+            }, "已生成材质修订 GLB");
         }),
         sketchup_search_materials: sketchupTool("按中文或英文关键词查找离线内置材质。用空格分隔关键词，例如‘深色 木纹’；省略关键词列出全部。返回贴图 ID 和默认铺贴尺寸。", z.object({ query: z.string().optional(), stepId: stepId.optional() }).strict(), async (input, caller) => {
             const matches = searchMaterials(input.query);

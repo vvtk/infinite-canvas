@@ -174,6 +174,17 @@ export function Viewer({ ctx, request, scope, agent, bridgeRef, onReadyChange }:
                 signal.throwIfAborted();
                 return getState();
             },
+            async readCurrentGlb(signal) {
+                const active = AbortSignal.any([signal, session.current!]);
+                active.throwIfAborted();
+                if (busyLock.current) throw new Error("查看器正在执行其他操作");
+                const model = activeSource.current;
+                if (!model) throw new Error("请先打开或上传模型。");
+                const bytes = model.convertedGlb ?? await readModel(model.original, model.name, active);
+                active.throwIfAborted();
+                if (activeSource.current !== model) throw new Error("当前模型已切换，请重新读取材质。");
+                return { name: model.name, bytes };
+            },
             async importModel(file, signal, preset) {
                 signal.throwIfAborted();
                 if (busyLock.current) throw new Error("查看器正在执行其他操作");
