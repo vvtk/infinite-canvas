@@ -1,7 +1,8 @@
-import { Download, FilePlus, ImagePlus, LoaderCircle, PanelLeft, PanelRightOpen, Save, X } from "lucide-react";
+import { Download, FilePlus, ImagePlus, LoaderCircle, PanelLeft, PanelRightOpen, Minimize2, Save, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CanvasNodePanelProps } from "@infinite-canvas/plugin-sdk";
 import { canvasImportMedia } from "@infinite-canvas/plugin-sdk/builtin";
+import { NodeAgentPanel, useInlineAgentRun } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@infinite-canvas/plugin-sdk/ui/alert-dialog";
 import { CadFrame, type EditorEvent } from "./cad-frame";
@@ -18,7 +19,7 @@ import { useCadAgent } from "../agent/use-cad-agent";
 const formats = Object.keys(mime) as CadFormat[];
 const downloadName = (name: string, format: CadFormat) => `${name.replace(/\.dxf$/i, "")}.${format}`;
 
-export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
+export default function Editor({ ctx, onClose, inline }: CanvasNodePanelProps) {
     const signal = ctx.scope.signal;
     const nodeId = ctx.node.id;
     const [request, setRequest] = useState<CadRequest | null>(null);
@@ -68,9 +69,20 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
         openSession: () => openFileSession(request!),
     });
 
+    const queue = useInlineAgentRun({ ready: ready && Boolean(request) && !busy && !confirm, error: loadError, send: agent.sendDraft, signal });
+    const agentStatus = agent.status || (queue.pending ? "正在加载 CAD 编辑器…" : "");
+    const lastTurn = agent.turns.at(-1);
+    const taskProgress = agent.taskProgress;
+    const stepTitle = taskProgress?.status === "running" ? taskProgress.steps[taskProgress.completed]?.title : undefined;
+    const taskStatus = taskProgress ? `${taskProgress.status === "delivery" ? "等待交付" : "任务暂停"}${taskProgress.reason ? ` · ${taskProgress.reason}` : ""}` : "";
+    const panelStatus = (stepTitle && agentStatus ? `${agentStatus} · ${stepTitle}` : agentStatus)
+        || queue.failure || agent.history.error || loadError || lastTurn?.error || taskStatus || busy || (lastTurn?.result ? "本轮已完成" : "");
+    const stop = () => { queue.stop(); agent.stop(); };
+    const panelAgent = { ...agent, status: agentStatus, stop };
+    const active = !inline || inline.active;
     useEffect(() => {
-        if (agent.status === "正在读取图纸") setAgentOpen(true);
-    }, [agent.status]);
+        if (inline?.visible || agent.status === "正在读取图纸") setAgentOpen(true);
+    }, [agent.status, inline?.visible]);
     useLayoutEffect(() => {
         if (!focusToggle.current) return;
         focusToggle.current = false;
@@ -293,15 +305,21 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
 
     function close() {
         if (currentAction.current) return;
-        agent.stop();
-        if (dirty) setConfirm({ text: "当前图纸还有修改未保存到节点。离开后会丢弃这些修改。", run: onClose });
-        else onClose();
+        const end = () => { stop(); onClose(); };
+        if (dirty) setConfirm({ text: "当前图纸还有修改未保存到节点。离开后会丢弃这些修改。", run: end });
+        else end();
     }
 
-    const activity = busy || agent.status;
+    const activity = busy || agentStatus;
     const disabled = !ready || !!activity;
-    return <div className="flex h-full min-h-0 flex-col" style={{ background: ctx.theme.canvas.background, color: ctx.theme.node.text }}
-        onKeyDown={event => { if (event.key === "Escape" && !event.defaultPrevented && !confirm) { event.preventDefault(); close(); } }}>
+    return <>
+        {inline?.target && <NodeAgentPanel ctx={ctx} inline={inline} agent={agent} attachments={agent.attachments} remove={agent.removeAttachment}
+            fileTypes="image/*" running={Boolean(agentStatus)} canContinue={Boolean(agent.taskProgress)}
+            canSend={Boolean(agent.selectedModel) && !busy && !confirm && agent.history.canSend && !agent.history.saving}
+            status={panelStatus} error={!agentStatus && Boolean(queue.failure || loadError || (lastTurn?.error && lastTurn.error !== "任务已停止。") || agent.history.error)}
+            send={() => queue.submit(agent.snapshotDraft(), inline.activate)} stop={stop} />}
+        {active && <div className="flex h-full min-h-0 flex-col" style={{ background: ctx.theme.canvas.background, color: ctx.theme.node.text }}
+        onKeyDown={event => { if (event.key === "Escape" && !event.defaultPrevented && !confirm) { event.preventDefault(); (inline?.minimize ?? close)(); } }}>
         <header className="cadcraft-editor-header" style={{ background: ctx.theme.node.panel, borderColor: ctx.theme.node.stroke }}>
             <span className="truncate text-sm" title={name}>{name}{dirty && " *"}</span>
             <div className="cadcraft-editor-actions flex flex-wrap items-center gap-1" role="group" aria-label="图纸操作">
@@ -332,7 +350,10 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
                 <Button variant="ghost" size="icon-sm" aria-label={sidebars ? "隐藏 CAD 侧边栏" : "显示 CAD 侧边栏"} aria-pressed={sidebars} disabled={disabled}
                     onClick={() => request && void run("正在更新布局", async () => { await request({ type: "sidebars", visible: !sidebars }, signal); setSidebars(!sidebars); })}><PanelLeft /></Button>
             </div>
-            <Button className="cadcraft-editor-close" variant="ghost" size="icon-sm" aria-label="返回画布" title="返回画布" disabled={!!busy} onClick={close}><X /></Button>
+            <div className="cadcraft-editor-close flex items-center gap-1">
+                {inline && <Button variant="ghost" size="sm" onClick={inline.minimize}><Minimize2 />返回画布</Button>}
+                <Button variant="ghost" size="icon-sm" aria-label={inline ? "结束编辑" : "返回画布"} title={inline ? "结束编辑" : "返回画布"} disabled={!!busy} onClick={close}><X /></Button>
+            </div>
         </header>
         <div className="cadcraft-editor-body flex min-h-0 flex-1">
             <main className="relative min-w-0 flex-1 overflow-hidden" style={{ pointerEvents: agentResizing ? "none" : undefined }}>
@@ -354,12 +375,13 @@ export default function Editor({ ctx, onClose }: CanvasNodePanelProps) {
                     {!busy && <Button variant="ghost" size="xs" onClick={() => { setError(""); setNotes([]); }}>关闭提示</Button>}
                 </div>}
             </main>
-            <CadAgentPanel agent={agent} ready={!disabled && !confirm} theme={ctx.theme} open={agentOpen} panelRef={agentPanel} onClose={() => toggleAgent(false)} onResizingChange={setAgentResizing} />
+            <CadAgentPanel container={inline?.container} agent={panelAgent} ready={!disabled && !confirm} theme={ctx.theme} open={agentOpen} panelRef={agentPanel} onClose={() => toggleAgent(false)} onResizingChange={setAgentResizing} />
         </div>
         <AlertDialog open={!!confirm} onOpenChange={open => { if (!open) setConfirm(null); }}>
-            <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>确认切换图纸</AlertDialogTitle><AlertDialogDescription>{confirm?.text}</AlertDialogDescription></AlertDialogHeader>
+            <AlertDialogContent container={inline?.container}><AlertDialogHeader><AlertDialogTitle>确认切换图纸</AlertDialogTitle><AlertDialogDescription>{confirm?.text}</AlertDialogDescription></AlertDialogHeader>
                 <AlertDialogFooter><AlertDialogCancel>继续编辑</AlertDialogCancel><AlertDialogAction onClick={() => confirm?.run()}>继续</AlertDialogAction></AlertDialogFooter>
             </AlertDialogContent>
         </AlertDialog>
-    </div>;
+    </div>}
+    </>;
 }

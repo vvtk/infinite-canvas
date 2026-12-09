@@ -40,7 +40,8 @@ const tabs = [
 ] as const;
 const suggestions = ["概括当前图纸的主要内容和图层", "检查当前图纸中的尺寸和布局", "按我的尺寸要求绘制一个矩形"];
 const dateFormat = new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeStyle: "medium" });
-export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, onResizingChange }: {
+export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, onResizingChange, container }: {
+    container?: HTMLElement | null;
     agent: CadAgent; ready: boolean; theme: CanvasTheme; open: boolean; panelRef: Ref<HTMLElement>; onClose: () => void; onResizingChange: (resizing: boolean) => void;
 }) {
     const [tab, setTab] = useState<"chat" | "history">("chat");
@@ -87,7 +88,7 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
                     selected={thread.id === threadId} disabled={historyDisabled} onSelect={async () => { if (await agent.selectChat(thread.id)) setTab("chat"); }}>
                     <Popover>
                         <PopoverTrigger asChild><Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label={`删除对话：${title}`} disabled={historyDisabled}><Trash2 className="size-3.5" /></Button></PopoverTrigger>
-                        <PopoverContent side="top" role="alertdialog" aria-label="删除这段对话？" className="agent-history-confirm generation-workspace-controls workbench-dialog" onKeyDown={event => event.stopPropagation()}>
+                        <PopoverContent container={container} side="top" role="alertdialog" aria-label="删除这段对话？" className="agent-history-confirm generation-workspace-controls workbench-dialog" onKeyDown={event => event.stopPropagation()}>
                             <strong className="font-semibold">删除这段对话？</strong>
                             <p className="mt-1 text-xs">图纸中的内容会保留。</p>
                             <div className="mt-2 flex justify-end gap-2">
@@ -165,7 +166,7 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
                         <FileText className="size-3.5 shrink-0" aria-hidden /><span className="truncate">{reference.title}</span>
                     </span>)}
                 </div>}
-                <AgentPrompt readOnly={agent.history.saving} value={agent.prompt} onChange={event => agent.setPrompt(event.target.value)} onSend={agent.taskProgress ? agent.continueTask : agent.submit} />
+                <AgentPrompt readOnly={busy || agent.history.saving} value={agent.prompt} onChange={event => agent.setPrompt(event.target.value)} onSend={agent.taskProgress ? agent.continueTask : agent.submit} />
                 <div className={agentComposerToolbar}>
                     <input ref={picker} type="file" accept="image/*" multiple hidden onChange={event => { referenceInput(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
                     <Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label="添加参考图" title="添加参考图，也可粘贴或拖入" disabled={uploadDisabled} onClick={() => picker.current?.click()}><ImagePlus className="size-4" /></Button>
@@ -180,7 +181,7 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
                     </AgentModelSettingsPopover>
                     <div className="min-w-0 flex-1"><ModelPickerControl className={agentComposerModel} disabled={busy || agent.settingsSaving} value={agent.selectedModel} onChange={agent.setModel}
                         options={[...modelOptions.keys()]} label={value => modelOptions.get(value)?.name ?? value} description={value => modelOptions.get(value)?.description ?? ""} /></div>
-                    <AgentSend running={busy && !agent.history.saving} disabled={agent.history.saving || agent.settingsSaving || (!busy && (!ready || !agent.history.canSend || (!agent.taskProgress && !agent.prompt.trim())))} onClick={busy ? agent.stop : agent.taskProgress ? agent.continueTask : agent.submit} />
+                    <AgentSend running={busy} disabled={!busy && (agent.history.saving || agent.settingsSaving || (!ready || !agent.history.canSend || (!agent.taskProgress && !agent.prompt.trim())))} onClick={busy ? agent.stop : agent.taskProgress ? agent.continueTask : agent.submit} />
                 </div>
             </AgentComposer>
         </div>}

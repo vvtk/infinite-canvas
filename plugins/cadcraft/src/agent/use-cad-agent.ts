@@ -80,11 +80,11 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         ];
     });
 
-    function updatedContext(result: RunTextAgentResult, sentTurns: Turn[]): ThreadContext {
+    function updatedContext(result: RunTextAgentResult, sentTurns: Turn[], runModel = selectedModel): ThreadContext {
         const compressed = result.compaction;
         const lastCovered = compressed && sentTurns[sentTurns.length - compressed.keptTurns - 1];
         return {
-            model: selectedModel,
+            model: runModel,
             tokens: result.contextTokens,
             summary: compressed?.summary ?? storedContext?.summary,
             throughTurnId: lastCovered?.id ?? storedContext?.throughTurnId,
@@ -122,7 +122,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         return () => signal.removeEventListener("abort", close);
     }, [nodeId, projectId, signal]);
 
-    async function start(text: string, delegated: boolean, caller: AbortSignal, resume = false) {
+    async function start(text: string, delegated: boolean, caller: AbortSignal, resume = false, draft = snapshotDraft()) {
         if (!options.ready) throw new Error("CADCraft 图纸尚未就绪");
         if (running.current || savingSettings.current || uploading || !options.canStart()) throw new Error("CADCraft 有正在执行的任务");
         if (!history.canWrite()) throw new Error("CAD 聊天记录暂时不可用");
@@ -133,7 +133,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         active.throwIfAborted();
         running.current = controller;
         const entry: Turn = { id: crypto.randomUUID(), prompt: resume ? text ? `继续任务：${text}` : "继续任务" : text, delegated };
-        const sent = snapshotAttachments(entry.id, attachments);
+        const sent = snapshotAttachments(entry.id, draft.attachments);
         if (sent.length) entry.attachments = sent;
         const parts = createCadTurnParts();
         const showParts = () => {
@@ -152,24 +152,25 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             if (!await history.record(entry, "submit")) throw new Error("CAD 消息尚未保存");
             accepted = true;
             if (!delegated) setPrompt("");
-            setUploads([]);
-            setHiddenUpstream(keys => [...keys, ...attachments.filter(item => item.source === "upstream").map(attachmentDraftKey)]);
+            const sentIds = new Set(draft.attachments.map(item => item.id));
+            setUploads(list => list.filter(item => !sentIds.has(item.id)));
+            setHiddenUpstream(keys => [...keys, ...draft.attachments.filter(item => item.source === "upstream").map(attachmentDraftKey)]);
             setReferenceError("");
             active.throwIfAborted();
-            currentTask ??= { state: { completed: 0 }, session: options.openSession(), text, textReferences, supplements: [] };
+            currentTask ??= { state: { completed: 0 }, session: options.openSession(), text, textReferences: draft.textReferences, supplements: [] };
             task.current = currentTask;
             const attempt = currentTask;
             if (resume && text) attempt.supplements.push(text);
-            if (resume) attempt.textReferences = [...new Map([...attempt.textReferences, ...textReferences].map(ref => [ref.id, ref])).values()];
+            if (resume) attempt.textReferences = [...new Map([...attempt.textReferences, ...draft.textReferences].map(ref => [ref.id, ref])).values()];
             const instruction = resume ? `原始任务：${attempt.text}\n继续已登记计划，先用 cad_inspect 读取步骤和最新版本。${attempt.supplements.length ? `\n用户补充：${JSON.stringify(attempt.supplements)}` : ""}` : text;
-            const contextTokens = storedContext?.model === selectedModel ? storedContext?.tokens : undefined;
+            const contextTokens = storedContext?.model === draft.selectedModel ? storedContext?.tokens : undefined;
             const material = attempt.textReferences.map(({ title, text }) => ({ title, text }));
             const message = material.length ? `参考文本：${JSON.stringify(material)}\n用户任务：${instruction}` : instruction;
             const result = await runCadTask({
                 prompt: message + formatAttachmentContext("本轮附件", sent)
                     + formatAttachmentContext("已压缩回合的文件附件", historicalFileAttachments(turns.slice(0, boundary + 1), sent)),
                 history: contextMessages(), context: { summary: storedContext?.summary, tokens: contextTokens },
-                references: attachmentImageReferences(sent), model: selectedModel,
+                references: attachmentImageReferences(sent), model: draft.selectedModel,
                 onDelta: reply => {
                     if (active.aborted) return;
                     parts.onText(reply);
@@ -182,14 +183,14 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
                 readAttachment: readCadAttachments([...historicalFileAttachments(turns, sent), ...sent], ctx.media.read),
                 runAgent: async input => {
                     if (!ctx.models.runTextAgent) throw new Error("请更新画布以使用 CAD Agent 工具调用。");
-                    const webSearch = ctx.models.getTextAgentSettings?.({ model: selectedModel })?.webSearch;
+                    const webSearch = ctx.models.getTextAgentSettings?.({ model: draft.selectedModel })?.webSearch;
                     const reply = await ctx.models.runTextAgent(traceCadTools(input, active, call => {
                         parts.onTool(call);
                         showParts();
                     }, webSearch));
                     modelText = reply.text;
                     metrics = { usage: reply.usage, outputTokensPerSecond: reply.outputTokensPerSecond };
-                    nextContext = updatedContext(reply, [...contextTurns, entry]);
+                    nextContext = updatedContext(reply, [...contextTurns, entry], draft.selectedModel);
                     return reply;
                 },
                 onStatus: setStatus,
@@ -226,6 +227,11 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
                 setStatus("");
             }
         }
+    }
+
+    function snapshotDraft() {
+        const resume = Boolean(task.current?.state.plan);
+        return { text: resume && task.current?.state.finalized ? "" : prompt.trim(), resume, attachments, textReferences, selectedModel };
     }
 
     const startRef = useRef(start);
@@ -285,6 +291,8 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             setCompactNotice("");
             return true;
         },
+        snapshotDraft,
+        sendDraft: (draft: ReturnType<typeof snapshotDraft>, caller: AbortSignal) => start(draft.text, false, caller, draft.resume, draft),
         isRunning: () => Boolean(running.current),
         stop: () => running.current?.abort(new Error("用户停止了 CAD 任务")),
         continueTask() {

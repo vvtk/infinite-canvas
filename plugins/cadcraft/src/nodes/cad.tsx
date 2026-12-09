@@ -45,7 +45,7 @@ function DrawingCard({ ctx }: CanvasNodeContentProps) {
 export const cadDrawing: CanvasNodeDefinition = {
     type: cadType, title: "CADCraft", icon: <PencilRuler />, description: "编辑 DXF 图纸，输出文件与当前视角的预览",
     defaultSize: { width: 320, height: 210 }, appearance: { background: "fill", border: "normal", bottomGradient: false },
-    panelPresentation: "fullscreen", Content: DrawingCard,
+    panelPresentation: "fullscreen", inlinePanel: true, Content: DrawingCard,
     onDoubleClick(ctx) { ctx.openPanel(); return true; },
     Panel: props => {
         const close = () => {
@@ -55,7 +55,7 @@ export const cadDrawing: CanvasNodeDefinition = {
         };
         return <Suspense fallback={<div className="flex h-full flex-col">
             <header className="cadcraft-editor-header" style={{ background: props.ctx.theme.node.panel, borderColor: props.ctx.theme.node.stroke }}>
-                <Button className="cadcraft-editor-close" variant="ghost" size="icon-sm" aria-label="返回画布" title="返回画布" onClick={close}><X /></Button>
+                <Button className="cadcraft-editor-close" variant="ghost" size="icon-sm" aria-label="返回画布" title="返回画布" onClick={props.inline?.minimize ?? close}><X /></Button>
             </header>
             <div className="grid flex-1 place-content-center" role="status">正在打开 CADCraft…</div>
         </div>}><Editor {...props} onClose={close} /></Suspense>;
