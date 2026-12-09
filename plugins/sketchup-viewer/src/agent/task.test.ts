@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BoxGeometry, Group, Mesh, type Object3D } from "three";
+import { BoxGeometry, Group, Mesh, PlaneGeometry, type Object3D } from "three";
 import { inspectLoadedModel } from "./model-stats";
+import { probeGeometry } from "../viewer/geometry-probe";
 import { createSketchupTask, planSchema } from "./task";
 import { inspectGlbMaterials } from "./glb-materials";
 import { createTaskTools, importArtifact } from "./task-tools";
@@ -16,6 +17,7 @@ const skp: AgentAttachment = { ...dxf, id: "upload:reference", name: "seat.skp",
 
 function fixture(options: {
     inspectCurrent?: ViewerBridge["inspectCurrent"];
+    probeCurrent?: ViewerBridge["probeCurrent"];
     fail?: boolean;
     abort?: AbortController;
     model?: ArrayBuffer;
@@ -34,6 +36,11 @@ function fixture(options: {
             signal.throwIfAborted();
             if (!options.inspectCurrent) throw new Error("当前查看器未打开模型。");
             return options.inspectCurrent(target, signal);
+        },
+        async probeCurrent(segments, signal) {
+            signal.throwIfAborted();
+            if (!options.probeCurrent) throw new Error("当前查看器未打开模型。");
+            return options.probeCurrent(segments, signal);
         },
         async readGlb(source, signal) {
             signal.throwIfAborted();
@@ -55,7 +62,7 @@ function fixture(options: {
                 },
             };
         },
-    } satisfies Pick<ViewerBridge, "importModel" | "readGlb" | "inspectCurrent"> as ViewerBridge;
+    } satisfies Pick<ViewerBridge, "importModel" | "readGlb" | "inspectCurrent" | "probeCurrent"> as ViewerBridge;
     const tools = createTaskTools({
         task, active: options.abort?.signal ?? active, bridge: () => bridge, attachments: [dxf, skp],
         getSavedModel: () => ({ name: "节点建筑.skp", storageKey: "saved" }),
@@ -202,6 +209,51 @@ test("直接检查当前场景，并按原始名称或选中构件返回世界�
     const noModel = await fixture().call("sketchup_inspect_model", {});
     assert.equal(noModel.ok, false);
     assert.match(noModel.error, /未打开模型/);
+});
+
+test("几何探测按有限世界坐标线段测量门头缺口和修补件", async () => {
+    const root = new Group();
+    const floor = new Group();
+    floor.position.set(10, 5, -3);
+    root.add(floor);
+    const door = new Mesh(new PlaneGeometry(2, 2));
+    floor.add(door);
+    const fill = new Mesh(new PlaneGeometry(2, 1));
+    fill.position.y = 1.5;
+    fill.rotation.y = Math.PI;
+    const names = new Map<Object3D, string>([[door, "门扇"], [fill, "门头修补件"]]);
+    const { call, task } = fixture({
+        probeCurrent: async (segments, signal) => ({ name: "原模型.glb", ...probeGeometry(root, names, segments, signal) }),
+    });
+    const steps = [makeStep("probe", "probe_geometry"), makeStep("build", "generate_glb"), makeStep("view", "import_model")];
+    assert.ok((await call("sketchup_plan", { goal: "补门头", steps })).ok);
+    const segments = [
+        { id: "门头", from: [10, 6.5, -2], to: [10, 6.5, -4] },
+        { id: "门扇", from: [10, 5, -2], to: [10, 5, -4] },
+        { id: "到门前", from: [10, 5, -2], to: [10, 5, -2.5] },
+    ];
+    const invalid = await call("sketchup_probe_geometry", { stepId: "probe", segments: [{ ...segments[0], to: segments[0].from }] });
+    assert.equal(invalid.ok, false);
+    assert.match(invalid.error, /两个不同/);
+    assert.equal(Object.hasOwn(task.snapshot()!.completed, "probe"), false);
+    const open = await call("sketchup_probe_geometry", { stepId: "probe", segments });
+    assert.ok(open.ok);
+    assert.equal(task.snapshot()?.completed.probe, "已测量当前模型的网格交点");
+    const doorHit = { id: "门扇", firstHit: { partName: "门扇", point: [10, 5, -3], distance: 1 } };
+    const outside = { id: "到门前", firstHit: null };
+    assert.deepEqual(open.result, {
+        name: "原模型.glb", unit: "m", probeResults: [{ id: "门头", firstHit: null }, doorHit, outside],
+    });
+    floor.add(fill);
+    const filled = await call("sketchup_probe_geometry", { segments });
+    assert.ok(filled.ok);
+    assert.deepEqual(filled.result, {
+        name: "原模型.glb", unit: "m", probeResults: [
+            { id: "门头", firstHit: { partName: "门头修补件", point: [10, 6.5, -3], distance: 1 } }, doorHit, outside,
+        ],
+    });
+    const stopped = AbortSignal.abort(new Error("停止测量"));
+    assert.throws(() => probeGeometry(root, names, [], stopped), /停止测量/);
 });
 
 test("修改当前模型的玻璃材质后可在同一任务自动导入修订 GLB", async () => {

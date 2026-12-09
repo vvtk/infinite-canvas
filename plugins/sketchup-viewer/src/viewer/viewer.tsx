@@ -172,18 +172,27 @@ export function Viewer({ ctx, request, scope, agent, bridgeRef, onReadyChange }:
                 view: model ? viewport.current?.getState() ?? null : null,
             };
         };
+        const currentModel = (signal: AbortSignal) => {
+            const active = AbortSignal.any([signal, session.current!]);
+            active.throwIfAborted();
+            if (busyLock.current) throw new Error("查看器正在执行其他操作");
+            const model = activeSource.current;
+            const current = viewport.current;
+            if (!model || !current) throw new Error("当前查看器未打开模型。");
+            return { name: model.name, current, active };
+        };
         const bridge: ViewerBridge = {
             async getView(signal) {
                 signal.throwIfAborted();
                 return getState();
             },
             async inspectCurrent(target, signal) {
-                AbortSignal.any([signal, session.current!]).throwIfAborted();
-                if (busyLock.current) throw new Error("查看器正在执行其他操作");
-                const model = activeSource.current;
-                const current = viewport.current;
-                if (!model || !current) throw new Error("当前查看器未打开模型。");
-                return { name: model.name, ...current.inspectModel(target) };
+                const { name, current } = currentModel(signal);
+                return { name, ...current.inspectModel(target) };
+            },
+            async probeCurrent(segments, signal) {
+                const { name, current, active } = currentModel(signal);
+                return { name, ...current.probeModel(segments, active) };
             },
             async readGlb(source, signal) {
                 const active = AbortSignal.any([signal, session.current!]);

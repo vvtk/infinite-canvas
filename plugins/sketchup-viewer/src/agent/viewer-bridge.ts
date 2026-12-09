@@ -1,5 +1,6 @@
 import type { DisplayState, SavedView } from "../session";
 import type { Tool } from "../viewer/viewport";
+import type { probeGeometry, ProbeSegment } from "../viewer/geometry-probe";
 import type { inspectLoadedModel, InspectionTarget } from "./model-stats";
 
 export type ViewerState = {
@@ -11,6 +12,7 @@ export type ViewerState = {
 export type ViewerBridge = {
     getView(signal: AbortSignal): Promise<ViewerState>;
     inspectCurrent(target: InspectionTarget | undefined, signal: AbortSignal): Promise<{ name: string } & ReturnType<typeof inspectLoadedModel>>;
+    probeCurrent(segments: ProbeSegment[], signal: AbortSignal): Promise<{ name: string } & ReturnType<typeof probeGeometry>>;
     readGlb(source: "current" | "previous", signal: AbortSignal): Promise<{ name: string; bytes: ArrayBuffer }>;
     importModel(file: File, signal: AbortSignal, preset?: "top"): Promise<ViewerState>;
     setView(input: {

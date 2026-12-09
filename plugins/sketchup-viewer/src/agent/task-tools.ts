@@ -42,6 +42,7 @@ const modelSource = z.discriminatedUnion("type", [
 ]);
 
 const coordinate = z.number().finite();
+const point = z.tuple([coordinate, coordinate, coordinate]).describe("世界坐标 [X,Y,Z]，单位米，Y 轴向上");
 const addition = z.object({
     source: modelSource,
     translationMm: z.tuple([coordinate, coordinate, coordinate]).optional(),
@@ -158,6 +159,23 @@ export function createTaskTools({ active, task, attachments, bridge, getSavedMod
                     return { ok: false, error: `无法检查「${name}」：${error instanceof Error ? error.message : String(error)}` };
                 }
             }, "已读取参考模型的尺寸和几何统计");
+        }),
+        sketchup_probe_geometry: sketchupTool("在当前打开的模型上沿 from 到 to 的有限线段测量实际网格，输入与输出均使用米制世界坐标，忽略视角和显示设置。每条线返回离 from 最近的命中构件、交点和距离，firstHit 为 null 表示该线段未碰到网格。用于核查缺口和验收修补，多点采样可提高覆盖范围。", z.object({
+            segments: z.array(z.object({ id: stepId, from: point, to: point }).strict()).min(1), stepId: stepId.optional(),
+        }).strict(), async (input, caller) => {
+            const signal = combined(caller);
+            return task.step(input.stepId, "probe_geometry", signal, async () => {
+                const viewer = bridge();
+                if (!viewer) return { ok: false, error: "查看器尚未准备好。" };
+                try {
+                    const result = await viewer.probeCurrent(input.segments, signal);
+                    signal.throwIfAborted();
+                    return { ok: true, result };
+                } catch (error) {
+                    signal.throwIfAborted();
+                    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+                }
+            }, "已测量当前模型的网格交点");
         }),
         sketchup_inspect_materials: sketchupTool("读取当前查看器模型或指定 SKP／GLB 附件的材质 ID、名称、不透明度、透明模式及引用它的网格和节点。修改已有模型的玻璃前先调用此工具。", z.object({ source: materialSource, stepId: stepId.optional() }).strict(), async (input, caller) => {
             const signal = combined(caller);
