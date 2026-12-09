@@ -26,8 +26,11 @@ export function InlineNodeEditor({ node, record, visible, host, theme, activate,
         return () => {
             container.close();
             const target = opener.current;
-            if (target?.isConnected) target.focus({ preventScroll: true });
-            else requestAnimationFrame(() => document.getElementById(`node-agent-open-${node.id}`)?.focus({ preventScroll: true }));
+            if (target?.isConnected && target !== document.body) {
+                target.focus({ preventScroll: true });
+                if (document.activeElement === target) return;
+            }
+            requestAnimationFrame(() => document.getElementById(`node-agent-open-${node.id}`)?.focus({ preventScroll: true }));
         };
     }, [container, node.id, visible]);
     const Panel = record.definition.Panel;

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
++ [调整] CADCraft 与 SketchUp 的画布 Agent 面板对齐生成面板样式，附件横向排列，发送与停止使用底部通栏按钮。
+
 ## v1.0.26 - 2026-12-09
 
 + [修复] SketchUp Agent 首次导入生成的 GLB 后，可正确收到查看器加载回执并完成任务。

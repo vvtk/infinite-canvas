@@ -11,7 +11,7 @@ import { Switch } from "./switch";
 
 const effortLabels: Record<ReasoningEffort, string> = { auto: "自动", low: "低", medium: "中", high: "高", xhigh: "极高" };
 
-export function AgentModelSettingsPopover({ settings, theme, open, busy, canCompact, update, onCompact, onOpenChange, children, compactDisabledReason, settingsError }: {
+export function AgentModelSettingsPopover({ settings, theme, open, busy, canCompact, update, onCompact, onOpenChange, children, compactDisabledReason, settingsError, triggerLabel, triggerClassName }: {
     settings?: AgentModelSettings & { reasoningEffort: ReasoningEffort; gemini: boolean };
     theme: CanvasTheme;
     open: boolean;
@@ -23,6 +23,8 @@ export function AgentModelSettingsPopover({ settings, theme, open, busy, canComp
     children?: ReactNode;
     compactDisabledReason?: string;
     settingsError?: string;
+    triggerLabel?: string;
+    triggerClassName?: string;
 }) {
     const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
     const [popup, setPopup] = useState<HTMLDivElement | null>(null);
@@ -38,7 +40,11 @@ export function AgentModelSettingsPopover({ settings, theme, open, busy, canComp
     return (
         <Popover onOpenChange={onOpenChange}>
             <PopoverTrigger asChild>
-                <Button ref={setTrigger} type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label="助手模型设置" title="上下文、思考强度与联网搜索" disabled={!settings}><Settings2 className="size-4" /></Button>
+                <Button ref={setTrigger} type="button" variant="ghost" size={triggerLabel ? "sm" : "icon-sm"} className={triggerClassName ?? "agent-panel-action"}
+                    aria-label="助手模型设置" title="上下文、思考强度与联网搜索" disabled={!settings}>
+                    <Settings2 className="size-4" />
+                    {triggerLabel && <span className="truncate">{triggerLabel}</span>}
+                </Button>
             </PopoverTrigger>
             {open && settings && <PopoverContent ref={setPopup} container={container} side="top" align="start" sideOffset={4} onOpenAutoFocus={(event) => {
                 if (!document.activeElement?.matches(":focus-visible")) event.preventDefault();

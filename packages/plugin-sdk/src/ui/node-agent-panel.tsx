@@ -1,10 +1,10 @@
-import { Maximize2, Pin, PinOff, Upload } from "lucide-react";
+import { LoaderCircle, Maximize2, Pin, PinOff, Play, Plus, Square } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { AgentAttachment } from "../agent-attachments";
 import type { CanvasInlinePanel, CanvasNodeContext } from "../types";
 import { AttachmentCard } from "./agent-attachment";
-import { AgentComposer, AgentPrompt, AgentSend, agentComposerModel, agentComposerToolbar } from "./agent-panel";
+import { AgentPrompt } from "./agent-panel";
 import { AgentModelSettingsPopover } from "./agent-model-settings";
 import { Button } from "./button";
 import { ModelPickerControl, modelOptionDisplay } from "./model-picker";
@@ -102,40 +102,54 @@ export function NodeAgentPanel({ ctx, inline, agent, attachments, remove, fileTy
     const { theme } = ctx;
     const pinned = Boolean(ctx.node.metadata?.panelPinned);
     const disabled = running || agent.uploading || agent.settingsSaving;
+    const sendDisabled = !running && (disabled || !canSend || (!canContinue && !agent.prompt.trim()));
     const add = (files: File[]) => { if (!disabled && files.length) void agent.addFiles(files); };
-    const submit = () => { if (!disabled && canSend && (canContinue || agent.prompt.trim())) send(); };
+    const submit = () => { if (!running && !sendDisabled) send(); };
     const models = new Map(agent.models.map(option => [option.value, modelOptionDisplay(option)]));
     return createPortal(<div data-canvas-shortcuts-ignore data-canvas-no-zoom
-        className="generation-workspace-controls isolate rounded-2xl" style={{ background: theme.node.panel, color: theme.node.text }}
+        className="relative isolate rounded-2xl border p-3 shadow-2xl backdrop-blur"
+        style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}
         onPointerDown={event => event.stopPropagation()} onMouseDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}
-        onDoubleClick={event => event.stopPropagation()} onWheel={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
-        <AgentComposer theme={theme}
-            onDragOver={event => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
-            onDrop={event => { if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); add(Array.from(event.dataTransfer.files)); } }}
-            onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); add(Array.from(event.clipboardData.files)); } }}>
-            <div data-canvas-panel-heading className="flex items-center justify-between gap-2 pb-1 text-xs" style={{ color: theme.node.muted }}>
-                <span>参考内容{attachments.length ? ` · ${attachments.length}` : ""}</span>
-                <div className="flex items-center gap-1">
-                    <Button type="button" size="icon-sm" variant="ghost" aria-pressed={pinned} aria-label={pinned ? "取消固定面板" : "固定面板"} title={pinned ? "取消固定面板" : "固定面板"} onClick={() => { void ctx.updateMetadata({ panelPinned: !pinned }).catch(() => {}); }}>{pinned ? <PinOff /> : <Pin />}</Button>
-                    <Button id={`node-agent-open-${ctx.node.id}`} type="button" size="icon-sm" variant="ghost" aria-label="张开节点编辑界面" title="张开" onClick={ctx.openPanel}><Maximize2 /></Button>
-                </div>
-            </div>
-            {attachments.length > 0 && <div className="mb-2 flex max-h-24 flex-wrap gap-2 overflow-y-auto p-1">
+        onDoubleClick={event => event.stopPropagation()} onWheel={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}
+        onDragOver={event => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
+        onDrop={event => { if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); add(Array.from(event.dataTransfer.files)); } }}
+        onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); add(Array.from(event.clipboardData.files)); } }}>
+        <div className="absolute right-2 top-2 z-10 flex justify-end">
+            <Button type="button" size="icon-xs" variant="ghost" aria-pressed={pinned} aria-label={pinned ? "取消固定面板" : "固定面板"} title={pinned ? "取消固定面板" : "固定面板"} onClick={() => { void ctx.updateMetadata({ panelPinned: !pinned }).catch(() => {}); }}>
+                {pinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
+            </Button>
+        </div>
+        <div className="mb-2">
+            <div data-canvas-panel-heading className="mb-1.5 pr-6 text-[11px] font-medium" style={{ color: theme.node.muted }}>参考内容{attachments.length ? ` · ${attachments.length}` : ""}</div>
+            <div className="thin-scrollbar -mx-1 flex min-h-12 gap-2 overflow-x-auto px-1 pb-1">
                 {attachments.map((attachment, index) => <AttachmentCard key={`${attachment.id}:${index}`} attachment={attachment} images={agent.images} readAttachmentFile={agent.readAttachmentFile} signal={agent.signal} disabled={running} onRemove={() => remove(attachment)} />)}
-            </div>}
-            <AgentPrompt value={agent.prompt} readOnly={running} onChange={event => agent.setPrompt(event.target.value)} onSend={submit} />
-            <div className={agentComposerToolbar}>
+                <Button type="button" variant="ghost" className="size-12 rounded-xl border bg-transparent p-0" style={{ borderColor: theme.toolbar.border, color: theme.node.muted }}
+                    aria-label={agent.uploading ? "上传中" : "添加附件"} title={agent.uploading ? "上传中" : "添加附件"} disabled={disabled} onClick={() => picker.current?.click()}>
+                    {agent.uploading ? <LoaderCircle className="size-4 animate-spin" /> : <Plus className="size-4" />}
+                </Button>
                 <input ref={picker} hidden type="file" accept={fileTypes} multiple onChange={event => { add(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
-                <Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label="添加附件" title="添加附件" disabled={disabled} onClick={() => picker.current?.click()}><Upload className="size-4" /></Button>
-                <AgentModelSettingsPopover settings={agent.settings} theme={theme} open busy={disabled} canCompact={agent.canCompact} settingsError={agent.settingsError}
-                    update={agent.updateSettings} onCompact={agent.compact} onOpenChange={open => { if (open) agent.refreshSettings(); }}>
-                    {agent.model && <PopoverClose asChild><Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={() => agent.setModel("")}>跟随画布文本模型</Button></PopoverClose>}
-                </AgentModelSettingsPopover>
-                <div className="min-w-0 flex-1"><ModelPickerControl className={agentComposerModel} disabled={disabled} value={agent.selectedModel} onChange={agent.setModel}
-                    options={[...models.keys()]} label={value => models.get(value)?.name ?? value} description={value => models.get(value)?.description ?? ""} /></div>
-                <AgentSend running={running} label={running ? "停止任务" : canContinue ? "继续任务" : "发送消息"} disabled={!running && (disabled || !canSend || (!canContinue && !agent.prompt.trim()))} onClick={running ? stop : submit} />
             </div>
-            {(status || agent.referenceError) && <p className="mb-0 mt-2 whitespace-pre-wrap break-words text-xs" role={error || agent.referenceError ? "alert" : "status"} style={{ color: error || agent.referenceError ? "var(--destructive)" : theme.node.muted }}>{agent.referenceError || status}</p>}
-        </AgentComposer>
+        </div>
+        <AgentPrompt className="thin-scrollbar min-h-[80px] max-h-[200px] cursor-text resize-none overscroll-contain rounded-xl border-0 bg-transparent text-sm leading-5 shadow-none focus-visible:ring-1 dark:bg-transparent"
+            style={{ color: theme.node.text }} value={agent.prompt} readOnly={running} onChange={event => agent.setPrompt(event.target.value)} onSend={submit} />
+        <div className="mt-2 grid min-w-0 grid-cols-[auto_minmax(0,1fr)_minmax(0,1.15fr)] items-center gap-2">
+            <Button id={`node-agent-open-${ctx.node.id}`} type="button" size="icon-sm" variant="ghost" className="rounded-full" aria-label="张开节点编辑界面" title="张开" onClick={ctx.openPanel}>
+                <Maximize2 className="size-3.5" />
+            </Button>
+            <ModelPickerControl className="h-8 min-w-0 rounded-full" fullWidth disabled={disabled} value={agent.selectedModel} onChange={agent.setModel}
+                options={[...models.keys()]} label={value => models.get(value)?.name ?? value} description={value => models.get(value)?.description ?? ""} />
+            <AgentModelSettingsPopover settings={agent.settings} theme={theme} open busy={disabled} canCompact={agent.canCompact} settingsError={agent.settingsError}
+                triggerLabel="模型设置" triggerClassName="w-full min-w-0 justify-start rounded-full border border-border"
+                update={agent.updateSettings} onCompact={agent.compact} onOpenChange={open => { if (open) agent.refreshSettings(); }}>
+                {agent.model && <PopoverClose asChild><Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={() => agent.setModel("")}>跟随画布文本模型</Button></PopoverClose>}
+            </AgentModelSettingsPopover>
+            <Button type="button" variant={running ? "destructive" : "default"} className="col-span-full h-9 w-full gap-1.5 rounded-lg px-3 disabled:border disabled:opacity-100"
+                style={sendDisabled ? { background: theme.toolbar.activeBg, borderColor: theme.node.stroke, color: theme.node.faint } : undefined}
+                disabled={sendDisabled} aria-label={running ? "停止任务" : canContinue ? "继续任务" : "发送消息"} onClick={running ? stop : submit}>
+                {running ? <><LoaderCircle className="size-4 animate-spin" /><Square className="size-3.5 fill-current" /></> : <Play className="size-4" />}
+                {running ? "停止" : canContinue ? "继续任务" : "发送"}
+            </Button>
+        </div>
+        {(status || agent.referenceError) && <p className="mb-0 mt-2 whitespace-pre-wrap break-words text-xs" role={error || agent.referenceError ? "alert" : "status"} style={{ color: error || agent.referenceError ? "var(--destructive)" : theme.node.muted }}>{agent.referenceError || status}</p>}
     </div>, inline.target);
 }
