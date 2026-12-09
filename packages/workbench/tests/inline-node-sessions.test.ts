@@ -1,11 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { nodes } from "@infinite-canvas/plugin-sdk/builtin";
 import type { CanvasNodeDefinition } from "@infinite-canvas/plugin-sdk";
 import { createInlineNodeSessions } from "../src/pages/canvas/hooks/inline-node-sessions";
 
 const definition: CanvasNodeDefinition = {
     type: "test:editor", title: "编辑器", icon: null, panelPresentation: "fullscreen", defaultSize: { width: 320, height: 200 }, inlinePanel: true,
 };
+
+test("宿主节点扩展点接受全屏节点的内联面板声明", () => {
+    assert.equal(nodes.schema.parse(definition).inlinePanel, true);
+});
 
 test("画布锚点卸载、重挂及打开全屏共享同一节点会话", () => {
     const project = new AbortController();
