@@ -166,7 +166,10 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
                         <FileText className="size-3.5 shrink-0" aria-hidden /><span className="truncate">{reference.title}</span>
                     </span>)}
                 </div>}
-                <AgentPrompt readOnly={busy || agent.history.saving} value={agent.prompt} onChange={event => agent.setPrompt(event.target.value)} onSend={agent.taskProgress ? agent.continueTask : agent.submit} />
+                <AgentPrompt readOnly={busy || agent.history.saving} value={agent.prompt} onChange={event => agent.setPrompt(event.target.value)} onSend={() => {
+                    if (!ready || busy || agent.history.saving || !agent.history.canSend) return;
+                    if (agent.taskProgress) agent.continueTask(); else agent.submit();
+                }} />
                 <div className={agentComposerToolbar}>
                     <input ref={picker} type="file" accept="image/*" multiple hidden onChange={event => { referenceInput(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
                     <Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label="添加参考图" title="添加参考图，也可粘贴或拖入" disabled={uploadDisabled} onClick={() => picker.current?.click()}><ImagePlus className="size-4" /></Button>
