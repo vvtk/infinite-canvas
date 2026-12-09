@@ -8,7 +8,7 @@ export const toolLabels = {
     sketchup_pause: "暂停等待补充",
     sketchup_inspect_materials: "读取模型材质",
     sketchup_edit_materials: "修改模型材质",
-    sketchup_inspect_model: "读取参考模型",
+    sketchup_inspect_model: "检查模型",
     sketchup_search_materials: "查找内置材质",
     sketchup_generate_glb: "生成 GLB",
     sketchup_merge_models: "合并模型",
@@ -32,14 +32,14 @@ const fields = (value: unknown): Fields => value && typeof value === "object" ? 
 const pick = (data: Fields, ...keys: string[]) => Object.fromEntries(keys.filter(key => data[key] !== undefined).map(key => [key, data[key]]));
 
 function summarizeInput(input: unknown) {
-    return pick(fields(input), "id", "attachmentId", "name", "query", "source", "goal", "steps", "stepId", "artifactId", "baseArtifactId", "base", "additions", "changes", "evidence", "reason", "millimetersPerUnit", "assumptions", "start", "end", "match", "view", "tool", "axis", "offset", "reversed", "wireframe", "materials", "background", "shadows");
+    return pick(fields(input), "id", "attachmentId", "name", "query", "source", "target", "goal", "steps", "stepId", "artifactId", "baseArtifactId", "base", "additions", "changes", "evidence", "reason", "millimetersPerUnit", "assumptions", "start", "end", "match", "view", "tool", "axis", "offset", "reversed", "wireframe", "materials", "background", "shadows");
 }
 
 export function summarizeOutput(result: TextAgentToolResult) {
     const data = fields(result.result);
     return {
         ...(!result.ok ? { error: result.error } : {}),
-        ...pick(data, "name", "mimeType", "source", "lineCount", "entityCount", "layers", "entityTypes", "encoding", "parsed", "parseError", "model", "camera", "display", "selection", "saved", "loaded", "nextStepId", "artifactId", "base", "additions", "unit", "dimensions", "bounds", "meshes", "triangles", "lineSegments", "parts", "partIds", "textures", "materials", "assumptions", "planar", "skipped", "evidence"),
+        ...pick(data, "name", "mimeType", "source", "lineCount", "entityCount", "layers", "entityTypes", "encoding", "parsed", "parseError", "model", "camera", "display", "selection", "saved", "loaded", "nextStepId", "artifactId", "base", "additions", "unit", "dimensions", "bounds", "meshes", "triangles", "lineSegments", "parts", "partName", "partIds", "textures", "materials", "assumptions", "planar", "skipped", "evidence"),
         ...(Array.isArray(data.items) ? { items: data.items.map(item => pick(fields(item), "id", "name", "mimeType", "source", "nodeId")) } : {}),
         ...(Array.isArray(data.lines) ? { lineCount: data.lines.length } : {}),
     };

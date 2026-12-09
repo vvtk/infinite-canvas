@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { BoxGeometry, Group, Mesh, type Object3D } from "three";
+import { inspectLoadedModel } from "./model-stats";
 import { createSketchupTask, planSchema } from "./task";
 import { inspectGlbMaterials } from "./glb-materials";
 import { createTaskTools, importArtifact } from "./task-tools";
@@ -13,6 +15,7 @@ const dxf: AgentAttachment = { id: "upload:history", name: "cinema-seat-row.dxf"
 const skp: AgentAttachment = { ...dxf, id: "upload:reference", name: "seat.skp", storageKey: "reference" };
 
 function fixture(options: {
+    inspectCurrent?: ViewerBridge["inspectCurrent"];
     fail?: boolean;
     abort?: AbortController;
     model?: ArrayBuffer;
@@ -27,6 +30,11 @@ function fixture(options: {
     const merges: Array<{ base: string; additions: string[] }> = [];
     let scene = "原模型.glb";
     const bridge = {
+        async inspectCurrent(target, signal) {
+            signal.throwIfAborted();
+            if (!options.inspectCurrent) throw new Error("当前查看器未打开模型。");
+            return options.inspectCurrent(target, signal);
+        },
         async readGlb(source, signal) {
             signal.throwIfAborted();
             if (source === "previous" && options.previous) return { name: "原建筑.skp", bytes: options.previous };
@@ -47,7 +55,7 @@ function fixture(options: {
                 },
             };
         },
-    } satisfies Pick<ViewerBridge, "importModel" | "readGlb"> as ViewerBridge;
+    } satisfies Pick<ViewerBridge, "importModel" | "readGlb" | "inspectCurrent"> as ViewerBridge;
     const tools = createTaskTools({
         task, active: options.abort?.signal ?? active, bridge: () => bridge, attachments: [dxf, skp],
         getSavedModel: () => ({ name: "节点建筑.skp", storageKey: "saved" }),
@@ -141,6 +149,52 @@ test("纯文字任务可以直接从建模开始，停止转换不推进步骤�
     assert.deepEqual(stopped.attempts, []);
 });
 
+
+test("直接检查当前场景，并按原始名称或选中构件返回世界坐标尺寸", async () => {
+    const root = new Group();
+    root.position.set(10, 5, -3);
+    const parent = new Group();
+    parent.position.set(2, 3, 4);
+    root.add(parent);
+    const mesh = new Mesh(new BoxGeometry(2, 4, 6));
+    mesh.name = "核心筒_门头";
+    parent.add(mesh);
+    const names = new Map<Object3D, string>([[mesh, "核心筒 门头"]]);
+    let selected: Object3D | undefined;
+    const { call } = fixture({
+        inspectCurrent: async target => ({ name: "原模型.glb", ...inspectLoadedModel(root, names, target, selected) }),
+    });
+    const current = await call("sketchup_inspect_model", {});
+    assert.ok(current.ok);
+    const stats = {
+        name: "原模型.glb", unit: "m", dimensions: [2, 4, 6], bounds: { min: [11, 6, -2], max: [13, 10, 4] },
+        meshes: 1, triangles: 12, lineSegments: 0,
+    };
+    assert.deepEqual(current.result, { ...stats, partName: null, parts: ["核心筒 门头"] });
+    assert.deepEqual(await call("sketchup_inspect_model", { source: { type: "current" } }), current);
+    const target = { name: "核心筒 门头" };
+    const measured = await call("sketchup_inspect_model", { target });
+    assert.ok(measured.ok);
+    assert.deepEqual(measured.result, { ...stats, partName: target.name, parts: [] });
+    const absent = await call("sketchup_inspect_model", { target: "selection" });
+    assert.equal(absent.ok, false);
+    assert.match(absent.error, /没有选中/);
+    const missing = await call("sketchup_inspect_model", { target: { name: "不存在" } });
+    assert.equal(missing.ok, false);
+    assert.match(missing.error, /找不到/);
+    const duplicate = mesh.clone();
+    duplicate.position.x = 5;
+    parent.add(duplicate);
+    names.set(duplicate, target.name);
+    const ambiguous = await call("sketchup_inspect_model", { target });
+    assert.equal(ambiguous.ok, false);
+    assert.match(ambiguous.error, /找到 2 个/);
+    selected = mesh;
+    assert.deepEqual(await call("sketchup_inspect_model", { target: "selection" }), measured);
+    const noModel = await fixture().call("sketchup_inspect_model", {});
+    assert.equal(noModel.ok, false);
+    assert.match(noModel.error, /未打开模型/);
+});
 
 test("修改当前模型的玻璃材质后可在同一任务自动导入修订 GLB", async () => {
     const payload = new TextEncoder().encode(JSON.stringify({ asset: { version: "2.0" }, materials: [{ name: "玻璃" }, { name: "窗框" }] }));

@@ -8,6 +8,7 @@ import { ClippingGroup } from "three/webgpu";
 import { setKeyLightDirectionOverride, useViewer } from "@pascal-app/viewer";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { disposeModel, loadLocalGlb } from "./local-model";
+import { inspectLoadedModel, type InspectionTarget } from "../agent/model-stats";
 import type { CameraState, DisplayState, Vector } from "../session";
 import { defaultShadowTime, shadowDirection } from "./shadow-time";
 import { prepareSketchUp } from "./sketchup-export";
@@ -347,6 +348,10 @@ export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activate
         setCamera,
         fit, setTool, setDisplay, clearSelection, selectObject, failCapture,
         getState() { return { camera: cameraState(), display: display!, selection: selectedName, tool }; },
+        inspectModel(target?: InspectionTarget) {
+            if (!model) throw new Error("当前模型尚未加载到查看器。");
+            return inspectLoadedModel(model, names, target, selection?.object);
+        },
         capture() {
             return new Promise<{ image: Blob; camera: CameraState }>((resolve, reject) => {
                 screenshot = { resolve, reject };

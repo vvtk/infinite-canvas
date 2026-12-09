@@ -1,5 +1,6 @@
 import type { DisplayState, SavedView } from "../session";
 import type { Tool } from "../viewer/viewport";
+import type { inspectLoadedModel, InspectionTarget } from "./model-stats";
 
 export type ViewerState = {
     model: { name: string; mimeType: string; pending: boolean } | null;
@@ -9,6 +10,7 @@ export type ViewerState = {
 
 export type ViewerBridge = {
     getView(signal: AbortSignal): Promise<ViewerState>;
+    inspectCurrent(target: InspectionTarget | undefined, signal: AbortSignal): Promise<{ name: string } & ReturnType<typeof inspectLoadedModel>>;
     readGlb(source: "current" | "previous", signal: AbortSignal): Promise<{ name: string; bytes: ArrayBuffer }>;
     importModel(file: File, signal: AbortSignal, preset?: "top"): Promise<ViewerState>;
     setView(input: {

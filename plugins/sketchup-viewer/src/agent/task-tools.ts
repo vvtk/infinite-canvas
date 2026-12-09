@@ -109,6 +109,7 @@ export function createTaskTools({ active, task, attachments, bridge, getSavedMod
         } };
     }
     const stepId = stepIdSchema;
+    const inspectionTarget = z.union([z.literal("selection"), z.object({ name: z.string().min(1) }).strict()]);
     return {
         sketchup_plan: sketchupTool("登记或修订自主任务计划。每一步声明具体操作和可检验的产出，已完成步骤必须逐字保留。", planSchema, async (input, caller) => {
             combined(caller).throwIfAborted();
@@ -121,13 +122,26 @@ export function createTaskTools({ active, task, attachments, bridge, getSavedMod
             combined(caller).throwIfAborted();
             return task.pause(reason);
         }),
-        sketchup_inspect_model: sketchupTool("查看任一可用模型的 XYZ 包围盒坐标和尺寸（米）、部件和几何统计。source.type 为 current、previous、saved_node、attachment 或 artifact。附件也可直接传 attachmentId。", z.object({
-            source: modelSource.optional(), attachmentId: stepId.optional(), stepId: stepId.optional(),
+        sketchup_inspect_model: sketchupTool("直接检查查看器中已打开的模型，省略参数即可读取。返回 XYZ 世界坐标包围盒、尺寸（米）、部件和几何统计。当前模型可传 target 为 selection 检查选中构件，或传 target.name 按完整构件名检查。其他来源用 source.type（previous、saved_node、attachment 或 artifact），附件也可传 attachmentId。", z.object({
+            source: modelSource.optional(), attachmentId: stepId.optional(), target: inspectionTarget.optional(), stepId: stepId.optional(),
         }).strict(), async (input, caller) => {
             const signal = combined(caller);
             return task.step(input.stepId, "inspect_model", signal, async () => {
-                if (Boolean(input.source) === Boolean(input.attachmentId)) return { ok: false, error: "请指定一个模型来源。" };
-                const source = input.source ?? { type: "attachment", attachmentId: input.attachmentId! };
+                if (input.source && input.attachmentId) return { ok: false, error: "请只指定一个模型来源。" };
+                const source: z.infer<typeof modelSource> = input.source ?? (input.attachmentId ? { type: "attachment", attachmentId: input.attachmentId } : { type: "current" });
+                if (source.type === "current") {
+                    const viewer = bridge();
+                    if (!viewer) return { ok: false, error: "查看器尚未准备好。" };
+                    try {
+                        const result = await viewer.inspectCurrent(input.target, signal);
+                        signal.throwIfAborted();
+                        return { ok: true, result };
+                    } catch (error) {
+                        signal.throwIfAborted();
+                        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+                    }
+                }
+                if (input.target) return { ok: false, error: "查找指定构件需要先在查看器中打开对应模型。" };
                 const { name, bytes } = await readModelSource(source, signal);
                 try {
                     const { scene } = await loadLocalGlb(bytes);
