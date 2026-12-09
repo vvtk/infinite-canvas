@@ -1,6 +1,20 @@
-import type { PluginContext, ReadonlyCanvasNode, RunTextAgentInput } from "@infinite-canvas/plugin-sdk";
-import { savedModel, sketchupType } from "../nodes/model-resource";
-import type { AgentAttachment, SketchupTurn } from "./history";
+import type { PluginContext, ReadonlyCanvasNode, RunTextAgentInput } from "./types";
+
+export type AgentAttachment = {
+    id: string;
+    name: string;
+    mimeType: string;
+    storageKey?: string;
+    url?: string;
+    modelStorageKey?: string;
+    source: "upload" | "upstream" | "current";
+    nodeId?: string;
+};
+
+type AttachmentRecord = {
+    attachments?: (Omit<AgentAttachment, "id" | "source"> & Partial<Pick<AgentAttachment, "id" | "source">>)[];
+    images?: { name: string; storageKey: string }[];
+};
 
 const extensionMime: Record<string, string> = { ".dxf": "application/dxf", ".skp": "application/octet-stream", ".glb": "model/gltf-binary" };
 
@@ -15,23 +29,20 @@ export function upstreamAttachments(nodes: readonly ReadonlyCanvasNode[]): Agent
         if (!metadata) return [];
         const source = { source: "upstream" as const, nodeId: node.id };
         const id = `upstream:${node.id}`;
-        if (node.type === sketchupType) {
-            const model = savedModel(node);
-            if (!model) return [];
-            const name = model.name ?? node.title;
-            return [{ ...source, id, name, storageKey: model.storageKey, mimeType: attachmentMimeType(name) }];
-        }
-        if (node.type === "cadcraft:drawing") {
-            const file = metadata.attachments?.find(item => item.slot === metadata.cadSlot);
-            const name = typeof metadata.cadName === "string" ? metadata.cadName : node.title;
-            return file ? [{ ...source, id, name, storageKey: file.storageKey, mimeType: attachmentMimeType(name) }] : [];
+        const model = metadata.sketchupView as { slot?: string; name?: string } | undefined;
+        const original = node.type === "sketchup-viewer:model" ? model
+            : node.type === "cadcraft:drawing" ? { slot: metadata.cadSlot, name: metadata.cadName } : undefined;
+        const file = metadata.attachments?.find(item => item.slot === original?.slot);
+        if (file) {
+            const name = typeof original?.name === "string" ? original.name : node.title;
+            return [{ ...source, id, name, storageKey: file.storageKey, mimeType: attachmentMimeType(name) }];
         }
 
         const attachments = (metadata.attachments ?? []).map(({ slot, storageKey }): AgentAttachment => {
             const name = /\.[^./\\]+$/.test(slot) ? slot : node.title;
             return { ...source, id: `${id}:file:${slot}`, name, storageKey, mimeType: attachmentMimeType(name) };
         });
-        const kind = node.type === "image" || node.type === "video" || node.type === "audio" ? node.type : metadata.mediaKind;
+        const kind = node.type === "image" || node.type === "video" || node.type === "audio" ? node.type : metadata.mediaKind ?? (metadata.mimeType?.startsWith("image/") ? "image" : undefined);
         if (!kind) return attachments;
 
         const primary = kind === "image"
@@ -55,7 +66,7 @@ export function isFileAttachment({ mimeType }: AgentAttachment) {
     return !/^(image|video|audio)\//.test(mimeType);
 }
 
-export function savedAttachments(turn: Pick<SketchupTurn, "attachments" | "images">): AgentAttachment[] {
+export function savedAttachments(turn: AttachmentRecord): AgentAttachment[] {
     if (turn.attachments?.length) return turn.attachments.map(attachment => ({
         ...attachment,
         id: attachment.id ?? `${attachment.source ?? "upload"}:${attachment.storageKey ?? attachment.url}`,
@@ -98,7 +109,7 @@ export async function readAttachmentImage(attachment: ImageSource,
     return original?.size ? original : null;
 }
 
-export function historicalFileAttachments(turns: readonly SketchupTurn[], current: readonly AgentAttachment[]) {
+export function historicalFileAttachments(turns: readonly AttachmentRecord[], current: readonly AgentAttachment[]) {
     const files = new Map<string, AgentAttachment>();
     for (const turn of turns) {
         for (const attachment of savedAttachments(turn)) {

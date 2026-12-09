@@ -6,8 +6,9 @@ import type { generateAgentGlb, readModel } from "../viewer/parse-model";
 import { disposeModel, loadLocalGlb } from "../viewer/local-model";
 import type { AgentModelResult } from "../viewer/parse-worker";
 import { editGlbOpacity, inspectGlbMaterials } from "./glb-materials";
-import { resolveAttachment } from "./attachments";
-import type { AgentAttachment } from "./history";
+import { resolveAttachment } from "@infinite-canvas/plugin-sdk";
+import type { AgentAttachment } from "@infinite-canvas/plugin-sdk";
+
 import { convertDxfSchema, generateSchema, type ModelRecipe } from "./model-recipe";
 import { materials, searchMaterials } from "./material-library";
 import type { MergeAddition } from "./merge-models";

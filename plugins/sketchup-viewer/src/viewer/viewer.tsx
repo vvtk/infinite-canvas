@@ -5,8 +5,7 @@ import {
 } from "lucide-react";
 import { Viewer as PascalViewer } from "@pascal-app/viewer";
 import { DropdownMenu } from "radix-ui";
-import type { CanvasNodeContext } from "@infinite-canvas/plugin-sdk";
-import type { AgentAttachment } from "../agent/history";
+import type { AgentAttachment, CanvasNodeContext } from "@infinite-canvas/plugin-sdk";
 import type { SketchupAgent } from "../agent/use-sketchup-agent";
 import { SketchupAgentPanel } from "../agent/panel";
 import type { ViewerBridge } from "../agent/viewer-bridge";

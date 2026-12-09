@@ -8,7 +8,8 @@ import { mergeAgentGlb } from "./merge-models";
 import { modelStats } from "./model-stats";
 import { createSketchupTask } from "./task";
 import { createTaskTools } from "./task-tools";
-import type { AgentAttachment } from "./history";
+import type { AgentAttachment } from "@infinite-canvas/plugin-sdk";
+
 import { disposeModel, loadLocalGlb } from "../viewer/local-model";
 
 // GLTFExporter uses the browser FileReader API in both windows and workers.

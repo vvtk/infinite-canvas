@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
-import { attachmentDraftKey, attachmentImageReferences, formatAttachmentContext, historicalFileAttachments, isFileAttachment, readAttachmentImage, resolveAttachment, savedAttachments, upstreamAttachments } from "./attachments";
-import type { AgentAttachment, SketchupTurn } from "./history";
+import { attachmentDraftKey, attachmentImageReferences, formatAttachmentContext, historicalFileAttachments, isFileAttachment, readAttachmentImage, resolveAttachment, savedAttachments, upstreamAttachments } from "@infinite-canvas/plugin-sdk";
+import type { AgentAttachment } from "@infinite-canvas/plugin-sdk";
+import type { SketchupTurn } from "./history";
 
 const drawing: AgentAttachment = { id: "upload:drawing", name: "cinema-seat-row.dxf", mimeType: "application/dxf", source: "upload", storageKey: "drawing-file" };
 const upstream: AgentAttachment = { id: "upstream:node", name: "seats.glb", mimeType: "model/gltf-binary", source: "upstream", storageKey: "model-file", nodeId: "node" };
@@ -134,6 +135,9 @@ test("SketchUp Agent 通过上游节点读取原始 DXF、SKP 和 GLB 文件引�
         ["plan.dxf", "file:dxf"], ["seat.skp", "file:skp"], ["seat.glb", "file:glb"],
     ]);
     assert.deepEqual(attachmentImageReferences(attachments), []);
+    const [preview] = upstreamAttachments([{ ...models[1], metadata: { ...models[1].metadata, attachments: [] } }]);
+    assert.equal(preview.mimeType, "image/*");
+    assert.equal(preview.storageKey, "image:model-preview");
 });
 
 test("SketchUp Agent 上游图片通过宿主预览、存储或 URL 恢复缩略图", async () => {

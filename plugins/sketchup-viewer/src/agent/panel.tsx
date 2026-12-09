@@ -1,4 +1,4 @@
-import { ChevronDown, File as FileIcon, History, Image as ImageIcon, ImagePlus, MessageSquare, Music2, PanelRightClose, Plus, Trash2, Upload, Video, Wrench, X } from "lucide-react";
+import { ChevronDown, History, ImagePlus, MessageSquare, PanelRightClose, Plus, Trash2, Upload, Wrench } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type Ref } from "react";
 import type { CanvasTheme } from "@infinite-canvas/plugin-sdk";
 import { AgentComposer, AgentEmptyChat, AgentEmptyHistory, AgentHistoryRow, AgentPanelAction, AgentPanelTabs, AgentPrompt, AgentResizeHandle, AgentSend, AgentUsageBar, agentComposerModel, agentComposerToolbar, agentHistoryList } from "@infinite-canvas/plugin-sdk/ui/agent-panel";
@@ -7,8 +7,8 @@ import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { ModelPickerControl, modelOptionDisplay } from "@infinite-canvas/plugin-sdk/ui/model-picker";
 import { AgentModelSettingsPopover } from "@infinite-canvas/plugin-sdk/ui/agent-model-settings";
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
-import { attachmentDraftKey, readAttachmentImage, savedAttachments } from "./attachments";
-import type { AgentAttachment } from "./history";
+import { savedAttachments } from "@infinite-canvas/plugin-sdk";
+import { AttachmentCard } from "@infinite-canvas/plugin-sdk/ui/agent-attachment";
 import type { SketchupAgent } from "./use-sketchup-agent";
 import { toolLabels, type SketchupToolTrace } from "./tool-trace";
 
@@ -43,60 +43,6 @@ function ToolCard({ call }: { call: SketchupToolTrace }) {
         </CollapsibleContent>
     </Collapsible>;
 }
-type AttachmentImageAccess = Pick<SketchupAgent, "images" | "readAttachmentFile" | "signal">;
-
-function AttachmentThumbnail({ attachment, images, readAttachmentFile, signal }: AttachmentImageAccess & { attachment: AgentAttachment }) {
-    const { source, storageKey, modelStorageKey, url: sourceUrl } = attachment;
-    const [src, setSrc] = useState<string>();
-    useEffect(() => {
-        const controller = new AbortController();
-        const active = AbortSignal.any([signal, controller.signal]);
-        let url: string | undefined;
-        setSrc(undefined);
-        void (async () => {
-            const blob = await readAttachmentImage({ source, storageKey, modelStorageKey, url: sourceUrl }, images, readAttachmentFile, active);
-            active.throwIfAborted();
-            if (!blob) return;
-            url = URL.createObjectURL(blob);
-            setSrc(url);
-        })().catch(() => {});
-        return () => {
-            controller.abort();
-            if (url) URL.revokeObjectURL(url);
-        };
-    }, [images, modelStorageKey, readAttachmentFile, signal, source, sourceUrl, storageKey]);
-    return src
-        ? <img src={src} alt="" className="size-full object-contain" onError={() => setSrc(undefined)} />
-        : <ImageIcon className="size-[18px]" aria-hidden />;
-}
-
-function AttachmentCard({ attachment, images, readAttachmentFile, signal, onRemove }: AttachmentImageAccess & { attachment: AgentAttachment; onRemove?: () => void }) {
-    const source = attachment.source === "upload" ? "聊天上传" : attachment.source === "current" ? "当前模型" : "上游节点";
-    const kind = attachment.mimeType.split("/")[0];
-    const Icon = kind === "video" ? Video : kind === "audio" ? Music2 : FileIcon;
-    const fileType = attachment.name.match(/\.([^.]+)$/)?.[1]?.toUpperCase() ?? "文件";
-    const type = kind === "image" ? "图片" : kind === "video" ? "视频" : kind === "audio" ? "音频" : fileType;
-    const label = `${source}${type}附件：${attachment.name}`;
-    return <div className="relative size-12 shrink-0" title={label}>
-        <span className="flex size-full items-center justify-center overflow-hidden rounded-lg border border-border text-muted-foreground transition-colors hover:bg-accent" role="img" aria-label={label}>
-            {kind === "image"
-                ? <AttachmentThumbnail key={attachmentDraftKey(attachment)} attachment={attachment} images={images} readAttachmentFile={readAttachmentFile} signal={signal} />
-                : <Icon className="size-[18px]" aria-hidden />}
-        </span>
-        {onRemove && <button
-            type="button"
-            className="flex size-4 items-center justify-center rounded-full border border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-            style={{ position: "absolute", top: 2, right: 2, zIndex: 1 }}
-            aria-label={`移除附件：${attachment.name}`}
-            onClick={event => {
-                event.preventDefault();
-                event.stopPropagation();
-                onRemove();
-            }}
-        ><X className="size-3" aria-hidden /></button>}
-    </div>;
-}
-
 export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClose, onResizingChange }: {
     agent: SketchupAgent; ready: boolean; theme: CanvasTheme; open: boolean; panelRef: Ref<HTMLElement>; onClose: () => void; onResizingChange: (resizing: boolean) => void;
 }) {

@@ -6,7 +6,8 @@ import { probeGeometry } from "../viewer/geometry-probe";
 import { createSketchupTask, planSchema } from "./task";
 import { inspectGlbMaterials } from "./glb-materials";
 import { createTaskTools, importArtifact } from "./task-tools";
-import type { AgentAttachment } from "./history";
+import type { AgentAttachment } from "@infinite-canvas/plugin-sdk";
+
 import type { ViewerBridge } from "./viewer-bridge";
 
 const active = new AbortController().signal;

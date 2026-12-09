@@ -1,17 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import type { CanvasNodeContext, RunTextAgentResult } from "@infinite-canvas/plugin-sdk";
+import type { AgentAttachment, CanvasNodeContext, RunTextAgentResult } from "@infinite-canvas/plugin-sdk";
 import type { SketchupToolTrace } from "./tool-trace";
 
-export type AgentAttachment = {
-    id: string;
-    name: string;
-    mimeType: string;
-    storageKey?: string;
-    url?: string;
-    modelStorageKey?: string;
-    source: "upload" | "upstream" | "current";
-    nodeId?: string;
-};
 export type SketchupTurnAttachment = Omit<AgentAttachment, "id" | "source"> & Partial<Pick<AgentAttachment, "id" | "source">>;
 export type SketchupTurnPart = { kind: "text"; text: string } | { kind: "tool"; call: SketchupToolTrace };
 export type SketchupTurn = {
