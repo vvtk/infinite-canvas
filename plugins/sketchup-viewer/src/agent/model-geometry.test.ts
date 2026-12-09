@@ -100,7 +100,7 @@ test("内置材质可按关键词查找，贴图按部件表面尺寸和角度�
         { id: "wood_table_001", name: "深色漆面木纹", tags: "深色 棕红 木纹 木饰面 dark wood", tileMm: [1500, 1500] },
     ] } });
     assert.equal((await tools.sketchup_search_materials.execute({ query: "不存在的贴图" }, signal)).ok, false);
-    const part = { ...recipe.parts[0], size: [1000, 100, 250], texture: { id: "wood_table_001", tileMm: [250, 500], rotationDeg: 90 } };
+    const part = { ...recipe.parts[0], size: [1000, 100, 250], repeat: undefined, texture: { id: "wood_table_001", tileMm: [250, 500], rotationDeg: 90 } };
     const input = { ...recipe, parts: [part] };
     const map = new Texture();
     const root = buildRecipe(input, new Map([["wood_table_001", map]]));
@@ -117,6 +117,22 @@ test("内置材质可按关键词查找，贴图按部件表面尺寸和角度�
         assert.throws(() => buildRecipe(input), /无法读取内置贴图/);
         assert.throws(() => buildRecipe({ ...input, parts: [{ ...part, texture: { id: "unknown" } }] }));
     } finally { disposeModel(root); }
+});
+
+test("背街外墙和重复混凝土方柱的共面重叠在导出前报错，齐平墙柱接缝可正常建模", () => {
+    const wall = { id: "wall", name: "背街外墙", shape: "box", size: [6000, 3000, 200], position: [0, 1500, 0] };
+    const columns = { id: "column", name: "背街混凝土方柱", shape: "box", size: [400, 2800, 400], position: [3200, 1450, -100],
+        repeat: { count: 2, offset: [-2400, 0, 0] } };
+    const building = { name: "建筑", assumptions: [] };
+    assert.throws(() => buildRecipe({ ...building, parts: [wall, columns] }), /背街.*和.*背街.*共面重叠/);
+
+    const adjoiningColumn = { ...columns, repeat: undefined };
+    const root = buildRecipe({ ...building, parts: [wall, adjoiningColumn] });
+    try {
+        assert.equal(modelStats(root).meshes, 2);
+    } finally {
+        disposeModel(root);
+    }
 });
 
 test("参数校验拒绝无效尺寸、重复 ID 和退化轮廓", () => {

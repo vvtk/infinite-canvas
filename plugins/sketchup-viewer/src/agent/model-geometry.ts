@@ -8,6 +8,7 @@ import { modelStats } from "./model-stats";
 export function buildRecipe(input: unknown, textures?: ReadonlyMap<MaterialId, Texture>) {
     const recipe = generateSchema.parse(input);
     if (new Set(recipe.parts.map(part => part.id)).size !== recipe.parts.length) throw new Error("部件 ID 不能重复。");
+    checkBoxFaces(recipe.parts);
     const root = new Group();
     root.name = recipe.name;
     try {
@@ -60,6 +61,43 @@ export function buildRecipe(input: unknown, textures?: ReadonlyMap<MaterialId, T
 }
 
 type Part = ModelRecipe["parts"][number];
+
+function checkBoxFaces(parts: Part[]) {
+    type Face = { name: string; minU: number; maxU: number; minV: number; maxV: number };
+    const planes = new Map<string, Face[]>();
+    for (const part of parts) {
+        if (part.shape !== "box" || (part.opacity ?? 1) !== 1 || part.rotation?.some(angle => angle !== 0)) continue;
+        const count = part.repeat?.count ?? 1;
+        for (let index = 0; index < count; index++) {
+            const name = count === 1 ? part.name : `${part.name} ${index + 1}`;
+            const center = part.size.map((_, axis) => (part.position?.[axis] ?? 0) + index * (part.repeat?.offset[axis] ?? 0));
+            const min = part.size.map((size, axis) => center[axis] - size / 2);
+            const max = part.size.map((size, axis) => center[axis] + size / 2);
+            for (const axis of [0, 1, 2]) {
+                const u = (axis + 1) % 3, v = (axis + 2) % 3;
+                // Opposing faces can touch at a normal joint without sharing a visible surface.
+                for (const [side, bounds] of [["-", min], ["+", max]] as const) {
+                    const key = `${axis}:${side}:${bounds[axis]}`;
+                    const face = { name, minU: min[u], maxU: max[u], minV: min[v], maxV: max[v] };
+                    const group = planes.get(key);
+                    if (group) group.push(face);
+                    else planes.set(key, [face]);
+                }
+            }
+        }
+    }
+    for (const faces of planes.values()) {
+        faces.sort((a, b) => a.minU - b.minU);
+        for (const [index, face] of faces.entries()) {
+            for (let next = index + 1; next < faces.length && faces[next].minU < face.maxU; next++) {
+                const other = faces[next];
+                if (other.minV < face.maxV && other.maxV > face.minV) {
+                    throw new Error(`「${face.name}」和「${other.name}」的同向外表面共面重叠，会导致闪烁。请拆分重叠墙段，或调整对应部件的厚度和位置后重新生成。`);
+                }
+            }
+        }
+    }
+}
 
 function applyTextureUvs(geometry: BufferGeometry, part: Part, texture: NonNullable<Part["texture"]>) {
     const [tileU, tileV] = texture.tileMm ?? materials[texture.id].tileMm;
