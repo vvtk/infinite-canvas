@@ -14,7 +14,7 @@ import type { Axis, DisplayState, LoadedView, SavedView, ViewerAction } from "..
 import { readModel } from "./parse-model";
 import { isGlb, isModelFile, modelFileAccept, modelFormats, type ModelFormat } from "./model-format";
 import type { Tool } from "./viewport";
-import { ExternalModelResourceError } from "./local-model";
+import { ExternalModelResourceError } from "@infinite-canvas/plugin-sdk/local-model";
 import { downloadModel } from "./download-model";
 import { ShadowPanel } from "./shadow-panel";
 import { defaultShadowTime } from "./shadow-time";

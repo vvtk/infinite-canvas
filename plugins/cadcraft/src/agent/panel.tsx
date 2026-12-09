@@ -53,7 +53,7 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
     const busy = Boolean(agent.status);
     const progress = agent.taskProgress;
     const modelOptions = new Map(agent.models.map(option => [option.value, modelOptionDisplay(option)] as const));
-    const historyDisabled = Boolean(agent.taskProgress) || busy || agent.history.saving || !agent.history.ready || Boolean(agent.history.error);
+    const historyDisabled = Boolean(agent.taskProgress) || busy || agent.uploading || agent.history.saving || !agent.history.ready || Boolean(agent.history.error);
     const uploadDisabled = !ready || busy || agent.uploading;
     const attachmentAccess = { images: agent.images, readAttachmentFile: agent.readAttachmentFile, signal: agent.signal };
     const referenceInput = (files: File[]) => { if (!uploadDisabled) void agent.addFiles(files); };

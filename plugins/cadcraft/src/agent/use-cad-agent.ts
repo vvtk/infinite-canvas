@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { attachmentDraftKey, attachmentImageReferences, formatAttachmentContext, getAgentUsage, savedAttachments, upstreamAttachments, type AgentAttachment, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult } from "@infinite-canvas/plugin-sdk";
+import { attachmentDraftKey, attachmentImageReferences, formatAttachmentContext, getAgentUsage, historicalFileAttachments, savedAttachments, upstreamAttachments, type AgentAttachment, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult } from "@infinite-canvas/plugin-sdk";
 import { network as networkCapability } from "@infinite-canvas/plugin-sdk/builtin";
 import { errorText } from "../editor/protocol";
 import { attachCadSession, rejectPendingCadSession } from "./session";
@@ -10,7 +10,7 @@ import { traceCadTools } from "./tool-trace";
 import { createCadTurnParts, type CadTurnPart } from "./turn-parts";
 import { useCadHistory, type Turn, type ThreadContext } from "./use-cad-history";
 
-import { snapshotAttachments } from "./attachments";
+import { readCadAttachments, snapshotAttachments } from "./attachments";
 
 type TextReference = { id: string; title: string; text: string };
 
@@ -166,7 +166,8 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             const material = attempt.textReferences.map(({ title, text }) => ({ title, text }));
             const message = material.length ? `参考文本：${JSON.stringify(material)}\n用户任务：${instruction}` : instruction;
             const result = await runCadTask({
-                prompt: message + formatAttachmentContext("本轮附件", sent),
+                prompt: message + formatAttachmentContext("本轮附件", sent)
+                    + formatAttachmentContext("已压缩回合的文件附件", historicalFileAttachments(turns.slice(0, boundary + 1), sent)),
                 history: contextMessages(), context: { summary: storedContext?.summary, tokens: contextTokens },
                 references: attachmentImageReferences(sent), model: selectedModel,
                 onDelta: reply => {
@@ -178,6 +179,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
                 ...attempt.session,
                 ...ezdxf,
                 materialLibrary,
+                readAttachment: readCadAttachments([...historicalFileAttachments(turns, sent), ...sent], ctx.media.read),
                 runAgent: async input => {
                     if (!ctx.models.runTextAgent) throw new Error("请更新画布以使用 CAD Agent 工具调用。");
                     const webSearch = ctx.models.getTextAgentSettings?.({ model: selectedModel })?.webSearch;
@@ -275,7 +277,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         history, status, liveTurn, attachments, textReferences, usage, outputTokensPerSecond: latestMetrics?.outputTokensPerSecond, contextTokens: storedContext?.tokens, contextWindow, uploading, referenceError, taskProgress, invalidateTask,
         images: ctx.images, readAttachmentFile: ctx.plugin.files.read, signal,
         async selectChat(id: string | null) {
-            if (running.current || task.current?.state.plan || !await history.select(id)) return false;
+            if (running.current || uploading || task.current?.state.plan || !await history.select(id)) return false;
             setPrompt("");
             setUploads([]);
             setHiddenUpstream([]);

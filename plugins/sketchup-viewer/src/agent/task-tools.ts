@@ -1,18 +1,14 @@
-import type { TextAgentTool, TextAgentToolResult } from "@infinite-canvas/plugin-sdk";
+import { resolveAttachment, type AgentAttachment, type TextAgentTool, type TextAgentToolResult } from "@infinite-canvas/plugin-sdk";
 import { z } from "zod";
 import type { savedModel } from "../nodes/model-resource";
 import { isModelFile } from "../viewer/model-format";
 import type { generateAgentGlb, readModel } from "../viewer/parse-model";
-import { disposeModel, loadLocalGlb } from "../viewer/local-model";
+import { disposeModel, loadLocalGlb, modelStats } from "@infinite-canvas/plugin-sdk/local-model";
 import type { AgentModelResult } from "../viewer/parse-worker";
 import { editGlbOpacity, inspectGlbMaterials } from "./glb-materials";
-import { resolveAttachment } from "@infinite-canvas/plugin-sdk";
-import type { AgentAttachment } from "@infinite-canvas/plugin-sdk";
-
 import { convertDxfSchema, generateSchema, type ModelRecipe } from "./model-recipe";
 import { materials, searchMaterials } from "./material-library";
 import type { MergeAddition } from "./merge-models";
-import { modelStats } from "./model-stats";
 import { analysisSchema, pauseSchema, planSchema, stepIdSchema, type SketchupTask } from "./task";
 import type { ViewerBridge } from "./viewer-bridge";
 

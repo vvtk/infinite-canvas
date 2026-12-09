@@ -1,8 +1,9 @@
 import type { MaterialLibrary, ResolvedMaterialPlacement } from "../src/agent/material-library";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { CanvasNodeContext, RunTextAgentInput } from "@infinite-canvas/plugin-sdk";
+import { historicalFileAttachments, upstreamAttachments, type CanvasNodeContext, type ReadonlyCanvasNode, type RunTextAgentInput } from "@infinite-canvas/plugin-sdk";
 import { runCadTask, type CadCandidate, type CadDelivery, type CadTaskState } from "../src/agent/task";
+import { readCadAttachments, snapshotAttachments } from "../src/agent/attachments";
 import { encodeDxf, readDxfText } from "../src/agent/dxf";
 import { attachCadSession, delegateCad, registerCadPanel } from "../src/agent/session";
 
@@ -420,4 +421,75 @@ test("跨图实测失败后修正，后续不能通过改源平面绕过已通�
     const result = await runCadTask({ prompt: "补立面并校核门洞" }, io, signal, state);
     assert.equal(result.status, "draft");
     assert.match(result.summary, /已实测几何：入口门/);
+});
+
+function triangleGlb(uri?: string) {
+    const json = Buffer.from(JSON.stringify({
+        asset: { version: "2.0" }, scene: 0, scenes: [{ nodes: [0] }],
+        nodes: [{ name: "建筑 墙板", mesh: 0, translation: [10, 2, 5] }],
+        meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+        accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: "VEC3", min: [0, 0, 0], max: [2, 3, 0] }],
+        buffers: [{ byteLength: 36, uri }], bufferViews: [{ buffer: 0, byteLength: 36 }],
+    }));
+    const jsonLength = Math.ceil(json.byteLength / 4) * 4;
+    const bytes = new ArrayBuffer(28 + jsonLength + 36);
+    const view = new DataView(bytes);
+    for (const [index, value] of [0x46546c67, 2, bytes.byteLength, jsonLength, 0x4e4f534a].entries()) view.setUint32(index * 4, value, true);
+    const jsonChunk = new Uint8Array(bytes, 20, jsonLength);
+    jsonChunk.fill(32);
+    jsonChunk.set(json);
+    view.setUint32(20 + jsonLength, 36, true);
+    view.setUint32(24 + jsonLength, 0x004e4942, true);
+    [0, 0, 0, 2, 0, 0, 0, 3, 0].forEach((value, index) => view.setFloat32(28 + jsonLength + index * 4, value, true));
+    return bytes;
+}
+
+test("CAD Agent 从附件 ID 读取上游 GLB 和历史 DXF，并区分失效、格式错误与取消", async () => {
+    const model = { id: "model", type: "sketchup-viewer:model", title: "建筑预览", metadata: {
+        mediaKind: "image", storageKey: "preview", sketchupView: { slot: "source", name: "原建筑.glb" },
+        attachments: [{ slot: "source", storageKey: "building" }],
+    } } as ReadonlyCanvasNode;
+    const sent = snapshotAttachments("latest", upstreamAttachments([model]));
+    const prior = historicalFileAttachments([{ attachments: [
+        { id: "old-dxf", name: "上游平面.dxf", mimeType: "application/dxf", storageKey: "drawing", source: "upstream" },
+        { id: "lost", name: "失效.glb", mimeType: "model/gltf-binary", storageKey: "lost", source: "upstream" },
+        { id: "invalid", name: "截断.glb", mimeType: "model/gltf-binary", storageKey: "invalid", source: "upstream" },
+        { id: "external", name: "外部模型.glb", mimeType: "model/gltf-binary", storageKey: "external", source: "upstream" },
+        { id: "binary", name: "二进制.dxf", mimeType: "application/dxf", storageKey: "binary", source: "upstream" },
+    ] }], sent);
+    const blobs = new Map([
+        ["building", new Blob([triangleGlb()])], ["drawing", new Blob([original.bytes])],
+        ["invalid", new Blob(["glTF"])], ["external", new Blob([triangleGlb("external.bin")])],
+        ["binary", new Blob([Uint8Array.of(0)])],
+    ]);
+    const readAttachment = readCadAttachments([...prior, ...sent], async key => {
+        assert.notEqual(key, "preview");
+        const blob = key && blobs.get(key);
+        if (!blob) throw new Error("源文件已删除");
+        return blob;
+    });
+    const io = fixture(async ({ tools }) => {
+        assert.deepEqual(await tools.cad_inspect_model.execute({ attachmentId: sent[0].id }, signal), { ok: true, result: {
+            name: "原建筑.glb", unit: "m", dimensions: [2, 3, 0], bounds: { min: [10, 2, 5], max: [12, 5, 5] },
+            meshes: 1, triangles: 1, lineSegments: 0, parts: ["建筑 墙板"],
+        } });
+        assert.deepEqual(await tools.cad_read_dxf.execute({ attachmentId: "old-dxf", match: "100" }, signal), { ok: true, result: {
+            name: "上游平面.dxf", encoding: "UTF-8", lines: [{ line: 14, text: "100", ending: "\n" }],
+        } });
+        assert.deepEqual(await tools.cad_read_dxf.execute({ attachmentId: "old-dxf", start: 1, end: 2 }, signal), { ok: true, result: {
+            name: "上游平面.dxf", encoding: "UTF-8", lines: [{ line: 1, text: "0", ending: "\n" }, { line: 2, text: "SECTION", ending: "\n" }],
+        } });
+        assert.equal((await tools.cad_read_dxf.execute({ attachmentId: "old-dxf", start: 1, end: 2, revision: 0 }, signal)).ok, false);
+        for (const [id, reason] of [["lost", /失效\.glb.*源文件已删除/], ["invalid", /截断\.glb.*内容不完整/], ["external", /外部模型\.glb.*外部资源/]] as const) {
+            const result = await tools.cad_inspect_model.execute({ attachmentId: id }, signal);
+            assert.equal(result.ok, false);
+            if (!result.ok) assert.match(result.error ?? "", reason);
+        }
+        const invalidDxf = await tools.cad_read_dxf.execute({ attachmentId: "binary", start: 1, end: 1 }, signal);
+        assert.equal(invalidDxf.ok, false);
+        if (!invalidDxf.ok) assert.match(invalidDxf.error ?? "", /二进制\.dxf.*NUL/);
+        await assert.rejects(tools.cad_inspect_model.execute({ attachmentId: sent[0].id }, AbortSignal.abort(new Error("已取消"))), /已取消/);
+        return { text: "已读取建筑和历史图纸。" };
+    });
+    assert.equal((await runCadTask({ prompt: "读取上游 GLB 的尺寸和部件" }, { ...io, readAttachment }, signal)).status, "answered");
 });

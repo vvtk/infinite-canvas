@@ -1,6 +1,7 @@
+import { decodeDxfText } from "@infinite-canvas/plugin-sdk";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { decodeDxfText, dxfLines, parseDxf, readDxf, readDxfText, summarizeDxf } from "../src/agent/dxf";
+import { dxfLines, parseDxf, readDxf, readDxfText, summarizeDxf } from "../src/agent/dxf";
 
 const drawing = [
     "0", "SECTION", "2", "TABLES", "0", "TABLE", "2", "LAYER", "70", "2",

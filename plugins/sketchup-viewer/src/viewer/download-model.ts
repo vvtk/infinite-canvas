@@ -1,5 +1,5 @@
 import { Mesh, type Material } from "three";
-import { disposeModel, loadLocalGlb } from "./local-model";
+import { disposeModel, loadLocalGlb } from "@infinite-canvas/plugin-sdk/local-model";
 import { modelDownload, type ModelFormat } from "./model-format";
 import { exportSketchUp, readModel } from "./parse-model";
 import { prepareSketchUp } from "./sketchup-export";

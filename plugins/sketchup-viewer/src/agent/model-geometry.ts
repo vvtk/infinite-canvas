@@ -1,9 +1,8 @@
 import { BoxGeometry, CylinderGeometry, ExtrudeGeometry, Group, MathUtils, Mesh, MeshStandardMaterial, Object3D, Shape, SphereGeometry, Vector3, type BufferGeometry, type Texture } from "three";
 import { GLTFExporter } from "three/addons/exporters/GLTFExporter.js";
-import { disposeModel } from "../viewer/local-model";
+import { disposeModel, modelStats } from "@infinite-canvas/plugin-sdk/local-model";
 import { materials, type MaterialId } from "./material-library";
 import { generateSchema, type ModelRecipe } from "./model-recipe";
-import { modelStats } from "./model-stats";
 
 export function buildRecipe(input: unknown, textures?: ReadonlyMap<MaterialId, Texture>) {
     const recipe = generateSchema.parse(input);

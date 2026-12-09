@@ -1,6 +1,7 @@
+import { decodeDxfText } from "@infinite-canvas/plugin-sdk";
 import type { IPoint, IArcEntity, IInsertEntity, ILwpolylineEntity, IPolylineEntity } from "dxf-parser";
 import { BufferGeometry, DoubleSide, Float32BufferAttribute, Group, LineBasicMaterial, LineSegments, Matrix4, Mesh, MeshStandardMaterial, Vector3 } from "three";
-import { decodeDxfText, parseDxf } from "./dxf";
+import { parseDxf } from "./dxf";
 
 const units = [0, 25.4, 304.8, 1609344, 1, 10, 1000, 1e6, 0.0000254, 0.0254, 914.4, 1e-7, 1e-6, 0.001, 100, 10000, 100000, 1e12, 149597870700000, 9460730472580800000, 30856775814913673000, 1200000 / 3937, 100000 / 3937, 3600000 / 3937, 6336000000 / 3937];
 const supported = new Set(["LINE", "LWPOLYLINE", "POLYLINE", "ARC", "CIRCLE", "3DFACE", "INSERT"]);

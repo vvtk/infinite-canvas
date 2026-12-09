@@ -12,13 +12,14 @@
     "./readonly-snapshot": "./src/readonly-snapshot.ts",
     "./runtime": "./src/runtime/index.ts",
     "./builtin": "./src/builtin.ts",
+    "./local-model": "./src/local-model.ts",
     "./ui/utils": "./src/ui/utils.ts",
     "./ui/*": "./src/ui/*.tsx"
   },
   "scripts": {
     "test": "node --import tsx --test tests/*.test.ts",
     "typecheck": "tsc --noEmit",
-    "prepack": "tsc -p tsconfig.pack.json && esbuild src/index.ts src/scope.ts src/readonly-snapshot.ts src/runtime/index.ts src/builtin.ts \"src/ui/*\" --bundle --splitting --packages=external --format=esm --jsx=automatic --target=es2022 --outbase=src --outdir=dist"
+    "prepack": "tsc -p tsconfig.pack.json && esbuild src/index.ts src/scope.ts src/readonly-snapshot.ts src/runtime/index.ts src/builtin.ts src/local-model.ts \"src/ui/*\" --bundle --splitting --packages=external --format=esm --jsx=automatic --target=es2022 --outbase=src --outdir=dist"
   },
   "peerDependencies": {
     "@types/react": ">=18",
@@ -28,6 +29,7 @@
   "devDependencies": {
     "@types/react": "19.1.12",
     "@types/react-is": "^19.0.0",
+    "@types/three": "0.187.0",
     "typescript": "^5",
     "tsx": "^4.19.0"
   },
@@ -36,6 +38,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "tailwind-merge": "^3.7.0",
+    "three": "0.187.0",
     "lucide-react": "^1.59.0",
     "radix-ui": "^1.7.0",
     "react-is": "^19.0.0",
@@ -73,6 +76,10 @@
       "./builtin": {
         "types": "./dist/builtin.d.ts",
         "import": "./dist/builtin.js"
+      },
+      "./local-model": {
+        "types": "./dist/local-model.d.ts",
+        "import": "./dist/local-model.js"
       },
       "./ui/utils": {
         "types": "./dist/ui/utils.d.ts",

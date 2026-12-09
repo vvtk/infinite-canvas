@@ -1,7 +1,6 @@
 import { Group, MathUtils } from "three";
-import { disposeModel, loadLocalGlb } from "../viewer/local-model";
+import { disposeModel, loadLocalGlb, modelStats } from "@infinite-canvas/plugin-sdk/local-model";
 import { exportAgentGlb } from "./model-geometry";
-import { modelStats } from "./model-stats";
 
 export type MergeModel = { name: string; bytes: ArrayBuffer };
 export type MergeAddition = MergeModel & { translationMm?: [number, number, number]; rotationYDeg?: number };

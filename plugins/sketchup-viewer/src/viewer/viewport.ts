@@ -7,7 +7,7 @@ import {
 import { ClippingGroup } from "three/webgpu";
 import { setKeyLightDirectionOverride, useViewer } from "@pascal-app/viewer";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { disposeModel, loadLocalGlb } from "./local-model";
+import { disposeModel, glbPartNames, loadLocalGlb } from "@infinite-canvas/plugin-sdk/local-model";
 import { probeGeometry, type ProbeSegment } from "./geometry-probe";
 import { inspectLoadedModel, type InspectionTarget } from "../agent/model-stats";
 import type { CameraState, DisplayState, Vector } from "../session";
@@ -320,15 +320,9 @@ export function createViewport(canvas: HTMLCanvasElement, scene: Scene, activate
             center.copy(size.center);
             box.getSize(halfSize).multiplyScalar(0.5);
             radius = size.radius;
-            names = new Map();
+            names = glbPartNames(gltf);
             meshes = new Map();
             materials = new Set([clay]);
-            for (const [object, association] of gltf.parser.associations) {
-                if (object instanceof Object3D && association.nodes !== undefined) {
-                    const name = gltf.parser.json.nodes[association.nodes]?.name;
-                    if (typeof name === "string" && name) names.set(object, name);
-                }
-            }
             model.traverse(object => {
                 if (!(object instanceof Mesh)) return;
                 object.castShadow = object.receiveShadow = true;

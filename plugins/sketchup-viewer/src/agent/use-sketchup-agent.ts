@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { getAgentUsage, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult, type TextAgentToolResult } from "@infinite-canvas/plugin-sdk";
+import { attachmentDraftKey, attachmentImageReferences, attachmentMimeType, decodeDxfText, formatAttachmentContext, getAgentUsage,
+    historicalFileAttachments, isFileAttachment, resolveAttachment, savedAttachments, upstreamAttachments,
+    type AgentAttachment, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult, type TextAgentToolResult } from "@infinite-canvas/plugin-sdk";
 import { z } from "zod";
 import type { Axis, DisplayState } from "../session";
 import type { ViewerBridge } from "./viewer-bridge";
-import { attachmentDraftKey, attachmentImageReferences, attachmentMimeType, formatAttachmentContext, historicalFileAttachments, isFileAttachment, resolveAttachment, savedAttachments, upstreamAttachments } from "@infinite-canvas/plugin-sdk";
 import { savedModel } from "../nodes/model-resource";
-import { decodeDxfText, readDxf, summarizeDxf } from "./dxf";
-import type { AgentAttachment } from "@infinite-canvas/plugin-sdk";
+import { readDxf, summarizeDxf } from "./dxf";
 import { useSketchupHistory, type SketchupTurn } from "./history";
 import { createSketchupTurnParts } from "./turn-parts";
 import type { SketchupTurnPart } from "./turn-parts";

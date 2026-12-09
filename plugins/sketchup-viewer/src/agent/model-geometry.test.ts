@@ -5,12 +5,11 @@ import { editGlbOpacity, inspectGlbMaterials } from "./glb-materials";
 import { buildDxfModel } from "./dxf-model";
 import { buildRecipe, exportAgentGlb } from "./model-geometry";
 import { mergeAgentGlb } from "./merge-models";
-import { modelStats } from "./model-stats";
 import { createSketchupTask } from "./task";
 import { createTaskTools } from "./task-tools";
 import type { AgentAttachment } from "@infinite-canvas/plugin-sdk";
 
-import { disposeModel, loadLocalGlb } from "../viewer/local-model";
+import { disposeModel, loadLocalGlb, modelStats } from "@infinite-canvas/plugin-sdk/local-model";
 
 // GLTFExporter uses the browser FileReader API in both windows and workers.
 class TestFileReader {
