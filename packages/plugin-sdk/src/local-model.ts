@@ -92,11 +92,13 @@ type ModelProjectionView = "front" | "back" | "left" | "right" | "top";
 type ProjectedPoint = [number, number];
 type ProjectedSegment = [ProjectedPoint, ProjectedPoint];
 
-export async function projectModelEdges(root: Object3D, view: ModelProjectionView, signal: AbortSignal) {
+export async function projectModelEdges(root: Object3D, view: ModelProjectionView, signal: AbortSignal, include?: (object: Object3D) => boolean) {
     signal.throwIfAborted();
     root.updateWorldMatrix(true, true);
     const objects: (Mesh | Line)[] = [];
-    root.traverseVisible(object => { if (object instanceof Mesh || object instanceof Line) objects.push(object); });
+    root.traverseVisible(object => {
+        if ((object instanceof Mesh || object instanceof Line) && (!include || include(object))) objects.push(object);
+    });
     const segments = new Map<string, ProjectedSegment>();
     const instance = new Matrix4();
     const world = new Matrix4();

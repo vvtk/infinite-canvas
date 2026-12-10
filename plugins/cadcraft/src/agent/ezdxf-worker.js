@@ -141,6 +141,29 @@ def place_materials(doc, placement_data):
     return size_checks
 
 
+def add_projected_view(doc, layer, segments, append):
+    if layer in doc.layers:
+        raise ValueError(f"图层 {layer} 已存在，请为此视图指定独立图层")
+    if doc.units <= 0:
+        raise ValueError("当前草稿缺少图纸单位，无法按原尺寸追加 GLB 投影")
+    factor = dxf_units.conversion_factor(dxf_units.MM, doc.units)
+    layout = doc.modelspace()
+    offset = 0
+    if append and len(layout):
+        current = bbox.extents(layout)
+        if not current.has_data or not math.isfinite(current.extmax.x):
+            raise ValueError("无法测量当前草稿的边界，不能自动排放追加视图")
+        left = min(point[0] for line in segments for point in line)
+        right = max(point[0] for line in segments for point in line)
+        bottom = min(point[1] for line in segments for point in line)
+        top = max(point[1] for line in segments for point in line)
+        gap = max(right - left, top - bottom) * factor / 10
+        offset = current.extmax.x + gap - left * factor
+    doc.layers.new(layer)
+    for (ax, ay), (bx, by) in segments:
+        layout.add_line((ax * factor + offset, ay * factor), (bx * factor + offset, by * factor), dxfattribs={"layer": layer})
+
+
 def generate(recipe_text, units, source_text, placement_json):
     recipe = json.loads(recipe_text)
     placement_data = json.loads(placement_json)
@@ -161,6 +184,8 @@ def generate(recipe_text, units, source_text, placement_json):
                 doc.blocks.new(*args, **kwargs)
             elif target == "layouts" and method == "new":
                 doc.layouts.new(*args, **kwargs)
+            elif target == "modelspace" and method == "add_projected_view":
+                add_projected_view(doc, *args, append=source_text is not None)
             elif method in layout_methods:
                 if target == "modelspace":
                     layout = doc.modelspace()

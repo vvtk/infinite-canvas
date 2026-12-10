@@ -36,7 +36,7 @@ function summarizeInput(input: unknown) {
         ...pick(data, "query", "id", "assetId", "attachmentId", "match", "mode", "series", "category", "status", "limit", "offset", "indexVersion", "minScore", "revision", "stepId", "baseRevision", "start", "end", "layer", "type", "reason", "delivery"),
         ...(Array.isArray(data.steps) ? { steps: data.steps.map(step => pick(fields(step), "id", "title")) } : {}),
         ...(data.candidate ? { candidate: {
-            ...pick(candidate, "kind", "name", "units", "delivery", "templateAssetIds", "attachmentId", "view"),
+            ...pick(candidate, "kind", "name", "units", "delivery", "templateAssetIds", "attachmentId", "view", "mode", "layer", "parts"),
             ...(typeof candidate.recipe === "string" ? { recipeLength: candidate.recipe.length } : {}),
             ...(Array.isArray(candidate.hunks) ? { changes: candidate.hunks.length } : {}),
             ...(Array.isArray(candidate.placements) ? { placements: candidate.placements.length } : {}),

@@ -501,7 +501,7 @@ test("CAD Agent 将 GLB 世界坐标正投影成毫米 DXF，并通过候选交�
         [[10000, 5000], [10000, 2000]],
     ];
     const dxf = ["0", "SECTION", "2", "ENTITIES", ...segments.flatMap(([a, b]) => [
-        "0", "LINE", "8", "0", "10", a[0], "20", a[1], "11", b[0], "21", b[1],
+        "0", "LINE", "8", "GLB_FRONT", "10", a[0], "20", a[1], "11", b[0], "21", b[1],
     ]), "0", "ENDSEC", "0", "EOF", ""].join("\n");
     const requested = { candidate: { kind: "project_glb", attachmentId: "sent:1", name: "前立面.dxf", view: "front", delivery: "draft" } };
     const io = fixture(async ({ tools }) => {
@@ -510,7 +510,7 @@ test("CAD Agent 将 GLB 世界坐标正投影成毫米 DXF，并通过候选交�
         const result = await tools.cad_submit_dxf.execute(requested, signal);
         assert.ok(result.ok);
         assert.deepEqual((result.result as { projection: unknown }).projection, {
-            source: "原建筑.glb", view: "front", unit: "mm", lineSegments: 3, hiddenLines: "included",
+            source: "原建筑.glb", view: "front", mode: "new", layer: "GLB_FRONT", unit: "mm", lineSegments: 3, hiddenLines: "included",
         });
         return { text: "已生成前立面。" };
     }, null);
@@ -523,14 +523,67 @@ test("CAD Agent 将 GLB 世界坐标正投影成毫米 DXF，并通过候选交�
         },
         async generateDxf(recipe, units) {
             const canonical = (value: number[][]) => value.map(point => point.join(",")).sort().join("/");
-            const steps = JSON.parse(recipe) as { target: string; method: string; args: number[][] }[];
-            assert.ok(steps.every(step => step.target === "modelspace" && step.method === "add_line"));
-            assert.deepEqual(steps.map(step => canonical(step.args)).sort(), segments.map(canonical).sort());
+            const steps = JSON.parse(recipe);
+            assert.equal(steps.length, 1);
+            const [step] = steps;
+            assert.equal(step.target, "modelspace");
+            assert.equal(step.method, "add_projected_view");
+            const [layer, projected] = step.args as [string, number[][][]];
+            assert.equal(layer, "GLB_FRONT");
+            assert.deepEqual(projected.map(canonical).sort(), segments.map(canonical).sort());
             assert.equal(units, 4);
             return { bytes: encodeDxf(dxf), sizeChecks: [] };
         },
     }, signal);
     assert.equal(result.status, "draft");
-    assert.match(result.summary, /3 条毫米制线段，包含遮挡线/);
+    assert.match(result.summary, /3 条线段写入图层 GLB_FRONT，包含遮挡线/);
     assert.deepEqual(io.calls, [["试开", "前立面.dxf", dxf], ["交付", "draft", { name: "前立面.dxf", bytes: encodeDxf(dxf) }], "释放预览"]);
+});
+
+test("CAD Agent 在已验收的正视图上追加左视图并复验，不覆盖原草稿", async () => {
+    const front = { name: "立面.dxf", bytes: encodeDxf(text.replace("\n8\n0\n", "\n8\nGLB_FRONT\n")) };
+    const combined = readDxfText(front.bytes)!.replace("0\nENDSEC", "0\nLINE\n8\nGLB_LEFT\n10\n400\n20\n2000\n11\n400\n21\n5000\n0\nENDSEC");
+    const state: CadTaskState = { completed: 1, file: front, plan: {
+        steps: ["front", "left"].map(id => ({ id, title: id, goal: id, checks: [{
+            kind: "entities", type: "LINE", layer: `GLB_${id.toUpperCase()}`, minimum: 1,
+        }] })),
+        delivery: "draft",
+    } };
+    const append = { stepId: "left", baseRevision: 1, candidate: {
+        kind: "project_glb", attachmentId: "sent:1", view: "left", mode: "append", delivery: "draft", parts: ["建筑 墙板"],
+    } };
+    const io = fixture(async ({ tools }) => {
+        await tools.cad_inspect.execute({}, signal);
+        const stale = await tools.cad_submit_dxf.execute({ ...append, baseRevision: 0 }, signal);
+        assert.match(stale.error ?? "", /revision 为 1/);
+        const missing = await tools.cad_submit_dxf.execute({ ...append, candidate: { ...append.candidate, parts: ["不存在的楼层"] } }, signal);
+        assert.match(missing.error ?? "", /建筑\.glb.*找不到.*不存在的楼层/);
+        assert.equal(state.completed, 1);
+        assert.equal(state.file, front);
+        assert.deepEqual(io.calls, []);
+        const result = await tools.cad_submit_dxf.execute(append, signal);
+        assert.ok(result.ok, result.error);
+        assert.deepEqual((result.result as { projection: unknown }).projection, {
+            source: "建筑.glb", view: "left", mode: "append", layer: "GLB_LEFT", parts: ["建筑 墙板"],
+            unit: "drawing", lineSegments: 1, hiddenLines: "included",
+        });
+        assert.equal(state.completed, 2);
+        assert.equal((await tools.cad_finish_plan.execute({ revision: 2 }, signal)).ok, true);
+        return { text: "已追加左视图。" };
+    }, null);
+    const result = await runCadTask({ prompt: "继续在同一张 DXF 上追加左视图" }, {
+        ...io,
+        async readAttachment() { return { name: "建筑.glb", bytes: triangleGlb() }; },
+        async generateDxf(recipe, _units, _signal, source) {
+            assert.equal(source, front);
+            const [{ method, args: [layer, [segment]] }] = JSON.parse(recipe);
+            assert.equal(method, "add_projected_view");
+            assert.equal(layer, "GLB_LEFT");
+            assert.deepEqual(segment.sort((a: number[], b: number[]) => a[1] - b[1]), [[5000, 2000], [5000, 5000]]);
+            return { bytes: encodeDxf(combined), sizeChecks: [] };
+        },
+    }, signal, state);
+    assert.equal(result.status, "draft");
+    assert.deepEqual(io.calls.filter(call => Array.isArray(call) && call[0] === "交付"),
+        [["交付", "draft", { name: front.name, bytes: encodeDxf(combined) }]]);
 });

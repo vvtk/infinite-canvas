@@ -19,6 +19,27 @@ export function inspectGlb(bytes: ArrayBuffer, signal: AbortSignal) {
     return withGlb(bytes, signal, gltf => modelStats(gltf.scene, glbPartNames(gltf)));
 }
 
-export function projectGlb(bytes: ArrayBuffer, view: Parameters<typeof projectModelEdges>[1], signal: AbortSignal) {
-    return withGlb(bytes, signal, gltf => projectModelEdges(gltf.scene, view, signal));
+export function projectGlb(bytes: ArrayBuffer, view: Parameters<typeof projectModelEdges>[1], signal: AbortSignal, parts?: string[]) {
+    return withGlb(bytes, signal, gltf => {
+        if (!parts?.length) return projectModelEdges(gltf.scene, view, signal);
+        const names = glbPartNames(gltf);
+        const selected = new Set(parts);
+        const roots = new Set<(typeof gltf.scene.children)[number]>();
+        const missing = new Set(parts);
+        gltf.scene.traverseVisible(object => {
+            if (object === gltf.scene) return;
+            const name = names.get(object) ?? object.name;
+            if (selected.has(name)) {
+                roots.add(object);
+                missing.delete(name);
+            }
+        });
+        if (missing.size) throw new Error(`找不到以下模型部件：${[...missing].join("、")}。请使用检查 GLB 回执中的完整部件名。`);
+        return projectModelEdges(gltf.scene, view, signal, object => {
+            for (let ancestor: typeof object | null = object; ancestor; ancestor = ancestor.parent) {
+                if (roots.has(ancestor)) return true;
+            }
+            return false;
+        });
+    });
 }
