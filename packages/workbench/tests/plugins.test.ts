@@ -9,7 +9,7 @@ import { PluginScope } from "@infinite-canvas/plugin-sdk/scope";
 import * as points from "@infinite-canvas/plugin-sdk/builtin";
 import { defineCapability, defineExtensionPoint, contribute, type ScopeBinding } from "@infinite-canvas/plugin-sdk/runtime";
 import { z } from "zod";
-import { defineCommand, type CanvasNodeContext, type CanvasPluginHost, type PluginMenuItem, type PluginMenuTarget, type ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
+import { buildAgentPromptSources, defineCommand, disconnectAgentAttachment, resolveAgentPrompt, savedAttachments, upstreamAttachments, type CanvasNodeContext, type CanvasPluginHost, type PluginMenuItem, type PluginMenuTarget, type ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
 import type { CanvasDocument, CanvasNodeData } from "@infinite-canvas/shared/canvas/schema/canvas";
 import type { NodeInfoRecord } from "../src/pages/canvas/hooks/use-node-info";
 import type { OpenNodePanel } from "../src/pages/canvas/hooks/use-plugin-host";
@@ -117,6 +117,37 @@ test("插件参考文件批量上传原件并创建左侧上游节点", async (t
     session.undo({ kind: "ui" });
     assert.deepEqual(session.getSnapshot().nodes.map(node => node.id), [owner.id]);
     assert.equal(session.getSnapshot().connections.length, 0);
+});
+
+test("Agent 移除附件只断开当前入边，历史保留原件且撤销恢复引用", async (t) => {
+    const { hostContext } = await import("../src/lib/canvas/host-actions");
+    const file = { id: "file", type: "file", title: "改过的节点名", width: 400, height: 282, position: { x: 0, y: 0 }, metadata: {
+        attachments: [{ slot: "建筑.GLB", storageKey: "file:model" }, { slot: "平面.dxf", storageKey: "file:drawing" }],
+    } };
+    const cad = { id: "cad", type: "cadcraft:drawing", title: "CAD", width: 400, height: 282, position: { x: 500, y: 0 } };
+    const other = { ...cad, id: "other", type: "sketchup-viewer:model", position: { x: 500, y: 350 } };
+    const session = canvasFixture("agent-reference-disconnect", [file, cad, other]);
+    setPluginCanvas(session);
+    t.after(async () => { setPluginCanvas(null); await session.close(); });
+    const canvas = hostContext(session).canvas!;
+    const ctx = { node: cad, getConnections: canvas.getConnections, transact: canvas.transact };
+    await ctx.transact([cad, other].map(node => ({ type: "connect_nodes", connection: { id: `edge-${node.id}`, fromNodeId: file.id, toNodeId: node.id } })));
+    function upstream() {
+        const { nodes, connections } = session.getSnapshot();
+        return nodes.filter(node => connections.some(edge => edge.fromNodeId === node.id && edge.toNodeId === cad.id));
+    }
+    const sources = buildAgentPromptSources(upstream(), [file, cad, other], cad.id);
+    const token = sources.get(file.id)!.token;
+    const sent = JSON.stringify({ attachments: resolveAgentPrompt(token, sources, upstreamAttachments(upstream()), [], () => file.title).attachments });
+    await disconnectAgentAttachment(ctx, file.id);
+    assert.deepEqual(ctx.getConnections().map(edge => edge.id), ["edge-other"]);
+    assert.deepEqual(session.getSnapshot().nodes.map(node => node.id), [file.id, cad.id, other.id]);
+    assert.deepEqual(upstreamAttachments(upstream()), []);
+    assert.throws(() => resolveAgentPrompt(token, buildAgentPromptSources(upstream(), [file, cad, other], cad.id), [], [], () => file.title), /改过的节点名.*已断开/);
+    assert.deepEqual(savedAttachments(JSON.parse(sent)).map(({ name, storageKey }) => [name, storageKey]), [["建筑.GLB", "file:model"], ["平面.dxf", "file:drawing"]]);
+    session.undo({ kind: "ui" });
+    assert.equal(upstreamAttachments(upstream()).length, 2);
+    assert.deepEqual(ctx.getConnections().map(edge => edge.id), ["edge-cad", "edge-other"]);
 });
 
 // Node 不加载 blob 模块，测试把同一份浏览器入口映射为 data 模块。

@@ -81,7 +81,7 @@ export default function ViewerPanel({ ctx, onClose, inline }: CanvasNodePanelPro
                 close();
         }
     }, []);
-    const agent = useSketchupAgent(ctx, { bridge, ready: viewerReady });
+    const agent = useSketchupAgent(ctx, { bridge, ready: viewerReady, uploadReferences: inline?.uploadReferences });
     const queue = useInlineAgentRun({ ready: viewerReady && !busy, error: loadError, send: agent.sendDraft, signal: ctx.scope.signal });
     const agentStatus = agent.status || (queue.pending ? "正在加载 SketchUp 查看器…" : "");
     const lastTurn = agent.turns.at(-1);
@@ -96,7 +96,7 @@ export default function ViewerPanel({ ctx, onClose, inline }: CanvasNodePanelPro
     const panelAgent = { ...agent, status: agentStatus, stop };
     return <>
         {inline?.target && <NodeAgentPanel ctx={ctx} inline={inline} agent={agent} attachments={agent.references} remove={agent.removeReference}
-            fileTypes="image/*,.dxf,.skp,.glb" running={Boolean(agentStatus)} canContinue={continuing}
+            fileTypes={agent.fileTypes} running={Boolean(agentStatus)} canContinue={continuing}
             canSend={!busy && (agent.task?.retrySave ? viewerReady : Boolean(agent.selectedModel) && agent.history.canSend && !agent.history.saving)}
             retrySave={agent.task?.retrySave ? () => void agent.retrySave() : undefined}
             send={() => {

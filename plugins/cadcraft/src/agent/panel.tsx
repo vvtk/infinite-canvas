@@ -1,4 +1,4 @@
-import { ChevronDown, Wrench, FileText, History, ImagePlus, MessageSquare, PanelRightClose, Plus, Trash2 } from "lucide-react";
+import { ChevronDown, Wrench, FileText, History, Upload, MessageSquare, PanelRightClose, Plus, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type Ref } from "react";
 import { savedAttachments, type CanvasInlinePanel, type CanvasTheme } from "@infinite-canvas/plugin-sdk";
 import { AgentComposer, AgentEmptyChat, AgentEmptyHistory, AgentHistoryRow, AgentPanelAction, AgentPanelTabs, AgentResizeHandle, AgentSend, AgentUsageBar, agentComposerModel, agentComposerToolbar, agentHistoryList } from "@infinite-canvas/plugin-sdk/ui/agent-panel";
@@ -141,7 +141,7 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
         </p>}
         {tab === "chat" && <div className="shrink-0 px-3 pb-3">
             {agent.settingsError && <p role="alert" className="mb-2 text-xs text-destructive">{agent.settingsError}</p>}
-            {(agent.referenceError || agent.uploading) && <p role="status" className="mb-2 text-xs" style={{ color: theme.node.muted }}>{agent.uploading ? "正在添加图片…" : agent.referenceError}</p>}
+            {(agent.referenceError || agent.uploading) && <p role="status" className="mb-2 text-xs" style={{ color: theme.node.muted }}>{agent.uploading ? "正在添加附件…" : agent.referenceError}</p>}
             {agent.taskProgress && agent.taskProgress.status !== "running" && !busy && <div className="mb-2 flex gap-1">
                 <Button type="button" size="xs" variant="outline" onClick={agent.continueTask} disabled={!ready || !agent.history.canSend || agent.history.saving || agent.uploading}>
                     {agent.taskProgress.retrySave ? "重试保存" : agent.taskProgress.status === "delivery" ? "重试交付" : "继续任务"}
@@ -157,7 +157,7 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
                     referenceInput(Array.from(event.dataTransfer.files));
                 }}
                 onPaste={event => {
-                    const files = Array.from(event.clipboardData.files).filter(file => file.type.startsWith("image/"));
+                    const files = Array.from(event.clipboardData.files);
                     if (!files.length) return;
                     event.preventDefault();
                     referenceInput(files);
@@ -173,8 +173,8 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
                     if (agent.taskProgress) agent.continueTask(); else agent.submit();
                 }} />
                 <div className={agentComposerToolbar}>
-                    <input ref={picker} type="file" accept="image/*" multiple hidden onChange={event => { referenceInput(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
-                    <Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label="添加参考图" title="添加参考图，也可粘贴或拖入" disabled={uploadDisabled} onClick={() => picker.current?.click()}><ImagePlus className="size-4" /></Button>
+                    <input ref={picker} type="file" accept={agent.fileTypes} multiple hidden onChange={event => { referenceInput(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
+                    <Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label="添加附件" title="添加附件，也可粘贴或拖入" disabled={uploadDisabled} onClick={() => picker.current?.click()}><Upload className="size-4" /></Button>
                     <AgentModelSettingsPopover key={open ? agent.selectedModel : null} settings={agent.settings} theme={theme} open={open}
                         busy={busy || agent.history.saving || agent.settingsSaving} canCompact={agent.canCompact}
                         settingsError={agent.settingsError} compactDisabledReason="至少需要三轮有效对话，且聊天记录可用。"

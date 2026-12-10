@@ -31,9 +31,9 @@ export function retainAgentAttachmentVisibility(state: AgentAttachmentVisibility
     return next.size === state.size ? state : next;
 }
 
-export function buildAgentPromptSources(upstream: readonly ReadonlyCanvasNode[], nodes: readonly ReadonlyCanvasNode[], nodeId: string, visibility: AgentAttachmentVisibility) {
+export function buildAgentPromptSources(upstream: readonly ReadonlyCanvasNode[], nodes: readonly ReadonlyCanvasNode[], nodeId: string, visibility?: AgentAttachmentVisibility) {
     const read = (node: ReadonlyCanvasNode) => {
-        const attachments = upstreamAttachments([node]).filter(file => visibility.get(attachmentDraftKey(file)) !== "removed");
+        const attachments = upstreamAttachments([node]).filter(file => visibility?.get(attachmentDraftKey(file)) !== "removed");
         const content = node.type === "text" ? node.metadata?.content : undefined;
         const texts = typeof content === "string" && content.trim() ? [{ id: node.id, title: node.title, text: content }] : [];
         return { attachments, texts };

@@ -70,6 +70,7 @@ export default function Editor({ ctx, onClose, inline }: CanvasNodePanelProps) {
         ready: ready && !!request, loadError,
         canStart: () => !currentAction.current && !confirm,
         openSession: () => openFileSession(request!),
+        uploadReferences: inline?.uploadReferences,
     });
 
     const queue = useInlineAgentRun({ ready: ready && Boolean(request) && !busy && !confirm, error: loadError, send: agent.sendDraft, signal });
@@ -337,7 +338,7 @@ export default function Editor({ ctx, onClose, inline }: CanvasNodePanelProps) {
     const disabled = !ready || !!activity;
     return <>
         {inline?.target && <NodeAgentPanel ctx={ctx} inline={inline} agent={agent} attachments={agent.attachments} remove={agent.removeAttachment}
-            fileTypes="image/*" running={Boolean(agentStatus)} canContinue={Boolean(agent.taskProgress)}
+            fileTypes={agent.fileTypes} running={Boolean(agentStatus)} canContinue={Boolean(agent.taskProgress)}
             canSend={Boolean(agent.selectedModel || taskProgress?.retrySave) && !busy && !confirm && agent.history.canSend && !agent.history.saving}
             retrySave={taskProgress?.retrySave ? submitInline : undefined} send={submitInline} stop={stop} />}
         {active && <div className="flex h-full min-h-0 flex-col" style={{ background: ctx.theme.canvas.background, color: ctx.theme.node.text }}

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
++ [调整] CAD 与 SketchUp Agent 添加附件时自动创建上游素材节点，移除卡片时断开对应连线。
 + [调整] CAD 节点、插件和相关界面统一使用 CAD 名称。
 + [优化] CAD 与 SketchUp Agent 的生成进度、暂停和错误提示统一显示在画布节点内。
 + [新增] CAD Agent 默认将验收通过的最终 DXF 和缩略图保存到节点，并支持重试保存。

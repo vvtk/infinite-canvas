@@ -1,4 +1,15 @@
-import type { PluginContext, ReadonlyCanvasNode, RunTextAgentInput } from "./types";
+import type { CanvasNodeContext, PluginContext, ReadonlyCanvasNode, RunTextAgentInput } from "./types";
+
+export const agentCanvasAttachmentAccept = "image/*,video/*,audio/*,.dxf,.skp,.glb";
+
+export async function disconnectAgentAttachment(ctx: Pick<CanvasNodeContext, "node" | "getConnections" | "transact">, sourceNodeId: string) {
+    const targetNodeId = ctx.node.id;
+    if (sourceNodeId === targetNodeId) return;
+    const ids = ctx.getConnections()
+        .filter(edge => edge.fromNodeId === sourceNodeId && edge.toNodeId === targetNodeId)
+        .map(edge => edge.id);
+    if (ids.length) await ctx.transact([{ type: "delete_connections", ids }]);
+}
 
 export type AgentAttachment = {
     id: string;

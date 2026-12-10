@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { attachmentDraftKey, attachmentImageReferences, buildAgentPromptSources, formatAgentTextReferences, formatAttachmentContext, markAgentAttachments, resolveAgentPrompt, retainAgentAttachmentVisibility, getAgentUsage, historicalFileAttachments, savedAttachments, upstreamAttachments, type AgentAttachment, type AgentAttachmentVisibility, type AgentTextReference, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult } from "@infinite-canvas/plugin-sdk";
+import { agentCanvasAttachmentAccept, attachmentImageReferences, disconnectAgentAttachment, buildAgentPromptSources, formatAgentTextReferences, formatAttachmentContext, resolveAgentPrompt, getAgentUsage, historicalFileAttachments, savedAttachments, upstreamAttachments, type AgentAttachment, type AgentTextReference, type CanvasInlinePanel, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult } from "@infinite-canvas/plugin-sdk";
 import { network as networkCapability } from "@infinite-canvas/plugin-sdk/builtin";
 import { errorText } from "../editor/protocol";
 import { attachCadSession, rejectPendingCadSession } from "./session";
@@ -17,6 +17,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     loadError: string;
     canStart(): boolean;
     openSession(): CadFileSession;
+    uploadReferences?: CanvasInlinePanel["uploadReferences"];
 }) {
     const { projectId, signal } = ctx.scope;
     const nodeId = ctx.node.id;
@@ -32,8 +33,8 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     const [prompt, setPrompt] = useState("");
     const [status, setStatus] = useState("");
     const [uploads, setUploads] = useState<AgentAttachment[]>([]);
-    const [hiddenUpstream, setHiddenUpstream] = useState<AgentAttachmentVisibility>(() => new Map());
     const [uploading, setUploading] = useState(false);
+    const uploadInFlight = useRef(false);
     const [referenceError, setReferenceError] = useState("");
     const running = useRef<AbortController | null>(null);
     const task = useRef<{ state: CadTaskState; session: CadFileSession; text: string; textReferences: AgentTextReference[]; supplements: string[] } | null>(null);
@@ -47,9 +48,8 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     const snapshot = useSyncExternalStore(ctx.subscribe, ctx.getSnapshot);
     const upstream = useMemo(() => ctx.getUpstream(), [ctx, snapshot.nodes, snapshot.connections]);
     const defaults = useMemo(() => upstreamAttachments(upstream), [upstream]);
-    useEffect(() => setHiddenUpstream(current => retainAgentAttachmentVisibility(current, defaults)), [defaults]);
-    const attachments = [...defaults.filter(item => !hiddenUpstream.has(attachmentDraftKey(item))), ...uploads];
-    const promptSources = useMemo(() => buildAgentPromptSources(upstream, snapshot.nodes, nodeId, hiddenUpstream), [upstream, snapshot.nodes, nodeId, hiddenUpstream]);
+    const attachments = [...defaults, ...uploads];
+    const promptSources = useMemo(() => buildAgentPromptSources(upstream, snapshot.nodes, nodeId), [upstream, snapshot.nodes, nodeId]);
     const textReferences = upstream.flatMap(node => node.type === "text" && node.metadata?.content
         ? [{ id: node.id, title: node.title, text: node.metadata.content }]
         : []);
@@ -149,7 +149,6 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             if (!delegated && !currentTask?.state.pendingSave && !currentTask?.state.finalized) setPrompt("");
             const sentIds = new Set(draft.attachments.map(item => item.id));
             setUploads(list => list.filter(item => !sentIds.has(item.id)));
-            setHiddenUpstream(current => markAgentAttachments(current, draft.attachments.filter(item => item.source === "upstream"), "sent"));
             setReferenceError("");
             active.throwIfAborted();
             currentTask ??= { state: { completed: 0 }, session: options.openSession(), text, textReferences: draft.textReferences, supplements: [] };
@@ -246,10 +245,15 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     }, [nodeId, projectId, ready, signal]);
 
     async function addFiles(files: File[]) {
-        if (!files.length || uploading || running.current) return;
+        if (!files.length || uploadInFlight.current || running.current) return;
+        uploadInFlight.current = true;
         setUploading(true);
         setReferenceError("");
         try {
+            if (options.uploadReferences) {
+                await options.uploadReferences(files);
+                return;
+            }
             for (const file of files) {
                 if (!file.type.startsWith("image/")) throw new Error("请选择参考图片");
                 const image = await ctx.images.store(file, signal, { thumbnail: true });
@@ -259,7 +263,10 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
                 setUploads(list => [...list, { id: crypto.randomUUID(), name: file.name, mimeType: file.type, modelStorageKey: image.storageKey, source: "upload" }]);
             }
         } catch (error) { if (!signal.aborted) setReferenceError(errorText(error)); }
-        finally { if (!signal.aborted) setUploading(false); }
+        finally {
+            uploadInFlight.current = false;
+            if (!signal.aborted) setUploading(false);
+        }
     }
 
     return {
@@ -290,7 +297,6 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             if (running.current || uploading || (task.current?.state.plan || task.current?.state.pendingSave) || !await history.select(id)) return false;
             setPrompt("");
             setUploads([]);
-            setHiddenUpstream(new Map());
             setReferenceError("");
             setCompactNotice("");
             return true;
@@ -311,11 +317,16 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             const draft = snapshotDraft();
             if (draft) void start(draft.text, false, signal, false, draft).catch(() => {});
         },
+        fileTypes: options.uploadReferences ? agentCanvasAttachmentAccept : "image/*",
         addFiles,
         removeAttachment(attachment: AgentAttachment) {
             if (running.current) return;
-            if (attachment.source === "upstream") setHiddenUpstream(current => markAgentAttachments(current, [attachment], "removed"));
-            else setUploads(list => list.filter(item => item.id !== attachment.id));
+            setReferenceError("");
+            if (attachment.source === "upstream" && attachment.nodeId) {
+                void disconnectAgentAttachment(ctx, attachment.nodeId).catch(error => { if (!signal.aborted) setReferenceError(errorText(error)); });
+            } else if (attachment.source === "upload") {
+                setUploads(list => list.filter(item => item.id !== attachment.id));
+            }
         },
     };
 }

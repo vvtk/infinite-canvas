@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { attachmentDraftKey, attachmentImageReferences, attachmentMimeType, buildAgentPromptSources, decodeDxfText, formatAgentTextReferences, formatAttachmentContext, getAgentUsage, markAgentAttachments, resolveAgentPrompt, retainAgentAttachmentVisibility,
+import { agentCanvasAttachmentAccept, attachmentDraftKey, disconnectAgentAttachment, attachmentImageReferences, attachmentMimeType, buildAgentPromptSources, decodeDxfText, formatAgentTextReferences, formatAttachmentContext, getAgentUsage, markAgentAttachments, resolveAgentPrompt, retainAgentAttachmentVisibility,
     historicalFileAttachments, isFileAttachment, resolveAttachment, savedAttachments, upstreamAttachments,
-    type AgentAttachment, type AgentAttachmentVisibility, type AgentTextReference, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult, type TextAgentToolResult } from "@infinite-canvas/plugin-sdk";
+    type AgentAttachment, type AgentAttachmentVisibility, type AgentTextReference, type CanvasInlinePanel, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult, type TextAgentToolResult } from "@infinite-canvas/plugin-sdk";
 import { z } from "zod";
 import type { Axis, DisplayState } from "../session";
 import type { ViewerBridge } from "./viewer-bridge";
@@ -51,7 +51,7 @@ function isModelBusy(error: unknown) {
     return message.includes("model_busy") || message.includes("503") || message.includes("overloaded") || message.includes("service unavailable");
 }
 
-export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: React.MutableRefObject<ViewerBridge | null>; ready: boolean }) {
+export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: React.MutableRefObject<ViewerBridge | null>; ready: boolean; uploadReferences?: CanvasInlinePanel["uploadReferences"] }) {
     const { projectId, signal } = ctx.scope;
     const snapshot = useSyncExternalStore(ctx.subscribe, ctx.getSnapshot);
     const history = useSketchupHistory(ctx);
@@ -65,6 +65,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
     const [uploads, setUploads] = useState<AgentAttachment[]>([]);
     const [hiddenDefaults, setHiddenDefaults] = useState<AgentAttachmentVisibility>(() => new Map());
     const [uploading, setUploading] = useState(false);
+    const uploadInFlight = useRef(false);
     const [referenceError, setReferenceError] = useState("");
     const running = useRef<AbortController | null>(null);
     useEffect(() => () => running.current?.abort(), [signal]);
@@ -77,7 +78,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
     const settings = ctx.models.getTextAgentSettings?.({ model: selectedModel });
     const storedContext = history.active?.context;
     const upstream = useMemo(() => ctx.getUpstream(), [ctx, snapshot.nodes, snapshot.connections]);
-    const promptSources = useMemo(() => buildAgentPromptSources(upstream, snapshot.nodes, ctx.node.id, hiddenDefaults), [upstream, snapshot.nodes, ctx.node.id, hiddenDefaults]);
+    const promptSources = useMemo(() => buildAgentPromptSources(upstream, snapshot.nodes, ctx.node.id), [upstream, snapshot.nodes, ctx.node.id]);
     const defaultReferences = useMemo(() => {
         const model = savedModel(ctx.getNode(ctx.node.id) ?? undefined);
         const connectedAttachments = upstreamAttachments(upstream);
@@ -200,10 +201,15 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
     }
 
     async function addFiles(files: File[]) {
-        if (!files.length || uploading || running.current) return;
+        if (!files.length || uploadInFlight.current || running.current) return;
+        uploadInFlight.current = true;
         setUploading(true);
         setReferenceError("");
         try {
+            if (options.uploadReferences) {
+                await options.uploadReferences(files);
+                return;
+            }
             for (const file of files) {
                 const extension = file.name.toLowerCase().match(/\.[^.]+$/)?.[0] ?? "";
                 if (!file.type.startsWith("image/") && ![".dxf", ".skp", ".glb"].includes(extension)) throw new Error("请选择图片、DXF、SKP 或 GLB 附件");
@@ -224,6 +230,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         } catch (error) {
             if (!signal.aborted) setReferenceError(errorText(error));
         } finally {
+            uploadInFlight.current = false;
             if (!signal.aborted) setUploading(false);
         }
     }
@@ -269,7 +276,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
                 setPrompt("");
                 const sentUploads = new Set(draftReferences.filter(item => item.source === "upload").map(item => item.id));
                 setUploads(list => list.filter(item => !sentUploads.has(item.id)));
-                setHiddenDefaults(current => markAgentAttachments(current, draftReferences.filter(item => item.source !== "upload"), "sent"));
+                setHiddenDefaults(current => markAgentAttachments(current, draftReferences.filter(item => item.source === "current"), "sent"));
                 setReferenceError("");
             }
             active.throwIfAborted();
@@ -411,14 +418,18 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
             if (running.current || turn.retryable !== true) return;
             void start(turn.prompt, signal, savedAttachments(turn), selectedModel, turn.textReferences ?? [], true).catch(() => {});
         },
+        fileTypes: options.uploadReferences ? agentCanvasAttachmentAccept : "image/*,.dxf,.skp,.glb",
         addFiles,
         removeReference(ref: AgentAttachment) {
             if (running.current) return;
-            if (ref.source === "upload") {
+            setReferenceError("");
+            if (ref.source === "upstream" && ref.nodeId) {
+                void disconnectAgentAttachment(ctx, ref.nodeId).catch(error => { if (!signal.aborted) setReferenceError(errorText(error)); });
+            } else if (ref.source === "upload") {
                 setUploads(list => list.filter(item => item.id !== ref.id));
-                return;
+            } else if (ref.source === "current") {
+                setHiddenDefaults(current => markAgentAttachments(current, [ref], "removed"));
             }
-            setHiddenDefaults(current => markAgentAttachments(current, [ref], "removed"));
         },
     };
 }
