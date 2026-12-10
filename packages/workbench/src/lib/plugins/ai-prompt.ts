@@ -1,8 +1,10 @@
 import { createCallScriptSource } from "@infinite-canvas/model-runtime/call-scripts/template";
+import { NODE_DEFAULT_SIZE } from "@infinite-canvas/shared/canvas/schema/node-specs";
 import { modelCapabilities } from "@infinite-canvas/shared/models";
 
 /** 交给用户 AI 助手的提示词：直接写一个单文件插件到本地插件目录。 */
 export function pluginAiPrompt(directory: string) {
+    const { width, height } = NODE_DEFAULT_SIZE.image;
     return `请帮我为「无限画布」写一个插件，保存为 ${directory}/<插件名>/client.js。插件名只用小写字母、数字和连字符，目录名即插件 id。
 
 一、文件形式与限制
@@ -21,7 +23,7 @@ export function pluginAiPrompt(directory: string) {
 2. builtin:menus 菜单：{ id, locations: [...], transform({ ctx, canvas, target, items }) => 新列表 }。transform 必须是同步纯函数，返回新数组，可追加、隐藏（hidden: true）、重排。位置：canvas.projectMenu、canvas.toolbar、canvas.extensions（底栏扩展菜单，插件入口首选）、canvas.zoomControls、canvas.nodeToolbar、canvas.selectionToolbar、canvas.create、canvas.connectionCreate、canvas.nodeContext、canvas.connectionContext。target.location 标明位置，节点相关位置带 nodeId 或 nodeIds，创建与右键类位置带画布坐标 position。菜单项：{ id: "<插件名>:xxx", type: "action", title, icon?, description?, tooltip?, disabled?, danger?, run: async () => {} }、{ id, type: "separator" }、{ id, type: "content", title, Content }（Content 是 React 组件）。run 里用 canvas 操作画布（canvas.transact(ops)、canvas.getNodes()、canvas.getSelectedIds()）。
 3. builtin:node-tools 节点悬浮工具条按钮：{ resolve(ctx) => null 或 { title, label, icon, run, active?, danger?, disabled?, defaultVisible? } }。ctx 是节点上下文：ctx.node（id、type、title、position、width、height、metadata）、ctx.transact(ops)、ctx.updateMetadata(patch)、ctx.updateNode({ title, width, height })、ctx.getUpstream()、ctx.getDownstream()、ctx.getNodes()、ctx.models、ctx.storage。不适用的节点返回 null，例如只给文本节点：if (ctx.node.type !== "text") return null。icon 必须是 React 元素或字符串。
 4. builtin:node-resources 节点作为上游时输出的内容：{ resolve(node, slotId) => null 或 { kind: "text"|"image"|"video"|"audio", text?, url?, storageKey? } }，只对自己的自定义节点类型返回内容。
-5. builtin:nodes 自定义画布节点：{ type, title, icon, defaultSize: { width, height }, Content, Panel?, defaultMetadata?, description?, showInCreateMenu?, hasSourceHandle?, hidePanel?, minimapColor?, onDoubleClick?, useBuiltinPanel? }。贡献 id 必须与 type 相同，且以「<插件名>:」开头。Content 是 React 组件，接收 { ctx }（节点上下文，含 ctx.node.metadata、ctx.theme、ctx.isSelected、ctx.updateMetadata(patch)）；画布里的颜色用 ctx.theme（ctx.theme.node.text、ctx.theme.node.muted、ctx.theme.node.stroke、ctx.theme.node.fill 等），不要写死黑白。Panel 是节点下方的面板组件，接收 { ctx, onClose }，同时设置 hidePanel: false 并通过 ctx.openPanel() 打开。useBuiltinPanel: { mode: "image"|"video"|"text"|"audio" } 可复用内置生成面板。
+5. builtin:nodes 自定义画布节点：{ type, title, icon, defaultSize: { width, height }, Content, Panel?, defaultMetadata?, description?, showInCreateMenu?, hasSourceHandle?, hidePanel?, minimapColor?, onDoubleClick?, useBuiltinPanel? }。新建自定义节点默认使用 ${width} × ${height}，在 defaultSize 中显式填写宽高。贡献 id 必须与 type 相同，且以「<插件名>:」开头。Content 是 React 组件，接收 { ctx }（节点上下文，含 ctx.node.metadata、ctx.theme、ctx.isSelected、ctx.updateMetadata(patch)）；画布里的颜色用 ctx.theme（ctx.theme.node.text、ctx.theme.node.muted、ctx.theme.node.stroke、ctx.theme.node.fill 等），不要写死黑白。Panel 是节点下方的面板组件，接收 { ctx, onClose }，同时设置 hidePanel: false 并通过 ctx.openPanel() 打开。useBuiltinPanel: { mode: "image"|"video"|"text"|"audio" } 可复用内置生成面板。
 6. builtin:panels 从画布扩展菜单打开的面板：{ id, title, Content }，Content 接收 { ctx, canvas, onClose }。
 7. builtin:canvas-side-tabs 画布左侧面板标签：{ title, icon?, Content }，Content 接收 { ctx, view }，view.focusNode(nodeId) 可定位节点。
 8. builtin:pages 独立页面：{ id, title, icon?, navigation?: true, Content }，navigation 为 true 时进入主导航。
@@ -130,7 +132,7 @@ export default {
                 type: "<插件名>:counter",
                 title: "计数器",
                 icon: "＋",
-                defaultSize: { width: 240, height: 120 },
+                defaultSize: { width: ${width}, height: ${height} },
                 hidePanel: true,
                 Content: Counter,
             },
