@@ -89,11 +89,40 @@ export function modelStats(root: Object3D, names?: ReadonlyMap<Object3D, string>
 }
 
 type ModelProjectionView = "front" | "back" | "left" | "right" | "top" | { azimuthDeg: number; elevationDeg: number };
+export type ModelProjectionBounds = { min: [number, number, number]; max: [number, number, number] };
+
 type ProjectedPoint = [number, number];
 type ProjectedSegment = [ProjectedPoint, ProjectedPoint];
 
-export async function projectModelEdges(root: Object3D, view: ModelProjectionView, signal: AbortSignal, include?: (object: Object3D) => boolean) {
+function clipSegment(start: Vector3, end: Vector3, delta: Vector3, bounds: ModelProjectionBounds) {
+    delta.subVectors(end, start);
+    let enter = 0, exit = 1;
+    for (let axis = 0; axis < 3; axis++) {
+        const origin = start.getComponent(axis);
+        const direction = delta.getComponent(axis);
+        const min = bounds.min[axis], max = bounds.max[axis];
+        if (direction === 0) {
+            if (origin < min || origin > max) return false;
+            continue;
+        }
+        const a = (min - origin) / direction, b = (max - origin) / direction;
+        enter = Math.max(enter, Math.min(a, b));
+        exit = Math.min(exit, Math.max(a, b));
+        if (enter > exit) return false;
+    }
+    if (exit < 1) end.copy(start).addScaledVector(delta, exit);
+    if (enter > 0) start.addScaledVector(delta, enter);
+    return true;
+}
+
+export async function projectModelEdges(
+    root: Object3D, view: ModelProjectionView, signal: AbortSignal,
+    include?: (object: Object3D) => boolean, boundsM?: ModelProjectionBounds,
+) {
     signal.throwIfAborted();
+    if (boundsM && boundsM.min.some((min, axis) => !Number.isFinite(min) || !Number.isFinite(boundsM.max[axis]) || min > boundsM.max[axis])) {
+        throw new Error("空间范围无效。boundsM 的 min 和 max 必须是米制 [X, Y, Z] 坐标，且各轴 min 不得大于 max。");
+    }
     root.updateWorldMatrix(true, true);
     const objects: (Mesh | Line)[] = [];
     root.traverseVisible(object => {
@@ -102,7 +131,7 @@ export async function projectModelEdges(root: Object3D, view: ModelProjectionVie
     const segments = new Map<string, ProjectedSegment>();
     const instance = new Matrix4();
     const world = new Matrix4();
-    const point = new Vector3();
+    const start = new Vector3(), end = new Vector3(), delta = new Vector3();
     let lastYield = performance.now();
     const millimeters = (metres: number) => Math.round(metres * 1e6) / 1e3;
     let axes: { right: Vector3; up: Vector3 } | undefined;
@@ -134,7 +163,12 @@ export async function projectModelEdges(root: Object3D, view: ModelProjectionVie
             const { index } = geometry;
             const count = index?.count ?? positions.count;
             const pairs = !!edges || object instanceof LineSegments;
-            const endpoint = (i: number) => project(point.fromBufferAttribute(positions, index?.getX(i) ?? i).applyMatrix4(world));
+            const endpoint = (point: Vector3, i: number) => point.fromBufferAttribute(positions, index?.getX(i) ?? i).applyMatrix4(world);
+            const projectSegment = (a: number, b: number) => {
+                endpoint(start, a);
+                endpoint(end, b);
+                if (!boundsM || clipSegment(start, end, delta, boundsM)) add(project(start), project(end));
+            };
             for (let i = 0; i < (object instanceof InstancedMesh ? object.count : 1); i++) {
                 world.copy(object.matrixWorld);
                 if (object instanceof InstancedMesh) {
@@ -147,16 +181,18 @@ export async function projectModelEdges(root: Object3D, view: ModelProjectionVie
                         signal.throwIfAborted();
                         lastYield = performance.now();
                     }
-                    add(endpoint(j), endpoint(j + 1));
+                    projectSegment(j, j + 1);
                 }
-                if (object instanceof LineLoop && count > 1) add(endpoint(count - 1), endpoint(0));
+                if (object instanceof LineLoop && count > 1) projectSegment(count - 1, 0);
             }
         } finally {
             edges?.dispose();
         }
     }
     signal.throwIfAborted();
-    if (!segments.size) throw new Error("该方向没有可投影的线段，请检查模型或选择其他方向。");
+    if (!segments.size) throw new Error(boundsM
+        ? "指定空间范围在该视角下没有可投影的线段，请检查米制坐标或选择其他方向。"
+        : "该方向没有可投影的线段，请检查模型或选择其他方向。");
     return [...segments.values()];
 }
 
