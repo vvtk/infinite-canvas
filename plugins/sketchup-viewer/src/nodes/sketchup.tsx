@@ -1,5 +1,6 @@
 import { Box } from "lucide-react";
 import type { CanvasNodeContentProps, CanvasNodeDefinition } from "@infinite-canvas/plugin-sdk";
+import { imageNodeDefaultSize } from "@infinite-canvas/plugin-sdk/builtin";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { lazy, Suspense, useEffect, useState } from "react";
 import type { SavedView } from "../session";
@@ -51,7 +52,7 @@ function SketchUpContent({ ctx }: CanvasNodeContentProps) {
 
 export const sketchup: CanvasNodeDefinition = {
     type: sketchupType, title: "SketchUp 查看器", description: "打开模型、调整视角并将缩略图接入画布",
-    icon: <Box />, defaultSize: { width: 320, height: 200 },
+    icon: <Box />, defaultSize: imageNodeDefaultSize,
     appearance: { background: "fill", border: "normal", bottomGradient: false },
     panelPresentation: "fullscreen", inlinePanel: true,
     Content: SketchUpContent,

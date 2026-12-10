@@ -13,6 +13,12 @@ import { modelCapabilities, type CallScript } from "@infinite-canvas/shared/mode
 import type { NetworkCapability, PluginSyncTransport, ResourcesCapability } from "./types";
 import { syncTransportFieldKeySchema, syncTransportIdSchema } from "@infinite-canvas/shared/workspace-config";
 
+import { CanvasNodeType } from "@infinite-canvas/shared/canvas/schema/canvas";
+import { NODE_DEFAULT_SIZE } from "@infinite-canvas/shared/canvas/schema/node-specs";
+
+const { width, height } = NODE_DEFAULT_SIZE[CanvasNodeType.Image];
+export const imageNodeDefaultSize = Object.freeze({ width, height });
+
 const callback = z.custom<(...args: any[]) => any>((value) => typeof value === "function");
 const component = z.custom<ElementType>((value) => isValidElementType(value));
 const id = z.string().min(1);

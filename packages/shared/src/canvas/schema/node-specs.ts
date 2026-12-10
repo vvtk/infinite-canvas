@@ -22,7 +22,7 @@ export const NODE_SPECS = {
         metadata: { generationMode: "image", composerContent: "", status: "idle" },
     },
     [CanvasNodeType.Image]: {
-        width: 340, height: 240, title: NODE_DEFAULT_SIZE[CanvasNodeType.Image].title,
+        ...NODE_DEFAULT_SIZE[CanvasNodeType.Image],
         metadata: { content: "", status: "idle" },
     },
     [CanvasNodeType.Text]: {

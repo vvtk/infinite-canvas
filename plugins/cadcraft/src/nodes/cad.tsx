@@ -1,6 +1,7 @@
 import { Box, Download, FilePlus, PencilRuler, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useState } from "react";
 import type { CanvasNodeContentProps, CanvasNodeDefinition, NodeToolContribution } from "@infinite-canvas/plugin-sdk";
+import { imageNodeDefaultSize } from "@infinite-canvas/plugin-sdk/builtin";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { cadType, savedCad } from "./drawing";
 import { chooseDrawingImport, takeDrawingImport } from "./import-drawing";
@@ -44,7 +45,7 @@ function DrawingCard({ ctx }: CanvasNodeContentProps) {
 
 export const cadDrawing: CanvasNodeDefinition = {
     type: cadType, title: "CADCraft", icon: <PencilRuler />, description: "编辑 DXF 图纸，输出文件与当前视角的预览",
-    defaultSize: { width: 320, height: 210 }, appearance: { background: "fill", border: "normal", bottomGradient: false },
+    defaultSize: imageNodeDefaultSize, appearance: { background: "fill", border: "normal", bottomGradient: false },
     panelPresentation: "fullscreen", inlinePanel: true, Content: DrawingCard,
     onDoubleClick(ctx) { ctx.openPanel(); return true; },
     Panel: props => {
