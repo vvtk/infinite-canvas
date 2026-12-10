@@ -1,7 +1,25 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { z } from "zod";
-import { traceCadTools, type CadToolTrace } from "../src/agent/tool-trace";
+import { toolLabels, traceCadTools, type CadToolTrace } from "../src/agent/tool-trace";
+
+test("CAD 视图工具卡片保留取景参数与截图写入回执", async () => {
+    const signal = new AbortController().signal;
+    const trace: CadToolTrace[] = [];
+    const output = { center: [20, 30], height: 100, viewportPx: [1200, 600], extents: [[0, 0], [100, 50]], space: "Model" };
+    const { tools } = traceCadTools({ prompt: "取景并截图", tools: {
+        cad_set_view: { description: "调整", inputSchema: z.any(), async execute() { return { ok: true, result: output }; } },
+        cad_capture_view: { description: "截图", inputSchema: z.any(), async execute() {
+            return { ok: true, result: { name: "局部.png", width: 1200, height: 600, status: "截图已添加到画布并连线" } };
+        } },
+    } }, signal, event => trace.push(event));
+    await tools.cad_set_view.execute({ action: "center", center: [20, 30], height: 100 }, signal);
+    await tools.cad_capture_view.execute({ name: "局部" }, signal);
+    assert.equal(toolLabels.cad_get_view, "读取 CAD 视图");
+    assert.deepEqual(trace[1].input, { action: "center", center: [20, 30], height: 100 });
+    assert.deepEqual(trace[1].output, output);
+    assert.deepEqual(trace[3].output, { name: "局部.png", width: 1200, height: 600, status: "截图已添加到画布并连线" });
+});
 
 test("CAD 联网搜索状态复用工具卡片并原位更新", () => {
     const trace: CadToolTrace[] = [];

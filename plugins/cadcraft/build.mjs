@@ -79,7 +79,7 @@ const embed = {
             });
             const script = result.outputFiles[0].text.replace(/<\/script/gi, "<\\/script");
             return {
-                watchFiles: [entry, fileURLToPath(new URL("./src/editor/protocol.ts", import.meta.url))],
+                watchFiles: [entry, ...["protocol", "view"].map(name => fileURLToPath(new URL(`./src/editor/${name}.ts`, import.meta.url)))],
                 loader: "text",
                 contents: `<!doctype html><meta charset="utf-8"><style>html,body,canvas{margin:0;width:100%;height:100%;overflow:hidden}canvas{display:block}</style><canvas id="cadcraft_canvas" data-host="page" aria-label="CAD"></canvas><script type="module">${script}</script>`,
             };

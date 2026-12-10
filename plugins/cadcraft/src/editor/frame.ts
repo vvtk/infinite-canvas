@@ -1,5 +1,6 @@
 import init, { register_cjk_font } from "cadcraft:bindings";
 import { base64, errorText, fromBase64, type CadAction, type CadEvent } from "./protocol";
+import { captureCadView, getCadView, setCadView } from "./view";
 
 const canvas = document.querySelector<HTMLCanvasElement>("#cadcraft_canvas")!;
 const api = () => (window as Window & { cadcraft: {
@@ -35,6 +36,12 @@ async function apply(action: CadAction) {
             return api().request("ui.set", { showToolsets: action.visible, showPalettes: action.visible });
         case "inspect":
             return api().request("drawing.inspect", { entities: action.entities ?? true });
+        case "get-view":
+            return getCadView(api());
+        case "set-view":
+            return setCadView(api(), action.view);
+        case "capture-view":
+            return captureCadView(api());
         case "file": {
             const result = await api().execute("document.bytes", { format: action.format }) as { data: string; warnings?: string[] };
             return { bytes: fromBase64(result.data), warnings: result.warnings };

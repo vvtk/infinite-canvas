@@ -4,6 +4,9 @@ import { errorText } from "../editor/protocol";
 export const toolLabels = {
     web_search: "联网搜索",
     cad_inspect: "读取图纸与进度",
+    cad_get_view: "读取 CAD 视图",
+    cad_set_view: "调整 CAD 视图",
+    cad_capture_view: "截图到画布",
     cad_read_dxf: "读取 DXF 原文",
     cad_inspect_model: "检查 GLB 模型",
     cad_list_model_parts: "查询 GLB 部件",
@@ -40,7 +43,7 @@ function summarizeInput(input: unknown) {
     const data = fields(input);
     const candidate = fields(data.candidate);
     return {
-        ...pick(data, "query", "id", "assetId", "attachmentId", "match", "mode", "series", "category", "status", "limit", "offset", "indexVersion", "minScore", "revision", "stepId", "baseRevision", "start", "end", "layer", "type", "reason", "delivery", "minimumSurfaceAreaM2", "view", "parts", "boundsM", "includeLayers", "artifactIds", "edgeSetId"),
+        ...pick(data, "query", "id", "assetId", "attachmentId", "match", "mode", "series", "category", "status", "limit", "offset", "indexVersion", "minScore", "revision", "stepId", "baseRevision", "start", "end", "layer", "type", "reason", "delivery", "minimumSurfaceAreaM2", "view", "parts", "boundsM", "includeLayers", "artifactIds", "edgeSetId", "action", "delta", "center", "height", "factor", "min", "max", "name"),
         ...(Array.isArray(data.steps) ? { steps: data.steps.map(step => pick(fields(step), "id", "title")) } : {}),
         ...(data.candidate ? { candidate: {
             ...pick(candidate, "kind", "name", "units", "delivery", "templateAssetIds", "attachmentId", "projectionId", "view", "mode", "layer", "parts", "boundsM", "cuts", "furniture"),
@@ -58,6 +61,7 @@ function summarizeOutput(name: string, result: TextAgentToolResult) {
     const dxf = fields(data.dxf);
     return {
         ...(!result.ok ? { error: result.error } : {}),
+        ...pick(data, "center", "height", "twist", "viewportPx", "extents", "space", "width"),
         ...pick(data, "name", "encoding", "unit", "bounds", "dimensions", "meshes", "triangles", "lineSegments", "parts", "revision", "nextStepId", "completed", "lineCount", "checks", "loaded", "measurements", "object", "metric", "expectedMm", "actualMm", "differenceMm", "handles", "placements", "templateRedraw", "projection", "projections", "section", "surfaces", "layer", "delivery", "projectionId", "attachmentId", "source", "view", "boundsM", "hiddenLines", "includeLayers", "artifactId", "pngArtifacts", "status", "files", "edgeSetId", "edgeSets"),
         ...(data.search ? { search: { ...pick(search, "retrieval", "mode", "total"),
             label: search.retrieval === "hybrid_rrf" ? "混合检索" : search.mode === "keyword" ? "关键词检索" : search.mode === "semantic" ? "语义检索" : "浏览", } } : {}),

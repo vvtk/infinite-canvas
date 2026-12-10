@@ -1,7 +1,6 @@
 import { Download, FilePlus, ImagePlus, LoaderCircle, PanelLeft, PanelRightOpen, Minimize2, Save, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CanvasNodePanelProps } from "@infinite-canvas/plugin-sdk";
-import { canvasImportMedia } from "@infinite-canvas/plugin-sdk/builtin";
 import { savingNodeStatus, useNodeAgentStatus } from "@infinite-canvas/plugin-sdk/ui/node-agent-status";
 import { NodeAgentPanel, useInlineAgentRun } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
@@ -10,7 +9,8 @@ import { CadFrame, type EditorEvent } from "./cad-frame";
 import { download } from "./download";
 import { errorText, formatOf, mime, type CadFile, type CadFormat } from "./protocol";
 import type { CadRequest } from "./bridge";
-import { readDrawing, savedCad, saveDrawing } from "../nodes/drawing";
+import { captureDrawing, readDrawing, savedCad, saveDrawing } from "../nodes/drawing";
+import type { CadView } from "./view";
 import { drawingFileAccept, takeDrawingImport } from "../nodes/import-drawing";
 import { CadAgentPanel } from "../agent/panel";
 import { readDxfText } from "../agent/dxf";
@@ -108,6 +108,19 @@ export default function Editor({ ctx, onClose, inline }: CanvasNodePanelProps) {
         };
         return {
             assertCurrent: checkCurrent,
+            async getView(active) {
+                checkCurrent(active);
+                const view = await editor<CadView>({ type: "get-view" }, active);
+                checkCurrent(active);
+                return view;
+            },
+            async setView(view, active) {
+                checkCurrent(active);
+                const result = await editor<CadView>({ type: "set-view", view }, active);
+                checkCurrent(active);
+                return result;
+            },
+            captureView: (name, active) => captureDrawing(ctx, editor, name, active, checkCurrent),
             async snapshot(active) {
                 checkCurrent(active);
                 const file = originalDraft.current ?? unsupportedSource.current ?? (dirty ? await fileFromEditor(editor, "dxf", name, active) : null);
@@ -154,8 +167,6 @@ export default function Editor({ ctx, onClose, inline }: CanvasNodePanelProps) {
 
     async function previewFile(file: CadFile, active: AbortSignal, checkCurrent: (signal: AbortSignal) => void, onPresent: (editor: CadRequest) => void, setFrame = setPreview): Promise<CadCandidate & { png(signal: AbortSignal): Promise<CadFile> }> {
         const id = ++nextFrame.current;
-        const sourceFrame = frameId.current;
-        const sourceRevision = revision.current;
         const dispose = () => setFrame(current => current?.id === id ? null : current);
         const previewWait = new AbortController();
         let editor: CadRequest;
@@ -206,6 +217,8 @@ export default function Editor({ ctx, onClose, inline }: CanvasNodePanelProps) {
                     return;
                 }
                 if (mode === "saved") {
+                    const sourceFrame = frameId.current;
+                    const sourceRevision = revision.current;
                     await saveDrawing(ctx, editor, file, deliverySignal);
                     // 节点已经写入，取消时仍保留成功的交付回执。
                     if (deliverySignal.aborted || frameId.current !== sourceFrame || revision.current !== sourceRevision) return;
@@ -356,9 +369,7 @@ export default function Editor({ ctx, onClose, inline }: CanvasNodePanelProps) {
                 }} />
                 <Button variant="ghost" size="sm" disabled={disabled} onClick={() => request && void run("正在保存图纸", () => storeFromEditor(request))}><Save />保存到节点</Button>
                 <Button variant="ghost" size="sm" disabled={disabled} onClick={() => request && void run("正在写入图片节点", async () => {
-                    const image = await request<{ bytes: ArrayBuffer }>({ type: "thumbnail" }, signal);
-                    const file = new File([image.bytes], downloadName(name, "png"), { type: mime.png });
-                    await ctx.commands.execute(canvasImportMedia, { sourceNodeId: nodeId, files: [file] }, { scope: ctx.scope, signal });
+                    await captureDrawing(ctx, request, name, signal);
                 })}><ImagePlus />截图到画布</Button>
                 <label className="flex items-center gap-2 px-2 text-sm"><Download size={16} aria-hidden />
                     <select aria-label="导出格式" value="" disabled={disabled} className="rounded bg-transparent p-1 text-inherit disabled:opacity-50" onChange={event => {

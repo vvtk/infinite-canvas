@@ -1,3 +1,5 @@
+import type { CadViewInput } from "./view";
+
 export const mime = {
     dxf: "application/dxf", svg: "image/svg+xml", png: "image/png", pdf: "application/pdf",
 } as const;
@@ -12,6 +14,9 @@ export type CadAction =
     | { type: "sidebars"; visible: boolean }
     | { type: "inspect"; entities?: boolean }
     | { type: "file"; format: CadFormat }
+    | { type: "get-view" }
+    | { type: "set-view"; view: CadViewInput }
+    | { type: "capture-view" }
     | { type: "thumbnail" };
 export type CadEvent =
     | { type: "ready" }

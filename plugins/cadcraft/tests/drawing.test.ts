@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CanvasNodeContext, ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
 import type { CadRequest } from "../src/editor/bridge";
-import { cadResource, cadType, readDrawing, saveDrawing } from "../src/nodes/drawing";
+import { captureDrawing, cadResource, cadType, readDrawing, saveDrawing } from "../src/nodes/drawing";
+import { canvasImportMedia } from "@infinite-canvas/plugin-sdk/builtin";
 
 const bytes = Uint8Array.of(0, 1, 2, 255).buffer;
 const signal = new AbortController().signal;
@@ -43,4 +44,54 @@ test("CAD 节点保存 DXF 与缩略图，替换时生成新附件槽位", async
     assert.deepEqual(cadResource.resolve(node), second);
     await assert.rejects(saveDrawing({ ...ctx, async updateMetadata() { throw new Error("保存失败"); } }, request, { name: "失败.dxf", bytes }, signal), /保存失败/);
     assert.deepEqual(cadResource.resolve(node), second);
+});
+
+test("CAD 截图等待来源节点的写入回执，重复截图各自添加图片", async () => {
+    const imported: string[] = [];
+    let finish!: () => void;
+    const committed = new Promise<void>(resolve => { finish = resolve; });
+    const scope = { signal, projectId: "project" };
+    const ctx = { node: { id: "cad-node" }, scope, commands: {
+        async execute(command: unknown, input: { sourceNodeId: string; files: File[] }, options: { scope: unknown; signal: AbortSignal }) {
+            assert.equal(command, canvasImportMedia);
+            assert.equal(input.sourceNodeId, "cad-node");
+            assert.equal(options.scope, scope);
+            assert.equal(options.signal, signal);
+            const file = input.files[0];
+            assert.equal(file.type, "image/png");
+            assert.deepEqual(await file.arrayBuffer(), bytes);
+            imported.push(file.name);
+            await committed;
+        },
+    } } as unknown as CanvasNodeContext;
+    const request = (async (action) => {
+        assert.deepEqual(action, { type: "capture-view" });
+        return { bytes, width: 1200, height: 600 };
+    }) as CadRequest;
+    let completed = false;
+    const capture = captureDrawing(ctx, request, "左侧区域.dxf", signal).then(result => { completed = true; return result; });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(imported.length, 1);
+    assert.equal(completed, false);
+    finish();
+    assert.deepEqual(await capture, { name: "左侧区域 · 截图.png", width: 1200, height: 600, status: "截图已添加到画布并连线" });
+    await captureDrawing(ctx, request, "右侧区域", signal);
+    assert.deepEqual(imported, ["左侧区域 · 截图.png", "右侧区域 · 截图.png"]);
+    ctx.commands.execute = async () => { throw new Error("写入失败"); };
+    await assert.rejects(captureDrawing(ctx, request, "失败", signal), /写入失败/);
+});
+
+test("CAD 截图失败、停止或图纸切换后不写入画布", async () => {
+    const ctx = { node: { id: "cad-node" }, scope: { signal }, commands: {
+        async execute() { assert.fail("失效截图不能写入画布"); },
+    } } as unknown as CanvasNodeContext;
+    await assert.rejects(captureDrawing(ctx, async () => { throw new Error("渲染失败"); }, "图纸", signal), /渲染失败/);
+    const owner = new AbortController();
+    const request = (async () => { owner.abort(new Error("已停止")); return { bytes }; }) as CadRequest;
+    await assert.rejects(captureDrawing(ctx, request, "图纸", owner.signal), /已停止/);
+    let current = true;
+    await assert.rejects(captureDrawing(ctx, (async () => { current = false; return { bytes }; }) as CadRequest, "图纸", signal, active => {
+        active.throwIfAborted();
+        if (!current) throw new Error("图纸已切换");
+    }), /图纸已切换/);
 });

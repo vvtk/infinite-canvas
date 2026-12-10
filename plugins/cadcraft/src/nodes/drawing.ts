@@ -1,4 +1,5 @@
 import type { CanvasNodeContext, NodeResourceContribution, ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
+import { canvasImportMedia } from "@infinite-canvas/plugin-sdk/builtin";
 import { mime, type CadFile } from "../editor/protocol";
 import type { CadRequest } from "../editor/bridge";
 
@@ -21,6 +22,17 @@ export const cadResource: NodeResourceContribution = {
 };
 
 type StorageContext = Pick<CanvasNodeContext, "images" | "media" | "updateMetadata">;
+
+export async function captureDrawing(ctx: Pick<CanvasNodeContext, "commands" | "node" | "scope">, request: CadRequest, name: string, signal: AbortSignal,
+    checkCurrent: (signal: AbortSignal) => void = active => active.throwIfAborted()) {
+    checkCurrent(signal);
+    const image = await request<{ bytes: ArrayBuffer; width: number; height: number }>({ type: "capture-view" }, signal);
+    checkCurrent(signal);
+    const filename = `${name.replace(/\.(dxf|png)$/i, "")} · 截图.png`;
+    const file = new File([image.bytes], filename, { type: mime.png });
+    await ctx.commands.execute(canvasImportMedia, { sourceNodeId: ctx.node.id, files: [file] }, { scope: ctx.scope, signal });
+    return { name: filename, width: image.width, height: image.height, status: "截图已添加到画布并连线" };
+}
 
 export async function readDrawing(ctx: Pick<StorageContext, "media">, node: ReadonlyCanvasNode, signal: AbortSignal): Promise<CadFile | null> {
     const saved = savedCad(node);

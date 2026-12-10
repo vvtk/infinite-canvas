@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { unzipSync } from "fflate";
 import { historicalFileAttachments, upstreamAttachments, type CanvasNodeContext, type ReadonlyCanvasNode, type RunTextAgentInput } from "@infinite-canvas/plugin-sdk";
 import { runCadTask, type CadCandidate, type CadDelivery, type CadTaskState } from "../src/agent/task";
+import type { CadView, CadViewInput } from "../src/editor/view";
 import { readCadAttachments, snapshotAttachments } from "../src/agent/attachments";
 import { encodeDxf, readDxfText } from "../src/agent/dxf";
 import { attachCadSession, delegateCad, registerCadPanel } from "../src/agent/session";
@@ -37,6 +38,98 @@ function fixture(runAgent: Run, file: typeof original | null = original) {
 }
 
 const change = { candidate: { kind: "patch", hunks: [{ line: 14, before: "100\n", after: "200\n" }], renameLayer: null, delivery: "draft" } };
+
+test("CAD Agent 调整当前视图并多次截图，失败时返回真实原因", async () => {
+    const calls: unknown[] = [];
+    const view: CadView = { center: [0, 0], height: 100, twist: 0, viewportPx: [1200, 600], extents: [[0, 0], [100, 50]], space: "Model" };
+    const io = fixture(async ({ tools, system }) => {
+        assert.match(system ?? "", /cad_get_view[\s\S]*cad_set_view[\s\S]*cad_capture_view/);
+        assert.deepEqual(await tools.cad_get_view.execute({}, signal), { ok: true, result: view });
+        assert.equal((await tools.cad_set_view.execute({ action: "fit" }, signal)).ok, true);
+        assert.equal((await tools.cad_capture_view.execute({ name: "全图" }, signal)).ok, true);
+        assert.equal((await tools.cad_set_view.execute({ action: "window", min: [0, 0], max: [50, 50] }, signal)).ok, true);
+        assert.equal((await tools.cad_capture_view.execute({}, signal)).ok, true);
+        assert.deepEqual(await tools.cad_capture_view.execute({ name: "失败" }, signal), { ok: false, error: "图片写入失败" });
+        assert.equal((await tools.cad_set_view.execute({ action: "zoom", factor: 0 }, signal)).ok, false);
+        return { text: "已添加全图和局部截图，第三张写入失败。" };
+    });
+    await runCadTask({ prompt: "适合全图截图，再放大左侧区域截图" }, {
+        ...io,
+        async getView() { calls.push("读取"); return view; },
+        async setView(input: CadViewInput) { calls.push(input); return view; },
+        async captureView(name: string) {
+            calls.push(name);
+            if (name === "失败") throw new Error("图片写入失败");
+            return { name, width: 1200, height: 600, status: "截图已添加到画布并连线" };
+        },
+    }, signal);
+    assert.deepEqual(calls, ["读取", { action: "fit" }, "全图", { action: "window", min: [0, 0], max: [50, 50] }, original.name, "失败"]);
+    assert.deepEqual(io.calls, [], "只调整视图和截图不能提交或修改 DXF");
+});
+
+test("CAD Agent 截取新候选前先呈现新图，取景后仍完成原交付", async () => {
+    let presented = false;
+    const io = fixture(async ({ tools }) => {
+        await tools.cad_inspect.execute({}, signal);
+        assert.equal((await tools.cad_submit_dxf.execute(change, signal)).ok, true);
+        assert.equal((await tools.cad_set_view.execute({ action: "fit" }, signal)).ok, true);
+        assert.equal((await tools.cad_capture_view.execute({}, signal)).ok, true);
+        return { text: "已调整图纸并截图。" };
+    });
+    const prepare = io.prepare;
+    const result = await runCadTask({ prompt: "修改并截图到画布" }, {
+        ...io,
+        async prepare(file) {
+            const candidate = await prepare(file);
+            return { ...candidate, present(active) {
+                assert.equal(presented, false, "同一候选只需提前呈现一次");
+                presented = true;
+                candidate.present(active);
+            } };
+        },
+        async setView() { assert.ok(presented); return { center: [0, 0], height: 100 } as CadView; },
+        async captureView(name) {
+            assert.ok(presented, "不能截到旧编辑器");
+            return { name, width: 1200, height: 600, status: "截图已添加到画布并连线" };
+        },
+    }, signal);
+    assert.equal(result.status, "draft");
+    assert.deepEqual(io.calls.map(call => Array.isArray(call) ? call[0] : call), ["试开", "展示", "交付", "释放预览"]);
+});
+
+test("CAD Agent 失效图纸和停止中的取景不再截图，并拒绝并行视图操作", async () => {
+    for (const stopped of [false, true]) {
+        const owner = new AbortController();
+        let current = true;
+        const io = fixture(async ({ tools }) => {
+            const pending = tools.cad_set_view.execute({ action: "fit" }, signal);
+            const capture = await tools.cad_capture_view.execute({}, signal);
+            assert.equal(capture.ok, false);
+            assert.match(capture.ok ? "" : capture.error, /正在处理图纸/);
+            current = false;
+            if (stopped) owner.abort(new Error("已停止"));
+            finish();
+            if (stopped) await assert.rejects(pending, /已停止/);
+            else {
+                const result = await pending;
+                assert.equal(result.ok, false);
+                assert.match(result.ok ? "" : result.error, /图纸已切换/);
+                assert.equal((await tools.cad_capture_view.execute({}, signal)).ok, false);
+            }
+            return { text: "图纸已变化，未截图。" };
+        });
+        let finish!: () => void;
+        const wait = new Promise<void>(resolve => { finish = resolve; });
+        const result = runCadTask({ prompt: "截图" }, {
+            ...io,
+            assertCurrent(active) { active.throwIfAborted(); if (!current) throw new Error("图纸已切换"); },
+            async setView() { await wait; return {} as CadView; },
+            async captureView() { assert.fail("失效取景不应写入图片"); },
+        }, owner.signal);
+        if (stopped) await assert.rejects(result, /已停止/);
+        else await result;
+    }
+});
 
 for (const mode of ["draft", "saved", "downloaded"] as const) {
     test(`CAD Agent 直接用完整说明，以 ezdxf 生成并校验后交付 ${mode}`, async () => {
