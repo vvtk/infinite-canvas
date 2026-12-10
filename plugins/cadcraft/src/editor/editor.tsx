@@ -119,15 +119,19 @@ export default function Editor({ ctx, onClose, inline }: CanvasNodePanelProps) {
                     acceptedFile = file;
                 });
             },
-            async exportPng(file, active) {
+            async renderPng(file, active) {
                 const candidate = await previewFile(file, active, checkCurrent, () => {}, setExportPreview);
                 try {
                     const png = await candidate.png(active);
                     checkCurrent(active);
-                    download(new Blob([png.bytes], { type: mime.png }), png.name);
+                    return png;
                 } finally {
                     candidate.dispose();
                 }
+            },
+            downloadArtifact(blob, name, active) {
+                checkCurrent(active);
+                download(blob, name);
             },
             async deliverDraft(file, mode, active) {
                 checkCurrent(active);

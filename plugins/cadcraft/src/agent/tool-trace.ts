@@ -16,7 +16,8 @@ export const toolLabels = {
     cad_pause: "暂停绘图计划",
     cad_finish_plan: "复验最终草稿",
     cad_submit_dxf: "提交并校验草稿",
-    cad_export_png: "导出图纸 PNG",
+    cad_render_png: "渲染图纸 PNG",
+    cad_download_artifacts: "下载图纸产物",
 };
 
 export type CadToolTrace = {
@@ -35,7 +36,7 @@ function summarizeInput(input: unknown) {
     const data = fields(input);
     const candidate = fields(data.candidate);
     return {
-        ...pick(data, "query", "id", "assetId", "attachmentId", "match", "mode", "series", "category", "status", "limit", "offset", "indexVersion", "minScore", "revision", "stepId", "baseRevision", "start", "end", "layer", "type", "reason", "delivery", "minimumSurfaceAreaM2", "view", "parts", "boundsM", "includeLayers"),
+        ...pick(data, "query", "id", "assetId", "attachmentId", "match", "mode", "series", "category", "status", "limit", "offset", "indexVersion", "minScore", "revision", "stepId", "baseRevision", "start", "end", "layer", "type", "reason", "delivery", "minimumSurfaceAreaM2", "view", "parts", "boundsM", "includeLayers", "artifactIds"),
         ...(Array.isArray(data.steps) ? { steps: data.steps.map(step => pick(fields(step), "id", "title")) } : {}),
         ...(data.candidate ? { candidate: {
             ...pick(candidate, "kind", "name", "units", "delivery", "templateAssetIds", "attachmentId", "projectionId", "view", "mode", "layer", "parts", "boundsM", "cuts", "furniture"),
@@ -53,7 +54,7 @@ function summarizeOutput(name: string, result: TextAgentToolResult) {
     const dxf = fields(data.dxf);
     return {
         ...(!result.ok ? { error: result.error } : {}),
-        ...pick(data, "name", "encoding", "unit", "bounds", "dimensions", "meshes", "triangles", "lineSegments", "parts", "revision", "nextStepId", "completed", "lineCount", "checks", "loaded", "measurements", "object", "metric", "expectedMm", "actualMm", "differenceMm", "handles", "placements", "templateRedraw", "projection", "projections", "section", "surfaces", "layer", "delivery", "projectionId", "attachmentId", "source", "view", "boundsM", "hiddenLines", "includeLayers"),
+        ...pick(data, "name", "encoding", "unit", "bounds", "dimensions", "meshes", "triangles", "lineSegments", "parts", "revision", "nextStepId", "completed", "lineCount", "checks", "loaded", "measurements", "object", "metric", "expectedMm", "actualMm", "differenceMm", "handles", "placements", "templateRedraw", "projection", "projections", "section", "surfaces", "layer", "delivery", "projectionId", "attachmentId", "source", "view", "boundsM", "hiddenLines", "includeLayers", "artifactId", "pngArtifacts", "status", "files"),
         ...(data.search ? { search: { ...pick(search, "retrieval", "mode", "total"),
             label: search.retrieval === "hybrid_rrf" ? "混合检索" : search.mode === "keyword" ? "关键词检索" : search.mode === "semantic" ? "语义检索" : "浏览", } } : {}),
         ...(Array.isArray(data.items) ? { items: data.items.map(item => pick(fields(item), "id", "name", "sizeMm")) } : {}),

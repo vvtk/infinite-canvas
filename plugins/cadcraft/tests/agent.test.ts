@@ -1,6 +1,7 @@
 import type { MaterialLibrary, ResolvedMaterialPlacement } from "../src/agent/material-library";
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { unzipSync } from "fflate";
 import { historicalFileAttachments, upstreamAttachments, type CanvasNodeContext, type ReadonlyCanvasNode, type RunTextAgentInput } from "@infinite-canvas/plugin-sdk";
 import { runCadTask, type CadCandidate, type CadDelivery, type CadTaskState } from "../src/agent/task";
 import { readCadAttachments, snapshotAttachments } from "../src/agent/attachments";
@@ -624,6 +625,90 @@ test("CAD Agent 在已验收的正视图上停止后复用左视投影产物，�
 });
 
 
+test("PNG 可分别渲染，按选中的产物顺序打包，下载失败可复用产物", async () => {
+    const downloads: { blob: Blob; name: string }[] = [];
+    let renders = 0;
+    let failDownload = true;
+    const io = fixture(async ({ tools }) => {
+        assert.equal((await tools.cad_render_png.execute({ includeLayers: ["家具"] }, signal)).ok, false);
+        assert.match((await tools.cad_render_png.execute({ layer: "不存在" }, signal)).error ?? "", /缺少图层/);
+        const ids: string[] = [];
+        for (const input of [{}, { layer: "F02" }, { layer: "F01" }]) {
+            const rendered = await tools.cad_render_png.execute(input, signal);
+            assert.ok(rendered.ok, rendered.error);
+            ids.push((rendered.result as { artifactId: string }).artifactId);
+        }
+        const inspected = await tools.cad_inspect.execute({}, signal);
+        const { pngArtifacts } = inspected.result as { pngArtifacts: Record<string, unknown>[] };
+        assert.deepEqual(pngArtifacts.map(item => item.artifactId), ids);
+        assert.equal(pngArtifacts.some(item => "bytes" in item), false);
+        assert.equal(downloads.length, 0);
+        assert.match((await tools.cad_download_artifacts.execute({ artifactIds: [ids[2], "失效"] }, signal)).error ?? "", /失效/);
+        assert.equal(downloads.length, 0);
+        const selected = { artifactIds: [ids[2], ids[1]] };
+        assert.match((await tools.cad_download_artifacts.execute(selected, signal)).error ?? "", /下载失败/);
+        failDownload = false;
+        const delivered = await tools.cad_download_artifacts.execute(selected, signal);
+        assert.deepEqual(delivered, { ok: true, result: { name: "原图-图纸.zip", files: ["._楼层.png", "._楼层-2.png"], delivery: "已发起 ZIP 下载" } });
+        return { text: "完成两层下载" };
+    });
+    const result = await runCadTask({ prompt: "按指定次序下载两张 PNG" }, {
+        ...io,
+        async generateDxf(recipe, _units, _signal, source) {
+            assert.equal(source, original);
+            if (JSON.parse(recipe)[0].args[0] === "不存在") throw new Error("缺少图层");
+            return { bytes: original.bytes, sizeChecks: [] };
+        },
+        async renderPng(file) {
+            if (renders === 0) assert.equal(file, original);
+            return { name: "./楼层.png", bytes: new Uint8Array([++renders]).buffer };
+        },
+        downloadArtifact(blob, name) {
+            if (failDownload) throw new Error("下载失败");
+            downloads.push({ blob, name });
+        },
+    }, signal);
+    assert.equal(result.status, "answered");
+    assert.equal(renders, 3);
+    assert.equal(downloads.length, 1);
+    const [{ blob, name }] = downloads;
+    assert.equal(name, "原图-图纸.zip");
+    assert.equal(blob.type, "application/zip");
+    const entries = unzipSync(new Uint8Array(await blob.arrayBuffer()));
+    assert.deepEqual(Object.entries(entries).map(([name, bytes]) => [name, ...bytes]), [["._楼层.png", 3], ["._楼层-2.png", 2]]);
+});
+
+test("停止渲染后续做可找到成功产物，取消中的 PNG 不登记", async () => {
+    const controller = new AbortController();
+    const state: CadTaskState = { file: original, loaded: { space: "Model", counts: { Line: 1 } }, completed: 1, plan: { ...plan, steps: plan.steps.slice(0, 1) } };
+    let artifactId = "";
+    let renders = 0;
+    const io = fixture(async ({ tools }) => {
+        assert.match((await tools.cad_render_png.execute({ revision: 0 }, signal)).error ?? "", /revision 为 1/);
+        const rendered = await tools.cad_render_png.execute({ revision: 1 }, signal);
+        assert.ok(rendered.ok, rendered.error);
+        artifactId = (rendered.result as { artifactId: string }).artifactId;
+        await tools.cad_render_png.execute({ revision: 1 }, signal);
+        assert.fail("取消的渲染应中止任务");
+    });
+    const stopped = { ...io, async renderPng() {
+        if (++renders === 2) controller.abort(new Error("已停止"));
+        return { name: "原图.png", bytes: new Uint8Array([renders]).buffer };
+    } };
+    await assert.rejects(runCadTask({ prompt: "渲染两次" }, stopped, controller.signal, state), /已停止/);
+    let delivered = false;
+    const resumed = fixture(async ({ tools }) => {
+        const inspected = await tools.cad_inspect.execute({}, signal);
+        assert.deepEqual((inspected.result as { pngArtifacts: unknown[] }).pngArtifacts, [{ artifactId, name: "原图.png", source: "原图.dxf", revision: 1 }]);
+        assert.ok((await tools.cad_download_artifacts.execute({ artifactIds: [artifactId] }, signal)).ok);
+        assert.ok((await tools.cad_finish_plan.execute({ revision: 1 }, signal)).ok);
+        return { text: "已交付 PNG" };
+    });
+    const result = await runCadTask({ prompt: "继续下载已生成的图片" }, { ...resumed, downloadArtifact() { delivered = true; } }, signal, state);
+    assert.equal(delivered, true);
+    assert.equal(result.status, "saved");
+});
+
 test("按实际标高剖切 GLB，校验后支持分层 PNG 导出", async () => {
     const cuts = [{ elevationM: 3, layer: "F01" }, { elevationM: 4, layer: "F02" }];
     const section = { kind: "section_glb", attachmentId: "model", name: "分层", mode: "new", cuts, delivery: "draft" };
@@ -637,7 +722,7 @@ test("按实际标高剖切 GLB，校验后支持分层 PNG 导出", async () =>
     const io = fixture(async ({ tools }) => {
         const surfaces = await tools.cad_inspect_model.execute({ attachmentId: "slab", minimumSurfaceAreaM2: 2 }, signal);
         assert.deepEqual(surfaces, { ok: true, result: { name: "楼板.glb", unit: "m", surfaces: [{ elevationM: 2, upwardFaceAreaM2: 3 }] } });
-        assert.equal((await tools.cad_export_png.execute({}, signal)).ok, false);
+        assert.equal((await tools.cad_render_png.execute({}, signal)).ok, false);
         await tools.cad_inspect.execute({}, signal);
         const empty = await tools.cad_submit_dxf.execute({ candidate: { ...section, cuts: [...cuts, { elevationM: 8, layer: "F03" }] } }, signal);
         assert.match(empty.error ?? "", /8 m 处没有剖切交线（F03）/);
@@ -647,8 +732,13 @@ test("按实际标高剖切 GLB，校验后支持分层 PNG 导出", async () =>
         assert.deepEqual((result.result as { section: unknown }).section, {
             source: "建筑.glb", cuts: cuts.map(cut => ({ ...cut, lineSegments: 1 })),
         });
-        const exported = await tools.cad_export_png.execute({ layer: "F02" }, signal);
-        assert.deepEqual(exported, { ok: true, result: { name: "分层-F02.png", layer: "F02", delivery: "已发起 PNG 下载" } });
+        const rendered = await tools.cad_render_png.execute({ layer: "F02" }, signal);
+        assert.ok(rendered.ok, rendered.error);
+        const { artifactId } = rendered.result as { artifactId: string };
+        assert.deepEqual(rendered.result, { artifactId, name: "分层-F02.png", source: "分层.dxf", revision: 0, layer: "F02", status: "已生成 PNG" });
+        assert.equal(io.calls.includes("下载 PNG"), false);
+        const downloaded = await tools.cad_download_artifacts.execute({ artifactIds: [artifactId] }, signal);
+        assert.deepEqual(downloaded, { ok: true, result: { name: "分层-F02.png", files: ["分层-F02.png"], delivery: "已发起 PNG 下载" } });
         return { text: "已生成两层剖切。" };
     }, null);
     const result = await runCadTask({ prompt: "剖切并导出二层 PNG" }, {
@@ -665,14 +755,20 @@ test("按实际标高剖切 GLB，校验后支持分层 PNG 导出", async () =>
             assert.deepEqual(steps, cuts.map((cut, i) => ({ target: "modelspace", method: "add_projected_view", args: [cut.layer, [sections[i]]] })));
             return { bytes: encodeDxf(dxf(cuts)), sizeChecks: [] };
         },
-        async exportPng(file) {
+        async renderPng(file) {
             assert.equal(file.name, "分层-F02.dxf");
             assert.equal(readDxfText(file.bytes), dxf(cuts.slice(1)));
-            io.calls.push("导出 PNG");
+            io.calls.push("渲染 PNG");
+            return { name: "分层-F02.png", bytes: new Uint8Array([2]).buffer };
+        },
+        downloadArtifact(blob, name) {
+            assert.equal(blob.type, "image/png");
+            assert.equal(name, "分层-F02.png");
+            io.calls.push("下载 PNG");
         },
     }, signal);
     assert.equal(result.status, "draft");
-    assert.deepEqual(io.calls, [["试开", "分层.dxf", dxf(cuts)], "导出 PNG", ["交付", "draft", { name: "分层.dxf", bytes: encodeDxf(dxf(cuts)) }], "释放预览"]);
+    assert.deepEqual(io.calls, [["试开", "分层.dxf", dxf(cuts)], "渲染 PNG", "下载 PNG", ["交付", "draft", { name: "分层.dxf", bytes: encodeDxf(dxf(cuts)) }], "释放预览"]);
 });
 
 
@@ -830,8 +926,9 @@ test("CAD Agent 将支撑楼板上的桌子叠加到分层 DXF，并把两个图
             source: "楼层模型.glb", cuts: [{ ...cut, lineSegments: 1, furniture: { layer: furnitureLayer, itemCount: 1, lineSegments: 3 } }],
             unassignedParts: [],
         });
-        const exported = await tools.cad_export_png.execute({ layer: cut.layer, includeLayers: [furnitureLayer] }, signal);
-        assert.ok(exported.ok, exported.error);
+        const rendered = await tools.cad_render_png.execute({ layer: cut.layer, includeLayers: [furnitureLayer] }, signal);
+        assert.ok(rendered.ok, rendered.error);
+        assert.deepEqual((rendered.result as { includeLayers: string[] }).includeLayers, [furnitureLayer]);
         return { text: "" };
     }, null);
     const result = await runCadTask({ prompt: "首层带家具平面图和 PNG" }, { ...io,
@@ -852,7 +949,10 @@ test("CAD Agent 将支撑楼板上的桌子叠加到分层 DXF，并把两个图
             }
             return { bytes: encodeDxf(dxf), sizeChecks: [] };
         },
-        async exportPng(file) { assert.equal(file.name, "首层-F01.dxf"); },
+        async renderPng(file) {
+            assert.equal(file.name, "首层-F01.dxf");
+            return { name: "首层-F01.png", bytes: new ArrayBuffer(1) };
+        },
     }, signal);
     assert.equal(result.status, "draft");
 });
