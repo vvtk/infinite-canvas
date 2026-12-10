@@ -423,10 +423,10 @@ test("跨图实测失败后修正，后续不能通过改源平面绕过已通�
     assert.match(result.summary, /已实测几何：入口门/);
 });
 
-function triangleGlb(uri?: string, horizontal = false) {
+function triangleGlb(uri?: string, horizontal = false, named = true) {
     const json = Buffer.from(JSON.stringify({
         asset: { version: "2.0" }, scene: 0, scenes: [{ nodes: [0] }],
-        nodes: [{ name: "建筑 墙板", mesh: 0, translation: [10, 2, 5] }],
+        nodes: [{ name: named ? "建筑 墙板" : undefined, mesh: 0, translation: [10, 2, 5] }],
         meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
         accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: "VEC3", min: horizontal ? [0, 0, -3] : [0, 0, 0], max: horizontal ? [2, 0, 0] : [2, 3, 0] }],
         buffers: [{ byteLength: 36, uri }], bufferViews: [{ buffer: 0, byteLength: 36 }],
@@ -540,7 +540,7 @@ test("CAD Agent 将 GLB 世界坐标正投影成毫米 DXF，并通过候选交�
     assert.deepEqual(io.calls, [["试开", "前立面.dxf", dxf], ["交付", "draft", { name: "前立面.dxf", bytes: encodeDxf(dxf) }], "释放预览"]);
 });
 
-test("CAD Agent 在已验收的正视图上追加左视图并复验，不覆盖原草稿", async () => {
+test("CAD Agent 在已验收的正视图上停止后复用左视投影产物，追加并复验已有图纸", async () => {
     const front = { name: "立面.dxf", bytes: encodeDxf(text.replace("\n8\n0\n", "\n8\nGLB_FRONT\n")) };
     const combined = readDxfText(front.bytes)!.replace("0\nENDSEC", "0\nLINE\n8\nGLB_LEFT\n10\n400\n20\n2000\n11\n400\n21\n5000\n0\nENDSEC");
     const state: CadTaskState = { completed: 1, file: front, plan: {
@@ -552,8 +552,33 @@ test("CAD Agent 在已验收的正视图上追加左视图并复验，不覆盖�
     const append = { stepId: "left", baseRevision: 1, candidate: {
         kind: "project_glb", attachmentId: "sent:1", view: "left", mode: "append", delivery: "draft", parts: ["建筑 墙板"],
     } };
+    const controller = new AbortController();
+    let projectionId = "";
+    let reads = 0;
+    const readAttachment = readCadAttachments([{
+        id: "sent:1", name: "建筑.glb", mimeType: "model/gltf-binary", storageKey: "history-model", source: "upstream",
+    }], async key => {
+        assert.equal(key, "history-model");
+        reads++;
+        return new Blob([triangleGlb()]);
+    });
+    const first = fixture(async ({ tools }) => {
+        const { attachmentId, view, parts } = append.candidate;
+        const extracted = await tools.cad_extract_model_edges.execute({ attachmentId, view, parts }, signal);
+        assert.ok(extracted.ok, extracted.error);
+        projectionId = (extracted.result as { projectionId: string }).projectionId;
+        controller.abort(new Error("用户停止试投影"));
+        return { text: "" };
+    });
+    await assert.rejects(runCadTask({ prompt: "试算左视图" }, { ...first, readAttachment }, controller.signal, state), /用户停止试投影/);
+    assert.ok(projectionId);
+    assert.equal(state.completed, 1);
+    assert.equal(state.file, front);
+    assert.deepEqual(first.calls, []);
+    assert.equal(reads, 1);
     const io = fixture(async ({ tools }) => {
-        await tools.cad_inspect.execute({}, signal);
+        const inspected = await tools.cad_inspect.execute({}, signal);
+        assert.match(JSON.stringify(inspected), new RegExp(projectionId));
         const stale = await tools.cad_submit_dxf.execute({ ...append, baseRevision: 0 }, signal);
         assert.match(stale.error ?? "", /revision 为 1/);
         const missing = await tools.cad_submit_dxf.execute({ ...append, candidate: { ...append.candidate, parts: ["不存在的楼层"] } }, signal);
@@ -561,11 +586,15 @@ test("CAD Agent 在已验收的正视图上追加左视图并复验，不覆盖�
         assert.equal(state.completed, 1);
         assert.equal(state.file, front);
         assert.deepEqual(io.calls, []);
-        const result = await tools.cad_submit_dxf.execute(append, signal);
+        assert.equal(reads, 2);
+        const result = await tools.cad_submit_dxf.execute({ ...append, candidate: {
+            kind: "project_glb", projectionId, mode: "append", delivery: "draft",
+        } }, signal);
+        assert.equal(reads, 2);
         assert.ok(result.ok, result.error);
         assert.deepEqual((result.result as { projection: unknown }).projection, {
             source: "建筑.glb", view: "left", mode: "append", layer: "GLB_LEFT", parts: ["建筑 墙板"],
-            unit: "drawing", lineSegments: 1, hiddenLines: "included",
+            projectionId, unit: "drawing", lineSegments: 1, hiddenLines: "included",
         });
         assert.equal(state.completed, 2);
         assert.equal((await tools.cad_finish_plan.execute({ revision: 2 }, signal)).ok, true);
@@ -573,7 +602,7 @@ test("CAD Agent 在已验收的正视图上追加左视图并复验，不覆盖�
     }, null);
     const result = await runCadTask({ prompt: "继续在同一张 DXF 上追加左视图" }, {
         ...io,
-        async readAttachment() { return { name: "建筑.glb", bytes: triangleGlb() }; },
+        readAttachment,
         async generateDxf(recipe, _units, _signal, source) {
             assert.equal(source, front);
             const [{ method, args: [layer, [segment]] }] = JSON.parse(recipe);
@@ -675,4 +704,88 @@ test("CAD Agent 使用自定义角度生成斜视 DXF，回执保留实际角度
     }, signal);
     assert.equal(result.status, "draft");
     assert.match(result.summary, /方位角 45°、俯视角 30°/);
+});
+
+for (const view of ["front", { azimuthDeg: 45, elevationDeg: 30 }] as const) {
+    test(`GLB 投影产物与直接出图使用相同的裁剪线段 (${JSON.stringify(view)})`, async () => {
+        const args = { attachmentId: "model", view, boundsM: { min: [10.5, 2, 5], max: [11.5, 5, 5] } };
+        const candidate = { kind: "project_glb", name: "局部", delivery: "draft" };
+        let projectionId = "";
+        const recipes: string[] = [];
+        let reads = 0;
+        const io = fixture(async ({ tools }) => {
+            const extracted = await tools.cad_extract_model_edges.execute(args, signal);
+            assert.ok(extracted.ok, extracted.error);
+            const { projectionId: id, ...summary } = extracted.result as { projectionId: string } & Record<string, unknown>;
+            projectionId = id;
+            assert.deepEqual(summary, {
+                ...args, source: "无名网格.glb", unit: "mm", lineSegments: 2, hiddenLines: "included",
+                bounds: view === "front" ? { min: [10500, 2000], max: [11500, 4250] }
+                    : { min: [3889.087, -4101.58], max: [4596.194, -1799.47] },
+            });
+            assert.deepEqual(io.calls, []);
+            assert.equal(tools.cad_submit_dxf.inputSchema.safeParse({ candidate: { ...candidate, ...args, projectionId } }).success, false);
+            await tools.cad_inspect.execute({}, signal);
+            const submitted = await tools.cad_submit_dxf.execute({ candidate: { ...candidate, projectionId } }, signal);
+            assert.ok(submitted.ok, submitted.error);
+            return { text: "" };
+        }, null);
+        const runtime = {
+            ...io,
+            async readAttachment() { reads++; return { name: "无名网格.glb", bytes: triangleGlb(undefined, false, false) }; },
+            async generateDxf(recipe: string) {
+                recipes.push(recipe);
+                const [{ method, args: [layer, segments] }] = JSON.parse(recipe) as { method: string; args: [string, number[][][]] }[];
+                assert.equal(method, "add_projected_view");
+                const dxf = ["0", "SECTION", "2", "ENTITIES", ...segments.flatMap(([a, b]) => [
+                    "0", "LINE", "8", layer, "10", a[0], "20", a[1], "11", b[0], "21", b[1],
+                ]), "0", "ENDSEC", "0", "EOF", ""].join("\n");
+                return { bytes: encodeDxf(dxf), sizeChecks: [] };
+            },
+        };
+        assert.equal((await runCadTask({ prompt: "试算并生成局部图" }, runtime, signal)).status, "draft");
+        assert.equal(reads, 1);
+        const fresh = await runCadTask({ prompt: "直接生成局部图" }, { ...runtime, async runAgent({ tools }) {
+            await tools.cad_inspect.execute({}, signal);
+            const expired = await tools.cad_submit_dxf.execute({ candidate: { ...candidate, projectionId } }, signal);
+            assert.match(expired.error ?? "", /此投影产物已失效.*重新提取/);
+            assert.equal(recipes.length, 1);
+            const submitted = await tools.cad_submit_dxf.execute({ candidate: { ...candidate, ...args } }, signal);
+            assert.ok(submitted.ok, submitted.error);
+            return { text: "" };
+        } }, signal);
+        assert.equal(fresh.status, "draft");
+        assert.equal(reads, 2);
+        assert.equal(recipes.length, 2);
+        assert.equal(recipes[0], recipes[1]);
+        assert.equal(JSON.parse(recipes[0])[0].args[1].length, 2);
+    });
+}
+
+test("GLB 提线遇到无效文件、范围或取消时保留原草稿，取消的产物不可提交", async () => {
+    const state: CadTaskState = { completed: 0 };
+    const controller = new AbortController();
+    let checked = false;
+    const io = fixture(async ({ tools }) => {
+        const extract = tools.cad_extract_model_edges;
+        const args = { attachmentId: "model", view: "top" };
+        const reversed = await extract.execute({ ...args, boundsM: { min: [1, 0, 0], max: [0, 1, 1] } }, signal);
+        assert.match(reversed.error ?? "", /空间范围无效/);
+        const invalid = await extract.execute({ ...args, attachmentId: "invalid" }, signal);
+        assert.match(invalid.error ?? "", /截断\.glb.*有效的 GLB/);
+        const empty = await extract.execute({ ...args, boundsM: { min: [0, 0, 0], max: [1, 1, 1] } }, signal);
+        assert.match(empty.error ?? "", /指定空间范围.*没有可投影/);
+        await assert.rejects(extract.execute({ ...args, attachmentId: "cancel" }, controller.signal), /取消提线/);
+        checked = true;
+        return { text: "已检查" };
+    });
+    const result = await runCadTask({ prompt: "只检查投影范围" }, { ...io, async readAttachment(id) {
+        if (id === "invalid") return { name: "截断.glb", bytes: new ArrayBuffer(0) };
+        if (id === "cancel") controller.abort(new Error("取消提线"));
+        return { name: "建筑.glb", bytes: triangleGlb() };
+    } }, signal, state);
+    assert.equal(result.status, "answered");
+    assert.equal(checked, true);
+    assert.equal(state.projections, undefined);
+    assert.deepEqual(io.calls, []);
 });

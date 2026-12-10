@@ -1,4 +1,4 @@
-import { disposeModel, glbPartNames, loadLocalGlb, modelHorizontalSurfaces, modelStats, projectModelEdges, sectionModelAtHeights } from "@infinite-canvas/plugin-sdk/local-model";
+import { disposeModel, glbPartNames, loadLocalGlb, modelHorizontalSurfaces, modelStats, projectModelEdges, sectionModelAtHeights, type ModelProjectionBounds } from "@infinite-canvas/plugin-sdk/local-model";
 
 async function withGlb<T>(bytes: ArrayBuffer, signal: AbortSignal, use: (gltf: Awaited<ReturnType<typeof loadLocalGlb>>) => T | Promise<T>) {
     signal.throwIfAborted();
@@ -30,9 +30,12 @@ export function sectionGlb(bytes: ArrayBuffer, heightsM: readonly number[], sign
     return withGlb(bytes, signal, ({ scene }) => sectionModelAtHeights(scene, heightsM, signal));
 }
 
-export function projectGlb(bytes: ArrayBuffer, view: Parameters<typeof projectModelEdges>[1], signal: AbortSignal, parts?: string[]) {
+export function projectGlb(
+    bytes: ArrayBuffer, view: Parameters<typeof projectModelEdges>[1], signal: AbortSignal,
+    parts?: string[], boundsM?: ModelProjectionBounds,
+) {
     return withGlb(bytes, signal, gltf => {
-        if (!parts?.length) return projectModelEdges(gltf.scene, view, signal);
+        if (!parts?.length) return projectModelEdges(gltf.scene, view, signal, undefined, boundsM);
         const names = glbPartNames(gltf);
         const selected = new Set(parts);
         const roots = new Set<(typeof gltf.scene.children)[number]>();
@@ -51,6 +54,6 @@ export function projectGlb(bytes: ArrayBuffer, view: Parameters<typeof projectMo
                 if (roots.has(ancestor)) return true;
             }
             return false;
-        });
+        }, boundsM);
     });
 }
