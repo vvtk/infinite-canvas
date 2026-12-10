@@ -1,4 +1,4 @@
-import { Box3, EdgesGeometry, Euler, InstancedMesh, Line, LineLoop, LineSegments, Line3, Material, Matrix4, Mesh, Object3D, Plane, Points, Texture, Vector3 } from "three";
+import { Box3, EdgesGeometry, Euler, InstancedMesh, Line, LineLoop, LineSegments, Line3, Material, Matrix4, Mesh, Object3D, Plane, Points, Texture, Triangle, Vector3 } from "three";
 import { GLTFLoader, type GLTF } from "three/addons/loaders/GLTFLoader.js";
 
 export class ExternalModelResourceError extends Error {
@@ -118,6 +118,7 @@ function clipSegment(start: Vector3, end: Vector3, delta: Vector3, bounds: Model
 export async function projectModelEdges(
     root: Object3D, view: ModelProjectionView, signal: AbortSignal,
     include?: (object: Object3D) => boolean, boundsM?: ModelProjectionBounds,
+    includeInstance?: (object: InstancedMesh, index: number) => boolean,
 ) {
     signal.throwIfAborted();
     if (boundsM && boundsM.min.some((min, axis) => !Number.isFinite(min) || !Number.isFinite(boundsM.max[axis]) || min > boundsM.max[axis])) {
@@ -170,6 +171,7 @@ export async function projectModelEdges(
                 if (!boundsM || clipSegment(start, end, delta, boundsM)) add(project(start), project(end));
             };
             for (let i = 0; i < (object instanceof InstancedMesh ? object.count : 1); i++) {
+                if (object instanceof InstancedMesh && includeInstance && !includeInstance(object, i)) continue;
                 world.copy(object.matrixWorld);
                 if (object instanceof InstancedMesh) {
                     object.getMatrixAt(i, instance);
@@ -196,11 +198,14 @@ export async function projectModelEdges(
     return [...segments.values()];
 }
 
-async function forEachWorldTriangle(root: Object3D, signal: AbortSignal, visit: (points: Vector3[]) => void) {
+async function forEachWorldTriangle(
+    root: Object3D, signal: AbortSignal, visit: (points: Vector3[], mesh: Mesh, instance: number) => void,
+    include?: (mesh: Mesh) => boolean,
+) {
     signal.throwIfAborted();
     root.updateWorldMatrix(true, true);
     const meshes: Mesh[] = [];
-    root.traverseVisible(object => { if (object instanceof Mesh) meshes.push(object); });
+    root.traverseVisible(object => { if (object instanceof Mesh && (!include || include(object))) meshes.push(object); });
     const world = new Matrix4();
     const instance = new Matrix4();
     const points = [new Vector3(), new Vector3(), new Vector3()];
@@ -228,26 +233,32 @@ async function forEachWorldTriangle(root: Object3D, signal: AbortSignal, visit: 
                     points[j].fromBufferAttribute(positions, index?.getX(offset) ?? offset).applyMatrix4(world);
                 }
                 if (!points.every(p => [p.x, p.y, p.z].every(Number.isFinite))) throw new Error("模型包含无效的顶点坐标。");
-                visit(points);
+                visit(points, mesh, i);
             }
         }
     }
     signal.throwIfAborted();
 }
 
+function upwardHorizontalArea([a, b, c]: Vector3[], heightMm: number) {
+    if (Math.round(b.y * 1000) !== heightMm || Math.round(c.y * 1000) !== heightMm) return 0;
+    return ((b.z - a.z) * (c.x - a.x) - (b.x - a.x) * (c.z - a.z)) / 2;
+}
+
 export async function modelHorizontalSurfaces(root: Object3D, minimumAreaM2: number, signal: AbortSignal) {
     const byHeight = new Map<number, number>();
-    await forEachWorldTriangle(root, signal, ([a, b, c]) => {
-        const height = Math.round(a.y * 1000);
-        if (Math.round(b.y * 1000) !== height || Math.round(c.y * 1000) !== height) return;
-        const area = ((b.z - a.z) * (c.x - a.x) - (b.x - a.x) * (c.z - a.z)) / 2;
+    await forEachWorldTriangle(root, signal, points => {
+        const height = Math.round(points[0].y * 1000);
+        const area = upwardHorizontalArea(points, height);
         if (area > 0) byHeight.set(height, (byHeight.get(height) ?? 0) + area);
     });
     return [...byHeight].filter(([, area]) => area >= minimumAreaM2).sort(([a], [b]) => a - b)
         .map(([height, area]) => ({ elevationM: height / 1000, upwardFaceAreaM2: Math.round(area * 1000) / 1000 }));
 }
 
-export async function sectionModelAtHeights(root: Object3D, heightsM: readonly number[], signal: AbortSignal) {
+export async function sectionModelAtHeights(
+    root: Object3D, heightsM: readonly number[], signal: AbortSignal, include?: (mesh: Mesh) => boolean,
+) {
     const axis = new Vector3(0, 1, 0);
     const cuts = heightsM.map(height => ({ plane: new Plane(axis, -height), segments: new Map<string, ProjectedSegment>() }));
     const line = new Line3();
@@ -272,6 +283,77 @@ export async function sectionModelAtHeights(root: Object3D, heightsM: readonly n
             const [a, b] = [...endpoints.keys()].sort();
             segments.set(`${a}/${b}`, [endpoints.get(a)!, endpoints.get(b)!]);
         }
-    });
+    }, include);
     return cuts.map(({ segments }) => [...segments.values()]);
+}
+
+export async function sectionModelWithFurniture(
+    root: Object3D, cuts: readonly { elevationM: number; floorElevationM: number }[], floorElevationsM: readonly number[],
+    furnitureRoots: ReadonlyMap<Object3D, string>, signal: AbortSignal,
+) {
+    type Item = { name: string; bounds: Box3; floor?: number };
+    const meshes = new Map<Mesh, Item[]>();
+    const grouped = new Map<Object3D, Item>();
+    const items: Item[] = [];
+    const item = (name: string) => {
+        const result = { name, bounds: new Box3() };
+        items.push(result);
+        return result;
+    };
+    root.traverseVisible(object => {
+        if (!(object instanceof Mesh) || !object.geometry.getAttribute("position")?.count) return;
+        let owner: Object3D | null = object;
+        while (owner && !furnitureRoots.has(owner)) owner = owner.parent;
+        if (!owner) return;
+        const name = furnitureRoots.get(owner)!;
+        if (object instanceof InstancedMesh) {
+            meshes.set(object, Array.from({ length: object.count }, () => item(name)));
+        } else {
+            let group = grouped.get(owner);
+            if (!group) grouped.set(owner, group = item(name));
+            meshes.set(object, [group]);
+        }
+    });
+    await forEachWorldTriangle(root, signal, (points, mesh, instance) => {
+        const bounds = meshes.get(mesh)![instance].bounds;
+        for (const point of points) bounds.expandByPoint(point);
+    }, mesh => meshes.has(mesh));
+
+    // shortcut: use the furniture's world-space footprint bounds for slab overlap until exact contact geometry is needed.
+    const floors = new Map([...floorElevationsM].sort((a, b) => a - b).map(value => [Math.round(value * 1000), [] as Item[]]));
+    const levels = [...floors.keys()].reverse();
+    for (const entry of items) {
+        if (entry.bounds.isEmpty()) continue;
+        const base = Math.round(entry.bounds.min.y * 1000);
+        const floor = levels.find(height => height <= base);
+        if (floor !== undefined) floors.get(floor)!.push(entry);
+    }
+    const footprint = new Box3();
+    const support = new Triangle();
+    await forEachWorldTriangle(root, signal, (points) => {
+        const height = Math.round(points[0].y * 1000);
+        const candidates = floors.get(height);
+        if (!candidates?.length || upwardHorizontalArea(points, height) <= 0) return;
+        support.set(points[0], points[1], points[2]);
+        support.a.y = support.b.y = support.c.y = 0;
+        for (let index = candidates.length - 1; index >= 0; index--) {
+            const entry = candidates[index];
+            footprint.copy(entry.bounds);
+            footprint.min.y = footprint.max.y = 0;
+            if (!footprint.intersectsTriangle(support)) continue;
+            entry.floor = height;
+            candidates.splice(index, 1);
+        }
+    }, mesh => !meshes.has(mesh));
+    const sections = await sectionModelAtHeights(root, cuts.map(cut => cut.elevationM), signal, mesh => !meshes.has(mesh));
+    const overlays = [];
+    for (const { floorElevationM } of cuts) {
+        const floor = Math.round(floorElevationM * 1000);
+        const placed = items.filter(entry => entry.floor === floor);
+        const matches = (object: Object3D) => (meshes.get(object as Mesh) ?? []).some(entry => entry.floor === floor);
+        const segments = placed.length ? await projectModelEdges(root, "top", signal, matches, undefined,
+            (object, index) => meshes.get(object)?.[index].floor === floor) : [];
+        overlays.push({ itemCount: placed.length, segments });
+    }
+    return { sections, overlays, unassignedParts: [...new Set(items.filter(entry => entry.floor === undefined).map(entry => entry.name))] };
 }

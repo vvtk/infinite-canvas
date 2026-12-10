@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BoxGeometry, Group, InstancedMesh, Matrix4, MeshBasicMaterial } from "three";
-import { projectModelEdges, type ModelProjectionBounds } from "../src/local-model";
+import { BoxGeometry, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial } from "three";
+import { projectModelEdges, sectionModelWithFurniture, type ModelProjectionBounds } from "../src/local-model";
 
 const signal = new AbortController().signal;
 
@@ -35,4 +35,37 @@ test("GLB 斜视从裁剪后的世界坐标投影，范围反转或无边线时�
     assert.ok(lines.some(line => line.some(point => point.join(",") === projectedCorner.join(","))));
     await assert.rejects(projectModelEdges(root, view, signal, undefined, { min: bounds.max, max: bounds.min }), /空间范围无效/);
     await assert.rejects(projectModelEdges(root, view, signal, undefined, { min: [0, 0, 0], max: [1, 1, 1] }), /指定空间范围.*没有可投影/);
+});
+
+
+test("家具按实例底部与实际楼板重叠归层，低桌与高柜线条单独叠加", async () => {
+    const root = new Group();
+    const material = new MeshBasicMaterial();
+    const addBox = (size: [number, number, number], position: [number, number, number]) => {
+        const mesh = new Mesh(new BoxGeometry(...size), material);
+        mesh.position.set(...position);
+        root.add(mesh);
+        return mesh;
+    };
+    addBox([10, 1, 10], [0, -0.5, 0]);
+    addBox([10, 1, 10], [0, 3.5, 0]);
+    addBox([0.3, 7, 7], [-4, 3.5, 0]);
+    const table = new InstancedMesh(new BoxGeometry(1, 0.8, 1), material, 3);
+    table.setMatrixAt(0, new Matrix4().makeTranslation(-1, 0.4, 0));
+    table.setMatrixAt(1, new Matrix4().makeTranslation(2, 4.4, 0));
+    table.setMatrixAt(2, new Matrix4().makeTranslation(20, 4.4, 0));
+    root.add(table);
+    const cabinet = addBox([1, 2, 1], [0, 1, 2]);
+    const parts = new Map<Mesh, string>([[table, "桌子"], [cabinet, "高柜"]]);
+    const cuts = [{ elevationM: 1.2, floorElevationM: 0 }, { elevationM: 5.2, floorElevationM: 4 }];
+    const result = await sectionModelWithFurniture(root, cuts, [0, 4], parts, signal);
+    assert.deepEqual(result.overlays.map(overlay => overlay.itemCount), [2, 1]);
+    assert.deepEqual(result.unassignedParts, ["桌子"]);
+    assert.ok(result.sections.flat(2).every(([x]) => x < -3000));
+    const first = result.overlays[0].segments.flat();
+    assert.ok(first.some(([x]) => x === -1500));
+    assert.ok(first.some(([, y]) => y === -2500));
+    assert.ok(result.overlays[1].segments.flat().every(([x]) => x >= 1500 && x <= 2500));
+    const partial = await sectionModelWithFurniture(root, cuts.slice(0, 1), [0, 4], parts, signal);
+    assert.deepEqual(partial.overlays, result.overlays.slice(0, 1));
 });
