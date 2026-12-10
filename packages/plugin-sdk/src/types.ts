@@ -308,6 +308,8 @@ export type CanvasAgentPromptInputProps = {
     onSend(): void;
 };
 export type CanvasInlinePanel = {
+    /** 保存参考素材并连接到本节点，供画布与全屏面板共用。 */
+    uploadReferences?(files: File[]): Promise<CanvasSnapshot>;
     PromptInput?: ComponentType<CanvasAgentPromptInputProps>;
     PromptLibrary?: ComponentType<{ onSelect(prompt: string): void; disabled?: boolean }>;
     target: HTMLElement | null;

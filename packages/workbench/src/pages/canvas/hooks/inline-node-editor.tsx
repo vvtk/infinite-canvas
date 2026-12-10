@@ -4,6 +4,9 @@ import type { CanvasPluginHost, CanvasTheme } from "@infinite-canvas/plugin-sdk"
 import type { CanvasNodeData } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { usePluginViewScope } from "@workbench/hooks/use-plugin-view-scope";
 import { buildNodeContext } from "@workbench/lib/canvas/plugin-node-context";
+import { hostContext } from "@workbench/lib/canvas/host-actions";
+import { uploadCanvasReferences } from "@workbench/lib/canvas/manual-references";
+import { resolveCanvasScope } from "@workbench/lib/plugins/runtime";
 import { CanvasAgentPromptInput } from "@workbench/components/canvas/canvas-agent-prompt-input";
 import { CanvasPromptLibrary } from "@workbench/components/canvas/canvas-prompt-library";
 import type { InlineNodeSession } from "./inline-node-sessions";
@@ -46,6 +49,8 @@ export function InlineNodeEditor({ node, record, visible, host, theme, activate,
         onCancel={event => { event.preventDefault(); event.stopPropagation(); minimize(); }}
         onPointerDown={event => event.stopPropagation()} onPointerUp={event => event.stopPropagation()} onMouseDown={event => event.stopPropagation()}
         onClick={event => event.stopPropagation()} onWheel={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
-        <Panel ctx={ctx} onClose={end} inline={{ PromptInput: CanvasAgentPromptInput, PromptLibrary: CanvasPromptLibrary, target: visible ? null : record.target, active: record.active, visible, container, activate, minimize }} />
+        <Panel ctx={ctx} onClose={end} inline={{
+            uploadReferences: async (files) => uploadCanvasReferences(node.id, files, hostContext(resolveCanvasScope(ctx.scope, ctx.scope), ctx.scope.signal), true),
+            PromptInput: CanvasAgentPromptInput, PromptLibrary: CanvasPromptLibrary, target: visible ? null : record.target, active: record.active, visible, container, activate, minimize }} />
     </dialog>, document.body);
 }

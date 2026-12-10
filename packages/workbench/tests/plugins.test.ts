@@ -82,6 +82,43 @@ export default function Content() { const [value] = useState("shared"); return <
     } finally { target.InfiniteCanvasRuntime = previous; }
 });
 
+test("插件参考文件批量上传原件并创建左侧上游节点", async (t) => {
+    const { hostContext } = await import("../src/lib/canvas/host-actions");
+    const { uploadCanvasReferences } = await import("../src/lib/canvas/manual-references");
+    const owner = { id: "model", type: "sketchup-viewer:model", title: "模型", width: 400, height: 282, position: { x: 1000, y: 0 } };
+    const session = canvasFixture("agent-reference-files", [owner], [owner.id]);
+    setPluginCanvas(session);
+    t.after(async () => { setPluginCanvas(null); await session.close(); });
+    const files = ["平面.DXF", "建筑.skp", "家具.glb"].map(name => new File([name], name));
+    const context = hostContext(session);
+    const result = await uploadCanvasReferences(owner.id, files, context, true);
+    const sources = result.nodes.filter(node => node.id !== owner.id);
+    assert.equal(sources.length, 3);
+    assert.deepEqual(result.selection.nodeIds, [owner.id]);
+    assert.deepEqual(result.connections.map(({ fromNodeId, toNodeId, uploadedReference }) => [fromNodeId, toNodeId, uploadedReference]),
+        sources.map(node => [node.id, owner.id, true]));
+    for (const [index, node] of sources.entries()) {
+        const file = files[index];
+        assert.equal(node.type, "file");
+        assert.equal(node.title, file.name);
+        assert.ok(node.position.x + node.width < owner.position.x);
+        assert.ok(index === 0 || node.position.y > sources[index - 1].position.y);
+        const attachment = node.metadata!.attachments![0];
+        assert.equal(attachment.slot, file.name);
+        assert.equal(await (await storage.media.getItem<Blob>(attachment.storageKey))?.text(), file.name);
+    }
+    await assert.rejects(uploadCanvasReferences(owner.id, [...files, new File(["bad"], "bad.txt")], context, true), /bad\.txt/);
+    assert.deepEqual(session.getSnapshot().connections, result.connections);
+    const abort = new AbortController();
+    const cancelledContext = hostContext(session, abort.signal);
+    abort.abort();
+    await assert.rejects(uploadCanvasReferences(owner.id, files, cancelledContext, true));
+    assert.equal(session.getSnapshot().nodes.length, 4);
+    session.undo({ kind: "ui" });
+    assert.deepEqual(session.getSnapshot().nodes.map(node => node.id), [owner.id]);
+    assert.equal(session.getSnapshot().connections.length, 0);
+});
+
 // Node 不加载 blob 模块，测试把同一份浏览器入口映射为 data 模块。
 async function activate(source: string, value = pkg) {
     const original = URL.createObjectURL;

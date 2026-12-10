@@ -14,11 +14,16 @@ export const NODE_DEFAULT_SIZE = {
     [CanvasNodeType.Text]: { width: 340, height: 240, title: "文本" },
     [CanvasNodeType.Video]: { width: 420, height: 236, title: "视频" },
     [CanvasNodeType.Audio]: { width: 340, height: 120, title: "音频" },
+    [CanvasNodeType.File]: { ...STANDARD_NODE_SIZE, title: "文件" },
     [CanvasNodeType.Config]: { ...STANDARD_NODE_SIZE, title: "生成配置" },
     [CanvasNodeType.Group]: { width: 760, height: 480, title: "组" },
 } satisfies Record<CanvasNodeType, { width: number; height: number; title: string }>;
 
 export const NODE_SPECS = {
+    [CanvasNodeType.File]: {
+        ...NODE_DEFAULT_SIZE[CanvasNodeType.File],
+        metadata: { status: "idle" },
+    },
     [CanvasNodeType.Config]: {
         ...NODE_DEFAULT_SIZE[CanvasNodeType.Config],
         metadata: { generationMode: "image", composerContent: "", status: "idle" },
