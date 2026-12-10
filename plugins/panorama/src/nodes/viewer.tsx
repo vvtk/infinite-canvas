@@ -4,6 +4,7 @@
 import { Globe, Image as ImageIcon, Move3d } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { CanvasNodeDefinition, CanvasNodeContentProps, CanvasNodeContext } from "@infinite-canvas/plugin-sdk";
+import { imageNodeDefaultSize } from "@infinite-canvas/plugin-sdk/builtin";
 
 // three 随浏览器入口打包，首次打开节点时初始化。
 let threePromise: Promise<any> | undefined;
@@ -345,8 +346,8 @@ export const viewer: CanvasNodeDefinition = {
     title: "3D 全景",
     icon: <Globe />,
     description: "360° 全景查看器",
-    defaultSize: { width: 480, height: 240 },
-    // 等距柱状全景图固定 2:1，缩放节点时保持比例。
+    defaultSize: imageNodeDefaultSize,
+    // 全景贴图继续使用 2:1。
     keepAspectRatio: () => true,
     defaultMetadata: { mediaKind: "image" },
     minimapColor: "#0ea5e9",

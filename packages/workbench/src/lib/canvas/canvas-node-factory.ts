@@ -1,6 +1,6 @@
-import { NODE_DEFAULT_SIZE } from "@infinite-canvas/shared/canvas/schema/node-specs";
+import { NODE_DEFAULT_SIZE, STANDARD_NODE_SIZE } from "@infinite-canvas/shared/canvas/schema/node-specs";
 import { getNodeSpec } from "@workbench/constant/canvas";
-import { MATCHED_NODE_SIZE, nodeSizeFromRatio, resizeMediaFrame } from "@workbench/lib/canvas/canvas-node-size";
+import { nodeSizeFromRatio, resizeMediaFrame } from "@workbench/lib/canvas/canvas-node-size";
 import { useCanvasPreferencesStore } from "@workbench/stores/use-canvas-preferences-store";
 import type { AiConfig } from "@workbench/stores/use-config-store";
 import type { UploadedImage } from "@workbench/services/image-storage";
@@ -10,8 +10,10 @@ import { CanvasNodeType, type CanvasImageGenerationType, type CanvasMediaReferen
 
 export function getCanvasNodeCreationSpec(type: CanvasNodeTypeId) {
     const original = getNodeSpec(type);
-    const matches = [CanvasNodeType.Image, CanvasNodeType.Video, CanvasNodeType.Text, CanvasNodeType.Audio].some(kind => kind === type) && useCanvasPreferencesStore.getState().matchNodePanelWidth;
-    return matches ? { ...original, ...MATCHED_NODE_SIZE, metadata: { ...original.metadata, ...([CanvasNodeType.Image, CanvasNodeType.Video].some(kind => kind === type) ? { keepMediaFrame: true } : {}) } } : original;
+    const matches = [CanvasNodeType.Video, CanvasNodeType.Text, CanvasNodeType.Audio].some(kind => kind === type) && useCanvasPreferencesStore.getState().matchNodePanelWidth;
+    if (!matches) return original;
+    const metadata = type === CanvasNodeType.Video ? { ...original.metadata, keepMediaFrame: true } : original.metadata;
+    return { ...original, ...STANDARD_NODE_SIZE, metadata };
 }
 
 export function createCanvasNode(type: CanvasNodeTypeId, position: Position, metadata?: CanvasNodeMetadata): CanvasNodeData {

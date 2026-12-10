@@ -1,9 +1,8 @@
 import type { CanvasNodeData } from "@infinite-canvas/shared/canvas/schema/canvas";
-
-export const MATCHED_NODE_SIZE = { width: 400, height: 282 };
+import { STANDARD_NODE_SIZE } from "@infinite-canvas/shared/canvas/schema/node-specs";
 
 export function nodeContentScale(width: number, height: number) {
-    return Math.min(width / MATCHED_NODE_SIZE.width, height / MATCHED_NODE_SIZE.height);
+    return Math.min(width / STANDARD_NODE_SIZE.width, height / STANDARD_NODE_SIZE.height);
 }
 
 export function resizeMediaFrame(node: CanvasNodeData, size: { width: number; height: number }) {
