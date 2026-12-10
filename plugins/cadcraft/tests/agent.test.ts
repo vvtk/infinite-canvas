@@ -639,3 +639,40 @@ test("按实际标高剖切 GLB，校验后支持分层 PNG 导出", async () =>
     assert.equal(result.status, "draft");
     assert.deepEqual(io.calls, [["试开", "分层.dxf", dxf(cuts)], "导出 PNG", ["交付", "draft", { name: "分层.dxf", bytes: encodeDxf(dxf(cuts)) }], "释放预览"]);
 });
+
+
+test("CAD Agent 使用自定义角度生成斜视 DXF，回执保留实际角度", async () => {
+    const view = { azimuthDeg: 45, elevationDeg: 30 };
+    const vertices = [[3535.534, -3571.25], [4949.747, -4278.357], [3535.534, -973.174]];
+    const segments = [[vertices[0], vertices[1]], [vertices[1], vertices[2]], [vertices[2], vertices[0]]];
+    const dxf = ["0", "SECTION", "2", "ENTITIES", ...segments.flatMap(([a, b]) => [
+        "0", "LINE", "8", "GLB_OBLIQUE", "10", a[0], "20", a[1], "11", b[0], "21", b[1],
+    ]), "0", "ENDSEC", "0", "EOF", ""].join("\n");
+    const io = fixture(async ({ tools }) => {
+        await tools.cad_inspect.execute({}, signal);
+        const candidate = { kind: "project_glb", attachmentId: "model", name: "斜视", view, delivery: "draft" };
+        assert.equal(tools.cad_submit_dxf.inputSchema.safeParse({ candidate: { ...candidate, view: { ...view, elevationDeg: 91 } } }).success, false);
+        const result = await tools.cad_submit_dxf.execute({ candidate }, signal);
+        assert.ok(result.ok, result.error);
+        assert.deepEqual((result.result as { projection: unknown }).projection, {
+            source: "建筑.glb", view, mode: "new", layer: "GLB_OBLIQUE", unit: "mm", lineSegments: 3, hiddenLines: "included",
+        });
+        return { text: "已生成斜视。" };
+    }, null);
+    const result = await runCadTask({ prompt: "生成方位角 45 度、俯视角 30 度的斜视 DXF" }, {
+        ...io,
+        async readAttachment() { return { name: "建筑.glb", bytes: triangleGlb() }; },
+        async generateDxf(recipe, units) {
+            const [step] = JSON.parse(recipe);
+            assert.equal(step.method, "add_projected_view");
+            const [layer, projected] = step.args as [string, number[][][]];
+            const key = (line: number[][]) => line.map(point => point.join(",")).sort().join("/");
+            assert.equal(layer, "GLB_OBLIQUE");
+            assert.deepEqual(projected.map(key).sort(), segments.map(key).sort());
+            assert.equal(units, 4);
+            return { bytes: encodeDxf(dxf), sizeChecks: [] };
+        },
+    }, signal);
+    assert.equal(result.status, "draft");
+    assert.match(result.summary, /方位角 45°、俯视角 30°/);
+});

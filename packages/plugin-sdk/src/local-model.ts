@@ -1,4 +1,4 @@
-import { Box3, EdgesGeometry, InstancedMesh, Line, LineLoop, LineSegments, Line3, Material, Matrix4, Mesh, Object3D, Plane, Points, Texture, Vector3 } from "three";
+import { Box3, EdgesGeometry, Euler, InstancedMesh, Line, LineLoop, LineSegments, Line3, Material, Matrix4, Mesh, Object3D, Plane, Points, Texture, Vector3 } from "three";
 import { GLTFLoader, type GLTF } from "three/addons/loaders/GLTFLoader.js";
 
 export class ExternalModelResourceError extends Error {
@@ -88,7 +88,7 @@ export function modelStats(root: Object3D, names?: ReadonlyMap<Object3D, string>
     };
 }
 
-type ModelProjectionView = "front" | "back" | "left" | "right" | "top";
+type ModelProjectionView = "front" | "back" | "left" | "right" | "top" | { azimuthDeg: number; elevationDeg: number };
 type ProjectedPoint = [number, number];
 type ProjectedSegment = [ProjectedPoint, ProjectedPoint];
 
@@ -105,7 +105,15 @@ export async function projectModelEdges(root: Object3D, view: ModelProjectionVie
     const point = new Vector3();
     let lastYield = performance.now();
     const millimeters = (metres: number) => Math.round(metres * 1e6) / 1e3;
-    const project = ({ x, y, z }: Vector3): ProjectedPoint => {
+    let axes: { right: Vector3; up: Vector3 } | undefined;
+    if (typeof view !== "string") {
+        const degreesToRadians = Math.PI / 180;
+        const rotation = new Euler(-view.elevationDeg * degreesToRadians, (view.azimuthDeg % 360) * degreesToRadians, 0, "YXZ");
+        axes = { right: new Vector3(1, 0, 0).applyEuler(rotation), up: new Vector3(0, 1, 0).applyEuler(rotation) };
+    }
+    const project = (position: Vector3): ProjectedPoint => {
+        if (axes) return [millimeters(position.dot(axes.right)), millimeters(position.dot(axes.up))];
+        const { x, y, z } = position;
         if (view === "top") return [millimeters(x), millimeters(-z)];
         const horizontal = view === "front" || view === "back" ? x : z;
         return [millimeters(view === "back" || view === "right" ? -horizontal : horizontal), millimeters(y)];
