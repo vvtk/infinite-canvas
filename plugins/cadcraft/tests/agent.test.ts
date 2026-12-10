@@ -423,12 +423,12 @@ test("跨图实测失败后修正，后续不能通过改源平面绕过已通�
     assert.match(result.summary, /已实测几何：入口门/);
 });
 
-function triangleGlb(uri?: string) {
+function triangleGlb(uri?: string, horizontal = false) {
     const json = Buffer.from(JSON.stringify({
         asset: { version: "2.0" }, scene: 0, scenes: [{ nodes: [0] }],
         nodes: [{ name: "建筑 墙板", mesh: 0, translation: [10, 2, 5] }],
         meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
-        accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: "VEC3", min: [0, 0, 0], max: [2, 3, 0] }],
+        accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: "VEC3", min: horizontal ? [0, 0, -3] : [0, 0, 0], max: horizontal ? [2, 0, 0] : [2, 3, 0] }],
         buffers: [{ byteLength: 36, uri }], bufferViews: [{ buffer: 0, byteLength: 36 }],
     }));
     const jsonLength = Math.ceil(json.byteLength / 4) * 4;
@@ -440,7 +440,7 @@ function triangleGlb(uri?: string) {
     jsonChunk.set(json);
     view.setUint32(20 + jsonLength, 36, true);
     view.setUint32(24 + jsonLength, 0x004e4942, true);
-    [0, 0, 0, 2, 0, 0, 0, 3, 0].forEach((value, index) => view.setFloat32(28 + jsonLength + index * 4, value, true));
+    (horizontal ? [0, 0, 0, 2, 0, 0, 0, 0, -3] : [0, 0, 0, 2, 0, 0, 0, 3, 0]).forEach((value, index) => view.setFloat32(28 + jsonLength + index * 4, value, true));
     return bytes;
 }
 
@@ -586,4 +586,56 @@ test("CAD Agent 在已验收的正视图上追加左视图并复验，不覆盖�
     assert.equal(result.status, "draft");
     assert.deepEqual(io.calls.filter(call => Array.isArray(call) && call[0] === "交付"),
         [["交付", "draft", { name: front.name, bytes: encodeDxf(combined) }]]);
+});
+
+
+test("按实际标高剖切 GLB，校验后支持分层 PNG 导出", async () => {
+    const cuts = [{ elevationM: 3, layer: "F01" }, { elevationM: 4, layer: "F02" }];
+    const section = { kind: "section_glb", attachmentId: "model", name: "分层", mode: "new", cuts, delivery: "draft" };
+    const sections = [
+        [[10000, -5000], [11333.333, -5000]],
+        [[10000, -5000], [10666.667, -5000]],
+    ];
+    const dxf = (items: typeof cuts) => ["0", "SECTION", "2", "ENTITIES", ...items.flatMap(({ layer }) => [
+        "0", "LINE", "8", layer, "10", "10000", "20", "-5000", "11", "11333.333", "21", "-5000",
+    ]), "0", "ENDSEC", "0", "EOF", ""].join("\n");
+    const io = fixture(async ({ tools }) => {
+        const surfaces = await tools.cad_inspect_model.execute({ attachmentId: "slab", minimumSurfaceAreaM2: 2 }, signal);
+        assert.deepEqual(surfaces, { ok: true, result: { name: "楼板.glb", unit: "m", surfaces: [{ elevationM: 2, upwardFaceAreaM2: 3 }] } });
+        assert.equal((await tools.cad_export_png.execute({}, signal)).ok, false);
+        await tools.cad_inspect.execute({}, signal);
+        const empty = await tools.cad_submit_dxf.execute({ candidate: { ...section, cuts: [...cuts, { elevationM: 8, layer: "F03" }] } }, signal);
+        assert.match(empty.error ?? "", /8 m 处没有剖切交线（F03）/);
+        assert.deepEqual(io.calls, []);
+        const result = await tools.cad_submit_dxf.execute({ candidate: section }, signal);
+        assert.ok(result.ok, result.error);
+        assert.deepEqual((result.result as { section: unknown }).section, {
+            source: "建筑.glb", cuts: cuts.map(cut => ({ ...cut, lineSegments: 1 })),
+        });
+        const exported = await tools.cad_export_png.execute({ layer: "F02" }, signal);
+        assert.deepEqual(exported, { ok: true, result: { name: "分层-F02.png", layer: "F02", delivery: "已发起 PNG 下载" } });
+        return { text: "已生成两层剖切。" };
+    }, null);
+    const result = await runCadTask({ prompt: "剖切并导出二层 PNG" }, {
+        ...io,
+        async readAttachment(id) { return { name: id === "slab" ? "楼板.glb" : "建筑.glb", bytes: triangleGlb(undefined, id === "slab") }; },
+        async generateDxf(recipe, units, _signal, source) {
+            const steps = JSON.parse(recipe);
+            if (source) {
+                assert.equal(readDxfText(source.bytes), dxf(cuts));
+                assert.deepEqual(steps, [{ target: "modelspace", method: "keep_drawing_layer", args: ["F02"] }]);
+                return { bytes: encodeDxf(dxf(cuts.slice(1))), sizeChecks: [] };
+            }
+            assert.equal(units, 4);
+            assert.deepEqual(steps, cuts.map((cut, i) => ({ target: "modelspace", method: "add_projected_view", args: [cut.layer, [sections[i]]] })));
+            return { bytes: encodeDxf(dxf(cuts)), sizeChecks: [] };
+        },
+        async exportPng(file) {
+            assert.equal(file.name, "分层-F02.dxf");
+            assert.equal(readDxfText(file.bytes), dxf(cuts.slice(1)));
+            io.calls.push("导出 PNG");
+        },
+    }, signal);
+    assert.equal(result.status, "draft");
+    assert.deepEqual(io.calls, [["试开", "分层.dxf", dxf(cuts)], "导出 PNG", ["交付", "draft", { name: "分层.dxf", bytes: encodeDxf(dxf(cuts)) }], "释放预览"]);
 });

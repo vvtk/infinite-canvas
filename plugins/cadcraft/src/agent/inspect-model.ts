@@ -1,4 +1,4 @@
-import { disposeModel, glbPartNames, loadLocalGlb, modelStats, projectModelEdges } from "@infinite-canvas/plugin-sdk/local-model";
+import { disposeModel, glbPartNames, loadLocalGlb, modelHorizontalSurfaces, modelStats, projectModelEdges, sectionModelAtHeights } from "@infinite-canvas/plugin-sdk/local-model";
 
 async function withGlb<T>(bytes: ArrayBuffer, signal: AbortSignal, use: (gltf: Awaited<ReturnType<typeof loadLocalGlb>>) => T | Promise<T>) {
     signal.throwIfAborted();
@@ -17,6 +17,17 @@ async function withGlb<T>(bytes: ArrayBuffer, signal: AbortSignal, use: (gltf: A
 
 export function inspectGlb(bytes: ArrayBuffer, signal: AbortSignal) {
     return withGlb(bytes, signal, gltf => modelStats(gltf.scene, glbPartNames(gltf)));
+}
+
+export function inspectGlbElevations(bytes: ArrayBuffer, minimumAreaM2: number, signal: AbortSignal) {
+    return withGlb(bytes, signal, async ({ scene }) => ({
+        unit: "m" as const,
+        surfaces: await modelHorizontalSurfaces(scene, minimumAreaM2, signal),
+    }));
+}
+
+export function sectionGlb(bytes: ArrayBuffer, heightsM: readonly number[], signal: AbortSignal) {
+    return withGlb(bytes, signal, ({ scene }) => sectionModelAtHeights(scene, heightsM, signal));
 }
 
 export function projectGlb(bytes: ArrayBuffer, view: Parameters<typeof projectModelEdges>[1], signal: AbortSignal, parts?: string[]) {

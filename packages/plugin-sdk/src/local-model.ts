@@ -1,4 +1,4 @@
-import { Box3, EdgesGeometry, InstancedMesh, Line, LineLoop, LineSegments, Material, Matrix4, Mesh, Object3D, Points, Texture, Vector3 } from "three";
+import { Box3, EdgesGeometry, InstancedMesh, Line, LineLoop, LineSegments, Line3, Material, Matrix4, Mesh, Object3D, Plane, Points, Texture, Vector3 } from "three";
 import { GLTFLoader, type GLTF } from "three/addons/loaders/GLTFLoader.js";
 
 export class ExternalModelResourceError extends Error {
@@ -150,4 +150,84 @@ export async function projectModelEdges(root: Object3D, view: ModelProjectionVie
     signal.throwIfAborted();
     if (!segments.size) throw new Error("该方向没有可投影的线段，请检查模型或选择其他方向。");
     return [...segments.values()];
+}
+
+async function forEachWorldTriangle(root: Object3D, signal: AbortSignal, visit: (points: Vector3[]) => void) {
+    signal.throwIfAborted();
+    root.updateWorldMatrix(true, true);
+    const meshes: Mesh[] = [];
+    root.traverseVisible(object => { if (object instanceof Mesh) meshes.push(object); });
+    const world = new Matrix4();
+    const instance = new Matrix4();
+    const points = [new Vector3(), new Vector3(), new Vector3()];
+    let lastYield = performance.now();
+    for (const mesh of meshes) {
+        const { index } = mesh.geometry;
+        const positions = mesh.geometry.getAttribute("position");
+        if (!positions) continue;
+        for (let i = 0; i < (mesh instanceof InstancedMesh ? mesh.count : 1); i++) {
+            world.copy(mesh.matrixWorld);
+            if (mesh instanceof InstancedMesh) {
+                mesh.getMatrixAt(i, instance);
+                world.multiply(instance);
+            }
+            const reflected = world.determinant() < 0;
+            const end = index?.count ?? positions.count;
+            for (let first = 0; first + 2 < end; first += 3) {
+                if (performance.now() - lastYield >= 16) {
+                    await new Promise<void>(resolve => setTimeout(resolve, 0));
+                    signal.throwIfAborted();
+                    lastYield = performance.now();
+                }
+                for (let j = 0; j < 3; j++) {
+                    const offset = first + (reflected && j > 0 ? 3 - j : j);
+                    points[j].fromBufferAttribute(positions, index?.getX(offset) ?? offset).applyMatrix4(world);
+                }
+                if (!points.every(p => [p.x, p.y, p.z].every(Number.isFinite))) throw new Error("模型包含无效的顶点坐标。");
+                visit(points);
+            }
+        }
+    }
+    signal.throwIfAborted();
+}
+
+export async function modelHorizontalSurfaces(root: Object3D, minimumAreaM2: number, signal: AbortSignal) {
+    const byHeight = new Map<number, number>();
+    await forEachWorldTriangle(root, signal, ([a, b, c]) => {
+        const height = Math.round(a.y * 1000);
+        if (Math.round(b.y * 1000) !== height || Math.round(c.y * 1000) !== height) return;
+        const area = ((b.z - a.z) * (c.x - a.x) - (b.x - a.x) * (c.z - a.z)) / 2;
+        if (area > 0) byHeight.set(height, (byHeight.get(height) ?? 0) + area);
+    });
+    return [...byHeight].filter(([, area]) => area >= minimumAreaM2).sort(([a], [b]) => a - b)
+        .map(([height, area]) => ({ elevationM: height / 1000, upwardFaceAreaM2: Math.round(area * 1000) / 1000 }));
+}
+
+export async function sectionModelAtHeights(root: Object3D, heightsM: readonly number[], signal: AbortSignal) {
+    const axis = new Vector3(0, 1, 0);
+    const cuts = heightsM.map(height => ({ plane: new Plane(axis, -height), segments: new Map<string, ProjectedSegment>() }));
+    const line = new Line3();
+    const hit = new Vector3();
+    const toDrawing = (p: Vector3): ProjectedPoint => [Math.round(p.x * 1e6) / 1e3, Math.round(-p.z * 1e6) / 1e3];
+    await forEachWorldTriangle(root, signal, points => {
+        const low = Math.min(...points.map(p => p.y));
+        const high = Math.max(...points.map(p => p.y));
+        for (const { plane, segments } of cuts) {
+            const height = -plane.constant;
+            if (height < low || height > high || low === high) continue;
+            const endpoints = new Map<string, ProjectedPoint>();
+            for (let i = 0; i < 3; i++) {
+                const a = points[i], b = points[(i + 1) % 3];
+                const result = a.y === height ? a : plane.intersectLine(line.set(a, b), hit);
+                if (result) {
+                    const point = toDrawing(result);
+                    endpoints.set(point.join(","), point);
+                }
+            }
+            if (endpoints.size !== 2) continue;
+            const [a, b] = [...endpoints.keys()].sort();
+            segments.set(`${a}/${b}`, [endpoints.get(a)!, endpoints.get(b)!]);
+        }
+    });
+    return cuts.map(({ segments }) => [...segments.values()]);
 }

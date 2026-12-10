@@ -185,7 +185,19 @@ def generate(recipe_text, units, source_text, placement_json):
             elif target == "layouts" and method == "new":
                 doc.layouts.new(*args, **kwargs)
             elif target == "modelspace" and method == "add_projected_view":
-                add_projected_view(doc, *args, append=source_text is not None)
+                add_projected_view(doc, *args, append=source_text is not None or len(doc.modelspace()) > 0)
+            elif target == "modelspace" and method == "keep_drawing_layer":
+                if source_text is None or len(args) != 1:
+                    raise ValueError("按图层导出需要现有 DXF 和图层名")
+                [layer] = args
+                layout = doc.modelspace()
+                keep = [entity for entity in layout if entity.dxf.layer.casefold() == layer.casefold()]
+                if not keep:
+                    raise ValueError(f"当前图纸的图层 {layer} 没有可导出的模型空间实体")
+                handles = {entity.dxf.handle for entity in keep}
+                for entity in list(layout):
+                    if entity.dxf.handle not in handles:
+                        layout.delete_entity(entity)
             elif method in layout_methods:
                 if target == "modelspace":
                     layout = doc.modelspace()

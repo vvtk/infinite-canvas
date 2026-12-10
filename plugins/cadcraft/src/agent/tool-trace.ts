@@ -15,6 +15,7 @@ export const toolLabels = {
     cad_pause: "暂停绘图计划",
     cad_finish_plan: "复验最终草稿",
     cad_submit_dxf: "提交并校验草稿",
+    cad_export_png: "导出图纸 PNG",
 };
 
 export type CadToolTrace = {
@@ -33,10 +34,10 @@ function summarizeInput(input: unknown) {
     const data = fields(input);
     const candidate = fields(data.candidate);
     return {
-        ...pick(data, "query", "id", "assetId", "attachmentId", "match", "mode", "series", "category", "status", "limit", "offset", "indexVersion", "minScore", "revision", "stepId", "baseRevision", "start", "end", "layer", "type", "reason", "delivery"),
+        ...pick(data, "query", "id", "assetId", "attachmentId", "match", "mode", "series", "category", "status", "limit", "offset", "indexVersion", "minScore", "revision", "stepId", "baseRevision", "start", "end", "layer", "type", "reason", "delivery", "minimumSurfaceAreaM2"),
         ...(Array.isArray(data.steps) ? { steps: data.steps.map(step => pick(fields(step), "id", "title")) } : {}),
         ...(data.candidate ? { candidate: {
-            ...pick(candidate, "kind", "name", "units", "delivery", "templateAssetIds", "attachmentId", "view", "mode", "layer", "parts"),
+            ...pick(candidate, "kind", "name", "units", "delivery", "templateAssetIds", "attachmentId", "view", "mode", "layer", "parts", "cuts"),
             ...(typeof candidate.recipe === "string" ? { recipeLength: candidate.recipe.length } : {}),
             ...(Array.isArray(candidate.hunks) ? { changes: candidate.hunks.length } : {}),
             ...(Array.isArray(candidate.placements) ? { placements: candidate.placements.length } : {}),
@@ -51,7 +52,7 @@ function summarizeOutput(name: string, result: TextAgentToolResult) {
     const dxf = fields(data.dxf);
     return {
         ...(!result.ok ? { error: result.error } : {}),
-        ...pick(data, "name", "encoding", "unit", "bounds", "dimensions", "meshes", "triangles", "lineSegments", "parts", "revision", "nextStepId", "completed", "lineCount", "checks", "loaded", "measurements", "object", "metric", "expectedMm", "actualMm", "differenceMm", "handles", "placements", "templateRedraw", "projection"),
+        ...pick(data, "name", "encoding", "unit", "bounds", "dimensions", "meshes", "triangles", "lineSegments", "parts", "revision", "nextStepId", "completed", "lineCount", "checks", "loaded", "measurements", "object", "metric", "expectedMm", "actualMm", "differenceMm", "handles", "placements", "templateRedraw", "projection", "section", "surfaces", "layer", "delivery"),
         ...(data.search ? { search: { ...pick(search, "retrieval", "mode", "total"),
             label: search.retrieval === "hybrid_rrf" ? "混合检索" : search.mode === "keyword" ? "关键词检索" : search.mode === "semantic" ? "语义检索" : "浏览", } } : {}),
         ...(Array.isArray(data.items) ? { items: data.items.map(item => pick(fields(item), "id", "name", "sizeMm")) } : {}),
