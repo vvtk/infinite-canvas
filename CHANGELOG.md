@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v1.0.30 - 2026-12-10
+
 + [修复] CAD 与 SketchUp Agent 的附件移除按钮隔离画布手势，SketchUp 执行任务时统一禁用移除操作。
 + [调整] CAD 与 SketchUp Agent 的 @ 引用优先显示原始文件名，并区分同名文件。
 
