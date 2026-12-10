@@ -424,23 +424,29 @@ test("跨图实测失败后修正，后续不能通过改源平面绕过已通�
 });
 
 function triangleGlb(uri?: string, horizontal = false, named = true) {
-    const json = Buffer.from(JSON.stringify({
+    const positions = horizontal ? [0, 0, 0, 2, 0, 0, 0, 0, -3] : [0, 0, 0, 2, 0, 0, 0, 3, 0];
+    return glb({
         asset: { version: "2.0" }, scene: 0, scenes: [{ nodes: [0] }],
         nodes: [{ name: named ? "建筑 墙板" : undefined, mesh: 0, translation: [10, 2, 5] }],
         meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
         accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: "VEC3", min: horizontal ? [0, 0, -3] : [0, 0, 0], max: horizontal ? [2, 0, 0] : [2, 3, 0] }],
         buffers: [{ byteLength: 36, uri }], bufferViews: [{ buffer: 0, byteLength: 36 }],
-    }));
+    }, positions);
+}
+
+function glb(scene: object, positions: number[]) {
+    const json = Buffer.from(JSON.stringify(scene));
     const jsonLength = Math.ceil(json.byteLength / 4) * 4;
-    const bytes = new ArrayBuffer(28 + jsonLength + 36);
+    const geometryBytes = positions.length * 4;
+    const bytes = new ArrayBuffer(28 + jsonLength + geometryBytes);
     const view = new DataView(bytes);
     for (const [index, value] of [0x46546c67, 2, bytes.byteLength, jsonLength, 0x4e4f534a].entries()) view.setUint32(index * 4, value, true);
     const jsonChunk = new Uint8Array(bytes, 20, jsonLength);
     jsonChunk.fill(32);
     jsonChunk.set(json);
-    view.setUint32(20 + jsonLength, 36, true);
+    view.setUint32(20 + jsonLength, geometryBytes, true);
     view.setUint32(24 + jsonLength, 0x004e4942, true);
-    (horizontal ? [0, 0, 0, 2, 0, 0, 0, 0, -3] : [0, 0, 0, 2, 0, 0, 0, 3, 0]).forEach((value, index) => view.setFloat32(28 + jsonLength + index * 4, value, true));
+    positions.forEach((value, index) => view.setFloat32(28 + jsonLength + index * 4, value, true));
     return bytes;
 }
 
@@ -788,4 +794,65 @@ test("GLB 提线遇到无效文件、范围或取消时保留原草稿，取消�
     assert.equal(checked, true);
     assert.equal(state.projections, undefined);
     assert.deepEqual(io.calls, []);
+});
+
+
+test("CAD Agent 将支撑楼板上的桌子叠加到分层 DXF，并把两个图层一起导出 PNG", async () => {
+    const nodes = [{ name: "楼板", mesh: 0 }, { name: "墙", mesh: 1 }, { name: "咖啡桌", mesh: 0, translation: [0, 0.75, 0], scale: [0.25, 1, 0.25] }];
+    const positions = [0, 0, 0, 4, 0, 0, 0, 0, -4, 0, 0, 0, 4, 0, 0, 0, 4, 0];
+    const bytes = glb({
+        asset: { version: "2.0" }, scene: 0, scenes: [{ nodes: nodes.map((_, index) => index) }], nodes,
+        buffers: [{ byteLength: positions.length * 4 }],
+        bufferViews: [0, 36].map(byteOffset => ({ buffer: 0, byteOffset, byteLength: 36 })),
+        accessors: [0, 1].map(bufferView => ({ bufferView, componentType: 5126, count: 3, type: "VEC3" })),
+        meshes: [0, 1].map(POSITION => ({ primitives: [{ attributes: { POSITION } }] })),
+    }, positions);
+    const furnitureLayer = "F01_FURNITURE";
+    const cut = { floorElevationM: 0, elevationM: 1.2, layer: "F01" };
+    const candidate = {
+        kind: "section_glb", attachmentId: "model", name: "首层", mode: "new", delivery: "draft",
+        cuts: [cut], furniture: { floorElevationsM: [0] },
+    };
+    const wall = [[[0, 0], [2800, 0]]];
+    const table = [[[0, 0], [1000, 0]], [[1000, 0], [0, 1000]], [[0, 1000], [0, 0]]];
+    const dxf = ["0", "SECTION", "2", "ENTITIES", ...[wall, table].flatMap((lines, index) => lines.flatMap(([a, b]) => [
+        "0", "LINE", "8", index ? furnitureLayer : cut.layer, "10", a[0], "20", a[1], "11", b[0], "21", b[1],
+    ])), "0", "ENDSEC", "0", "EOF", ""].join("\n");
+    const io = fixture(async ({ tools }) => {
+        const floorCandidates = await tools.cad_inspect_model.execute({ attachmentId: "model", minimumSurfaceAreaM2: 0.25 }, signal);
+        assert.deepEqual(floorCandidates, { ok: true, result: { name: "楼层模型.glb", unit: "m", surfaces: [{ elevationM: 0, upwardFaceAreaM2: 8 }] } });
+        await tools.cad_inspect.execute({}, signal);
+        const invalid = await tools.cad_submit_dxf.execute({ candidate: { ...candidate, cuts: [{ ...cut, floorElevationM: 4 }] } }, signal);
+        assert.match(invalid.error ?? "", /已确认的 floorElevationM/);
+        const result = await tools.cad_submit_dxf.execute({ candidate }, signal);
+        assert.ok(result.ok, result.error);
+        assert.deepEqual((result.result as { section: unknown }).section, {
+            source: "楼层模型.glb", cuts: [{ ...cut, lineSegments: 1, furniture: { layer: furnitureLayer, itemCount: 1, lineSegments: 3 } }],
+            unassignedParts: [],
+        });
+        const exported = await tools.cad_export_png.execute({ layer: cut.layer, includeLayers: [furnitureLayer] }, signal);
+        assert.ok(exported.ok, exported.error);
+        return { text: "" };
+    }, null);
+    const result = await runCadTask({ prompt: "首层带家具平面图和 PNG" }, { ...io,
+        async readAttachment() { return { name: "楼层模型.glb", bytes }; },
+        async generateDxf(recipe, _units, _signal, source) {
+            const [step] = JSON.parse(recipe);
+            if (source) {
+                assert.deepEqual(step, { target: "modelspace", method: "keep_drawing_layer", args: [cut.layer, [furnitureLayer]] });
+                assert.equal(readDxfText(source.bytes), dxf);
+            } else {
+                assert.equal(step.method, "add_projected_view");
+                const key = (line: number[][]) => line.map(point => point.join(",")).sort().join("/");
+                const [layer, section, [furnitureName, overlay]] = step.args;
+                assert.equal(layer, cut.layer);
+                assert.equal(furnitureName, furnitureLayer);
+                assert.deepEqual(section.map(key), wall.map(key));
+                assert.deepEqual(overlay.map(key).sort(), table.map(key).sort());
+            }
+            return { bytes: encodeDxf(dxf), sizeChecks: [] };
+        },
+        async exportPng(file) { assert.equal(file.name, "首层-F01.dxf"); },
+    }, signal);
+    assert.equal(result.status, "draft");
 });

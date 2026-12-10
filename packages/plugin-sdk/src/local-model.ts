@@ -245,13 +245,15 @@ function upwardHorizontalArea([a, b, c]: Vector3[], heightMm: number) {
     return ((b.z - a.z) * (c.x - a.x) - (b.x - a.x) * (c.z - a.z)) / 2;
 }
 
-export async function modelHorizontalSurfaces(root: Object3D, minimumAreaM2: number, signal: AbortSignal) {
+export async function modelHorizontalSurfaces(
+    root: Object3D, minimumAreaM2: number, signal: AbortSignal, include?: (mesh: Mesh) => boolean,
+) {
     const byHeight = new Map<number, number>();
     await forEachWorldTriangle(root, signal, points => {
         const height = Math.round(points[0].y * 1000);
         const area = upwardHorizontalArea(points, height);
         if (area > 0) byHeight.set(height, (byHeight.get(height) ?? 0) + area);
-    });
+    }, include);
     return [...byHeight].filter(([, area]) => area >= minimumAreaM2).sort(([a], [b]) => a - b)
         .map(([height, area]) => ({ elevationM: height / 1000, upwardFaceAreaM2: Math.round(area * 1000) / 1000 }));
 }

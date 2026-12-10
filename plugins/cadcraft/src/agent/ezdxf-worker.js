@@ -141,9 +141,15 @@ def place_materials(doc, placement_data):
     return size_checks
 
 
-def add_projected_view(doc, layer, segments, append):
-    if layer in doc.layers:
-        raise ValueError(f"图层 {layer} 已存在，请为此视图指定独立图层")
+def add_projected_view(doc, layer, segments, overlay=None, *, append):
+    drawings = [(layer, segments)]
+    if overlay is not None:
+        drawings.append(overlay)
+    if len({name.casefold() for name, _ in drawings}) != len(drawings):
+        raise ValueError("视图与附加线条须使用独立图层")
+    for name, _ in drawings:
+        if name in doc.layers:
+            raise ValueError(f"图层 {name} 已存在，请为此视图指定独立图层")
     if doc.units <= 0:
         raise ValueError("当前草稿缺少图纸单位，无法按原尺寸追加 GLB 投影")
     factor = dxf_units.conversion_factor(dxf_units.MM, doc.units)
@@ -153,15 +159,16 @@ def add_projected_view(doc, layer, segments, append):
         current = bbox.extents(layout)
         if not current.has_data or not math.isfinite(current.extmax.x):
             raise ValueError("无法测量当前草稿的边界，不能自动排放追加视图")
-        left = min(point[0] for line in segments for point in line)
-        right = max(point[0] for line in segments for point in line)
-        bottom = min(point[1] for line in segments for point in line)
-        top = max(point[1] for line in segments for point in line)
+        left = min(point[0] for _, lines in drawings for line in lines for point in line)
+        right = max(point[0] for _, lines in drawings for line in lines for point in line)
+        bottom = min(point[1] for _, lines in drawings for line in lines for point in line)
+        top = max(point[1] for _, lines in drawings for line in lines for point in line)
         gap = max(right - left, top - bottom) * factor / 10
         offset = current.extmax.x + gap - left * factor
-    doc.layers.new(layer)
-    for (ax, ay), (bx, by) in segments:
-        layout.add_line((ax * factor + offset, ay * factor), (bx * factor + offset, by * factor), dxfattribs={"layer": layer})
+    for name, lines in drawings:
+        doc.layers.new(name)
+        for (ax, ay), (bx, by) in lines:
+            layout.add_line((ax * factor + offset, ay * factor), (bx * factor + offset, by * factor), dxfattribs={"layer": name})
 
 
 def generate(recipe_text, units, source_text, placement_json):
@@ -187,13 +194,15 @@ def generate(recipe_text, units, source_text, placement_json):
             elif target == "modelspace" and method == "add_projected_view":
                 add_projected_view(doc, *args, append=source_text is not None or len(doc.modelspace()) > 0)
             elif target == "modelspace" and method == "keep_drawing_layer":
-                if source_text is None or len(args) != 1:
+                if source_text is None or len(args) not in (1, 2):
                     raise ValueError("按图层导出需要现有 DXF 和图层名")
-                [layer] = args
+                layer = args[0]
+                layers = {name.casefold() for name in [layer, *args[1]]} if len(args) == 2 else {layer.casefold()}
                 layout = doc.modelspace()
-                keep = [entity for entity in layout if entity.dxf.layer.casefold() == layer.casefold()]
-                if not keep:
-                    raise ValueError(f"当前图纸的图层 {layer} 没有可导出的模型空间实体")
+                keep = [entity for entity in layout if entity.dxf.layer.casefold() in layers]
+                present = {entity.dxf.layer.casefold() for entity in keep}
+                if present != layers:
+                    raise ValueError(f"当前图纸缺少可导出的模型空间图层：{', '.join(sorted(layers - present))}")
                 handles = {entity.dxf.handle for entity in keep}
                 for entity in list(layout):
                     if entity.dxf.handle not in handles:

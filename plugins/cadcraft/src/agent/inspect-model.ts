@@ -1,4 +1,6 @@
-import { disposeModel, glbPartNames, loadLocalGlb, modelHorizontalSurfaces, modelStats, projectModelEdges, sectionModelAtHeights, type ModelProjectionBounds } from "@infinite-canvas/plugin-sdk/local-model";
+import { disposeModel, glbPartNames, loadLocalGlb, modelHorizontalSurfaces, modelStats, projectModelEdges, sectionModelAtHeights, sectionModelWithFurniture, type ModelProjectionBounds } from "@infinite-canvas/plugin-sdk/local-model";
+
+type ModelObject = Parameters<typeof modelStats>[0];
 
 async function withGlb<T>(bytes: ArrayBuffer, signal: AbortSignal, use: (gltf: Awaited<ReturnType<typeof loadLocalGlb>>) => T | Promise<T>) {
     signal.throwIfAborted();
@@ -20,14 +22,52 @@ export function inspectGlb(bytes: ArrayBuffer, signal: AbortSignal) {
 }
 
 export function inspectGlbElevations(bytes: ArrayBuffer, minimumAreaM2: number, signal: AbortSignal) {
-    return withGlb(bytes, signal, async ({ scene }) => ({
-        unit: "m" as const,
-        surfaces: await modelHorizontalSurfaces(scene, minimumAreaM2, signal),
-    }));
+    return withGlb(bytes, signal, async gltf => {
+        const furniture = furnitureRoots(gltf);
+        return {
+            unit: "m" as const,
+            surfaces: await modelHorizontalSurfaces(gltf.scene, minimumAreaM2, signal, mesh => !isInside(mesh, furniture)),
+        };
+    });
 }
 
 export function sectionGlb(bytes: ArrayBuffer, heightsM: readonly number[], signal: AbortSignal) {
     return withGlb(bytes, signal, ({ scene }) => sectionModelAtHeights(scene, heightsM, signal));
+}
+
+export function sectionGlbWithFurniture(
+    bytes: ArrayBuffer, cuts: Parameters<typeof sectionModelWithFurniture>[1], floorElevationsM: readonly number[],
+    signal: AbortSignal, parts?: string[],
+) {
+    return withGlb(bytes, signal, gltf => sectionModelWithFurniture(gltf.scene, cuts, floorElevationsM, furnitureRoots(gltf, parts), signal));
+}
+
+function furnitureRoots(gltf: Awaited<ReturnType<typeof loadLocalGlb>>, parts?: readonly string[]) {
+    const names = glbPartNames(gltf);
+    const roots = new Map<ModelObject, string>();
+    const missing = new Set(parts);
+    gltf.scene.traverseVisible(object => {
+        if (object === gltf.scene) return;
+        const name = names.get(object) ?? object.name;
+        if (!(parts ? parts.includes(name) : isFurnitureName(name))) return;
+        missing.delete(name);
+        if (!isInside(object, roots)) roots.set(object, name);
+    });
+    if (missing.size) throw new Error(`找不到家具部件：${[...missing].join("、")}。请根据模型检查回执填写完整部件名。`);
+    return roots;
+}
+
+function isInside(object: ModelObject, roots: ReadonlyMap<ModelObject, string>) {
+    for (let ancestor: ModelObject | null = object; ancestor; ancestor = ancestor.parent) {
+        if (roots.has(ancestor)) return true;
+    }
+    return false;
+}
+
+function isFurnitureName(name: string) {
+    if (/(?:\.?glb(?:_\d+)?$|建筑|楼板|墙体|隔墙|外墙|幕墙|楼梯|楼层|屋面|全楼|各层|至[一二三四五六七八九十\d]+层)/i.test(name)) return false;
+    return /桌|椅|凳|沙发|床|衣柜|鞋柜|餐边柜|书柜|储物柜|吊柜|地柜|矮柜|柜体|边柜|高柜|吧台|茶几|书架|置物架|\b(?:tables?|desks?|chairs?|stools?|sofas?|couches?|benches?|beds?|cabinets?|shelves|shelving|bookcases?|armchairs?|wardrobes?|ottomans?)\b/i
+        .test(name.replaceAll("_", " "));
 }
 
 export function projectGlb(
