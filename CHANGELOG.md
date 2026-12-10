@@ -3,7 +3,7 @@
 ## Unreleased
 
 + [新增] CADCraft 与 SketchUp 的画布 Agent 支持 @ 引用和提示词库，并与生成面板统一输入和模型配置样式。
-+ [调整] 新建 CADCraft 和 SketchUp 节点与空白图片节点使用相同的默认尺寸。
++ [调整] 默认按各节点的标准尺寸新建，空白图片、CADCraft 和 SketchUp 节点统一为 340 × 240。
 
 ## v1.0.27 - 2026-12-10
 
