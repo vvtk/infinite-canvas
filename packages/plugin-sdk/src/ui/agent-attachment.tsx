@@ -49,6 +49,8 @@ export function AttachmentCard({ attachment, images, readAttachmentFile, signal,
             className="flex size-4 items-center justify-center rounded-full border border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
             style={{ position: "absolute", top: 2, right: 2, zIndex: 1 }}
             aria-label={`移除附件：${attachment.name}`}
+            onPointerDown={event => event.stopPropagation()}
+            onMouseDown={event => event.stopPropagation()}
             onClick={event => {
                 event.preventDefault();
                 event.stopPropagation();
