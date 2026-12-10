@@ -493,3 +493,44 @@ test("CAD Agent 从附件 ID 读取上游 GLB 和历史 DXF，并区分失效、
     });
     assert.equal((await runCadTask({ prompt: "读取上游 GLB 的尺寸和部件" }, { ...io, readAttachment }, signal)).status, "answered");
 });
+
+test("CAD Agent 将 GLB 世界坐标正投影成毫米 DXF，并通过候选交付", async () => {
+    const segments = [
+        [[10000, 2000], [12000, 2000]],
+        [[12000, 2000], [10000, 5000]],
+        [[10000, 5000], [10000, 2000]],
+    ];
+    const dxf = ["0", "SECTION", "2", "ENTITIES", ...segments.flatMap(([a, b]) => [
+        "0", "LINE", "8", "0", "10", a[0], "20", a[1], "11", b[0], "21", b[1],
+    ]), "0", "ENDSEC", "0", "EOF", ""].join("\n");
+    const requested = { candidate: { kind: "project_glb", attachmentId: "sent:1", name: "前立面.dxf", view: "front", delivery: "draft" } };
+    const io = fixture(async ({ tools }) => {
+        await tools.cad_inspect.execute({}, signal);
+        assert.equal(tools.cad_submit_dxf.inputSchema.safeParse({ candidate: { ...requested.candidate, view: "perspective" } }).success, false);
+        const result = await tools.cad_submit_dxf.execute(requested, signal);
+        assert.ok(result.ok);
+        assert.deepEqual((result.result as { projection: unknown }).projection, {
+            source: "原建筑.glb", view: "front", unit: "mm", lineSegments: 3, hiddenLines: "included",
+        });
+        return { text: "已生成前立面。" };
+    }, null);
+    const result = await runCadTask({ prompt: "把原建筑按前视图转为 DXF" }, {
+        ...io,
+        readAttachment: async (id, format) => {
+            assert.equal(id, "sent:1");
+            assert.equal(format, "glb");
+            return { name: "原建筑.glb", bytes: triangleGlb() };
+        },
+        async generateDxf(recipe, units) {
+            const canonical = (value: number[][]) => value.map(point => point.join(",")).sort().join("/");
+            const steps = JSON.parse(recipe) as { target: string; method: string; args: number[][] }[];
+            assert.ok(steps.every(step => step.target === "modelspace" && step.method === "add_line"));
+            assert.deepEqual(steps.map(step => canonical(step.args)).sort(), segments.map(canonical).sort());
+            assert.equal(units, 4);
+            return { bytes: encodeDxf(dxf), sizeChecks: [] };
+        },
+    }, signal);
+    assert.equal(result.status, "draft");
+    assert.match(result.summary, /3 条毫米制线段，包含遮挡线/);
+    assert.deepEqual(io.calls, [["试开", "前立面.dxf", dxf], ["交付", "draft", { name: "前立面.dxf", bytes: encodeDxf(dxf) }], "释放预览"]);
+});

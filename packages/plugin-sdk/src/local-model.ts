@@ -1,4 +1,4 @@
-import { Box3, InstancedMesh, Line, Material, Mesh, Object3D, Points, Texture, Vector3 } from "three";
+import { Box3, EdgesGeometry, InstancedMesh, Line, LineLoop, LineSegments, Material, Matrix4, Mesh, Object3D, Points, Texture, Vector3 } from "three";
 import { GLTFLoader, type GLTF } from "three/addons/loaders/GLTFLoader.js";
 
 export class ExternalModelResourceError extends Error {
@@ -86,4 +86,66 @@ export function modelStats(root: Object3D, names?: ReadonlyMap<Object3D, string>
         unit: "m", ...measurement,
         meshes, triangles, lineSegments, parts: [...parts],
     };
+}
+
+type ModelProjectionView = "front" | "back" | "left" | "right" | "top";
+type ProjectedPoint = [number, number];
+type ProjectedSegment = [ProjectedPoint, ProjectedPoint];
+
+export async function projectModelEdges(root: Object3D, view: ModelProjectionView, signal: AbortSignal) {
+    signal.throwIfAborted();
+    root.updateWorldMatrix(true, true);
+    const objects: (Mesh | Line)[] = [];
+    root.traverseVisible(object => { if (object instanceof Mesh || object instanceof Line) objects.push(object); });
+    const segments = new Map<string, ProjectedSegment>();
+    const instance = new Matrix4();
+    const world = new Matrix4();
+    const point = new Vector3();
+    let lastYield = performance.now();
+    const millimeters = (metres: number) => Math.round(metres * 1e6) / 1e3;
+    const project = ({ x, y, z }: Vector3): ProjectedPoint => {
+        if (view === "top") return [millimeters(x), millimeters(-z)];
+        const horizontal = view === "front" || view === "back" ? x : z;
+        return [millimeters(view === "back" || view === "right" ? -horizontal : horizontal), millimeters(y)];
+    };
+    const add = (a: ProjectedPoint, b: ProjectedPoint) => {
+        if (!a.every(Number.isFinite) || !b.every(Number.isFinite)) throw new Error("模型包含无效的顶点坐标。");
+        const start = a.join(","), end = b.join(",");
+        if (start === end) return;
+        const key = start < end ? `${start}/${end}` : `${end}/${start}`;
+        segments.set(key, [a, b]);
+    };
+    for (const object of objects) {
+        const edges = object instanceof Mesh ? new EdgesGeometry(object.geometry) : undefined;
+        try {
+            const geometry = edges ?? object.geometry;
+            const positions = geometry.getAttribute("position");
+            if (!positions) continue;
+            const { index } = geometry;
+            const count = index?.count ?? positions.count;
+            const pairs = !!edges || object instanceof LineSegments;
+            const endpoint = (i: number) => project(point.fromBufferAttribute(positions, index?.getX(i) ?? i).applyMatrix4(world));
+            for (let i = 0; i < (object instanceof InstancedMesh ? object.count : 1); i++) {
+                world.copy(object.matrixWorld);
+                if (object instanceof InstancedMesh) {
+                    object.getMatrixAt(i, instance);
+                    world.multiply(instance);
+                }
+                for (let j = 0; j + 1 < count; j += pairs ? 2 : 1) {
+                    if (performance.now() - lastYield >= 16) {
+                        await new Promise<void>(resolve => setTimeout(resolve, 0));
+                        signal.throwIfAborted();
+                        lastYield = performance.now();
+                    }
+                    add(endpoint(j), endpoint(j + 1));
+                }
+                if (object instanceof LineLoop && count > 1) add(endpoint(count - 1), endpoint(0));
+            }
+        } finally {
+            edges?.dispose();
+        }
+    }
+    signal.throwIfAborted();
+    if (!segments.size) throw new Error("该方向没有可投影的线段，请检查模型或选择其他方向。");
+    return [...segments.values()];
 }
