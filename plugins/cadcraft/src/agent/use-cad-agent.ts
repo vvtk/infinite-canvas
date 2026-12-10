@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { attachmentDraftKey, attachmentImageReferences, formatAttachmentContext, getAgentUsage, historicalFileAttachments, savedAttachments, upstreamAttachments, type AgentAttachment, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult } from "@infinite-canvas/plugin-sdk";
+import { attachmentDraftKey, attachmentImageReferences, buildAgentPromptSources, formatAgentTextReferences, formatAttachmentContext, markAgentAttachments, resolveAgentPrompt, retainAgentAttachmentVisibility, getAgentUsage, historicalFileAttachments, savedAttachments, upstreamAttachments, type AgentAttachment, type AgentAttachmentVisibility, type AgentTextReference, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult } from "@infinite-canvas/plugin-sdk";
 import { network as networkCapability } from "@infinite-canvas/plugin-sdk/builtin";
 import { errorText } from "../editor/protocol";
 import { attachCadSession, rejectPendingCadSession } from "./session";
@@ -11,8 +11,6 @@ import { createCadTurnParts, type CadTurnPart } from "./turn-parts";
 import { useCadHistory, type Turn, type ThreadContext } from "./use-cad-history";
 
 import { readCadAttachments, snapshotAttachments } from "./attachments";
-
-type TextReference = { id: string; title: string; text: string };
 
 export function useCadAgent(ctx: CanvasNodeContext, options: {
     ready: boolean;
@@ -34,11 +32,11 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     const [prompt, setPrompt] = useState("");
     const [status, setStatus] = useState("");
     const [uploads, setUploads] = useState<AgentAttachment[]>([]);
-    const [hiddenUpstream, setHiddenUpstream] = useState<string[]>([]);
+    const [hiddenUpstream, setHiddenUpstream] = useState<AgentAttachmentVisibility>(() => new Map());
     const [uploading, setUploading] = useState(false);
     const [referenceError, setReferenceError] = useState("");
     const running = useRef<AbortController | null>(null);
-    const task = useRef<{ state: CadTaskState; session: CadFileSession; text: string; textReferences: TextReference[]; supplements: string[] } | null>(null);
+    const task = useRef<{ state: CadTaskState; session: CadFileSession; text: string; textReferences: AgentTextReference[]; supplements: string[] } | null>(null);
     const [taskProgress, setTaskProgress] = useState<CadTaskProgress | null>(null);
 
     function invalidateTask() {
@@ -49,14 +47,9 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     const snapshot = useSyncExternalStore(ctx.subscribe, ctx.getSnapshot);
     const upstream = useMemo(() => ctx.getUpstream(), [ctx, snapshot.nodes, snapshot.connections]);
     const defaults = useMemo(() => upstreamAttachments(upstream), [upstream]);
-    useEffect(() => {
-        const available = new Set(defaults.map(attachmentDraftKey));
-        setHiddenUpstream(keys => {
-            const remaining = keys.filter(key => available.has(key));
-            return remaining.length === keys.length ? keys : remaining;
-        });
-    }, [defaults]);
-    const attachments = [...defaults.filter(item => !hiddenUpstream.includes(attachmentDraftKey(item))), ...uploads];
+    useEffect(() => setHiddenUpstream(current => retainAgentAttachmentVisibility(current, defaults)), [defaults]);
+    const attachments = [...defaults.filter(item => !hiddenUpstream.has(attachmentDraftKey(item))), ...uploads];
+    const promptSources = useMemo(() => buildAgentPromptSources(upstream, snapshot.nodes, nodeId, hiddenUpstream), [upstream, snapshot.nodes, nodeId, hiddenUpstream]);
     const textReferences = upstream.flatMap(node => node.type === "text" && node.metadata?.content
         ? [{ id: node.id, title: node.title, text: node.metadata.content }]
         : []);
@@ -75,7 +68,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     const contextMessages = (): NonNullable<RunTextAgentInput["history"]> => contextTurns.flatMap(turn => {
         const attachments = savedAttachments(turn);
         return [
-            { role: "user" as const, content: turn.prompt + formatAttachmentContext("本轮附件", attachments), references: attachmentImageReferences(attachments) },
+            { role: "user" as const, content: turn.prompt + formatAgentTextReferences(turn.textReferences) + formatAttachmentContext("本轮附件", attachments), references: attachmentImageReferences(attachments) },
             ...(turn.result ? [{ role: "assistant" as const, content: turn.result.summary }] : turn.error ? [{ role: "assistant" as const, content: turn.error }] : []),
         ];
     });
@@ -122,7 +115,8 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         return () => signal.removeEventListener("abort", close);
     }, [nodeId, projectId, signal]);
 
-    async function start(text: string, delegated: boolean, caller: AbortSignal, resume = false, draft = snapshotDraft()) {
+    async function start(text: string, delegated: boolean, caller: AbortSignal, resume = false, draft = snapshotDraft("")) {
+        if (!draft) throw new Error("CAD 任务的参考内容不可用");
         if (!options.ready) throw new Error("CADCraft 图纸尚未就绪");
         if (running.current || savingSettings.current || uploading || !options.canStart()) throw new Error("CADCraft 有正在执行的任务");
         if (!history.canWrite()) throw new Error("CAD 聊天记录暂时不可用");
@@ -135,6 +129,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         const entry: Turn = { id: crypto.randomUUID(), prompt: resume ? text ? `继续任务：${text}` : "继续任务" : text, delegated };
         const sent = snapshotAttachments(entry.id, draft.attachments);
         if (sent.length) entry.attachments = sent;
+        if (draft.textReferences.length) entry.textReferences = draft.textReferences;
         const parts = createCadTurnParts();
         const showParts = () => {
             if (!signal.aborted) setLiveTurn({ id: entry.id, parts: parts.snapshot(active.aborted ? "stopped" : undefined) });
@@ -154,7 +149,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             if (!delegated) setPrompt("");
             const sentIds = new Set(draft.attachments.map(item => item.id));
             setUploads(list => list.filter(item => !sentIds.has(item.id)));
-            setHiddenUpstream(keys => [...keys, ...draft.attachments.filter(item => item.source === "upstream").map(attachmentDraftKey)]);
+            setHiddenUpstream(current => markAgentAttachments(current, draft.attachments.filter(item => item.source === "upstream"), "sent"));
             setReferenceError("");
             active.throwIfAborted();
             currentTask ??= { state: { completed: 0 }, session: options.openSession(), text, textReferences: draft.textReferences, supplements: [] };
@@ -229,9 +224,15 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         }
     }
 
-    function snapshotDraft() {
+    function snapshotDraft(input = prompt) {
         const resume = Boolean(task.current?.state.plan);
-        return { text: resume && task.current?.state.finalized ? "" : prompt.trim(), resume, attachments, textReferences, selectedModel };
+        try {
+            const draft = resolveAgentPrompt(resume && task.current?.state.finalized ? "" : input.trim(), promptSources, attachments, textReferences, id => ctx.getNode(id)?.title);
+            return { ...draft, resume, selectedModel };
+        } catch (error) {
+            setReferenceError(errorText(error));
+            return null;
+        }
     }
 
     const startRef = useRef(start);
@@ -259,7 +260,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     }
 
     return {
-        models, model, selectedModel, setModel: (value: string) => { setSettingsError(""); setModel(value); }, prompt, setPrompt,
+        models, model, selectedModel, setModel: (value: string) => { setSettingsError(""); setModel(value); }, prompt, setPrompt(value: string) { setPrompt(value); setReferenceError(""); }, promptReferences: [...promptSources.values()],
         settings, settingsError, settingsSaving, compactNotice, compact, canCompact: contextTurns.length > 2 && history.canSend && !uploading,
         refreshSettings: () => refreshSettings(revision => revision + 1),
         async updateSettings(patch: Parameters<typeof ctx.models.setTextAgentSettings>[0]["patch"]) {
@@ -286,29 +287,31 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             if (running.current || uploading || task.current?.state.plan || !await history.select(id)) return false;
             setPrompt("");
             setUploads([]);
-            setHiddenUpstream([]);
+            setHiddenUpstream(new Map());
             setReferenceError("");
             setCompactNotice("");
             return true;
         },
         snapshotDraft,
-        sendDraft: (draft: ReturnType<typeof snapshotDraft>, caller: AbortSignal) => start(draft.text, false, caller, draft.resume, draft),
+        sendDraft: (draft: NonNullable<ReturnType<typeof snapshotDraft>>, caller: AbortSignal) => start(draft.text, false, caller, draft.resume, draft),
         isRunning: () => Boolean(running.current),
         stop: () => running.current?.abort(new Error("用户停止了 CAD 任务")),
         continueTask() {
             if (running.current || !task.current?.state.plan || uploading || !ready || !history.canSend || !history.canWrite() || !options.canStart() || signal.aborted) return;
-            void start(task.current.state.finalized ? "" : prompt.trim(), false, signal, true).catch(() => {});
+            const draft = snapshotDraft();
+            if (draft) void start(draft.text, false, signal, true, draft).catch(() => {});
         },
         submit() {
             if (task.current?.state.plan) return;
             const text = prompt.trim();
             if (!text || running.current || uploading || !ready || !history.canSend || !history.canWrite() || !options.canStart() || signal.aborted) return;
-            void start(text, false, signal).catch(() => {});
+            const draft = snapshotDraft();
+            if (draft) void start(draft.text, false, signal, false, draft).catch(() => {});
         },
         addFiles,
         removeAttachment(attachment: AgentAttachment) {
             if (running.current) return;
-            if (attachment.source === "upstream") setHiddenUpstream(keys => [...keys, attachmentDraftKey(attachment)]);
+            if (attachment.source === "upstream") setHiddenUpstream(current => markAgentAttachments(current, [attachment], "removed"));
             else setUploads(list => list.filter(item => item.id !== attachment.id));
         },
     };

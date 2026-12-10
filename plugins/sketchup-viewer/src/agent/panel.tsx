@@ -1,10 +1,11 @@
 import { ChevronDown, History, ImagePlus, MessageSquare, PanelRightClose, Plus, Trash2, Upload, Wrench } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type Ref } from "react";
-import type { CanvasTheme } from "@infinite-canvas/plugin-sdk";
-import { AgentComposer, AgentEmptyChat, AgentEmptyHistory, AgentHistoryRow, AgentPanelAction, AgentPanelTabs, AgentPrompt, AgentResizeHandle, AgentSend, AgentUsageBar, agentComposerModel, agentComposerToolbar, agentHistoryList } from "@infinite-canvas/plugin-sdk/ui/agent-panel";
+import type { CanvasInlinePanel, CanvasTheme } from "@infinite-canvas/plugin-sdk";
+import { AgentComposer, AgentEmptyChat, AgentEmptyHistory, AgentHistoryRow, AgentPanelAction, AgentPanelTabs, AgentResizeHandle, AgentSend, AgentUsageBar, agentComposerModel, agentComposerToolbar, agentHistoryList } from "@infinite-canvas/plugin-sdk/ui/agent-panel";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@infinite-canvas/plugin-sdk/ui/collapsible";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { ModelPickerControl, modelOptionDisplay } from "@infinite-canvas/plugin-sdk/ui/model-picker";
+import { NodeAgentPrompt } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
 import { AgentModelSettingsPopover } from "@infinite-canvas/plugin-sdk/ui/agent-model-settings";
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
 import { savedAttachments } from "@infinite-canvas/plugin-sdk";
@@ -43,8 +44,9 @@ function ToolCard({ call }: { call: SketchupToolTrace }) {
         </CollapsibleContent>
     </Collapsible>;
 }
-export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClose, onResizingChange, container }: {
+export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClose, onResizingChange, container, PromptInput }: {
     container?: HTMLElement | null;
+    PromptInput?: CanvasInlinePanel["PromptInput"];
     agent: SketchupAgent; ready: boolean; theme: CanvasTheme; open: boolean; panelRef: Ref<HTMLElement>; onClose: () => void; onResizingChange: (resizing: boolean) => void;
 }) {
     const [tab, setTab] = useState<"chat" | "history">("chat");
@@ -133,7 +135,7 @@ export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClos
             <AgentUsageBar showMissing theme={theme} usage={agent.usage} outputTokensPerSecond={agent.outputTokensPerSecond} contextTokens={agent.contextTokens} contextWindow={agent.contextWindow} />
             <AgentComposer theme={theme} onDragOver={event => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }} onDrop={event => { if (!event.dataTransfer.files.length) return; event.preventDefault(); referenceInput(Array.from(event.dataTransfer.files)); }} onPaste={event => { const files = Array.from(event.clipboardData.files); if (!files.length) return; event.preventDefault(); referenceInput(files); }}>
                 {agent.references.length > 0 && <div className="mb-2 flex max-h-24 flex-wrap items-center gap-2 overflow-y-auto p-1">{agent.references.map(reference => <AttachmentCard key={`${threadId ?? ""}:${reference.id}`} attachment={reference} images={agent.images} readAttachmentFile={agent.readAttachmentFile} signal={agent.signal} onRemove={() => agent.removeReference(reference)} />)}</div>}
-                <AgentPrompt readOnly={busy || agent.history.saving} value={agent.prompt} onChange={event => agent.setPrompt(event.target.value)} onSend={() => { if (ready && !busy && !agent.history.saving && agent.history.canSend) agent.submit(); }} />
+                <NodeAgentPrompt Input={PromptInput} references={agent.promptReferences} signal={agent.signal} readOnly={busy || agent.history.saving} value={agent.prompt} onChange={agent.setPrompt} onSend={() => { if (ready && !busy && !agent.history.saving && agent.history.canSend) agent.submit(); }} />
                 <div className={agentComposerToolbar}>
                     <input ref={picker} type="file" accept="image/*,.dxf,.skp,.glb" multiple hidden onChange={event => { referenceInput(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
                     <Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label="添加附件" title="添加图片、DXF、SKP 或 GLB 附件" disabled={uploadDisabled} onClick={() => picker.current?.click()}><Upload className="size-4" /></Button>

@@ -1,0 +1,84 @@
+import { formatConfigReference, parseComposerTokens } from "@infinite-canvas/shared/canvas/config-references";
+import { attachmentDraftKey, upstreamAttachments, type AgentAttachment } from "./agent-attachments";
+import type { ReadonlyCanvasNode } from "./types";
+
+export type AgentTextReference = { id: string; title: string; text: string };
+export type AgentPromptReference = {
+    id: string;
+    title: string;
+    token: string;
+    kind: "image" | "text" | "video" | "audio" | "file" | "group";
+    image?: AgentAttachment;
+};
+
+type PromptSource = AgentPromptReference & { attachments: AgentAttachment[]; texts: AgentTextReference[] };
+export type AgentAttachmentVisibility = ReadonlyMap<string, "sent" | "removed">;
+
+export function markAgentAttachments(state: AgentAttachmentVisibility, attachments: readonly AgentAttachment[], mark: "sent" | "removed") {
+    let next: Map<string, "sent" | "removed"> | undefined;
+    for (const attachment of attachments) {
+        const key = attachmentDraftKey(attachment);
+        const previous = state.get(key);
+        if (previous === "removed" || previous === mark) continue;
+        (next ??= new Map(state)).set(key, mark);
+    }
+    return next ?? state;
+}
+
+export function retainAgentAttachmentVisibility(state: AgentAttachmentVisibility, defaults: readonly AgentAttachment[]) {
+    const available = new Set(defaults.map(attachmentDraftKey));
+    const next = new Map([...state].filter(([key]) => available.has(key)));
+    return next.size === state.size ? state : next;
+}
+
+export function buildAgentPromptSources(upstream: readonly ReadonlyCanvasNode[], nodes: readonly ReadonlyCanvasNode[], nodeId: string, visibility: AgentAttachmentVisibility) {
+    const read = (node: ReadonlyCanvasNode) => {
+        const attachments = upstreamAttachments([node]).filter(file => visibility.get(attachmentDraftKey(file)) !== "removed");
+        const content = node.type === "text" ? node.metadata?.content : undefined;
+        const texts = typeof content === "string" && content.trim() ? [{ id: node.id, title: node.title, text: content }] : [];
+        return { attachments, texts };
+    };
+    const sources = new Map<string, PromptSource>();
+    for (const node of upstream) {
+        if (node.id === nodeId) continue;
+        const group = node.type === "group";
+        const children = group ? nodes.filter(child => child.id !== nodeId && child.metadata?.groupId === node.id) : [node];
+        const materials = children.map(read);
+        const attachments = materials.flatMap(material => material.attachments);
+        const texts = materials.flatMap(material => material.texts);
+        if (!attachments.length && !texts.length) continue;
+        const media = attachments[0]?.mimeType.split("/")[0];
+        const kind = group ? "group" : texts.length ? "text" : media === "image" || media === "video" || media === "audio" ? media : "file";
+        sources.set(node.id, {
+            id: node.id, title: node.title || attachments[0]?.name || node.id, token: formatConfigReference(node.id), kind,
+            image: kind === "image" ? attachments[0] : undefined, attachments, texts,
+        });
+    }
+    return sources;
+}
+
+export function resolveAgentPrompt(prompt: string, sources: ReadonlyMap<string, PromptSource>, attachments: readonly AgentAttachment[], texts: readonly AgentTextReference[], titleFor: (id: string) => string | undefined) {
+    const files = new Map(attachments.map(file => [file.id, file]));
+    const textReferences = new Map(texts.map(text => [text.id, text]));
+    let text = "";
+    for (const token of parseComposerTokens(prompt)) {
+        if (token.type === "text") {
+            text += token.value;
+            continue;
+        }
+        const source = sources.get(token.nodeId);
+        if (!source) throw new Error(`引用「${titleFor(token.nodeId) || token.nodeId}」已断开或素材已移除，请调整引用后再发送。`);
+        for (const file of source.attachments) files.set(file.id, file);
+        for (const item of source.texts) textReferences.set(item.id, item);
+        text += `@${source.title}`;
+        if (source.kind === "group") {
+            const names = new Set([...source.attachments.map(file => file.name), ...source.texts.map(item => item.title)]);
+            text += `（${[...names].join("、")}）`;
+        }
+    }
+    return { text, attachments: [...files.values()], textReferences: [...textReferences.values()] };
+}
+
+export function formatAgentTextReferences(texts: readonly AgentTextReference[] = []) {
+    return texts.length ? `\n参考文本：${JSON.stringify(texts.map(({ title, text }) => ({ title, text })))}` : "";
+}

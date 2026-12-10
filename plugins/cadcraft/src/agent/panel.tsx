@@ -1,12 +1,13 @@
 import { ChevronDown, Wrench, FileText, History, ImagePlus, MessageSquare, PanelRightClose, Plus, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type Ref } from "react";
-import { savedAttachments, type CanvasTheme } from "@infinite-canvas/plugin-sdk";
-import { AgentComposer, AgentEmptyChat, AgentEmptyHistory, AgentHistoryRow, AgentPanelAction, AgentPanelTabs, AgentPrompt, AgentResizeHandle, AgentSend, AgentUsageBar, agentComposerModel, agentComposerToolbar, agentHistoryList } from "@infinite-canvas/plugin-sdk/ui/agent-panel";
+import { savedAttachments, type CanvasInlinePanel, type CanvasTheme } from "@infinite-canvas/plugin-sdk";
+import { AgentComposer, AgentEmptyChat, AgentEmptyHistory, AgentHistoryRow, AgentPanelAction, AgentPanelTabs, AgentResizeHandle, AgentSend, AgentUsageBar, agentComposerModel, agentComposerToolbar, agentHistoryList } from "@infinite-canvas/plugin-sdk/ui/agent-panel";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@infinite-canvas/plugin-sdk/ui/collapsible";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { AttachmentCard } from "@infinite-canvas/plugin-sdk/ui/agent-attachment";
 import { ModelPickerControl, modelOptionDisplay } from "@infinite-canvas/plugin-sdk/ui/model-picker";
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
+import { NodeAgentPrompt } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
 import { AgentModelSettingsPopover } from "@infinite-canvas/plugin-sdk/ui/agent-model-settings";
 import type { CadAgent } from "./use-cad-agent";
 import { toolLabels, type CadToolTrace } from "./tool-trace";
@@ -40,8 +41,9 @@ const tabs = [
 ] as const;
 const suggestions = ["概括当前图纸的主要内容和图层", "检查当前图纸中的尺寸和布局", "按我的尺寸要求绘制一个矩形"];
 const dateFormat = new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeStyle: "medium" });
-export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, onResizingChange, container }: {
+export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, onResizingChange, container, PromptInput }: {
     container?: HTMLElement | null;
+    PromptInput?: CanvasInlinePanel["PromptInput"];
     agent: CadAgent; ready: boolean; theme: CanvasTheme; open: boolean; panelRef: Ref<HTMLElement>; onClose: () => void; onResizingChange: (resizing: boolean) => void;
 }) {
     const [tab, setTab] = useState<"chat" | "history">("chat");
@@ -166,7 +168,7 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
                         <FileText className="size-3.5 shrink-0" aria-hidden /><span className="truncate">{reference.title}</span>
                     </span>)}
                 </div>}
-                <AgentPrompt readOnly={busy || agent.history.saving} value={agent.prompt} onChange={event => agent.setPrompt(event.target.value)} onSend={() => {
+                <NodeAgentPrompt Input={PromptInput} references={agent.promptReferences} signal={agent.signal} readOnly={busy || agent.history.saving} value={agent.prompt} onChange={agent.setPrompt} onSend={() => {
                     if (!ready || busy || agent.history.saving || !agent.history.canSend) return;
                     if (agent.taskProgress) agent.continueTask(); else agent.submit();
                 }} />

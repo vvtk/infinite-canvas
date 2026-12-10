@@ -87,7 +87,7 @@ export default function ViewerPanel({ ctx, onClose, inline }: CanvasNodePanelPro
     const step = agent.task?.steps.find(step => step.id === agent.task?.running);
     const taskStatus = continuing && agent.task?.reason ? `${agent.task.paused ? "等待补充" : "任务暂停"} · ${agent.task.reason}` : "";
     const panelStatus = (step && agentStatus ? `${agentStatus} · ${step.title}` : agentStatus)
-        || queue.failure || agent.history.error || loadError || lastTurn?.error || taskStatus || busy || (lastTurn?.result ? "本轮已完成" : "");
+        || queue.failure || agent.history.error || loadError || lastTurn?.error || taskStatus || busy;
     const stop = () => { queue.stop(); agent.stop(); };
     const panelAgent = { ...agent, status: agentStatus, stop };
     return <>
@@ -95,7 +95,10 @@ export default function ViewerPanel({ ctx, onClose, inline }: CanvasNodePanelPro
             fileTypes="image/*,.dxf,.skp,.glb" running={Boolean(agentStatus)} canContinue={continuing}
             canSend={Boolean(agent.selectedModel) && !busy && agent.history.canSend && !agent.history.saving}
             status={panelStatus} error={!agentStatus && Boolean(queue.failure || loadError || (lastTurn?.error && lastTurn.error !== "任务已停止。") || agent.history.error)}
-            send={() => queue.submit(agent.snapshotDraft(), inline.activate)} stop={stop} />}
+            send={() => {
+                const draft = agent.snapshotDraft();
+                if (draft) queue.submit(draft, inline.activate);
+            }} stop={stop} />}
         {active && (Viewer
             ? <Viewer ctx={ctx} request={request} scope={signal} agent={panelAgent} bridgeRef={bridge} onReadyChange={onReadyChange}
                 initialized={viewerReady} onBusyChange={setBusy} inline={inline} />

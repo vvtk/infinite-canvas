@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { attachmentDraftKey, attachmentImageReferences, attachmentMimeType, decodeDxfText, formatAttachmentContext, getAgentUsage,
+import { attachmentDraftKey, attachmentImageReferences, attachmentMimeType, buildAgentPromptSources, decodeDxfText, formatAgentTextReferences, formatAttachmentContext, getAgentUsage, markAgentAttachments, resolveAgentPrompt, retainAgentAttachmentVisibility,
     historicalFileAttachments, isFileAttachment, resolveAttachment, savedAttachments, upstreamAttachments,
-    type AgentAttachment, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult, type TextAgentToolResult } from "@infinite-canvas/plugin-sdk";
+    type AgentAttachment, type AgentAttachmentVisibility, type AgentTextReference, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult, type TextAgentToolResult } from "@infinite-canvas/plugin-sdk";
 import { z } from "zod";
 import type { Axis, DisplayState } from "../session";
 import type { ViewerBridge } from "./viewer-bridge";
@@ -63,7 +63,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
     const [compactNotice, setCompactNotice] = useState("");
     const [liveTurn, setLiveTurn] = useState<{ id: string; parts: SketchupTurnPart[] } | null>(null);
     const [uploads, setUploads] = useState<AgentAttachment[]>([]);
-    const [removedDefaultKeys, setRemovedDefaultKeys] = useState<string[]>([]);
+    const [hiddenDefaults, setHiddenDefaults] = useState<AgentAttachmentVisibility>(() => new Map());
     const [uploading, setUploading] = useState(false);
     const [referenceError, setReferenceError] = useState("");
     const running = useRef<AbortController | null>(null);
@@ -76,25 +76,21 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
     const selectedModel = model || ctx.models.defaultModel({ capability: "text" });
     const settings = ctx.models.getTextAgentSettings?.({ model: selectedModel });
     const storedContext = history.active?.context;
+    const upstream = useMemo(() => ctx.getUpstream(), [ctx, snapshot.nodes, snapshot.connections]);
+    const promptSources = useMemo(() => buildAgentPromptSources(upstream, snapshot.nodes, ctx.node.id, hiddenDefaults), [upstream, snapshot.nodes, ctx.node.id, hiddenDefaults]);
     const defaultReferences = useMemo(() => {
         const model = savedModel(ctx.getNode(ctx.node.id) ?? undefined);
-        const upstream = upstreamAttachments(ctx.getUpstream());
-        if (!model) return upstream;
+        const connectedAttachments = upstreamAttachments(upstream);
+        if (!model) return connectedAttachments;
         const name = model.name ?? ctx.node.title;
         return [{
             id: attachmentId("current", ctx.node.id), source: "current" as const, nodeId: ctx.node.id,
             name, storageKey: model.storageKey, mimeType: attachmentMimeType(name),
-        }, ...upstream];
-    }, [ctx, snapshot.nodes, snapshot.connections]);
-    useEffect(() => {
-        setRemovedDefaultKeys(keys => {
-            const connectedKeys = new Set(defaultReferences.map(attachmentDraftKey));
-            const remaining = keys.filter(key => connectedKeys.has(key));
-            return remaining.length === keys.length ? keys : remaining;
-        });
-    }, [defaultReferences]);
+        }, ...connectedAttachments];
+    }, [ctx, snapshot.nodes, upstream]);
+    useEffect(() => setHiddenDefaults(current => retainAgentAttachmentVisibility(current, defaultReferences)), [defaultReferences]);
     const references = [
-        ...defaultReferences.filter(reference => !removedDefaultKeys.includes(attachmentDraftKey(reference))),
+        ...defaultReferences.filter(reference => !hiddenDefaults.has(attachmentDraftKey(reference))),
         ...uploads,
     ];
     const usage = useMemo(() => getAgentUsage(turns.flatMap(turn => turn.metrics?.usage ? [turn.metrics.usage] : [])), [turns]);
@@ -105,7 +101,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
     const contextMessages = (): NonNullable<RunTextAgentInput["history"]> => contextTurns.flatMap(turn => [
         {
             role: "user" as const,
-            content: `${turn.prompt}${turn.attachments?.length ? `\n附件：${turn.attachments.map(attachment => `${attachment.name}（${attachment.mimeType}）`).join("、")}` : ""}`,
+            content: `${turn.prompt}${formatAgentTextReferences(turn.textReferences)}${turn.attachments?.length ? `\n附件：${turn.attachments.map(attachment => `${attachment.name}（${attachment.mimeType}）`).join("、")}` : ""}`,
             references: attachmentImageReferences(savedAttachments(turn)),
         },
         ...(turn.result ? [{ role: "assistant" as const, content: turn.result.summary }] : turn.error ? [{ role: "assistant" as const, content: turn.error }] : []),
@@ -234,16 +230,23 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
 
     function snapshotDraft() {
         const task = currentTask?.snapshot();
-        return { text: prompt.trim() || (task && !task.done ? "继续任务" : ""), references, selectedModel };
+        try {
+            const draft = resolveAgentPrompt(prompt.trim() || (task && !task.done ? "继续任务" : ""), promptSources, references, [], id => ctx.getNode(id)?.title);
+            return { ...draft, selectedModel };
+        } catch (error) {
+            setReferenceError(errorText(error));
+            return null;
+        }
     }
 
-    async function start(text: string, caller: AbortSignal, draftReferences = references, runModel = selectedModel) {
+    async function start(text: string, caller: AbortSignal, draftReferences: AgentAttachment[], runModel: string, textReferences: AgentTextReference[], retry = false) {
         if (!options.ready) throw new Error("SketchUp 查看器尚未就绪");
         if (!ctx.models.runTextAgent || running.current || settingsSaving || uploading || !history.canWrite() || !history.canSend) throw new Error("SketchUp Agent 当前不可用");
         const controller = new AbortController();
         const active = AbortSignal.any([signal, caller, controller.signal]);
         active.throwIfAborted();
         const entry: SketchupTurn = { id: crypto.randomUUID(), prompt: text };
+        if (textReferences.length) entry.textReferences = textReferences;
         const parts = createSketchupTurnParts();
         const showParts = () => { if (!signal.aborted) setLiveTurn({ id: entry.id, parts: parts.snapshot(active.aborted ? "stopped" : undefined) }); };
         active.addEventListener("abort", showParts, { once: true });
@@ -256,15 +259,17 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         setCompactNotice("");
         setStatus("Agent 正在处理");
         try {
-            const turnReferences = draftReferences;
+            const turnReferences = retry ? draftReferences : draftReferences.map((attachment, index) => ({ ...attachment, id: `${entry.id}:${index + 1}` }));
             entry.attachments = turnReferences;
             if (!await history.record(entry, "submit")) throw new Error("SketchUp Agent 消息尚未保存");
             accepted = true;
-            setPrompt("");
-            const sentUploads = new Set(turnReferences.filter(item => item.source === "upload").map(item => item.id));
-            setUploads(list => list.filter(item => !sentUploads.has(item.id)));
-            setRemovedDefaultKeys(keys => [...new Set([...keys, ...turnReferences.filter(item => item.source !== "upload").map(attachmentDraftKey)])]);
-            setReferenceError("");
+            if (!retry) {
+                setPrompt("");
+                const sentUploads = new Set(draftReferences.filter(item => item.source === "upload").map(item => item.id));
+                setUploads(list => list.filter(item => !sentUploads.has(item.id)));
+                setHiddenDefaults(current => markAgentAttachments(current, draftReferences.filter(item => item.source !== "upload"), "sent"));
+                setReferenceError("");
+            }
             active.throwIfAborted();
             const threadId = history.activeId()!;
             task = tasks.current.get(threadId);
@@ -280,7 +285,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
             const modelNames = { current: view?.model?.name, previous: view?.previousModelName, saved_node: getSavedModel()?.name };
             const modelSourceText = Object.values(modelNames).some(Boolean) ? `\n可读取的查看器模型来源：${JSON.stringify(modelNames)}` : "";
             const input: RunTextAgentInput = {
-                prompt: `${text}${attachmentText}${modelSourceText}${task.describe()}`,
+                prompt: `${text}${formatAgentTextReferences(textReferences)}${attachmentText}${modelSourceText}${task.describe()}`,
                 model: runModel,
                 system,
                 history: contextMessages(),
@@ -336,9 +341,17 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         }
     }
 
+    function sendDraft(draft: NonNullable<ReturnType<typeof snapshotDraft>>, caller: AbortSignal) {
+        return start(draft.text, caller, draft.attachments, draft.selectedModel, draft.textReferences);
+    }
+
     return {
         task: currentTask?.snapshot(), retryImport,
-        continueTask: () => { if (!running.current && currentTask?.snapshot()) void start(prompt.trim() || "继续任务", signal).catch(() => {}); },
+        continueTask() {
+            if (running.current || !currentTask?.snapshot()) return;
+            const draft = snapshotDraft();
+            if (draft) void sendDraft(draft, signal).catch(() => {});
+        },
         async removeChat(id: string) { if (!running.current && await history.remove(id)) tasks.current.delete(id); },
         models, model, selectedModel, setModel: (value: string) => { setSettingsError(""); setModel(value); }, settings, settingsError, settingsSaving,
         compactNotice, compact, canCompact: contextTurns.length > 2 && history.canSend && !uploading, refreshSettings: () => undefined,
@@ -350,24 +363,29 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
             catch (error) { if (!signal.aborted) setSettingsError(`模型设置未保存：${errorText(error)}`); }
             finally { if (!signal.aborted) setSettingsSaving(false); }
         },
-        prompt, setPrompt, turns, history, status, liveTurn, references, usage, outputTokensPerSecond: latestMetrics?.outputTokensPerSecond, contextTokens: storedContext?.tokens, contextWindow,
+        prompt, setPrompt(value: string) { setPrompt(value); setReferenceError(""); }, promptReferences: [...promptSources.values()], turns, history, status, liveTurn, references, usage, outputTokensPerSecond: latestMetrics?.outputTokensPerSecond, contextTokens: storedContext?.tokens, contextWindow,
         uploading, referenceError, signal, images: ctx.images, readAttachmentFile: ctx.plugin.files.read,
         async selectChat(id: string | null) {
             if (running.current || !await history.select(id)) return false;
             setPrompt("");
             setUploads([]);
-            setRemovedDefaultKeys([]);
+            setHiddenDefaults(new Map());
+            setReferenceError("");
             setCompactNotice("");
             return true;
         },
         snapshotDraft,
-        sendDraft: (draft: ReturnType<typeof snapshotDraft>, caller: AbortSignal) => start(draft.text, caller, draft.references, draft.selectedModel),
+        sendDraft,
         isRunning: () => Boolean(running.current),
         stop: () => running.current?.abort(new Error("用户停止了 SketchUp Agent 任务")),
-        submit: () => { const text = prompt.trim(); if (text && !running.current) void start(text, signal).catch(() => {}); },
+        submit() {
+            if (!prompt.trim() || running.current) return;
+            const draft = snapshotDraft();
+            if (draft) void sendDraft(draft, signal).catch(() => {});
+        },
         retry: (turn: SketchupTurn) => {
             if (running.current || turn.retryable !== true) return;
-            void start(turn.prompt, signal, savedAttachments(turn)).catch(() => {});
+            void start(turn.prompt, signal, savedAttachments(turn), selectedModel, turn.textReferences ?? [], true).catch(() => {});
         },
         addFiles,
         removeReference(ref: AgentAttachment) {
@@ -376,8 +394,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
                 setUploads(list => list.filter(item => item.id !== ref.id));
                 return;
             }
-            const key = attachmentDraftKey(ref);
-            setRemovedDefaultKeys(list => list.includes(key) ? list : [...list, key]);
+            setHiddenDefaults(current => markAgentAttachments(current, [ref], "removed"));
         },
     };
 }

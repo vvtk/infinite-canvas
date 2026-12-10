@@ -89,7 +89,7 @@ export const CanvasNode = React.memo(function CanvasNode({
     const [isEditingTitle, setIsEditingTitle] = useState(false);
     const [titleDraft, setTitleDraft] = useState(data.title || "");
     const isGroup = data.type === CanvasNodeType.Group;
-    const scalesWithCanvas = data.type === CanvasNodeType.Config || definition?.useBuiltinPanel;
+    const scalesWithCanvas = data.type === CanvasNodeType.Config || definition?.useBuiltinPanel || definition?.inlinePanel;
     // Nodes with the interaction/move toggle ignore content pointer events in move mode and allow interaction in interactive mode.
     // forceInteractive states such as editing stay interactive, as do empty nodes so their upload and generation actions remain usable.
     const supportsInteractionToggle = Boolean(definition?.interactionToggle);
@@ -361,11 +361,11 @@ export const CanvasNode = React.memo(function CanvasNode({
             {!referenceSelectionState && !isGroup ? <ConnectionHandleDot side="left" visible={hovered || isSelected || isConnecting} onMouseDown={(event) => onConnectStart(event, data.id, "target")} /> : null}
             {!referenceSelectionState && (definition?.hasSourceHandle ?? true) ? <ConnectionHandleDot side="right" visible={hovered || isSelected || isConnecting} onMouseDown={(event) => onConnectStart(event, data.id, "source")} /> : null}
 
-            {/* Builtin panels follow canvas zoom; custom plugin panels keep their screen size. */}
+            {/* Generation and inline Agent panels follow canvas zoom. */}
             {showPanel && !isGroup && renderPanel ? (
                 <div className="absolute left-1/2 top-full z-[70] pt-4" style={{
-                    width: data.type === CanvasNodeType.Config ? data.width : scalesWithCanvas || definition?.inlinePanel ? GENERATION_PANEL_WIDTH : 600,
-                    maxWidth: scalesWithCanvas ? undefined : "calc(100vw - 16px)",
+                    width: data.type === CanvasNodeType.Config ? data.width : scalesWithCanvas ? GENERATION_PANEL_WIDTH : 600,
+                    maxWidth: definition?.inlinePanel ? `calc((100vw - 16px) / ${scale})` : scalesWithCanvas ? undefined : "calc(100vw - 16px)",
                     transform: scalesWithCanvas ? "translateX(-50%)" : `translateX(-50%) scale(${1 / scale})`,
                     transformOrigin: "top center",
                 }} data-node-panel={data.id}>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { AgentAttachment, CanvasNodeContext, RunTextAgentResult } from "@infinite-canvas/plugin-sdk";
+import type { AgentAttachment, AgentTextReference, CanvasNodeContext, RunTextAgentResult } from "@infinite-canvas/plugin-sdk";
 import type { SketchupToolTrace } from "./tool-trace";
 
 export type SketchupTurnAttachment = Omit<AgentAttachment, "id" | "source"> & Partial<Pick<AgentAttachment, "id" | "source">>;
@@ -9,6 +9,7 @@ export type SketchupTurn = {
     prompt: string;
     images?: Array<{ name: string; storageKey: string }>;
     attachments?: SketchupTurnAttachment[];
+    textReferences?: AgentTextReference[];
     parts?: SketchupTurnPart[];
     metrics?: Pick<RunTextAgentResult, "usage" | "outputTokensPerSecond">;
     result?: { summary: string };

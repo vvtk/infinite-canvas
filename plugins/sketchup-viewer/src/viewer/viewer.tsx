@@ -314,6 +314,6 @@ export function Viewer({ ctx, request, scope, agent, bridgeRef, onReadyChange, i
             </div>
             <dialog ref={dialog} aria-labelledby="unsaved-title" onCancel={event => { event.preventDefault(); dismissReplacement(); }}><h2 id="unsaved-title">保存当前模型与视角？</h2><p>打开新模型前，可先将当前模型和取景设置保存到节点。</p><div className="dialog-actions"><button type="button" onClick={dismissReplacement}>继续查看</button><button type="button" onClick={() => { dismissReplacement(); if (replacement) openModel(replacement); }}>放弃修改</button><button type="button" onClick={async () => { dismissReplacement(); if (replacement) { try { await run("正在保存节点…", save); openModel(replacement); } catch { /* keep the current model */ } } }}>保存并继续</button></div></dialog>
         </main>
-        <SketchupAgentPanel container={inline?.container} agent={agent} ready={initialized && !busy} theme={ctx.theme} open={agentOpen} panelRef={agentPanel} onClose={() => { focusToggle.current = true; setAgentOpen(false); }} onResizingChange={setAgentResizing} />
+        <SketchupAgentPanel PromptInput={inline?.PromptInput} container={inline?.container} agent={agent} ready={initialized && !busy} theme={ctx.theme} open={agentOpen} panelRef={agentPanel} onClose={() => { focusToggle.current = true; setAgentOpen(false); }} onResizingChange={setAgentResizing} />
     </div>;
 }

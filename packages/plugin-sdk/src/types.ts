@@ -1,3 +1,4 @@
+import type { AgentPromptReference } from "./agent-prompt-references";
 import type { AgentTokenUsage } from "./agent-usage";
 import type { z } from "zod";
 import type { AgentModelSettings, ReasoningEffort } from "@infinite-canvas/shared/model-execution";
@@ -297,7 +298,18 @@ export type ImageMaskEditParams = {
 };
 
 export type CanvasNodeContentProps = { ctx: CanvasNodeContext };
+export type CanvasAgentPromptInputProps = {
+    value: string;
+    references: readonly AgentPromptReference[];
+    readOnly?: boolean;
+    compact?: boolean;
+    signal: AbortSignal;
+    onChange(value: string): void;
+    onSend(): void;
+};
 export type CanvasInlinePanel = {
+    PromptInput?: ComponentType<CanvasAgentPromptInputProps>;
+    PromptLibrary?: ComponentType<{ onSelect(prompt: string): void; disabled?: boolean }>;
     target: HTMLElement | null;
     /** 节点曾被打开或收到画布任务，收起全屏后仍保持激活。 */
     active: boolean;

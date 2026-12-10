@@ -1,8 +1,8 @@
 import { LoaderCircle, Maximize2, Pin, PinOff, Play, Plus, Square } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import type { AgentAttachment } from "../agent-attachments";
-import type { CanvasInlinePanel, CanvasNodeContext } from "../types";
+import type { CanvasAgentPromptInputProps, CanvasInlinePanel, CanvasNodeContext } from "../types";
 import { AttachmentCard } from "./agent-attachment";
 import { AgentPrompt } from "./agent-panel";
 import { AgentModelSettingsPopover } from "./agent-model-settings";
@@ -59,10 +59,17 @@ export function useInlineAgentRun<Draft>({ ready, error, send, signal }: {
     };
 }
 
+export function NodeAgentPrompt({ Input, ...props }: CanvasAgentPromptInputProps & { Input?: CanvasInlinePanel["PromptInput"] }) {
+    if (Input) return <Input {...props} />;
+    return <AgentPrompt value={props.value} readOnly={props.readOnly} onChange={event => props.onChange(event.target.value)} onSend={props.onSend}
+        {...(props.compact ? { className: "h-20 w-full thin-scrollbar rounded-xl border border-transparent bg-transparent px-3 py-2 text-sm leading-5 shadow-none focus:border-[var(--agent-input-border)] dark:bg-transparent" } : {})} />;
+}
+
 type ModelSettings = Parameters<typeof AgentModelSettingsPopover>[0];
 type ComposerAgent = {
     prompt: string;
     setPrompt(value: string): void;
+    promptReferences: CanvasAgentPromptInputProps["references"];
     model: string;
     selectedModel: string;
     models: ReturnType<CanvasNodeContext["models"]["listModels"]>;
@@ -100,15 +107,18 @@ export function NodeAgentPanel({ ctx, inline, agent, attachments, remove, fileTy
     const picker = useRef<HTMLInputElement>(null);
     if (!inline.target) return null;
     const { theme } = ctx;
+    const { PromptInput, PromptLibrary } = inline;
     const pinned = Boolean(ctx.node.metadata?.panelPinned);
     const disabled = running || agent.uploading || agent.settingsSaving;
     const sendDisabled = !running && (disabled || !canSend || (!canContinue && !agent.prompt.trim()));
     const add = (files: File[]) => { if (!disabled && files.length) void agent.addFiles(files); };
     const submit = () => { if (!running && !sendDisabled) send(); };
     const models = new Map(agent.models.map(option => [option.value, modelOptionDisplay(option)]));
+    const statusText = agent.referenceError || status;
+    const hasError = Boolean(agent.referenceError || error);
     return createPortal(<div data-canvas-shortcuts-ignore data-canvas-no-zoom
         className="relative isolate rounded-2xl border p-3 shadow-2xl backdrop-blur"
-        style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}
+        style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text, "--agent-input-border": theme.node.stroke } as CSSProperties}
         onPointerDown={event => event.stopPropagation()} onMouseDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}
         onDoubleClick={event => event.stopPropagation()} onWheel={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}
         onDragOver={event => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
@@ -121,25 +131,28 @@ export function NodeAgentPanel({ ctx, inline, agent, attachments, remove, fileTy
         </div>
         <div className="mb-2">
             <div data-canvas-panel-heading className="mb-1.5 pr-6 text-[11px] font-medium" style={{ color: theme.node.muted }}>参考内容{attachments.length ? ` · ${attachments.length}` : ""}</div>
-            <div className="thin-scrollbar -mx-1 flex min-h-12 gap-2 overflow-x-auto px-1 pb-1">
+            <div className="thin-scrollbar -mx-1 flex h-14 gap-2 overflow-x-auto overflow-y-hidden px-1">
                 {attachments.map((attachment, index) => <AttachmentCard key={`${attachment.id}:${index}`} attachment={attachment} images={agent.images} readAttachmentFile={agent.readAttachmentFile} signal={agent.signal} disabled={running} onRemove={() => remove(attachment)} />)}
-                <Button type="button" variant="ghost" className="size-12 rounded-xl border bg-transparent p-0" style={{ borderColor: theme.toolbar.border, color: theme.node.muted }}
+                <Button type="button" variant="ghost" className="size-12 shrink-0 rounded-xl border bg-transparent p-0" style={{ borderColor: theme.toolbar.border, color: theme.node.muted }}
                     aria-label={agent.uploading ? "上传中" : "添加附件"} title={agent.uploading ? "上传中" : "添加附件"} disabled={disabled} onClick={() => picker.current?.click()}>
                     {agent.uploading ? <LoaderCircle className="size-4 animate-spin" /> : <Plus className="size-4" />}
                 </Button>
                 <input ref={picker} hidden type="file" accept={fileTypes} multiple onChange={event => { add(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
             </div>
         </div>
-        <AgentPrompt className="thin-scrollbar min-h-[80px] max-h-[200px] cursor-text resize-none overscroll-contain rounded-xl border-0 bg-transparent text-sm leading-5 shadow-none focus-visible:ring-1 dark:bg-transparent"
-            style={{ color: theme.node.text }} value={agent.prompt} readOnly={running} onChange={event => agent.setPrompt(event.target.value)} onSend={submit} />
+        <NodeAgentPrompt compact Input={PromptInput} value={agent.prompt} references={agent.promptReferences} signal={agent.signal}
+            readOnly={running} onChange={agent.setPrompt} onSend={submit} />
         <div className="mt-2 grid min-w-0 grid-cols-[auto_minmax(0,1fr)_minmax(0,1.15fr)] items-center gap-2">
-            <Button id={`node-agent-open-${ctx.node.id}`} type="button" size="icon-sm" variant="ghost" className="rounded-full" aria-label="张开节点编辑界面" title="张开" onClick={ctx.openPanel}>
-                <Maximize2 className="size-3.5" />
-            </Button>
+            <div className="flex shrink-0 items-center gap-1">
+                <Button id={`node-agent-open-${ctx.node.id}`} type="button" size="icon-sm" variant="ghost" className="rounded-full" aria-label="张开节点编辑界面" title="张开" onClick={ctx.openPanel}>
+                    <Maximize2 className="size-3.5" />
+                </Button>
+                {PromptLibrary && <PromptLibrary onSelect={agent.setPrompt} disabled={disabled} />}
+            </div>
             <ModelPickerControl className="h-8 min-w-0 rounded-full" fullWidth disabled={disabled} value={agent.selectedModel} onChange={agent.setModel}
                 options={[...models.keys()]} label={value => models.get(value)?.name ?? value} description={value => models.get(value)?.description ?? ""} />
             <AgentModelSettingsPopover settings={agent.settings} theme={theme} open busy={disabled} canCompact={agent.canCompact} settingsError={agent.settingsError}
-                triggerLabel="模型设置" triggerClassName="w-full min-w-0 justify-start rounded-full border border-border"
+                canvasTrigger
                 update={agent.updateSettings} onCompact={agent.compact} onOpenChange={open => { if (open) agent.refreshSettings(); }}>
                 {agent.model && <PopoverClose asChild><Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={() => agent.setModel("")}>跟随画布文本模型</Button></PopoverClose>}
             </AgentModelSettingsPopover>
@@ -150,6 +163,7 @@ export function NodeAgentPanel({ ctx, inline, agent, attachments, remove, fileTy
                 {running ? "停止" : canContinue ? "继续任务" : "发送"}
             </Button>
         </div>
-        {(status || agent.referenceError) && <p className="mb-0 mt-2 whitespace-pre-wrap break-words text-xs" role={error || agent.referenceError ? "alert" : "status"} style={{ color: error || agent.referenceError ? "var(--destructive)" : theme.node.muted }}>{agent.referenceError || status}</p>}
+        {statusText && <p title={statusText} className="thin-scrollbar absolute inset-x-0 top-full m-0 mt-1 max-h-20 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border px-3 py-1.5 text-xs"
+            role={hasError ? "alert" : "status"} style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: hasError ? "var(--destructive)" : theme.node.muted }}>{statusText}</p>}
     </div>, inline.target);
 }

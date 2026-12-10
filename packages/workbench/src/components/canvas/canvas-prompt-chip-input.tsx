@@ -12,7 +12,9 @@ import { useImagePreview } from "@workbench/hooks/use-image-preview";
 import { getImagePreviewRevision, loadImagePreview, previewUrlFor, subscribeImagePreviews } from "@workbench/services/image-storage";
 
 export type PromptChipReference = Omit<CanvasResourceReference, "kind"> & {
-    kind: CanvasResourceReference["kind"] | "group";
+    kind: CanvasResourceReference["kind"] | "group" | "file";
+    imageUrl?: string;
+    unavailable?: boolean;
     promptToken?: string;
 };
 
@@ -25,6 +27,7 @@ type Props = {
     style?: CSSProperties;
     placeholder?: string;
     ariaLabel?: string;
+    readOnly?: boolean;
 };
 
 type MentionState = {
@@ -38,7 +41,7 @@ type Token =
 
 // Prompt-panel contentEditable input: @ references embed thumbnail chips instead of plain label text.
 // Serialization uses the stored token, which defaults to the display label in generation panels.
-export function CanvasPromptChipInput({ value, references, onChange, onSubmit, className, style, placeholder, ariaLabel }: Props) {
+export function CanvasPromptChipInput({ value, references, onChange, onSubmit, className, style, placeholder, ariaLabel, readOnly }: Props) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const editorRef = useRef<HTMLDivElement>(null);
     const composingRef = useRef(false);
@@ -52,8 +55,8 @@ export function CanvasPromptChipInput({ value, references, onChange, onSubmit, c
     const currentReferences = useRef(references);
     useLayoutEffect(() => { currentReferences.current = references; }, [references]);
     const openReferenceImage = useCallback((reference: PromptChipReference) => {
-        if (!currentReferences.current.some((item) => item.active && item.id === reference.id && item.storageKey === reference.storageKey && item.sourceUrl === reference.sourceUrl && item.signal === reference.signal)) return;
-        void openImage({ id: reference.id, storageKey: reference.storageKey, url: reference.sourceUrl, signal: reference.signal });
+        const current = currentReferences.current.find((item) => item.active && item.kind === "image" && item.id === reference.id);
+        if (current) void openImage({ id: current.id, storageKey: current.storageKey, url: current.sourceUrl, signal: current.signal });
     }, [openImage]);
     useEffect(() => { for (const reference of references) if (reference.kind === "image") void loadImagePreview(reference.storageKey); }, [references]);
     useLayoutEffect(() => {
@@ -61,23 +64,33 @@ export function CanvasPromptChipInput({ value, references, onChange, onSubmit, c
     }, [references, imagePreview]);
 
     const activeReferences = useMemo(() => references.filter((item) => item.active), [references]);
-    const referenceByToken = useMemo(() => new Map(activeReferences.map((item) => [item.promptToken ?? item.label, item])), [activeReferences]);
+    const referenceByToken = useMemo(() => new Map(references.filter(item => item.active || item.unavailable).map((item) => [item.promptToken ?? item.label, item])), [references]);
     // Match longer tokens first so a shorter token cannot split a longer one.
     const activeTokens = useMemo(() => [...referenceByToken.keys()].sort((a, b) => b.length - a.length), [referenceByToken]);
     const tokens = useMemo(() => parseTokens(value, activeTokens), [value, activeTokens]);
 
     const candidates = useMemo(() => {
-        if (!mention) return [];
+        if (readOnly || !mention) return [];
         const query = mention.query.trim().toLowerCase();
         if (!query) return activeReferences;
         return activeReferences.filter((item) => `${item.label} ${item.title} ${item.kind} ${item.text || ""}`.toLowerCase().includes(query));
-    }, [mention, activeReferences]);
+    }, [mention, activeReferences, readOnly]);
 
     // Rebuild the DOM from value when unfocused, or when a focused value is an external change rather than an emitted echo.
     useEffect(() => {
         const editor = editorRef.current;
-        if (!editor) return;
-        if (editor.contains(document.activeElement) && value === lastEmittedRef.current) return;
+        if (!editor || composingRef.current) return;
+        if (editor.contains(document.activeElement) && value === lastEmittedRef.current) {
+            // Keep the caret in place while a connected source changes or its preview becomes available.
+            for (const chip of editor.querySelectorAll<HTMLElement>("[data-ref-token]")) {
+                const token = chip.dataset.refToken!;
+                const reference = referenceByToken.get(token);
+                if (!reference) continue;
+                const next = createReferenceChip(reference, theme, openReferenceImage);
+                if (!chip.isEqualNode(next)) chip.replaceWith(next);
+            }
+            return;
+        }
         editor.textContent = "";
         tokens.forEach((token) => {
             if (token.type === "text") {
@@ -153,7 +166,9 @@ export function CanvasPromptChipInput({ value, references, onChange, onSubmit, c
             ) : null}
             <div
                 ref={editorRef}
-                contentEditable
+                contentEditable={!readOnly}
+                tabIndex={0}
+                aria-readonly={readOnly || undefined}
                 suppressContentEditableWarning
                 role="textbox"
                 aria-multiline="true"
@@ -172,7 +187,7 @@ export function CanvasPromptChipInput({ value, references, onChange, onSubmit, c
                 }}
                 onKeyDown={(event: KeyboardEvent<HTMLDivElement>) => {
                     event.stopPropagation();
-                    if (isImeComposing(event)) return;
+                    if (readOnly || composingRef.current || isImeComposing(event)) return;
                     if (mention && candidates.length) {
                         if (event.key === "ArrowDown") {
                             event.preventDefault();
@@ -209,7 +224,7 @@ export function CanvasPromptChipInput({ value, references, onChange, onSubmit, c
                 }}
                 onBlur={() => window.setTimeout(closeMention, 120)}
             />
-            {mention && candidates.length ? (
+            {!readOnly && mention && candidates.length ? (
                 <MentionMenu container={editorRef.current?.closest<HTMLElement>('[role="dialog"]') ?? document.body} rect={mention.rect} references={candidates} activeIndex={Math.min(activeIndex, candidates.length - 1)} theme={theme} onSelect={insertReference} />
             ) : null}
             {imagePreview?.url ? <ImagePreview key={imagePreview.url} src={imagePreview.url} alt="引用图片预览" container={editorRef.current?.closest<HTMLElement>('[role="dialog"]') ?? undefined} onClose={imagePreview.close} /> : null}
@@ -291,7 +306,7 @@ function MentionMenu({ container, rect, references, activeIndex, theme, onSelect
 
 function ReferencePreview({ reference }: { reference: PromptChipReference }) {
     const [failed, setFailed] = useState<string>();
-    const preview = reference.kind === "image" ? previewUrlFor(reference.storageKey) : undefined;
+    const preview = reference.kind === "image" ? previewUrlFor(reference.storageKey) || reference.imageUrl : undefined;
     if (preview && preview !== failed) return <img src={preview} alt="" onError={() => setFailed(preview)} className="size-9 rounded-md object-cover" />;
     const Icon = reference.kind === "audio" ? Music2 : reference.kind === "video" ? Video : reference.kind === "image" ? ImageIcon : reference.kind === "group" ? Puzzle : FileText;
     return (
@@ -305,11 +320,12 @@ function createReferenceChip(reference: PromptChipReference, theme: (typeof canv
     const wrapper: HTMLElement = document.createElement(reference.kind === "image" ? "button" : "span");
     wrapper.contentEditable = "false";
     wrapper.dataset.refToken = reference.promptToken ?? reference.label;
+    if (reference.unavailable) wrapper.setAttribute("aria-invalid", "true");
     if (reference.kind === "image") {
         wrapper.setAttribute("type", "button");
         wrapper.setAttribute("aria-label", `预览${reference.label}`);
         wrapper.className = "mx-px inline-flex size-6 cursor-pointer items-center justify-center overflow-hidden rounded align-middle";
-        const preview = previewUrlFor(reference.storageKey);
+        const preview = previewUrlFor(reference.storageKey) || reference.imageUrl;
         if (preview) {
             const image = document.createElement("img");
             image.src = preview;

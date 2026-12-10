@@ -76,7 +76,7 @@ export default function Editor({ ctx, onClose, inline }: CanvasNodePanelProps) {
     const stepTitle = taskProgress?.status === "running" ? taskProgress.steps[taskProgress.completed]?.title : undefined;
     const taskStatus = taskProgress ? `${taskProgress.status === "delivery" ? "等待交付" : "任务暂停"}${taskProgress.reason ? ` · ${taskProgress.reason}` : ""}` : "";
     const panelStatus = (stepTitle && agentStatus ? `${agentStatus} · ${stepTitle}` : agentStatus)
-        || queue.failure || agent.history.error || loadError || lastTurn?.error || taskStatus || busy || (lastTurn?.result ? "本轮已完成" : "");
+        || queue.failure || agent.history.error || loadError || lastTurn?.error || taskStatus || busy;
     const stop = () => { queue.stop(); agent.stop(); };
     const panelAgent = { ...agent, status: agentStatus, stop };
     const active = !inline || inline.active;
@@ -317,7 +317,10 @@ export default function Editor({ ctx, onClose, inline }: CanvasNodePanelProps) {
             fileTypes="image/*" running={Boolean(agentStatus)} canContinue={Boolean(agent.taskProgress)}
             canSend={Boolean(agent.selectedModel) && !busy && !confirm && agent.history.canSend && !agent.history.saving}
             status={panelStatus} error={!agentStatus && Boolean(queue.failure || loadError || (lastTurn?.error && lastTurn.error !== "任务已停止。") || agent.history.error)}
-            send={() => queue.submit(agent.snapshotDraft(), inline.activate)} stop={stop} />}
+            send={() => {
+                const draft = agent.snapshotDraft();
+                if (draft) queue.submit(draft, inline.activate);
+            }} stop={stop} />}
         {active && <div className="flex h-full min-h-0 flex-col" style={{ background: ctx.theme.canvas.background, color: ctx.theme.node.text }}
         onKeyDown={event => { if (event.key === "Escape" && !event.defaultPrevented && !confirm) { event.preventDefault(); (inline?.minimize ?? close)(); } }}>
         <header className="cadcraft-editor-header" style={{ background: ctx.theme.node.panel, borderColor: ctx.theme.node.stroke }}>
@@ -375,7 +378,7 @@ export default function Editor({ ctx, onClose, inline }: CanvasNodePanelProps) {
                     {!busy && <Button variant="ghost" size="xs" onClick={() => { setError(""); setNotes([]); }}>关闭提示</Button>}
                 </div>}
             </main>
-            <CadAgentPanel container={inline?.container} agent={panelAgent} ready={!disabled && !confirm} theme={ctx.theme} open={agentOpen} panelRef={agentPanel} onClose={() => toggleAgent(false)} onResizingChange={setAgentResizing} />
+            <CadAgentPanel PromptInput={inline?.PromptInput} container={inline?.container} agent={panelAgent} ready={!disabled && !confirm} theme={ctx.theme} open={agentOpen} panelRef={agentPanel} onClose={() => toggleAgent(false)} onResizingChange={setAgentResizing} />
         </div>
         <AlertDialog open={!!confirm} onOpenChange={open => { if (!open) setConfirm(null); }}>
             <AlertDialogContent container={inline?.container}><AlertDialogHeader><AlertDialogTitle>确认切换图纸</AlertDialogTitle><AlertDialogDescription>{confirm?.text}</AlertDialogDescription></AlertDialogHeader>

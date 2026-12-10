@@ -11,7 +11,7 @@ import { Switch } from "./switch";
 
 const effortLabels: Record<ReasoningEffort, string> = { auto: "自动", low: "低", medium: "中", high: "高", xhigh: "极高" };
 
-export function AgentModelSettingsPopover({ settings, theme, open, busy, canCompact, update, onCompact, onOpenChange, children, compactDisabledReason, settingsError, triggerLabel, triggerClassName }: {
+export function AgentModelSettingsPopover({ settings, theme, open, busy, canCompact, update, onCompact, onOpenChange, children, compactDisabledReason, settingsError, triggerLabel, triggerClassName, canvasTrigger }: {
     settings?: AgentModelSettings & { reasoningEffort: ReasoningEffort; gemini: boolean };
     theme: CanvasTheme;
     open: boolean;
@@ -25,6 +25,7 @@ export function AgentModelSettingsPopover({ settings, theme, open, busy, canComp
     settingsError?: string;
     triggerLabel?: string;
     triggerClassName?: string;
+    canvasTrigger?: boolean;
 }) {
     const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
     const [popup, setPopup] = useState<HTMLDivElement | null>(null);
@@ -37,13 +38,16 @@ export function AgentModelSettingsPopover({ settings, theme, open, busy, canComp
         if (input instanceof HTMLInputElement && input.id === contextId) input.blur();
     };
 
+    const label = canvasTrigger ? `推理 · ${effortLabels[settings?.reasoningEffort ?? "auto"]}` : triggerLabel;
     return (
         <Popover onOpenChange={onOpenChange}>
             <PopoverTrigger asChild>
-                <Button ref={setTrigger} type="button" variant="ghost" size={triggerLabel ? "sm" : "icon-sm"} className={triggerClassName ?? "agent-panel-action"}
+                <Button ref={setTrigger} type="button" variant="ghost" size={label ? "sm" : "icon-sm"}
+                    className={canvasTrigger ? "h-8 w-full min-w-0 justify-start rounded-full px-2.5" : triggerClassName ?? "agent-panel-action"}
+                    style={canvasTrigger ? { background: theme.node.fill, color: theme.node.text } : undefined}
                     aria-label="助手模型设置" title="上下文、思考强度与联网搜索" disabled={!settings}>
-                    <Settings2 className="size-4" />
-                    {triggerLabel && <span className="truncate">{triggerLabel}</span>}
+                    <Settings2 className={canvasTrigger ? "size-3.5" : "size-4"} />
+                    {label && <span className="truncate">{label}</span>}
                 </Button>
             </PopoverTrigger>
             {open && settings && <PopoverContent ref={setPopup} container={container} side="top" align="start" sideOffset={4} onOpenAutoFocus={(event) => {
