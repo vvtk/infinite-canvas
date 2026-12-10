@@ -478,7 +478,13 @@ test("CAD Agent 从附件 ID 读取上游 GLB 和历史 DXF，并区分失效、
     const io = fixture(async ({ tools }) => {
         assert.deepEqual(await tools.cad_inspect_model.execute({ attachmentId: sent[0].id }, signal), { ok: true, result: {
             name: "原建筑.glb", unit: "m", dimensions: [2, 3, 0], bounds: { min: [10, 2, 5], max: [12, 5, 5] },
-            meshes: 1, triangles: 1, lineSegments: 0, parts: ["建筑 墙板"],
+            meshes: 1, triangles: 1, lineSegments: 0,
+        } });
+        assert.deepEqual(await tools.cad_list_model_parts.execute({ attachmentId: sent[0].id, match: "墙" }, signal), { ok: true, result: {
+            name: "原建筑.glb", parts: ["建筑 墙板"],
+        } });
+        assert.deepEqual(await tools.cad_list_model_parts.execute({ attachmentId: sent[0].id, match: "不存在" }, signal), { ok: true, result: {
+            name: "原建筑.glb", parts: [],
         } });
         assert.deepEqual(await tools.cad_read_dxf.execute({ attachmentId: "old-dxf", match: "100" }, signal), { ok: true, result: {
             name: "上游平面.dxf", encoding: "UTF-8", lines: [{ line: 14, text: "100", ending: "\n" }],
@@ -571,9 +577,12 @@ test("CAD Agent 在已验收的正视图上停止后复用左视投影产物，�
     });
     const first = fixture(async ({ tools }) => {
         const { attachmentId, view, parts } = append.candidate;
-        const extracted = await tools.cad_extract_model_edges.execute({ attachmentId, view, parts }, signal);
+        const extracted = await tools.cad_extract_model_edges.execute({ attachmentId, parts }, signal);
         assert.ok(extracted.ok, extracted.error);
-        projectionId = (extracted.result as { projectionId: string }).projectionId;
+        const { edgeSetId } = extracted.result as { edgeSetId: string };
+        const projected = await tools.cad_project_model_edges.execute({ edgeSetId, view }, signal);
+        assert.ok(projected.ok, projected.error);
+        projectionId = (projected.result as { projectionId: string }).projectionId;
         controller.abort(new Error("用户停止试投影"));
         return { text: "" };
     });
@@ -586,6 +595,10 @@ test("CAD Agent 在已验收的正视图上停止后复用左视投影产物，�
     const io = fixture(async ({ tools }) => {
         const inspected = await tools.cad_inspect.execute({}, signal);
         assert.match(JSON.stringify(inspected), new RegExp(projectionId));
+        const { edgeSets } = inspected.result as { edgeSets: { edgeSetId: string }[] };
+        const top = await tools.cad_project_model_edges.execute({ edgeSetId: edgeSets[0].edgeSetId, view: "top" }, signal);
+        assert.ok(top.ok, top.error);
+        assert.equal(reads, 1);
         const stale = await tools.cad_submit_dxf.execute({ ...append, baseRevision: 0 }, signal);
         assert.match(stale.error ?? "", /revision 为 1/);
         const missing = await tools.cad_submit_dxf.execute({ ...append, candidate: { ...append.candidate, parts: ["不存在的楼层"] } }, signal);
@@ -720,7 +733,7 @@ test("按实际标高剖切 GLB，校验后支持分层 PNG 导出", async () =>
         "0", "LINE", "8", layer, "10", "10000", "20", "-5000", "11", "11333.333", "21", "-5000",
     ]), "0", "ENDSEC", "0", "EOF", ""].join("\n");
     const io = fixture(async ({ tools }) => {
-        const surfaces = await tools.cad_inspect_model.execute({ attachmentId: "slab", minimumSurfaceAreaM2: 2 }, signal);
+        const surfaces = await tools.cad_find_model_surfaces.execute({ attachmentId: "slab", minimumSurfaceAreaM2: 2 }, signal);
         assert.deepEqual(surfaces, { ok: true, result: { name: "楼板.glb", unit: "m", surfaces: [{ elevationM: 2, upwardFaceAreaM2: 3 }] } });
         assert.equal((await tools.cad_render_png.execute({}, signal)).ok, false);
         await tools.cad_inspect.execute({}, signal);
@@ -816,12 +829,22 @@ for (const view of ["front", { azimuthDeg: 45, elevationDeg: 30 }] as const) {
         const recipes: string[] = [];
         let reads = 0;
         const io = fixture(async ({ tools }) => {
-            const extracted = await tools.cad_extract_model_edges.execute(args, signal);
+            const extracted = await tools.cad_extract_model_edges.execute({ attachmentId: args.attachmentId }, signal);
             assert.ok(extracted.ok, extracted.error);
-            const { projectionId: id, ...summary } = extracted.result as { projectionId: string } & Record<string, unknown>;
+            const world = extracted.result as { edgeSetId: string; boundsM: unknown; unit: string; lineSegments: number };
+            assert.deepEqual(world.boundsM, { min: [10, 2, 5], max: [12, 5, 5] });
+            assert.equal(world.unit, "m");
+            assert.equal(world.lineSegments, 3);
+            const clipped = await tools.cad_clip_model_edges.execute({ edgeSetId: world.edgeSetId, boundsM: args.boundsM }, signal);
+            assert.ok(clipped.ok, clipped.error);
+            const cropped = clipped.result as { edgeSetId: string; boundsM: unknown };
+            assert.deepEqual(cropped.boundsM, { min: [10.5, 2, 5], max: [11.5, 4.25, 5] });
+            const projected = await tools.cad_project_model_edges.execute({ edgeSetId: cropped.edgeSetId, view }, signal);
+            assert.ok(projected.ok, projected.error);
+            const { projectionId: id, ...summary } = projected.result as { projectionId: string } & Record<string, unknown>;
             projectionId = id;
             assert.deepEqual(summary, {
-                ...args, source: "无名网格.glb", unit: "mm", lineSegments: 2, hiddenLines: "included",
+                ...args, boundsM: cropped.boundsM, edgeSetId: cropped.edgeSetId, source: "无名网格.glb", unit: "mm", lineSegments: 2, hiddenLines: "included",
                 bounds: view === "front" ? { min: [10500, 2000], max: [11500, 4250] }
                     : { min: [3889.087, -4101.58], max: [4596.194, -1799.47] },
             });
@@ -870,14 +893,19 @@ test("GLB 提线遇到无效文件、范围或取消时保留原草稿，取消�
     let checked = false;
     const io = fixture(async ({ tools }) => {
         const extract = tools.cad_extract_model_edges;
-        const args = { attachmentId: "model", view: "top" };
-        const reversed = await extract.execute({ ...args, boundsM: { min: [1, 0, 0], max: [0, 1, 1] } }, signal);
-        assert.match(reversed.error ?? "", /空间范围无效/);
-        const invalid = await extract.execute({ ...args, attachmentId: "invalid" }, signal);
+        const invalid = await extract.execute({ attachmentId: "invalid" }, signal);
         assert.match(invalid.error ?? "", /截断\.glb.*有效的 GLB/);
-        const empty = await extract.execute({ ...args, boundsM: { min: [0, 0, 0], max: [1, 1, 1] } }, signal);
-        assert.match(empty.error ?? "", /指定空间范围.*没有可投影/);
-        await assert.rejects(extract.execute({ ...args, attachmentId: "cancel" }, controller.signal), /取消提线/);
+        const extracted = await extract.execute({ attachmentId: "model" }, signal);
+        assert.ok(extracted.ok, extracted.error);
+        const { edgeSetId } = extracted.result as { edgeSetId: string };
+        const reversed = await tools.cad_clip_model_edges.execute({ edgeSetId, boundsM: { min: [1, 0, 0], max: [0, 1, 1] } }, signal);
+        assert.match(reversed.error ?? "", /空间范围无效/);
+        const empty = await tools.cad_clip_model_edges.execute({ edgeSetId, boundsM: { min: [0, 0, 0], max: [1, 1, 1] } }, signal);
+        assert.match(empty.error ?? "", /指定空间范围.*没有可用/);
+        const stale = await tools.cad_project_model_edges.execute({ edgeSetId: "失效", view: "top" }, signal);
+        assert.match(stale.error ?? "", /已失效.*重新提取/);
+        await assert.rejects(extract.execute({ attachmentId: "cancel" }, controller.signal), /取消提线/);
+        assert.equal(state.edgeSets?.size, 1);
         checked = true;
         return { text: "已检查" };
     });
@@ -915,7 +943,7 @@ test("CAD Agent 将支撑楼板上的桌子叠加到分层 DXF，并把两个图
         "0", "LINE", "8", index ? furnitureLayer : cut.layer, "10", a[0], "20", a[1], "11", b[0], "21", b[1],
     ])), "0", "ENDSEC", "0", "EOF", ""].join("\n");
     const io = fixture(async ({ tools }) => {
-        const floorCandidates = await tools.cad_inspect_model.execute({ attachmentId: "model", minimumSurfaceAreaM2: 0.25 }, signal);
+        const floorCandidates = await tools.cad_find_model_surfaces.execute({ attachmentId: "model", minimumSurfaceAreaM2: 0.25 }, signal);
         assert.deepEqual(floorCandidates, { ok: true, result: { name: "楼层模型.glb", unit: "m", surfaces: [{ elevationM: 0, upwardFaceAreaM2: 8 }] } });
         await tools.cad_inspect.execute({}, signal);
         const invalid = await tools.cad_submit_dxf.execute({ candidate: { ...candidate, cuts: [{ ...cut, floorElevationM: 4 }] } }, signal);

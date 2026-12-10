@@ -6,7 +6,11 @@ export const toolLabels = {
     cad_inspect: "读取图纸与进度",
     cad_read_dxf: "读取 DXF 原文",
     cad_inspect_model: "检查 GLB 模型",
-    cad_extract_model_edges: "提取 GLB 边线",
+    cad_list_model_parts: "查询 GLB 部件",
+    cad_find_model_surfaces: "查询 GLB 水平面",
+    cad_extract_model_edges: "提取 GLB 三维边线",
+    cad_clip_model_edges: "裁剪 GLB 三维边线",
+    cad_project_model_edges: "投影 GLB 边线",
     cad_ezdxf_docs: "查询绘图说明",
     cad_material_list_filters: "查询素材系列与分类",
     cad_material_search: "搜索 CAD 素材",
@@ -36,7 +40,7 @@ function summarizeInput(input: unknown) {
     const data = fields(input);
     const candidate = fields(data.candidate);
     return {
-        ...pick(data, "query", "id", "assetId", "attachmentId", "match", "mode", "series", "category", "status", "limit", "offset", "indexVersion", "minScore", "revision", "stepId", "baseRevision", "start", "end", "layer", "type", "reason", "delivery", "minimumSurfaceAreaM2", "view", "parts", "boundsM", "includeLayers", "artifactIds"),
+        ...pick(data, "query", "id", "assetId", "attachmentId", "match", "mode", "series", "category", "status", "limit", "offset", "indexVersion", "minScore", "revision", "stepId", "baseRevision", "start", "end", "layer", "type", "reason", "delivery", "minimumSurfaceAreaM2", "view", "parts", "boundsM", "includeLayers", "artifactIds", "edgeSetId"),
         ...(Array.isArray(data.steps) ? { steps: data.steps.map(step => pick(fields(step), "id", "title")) } : {}),
         ...(data.candidate ? { candidate: {
             ...pick(candidate, "kind", "name", "units", "delivery", "templateAssetIds", "attachmentId", "projectionId", "view", "mode", "layer", "parts", "boundsM", "cuts", "furniture"),
@@ -54,7 +58,7 @@ function summarizeOutput(name: string, result: TextAgentToolResult) {
     const dxf = fields(data.dxf);
     return {
         ...(!result.ok ? { error: result.error } : {}),
-        ...pick(data, "name", "encoding", "unit", "bounds", "dimensions", "meshes", "triangles", "lineSegments", "parts", "revision", "nextStepId", "completed", "lineCount", "checks", "loaded", "measurements", "object", "metric", "expectedMm", "actualMm", "differenceMm", "handles", "placements", "templateRedraw", "projection", "projections", "section", "surfaces", "layer", "delivery", "projectionId", "attachmentId", "source", "view", "boundsM", "hiddenLines", "includeLayers", "artifactId", "pngArtifacts", "status", "files"),
+        ...pick(data, "name", "encoding", "unit", "bounds", "dimensions", "meshes", "triangles", "lineSegments", "parts", "revision", "nextStepId", "completed", "lineCount", "checks", "loaded", "measurements", "object", "metric", "expectedMm", "actualMm", "differenceMm", "handles", "placements", "templateRedraw", "projection", "projections", "section", "surfaces", "layer", "delivery", "projectionId", "attachmentId", "source", "view", "boundsM", "hiddenLines", "includeLayers", "artifactId", "pngArtifacts", "status", "files", "edgeSetId", "edgeSets"),
         ...(data.search ? { search: { ...pick(search, "retrieval", "mode", "total"),
             label: search.retrieval === "hybrid_rrf" ? "混合检索" : search.mode === "keyword" ? "关键词检索" : search.mode === "semantic" ? "语义检索" : "浏览", } } : {}),
         ...(Array.isArray(data.items) ? { items: data.items.map(item => pick(fields(item), "id", "name", "sizeMm")) } : {}),

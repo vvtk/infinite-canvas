@@ -1,4 +1,4 @@
-import { disposeModel, glbPartNames, loadLocalGlb, modelHorizontalSurfaces, modelStats, projectModelEdges, sectionModelAtHeights, sectionModelWithFurniture, type ModelProjectionBounds } from "@infinite-canvas/plugin-sdk/local-model";
+import { extractModelEdges, disposeModel, glbPartNames, loadLocalGlb, modelHorizontalSurfaces, modelStats, projectModelEdges, sectionModelAtHeights, sectionModelWithFurniture, type ModelProjectionBounds } from "@infinite-canvas/plugin-sdk/local-model";
 
 type ModelObject = Parameters<typeof modelStats>[0];
 
@@ -18,7 +18,24 @@ async function withGlb<T>(bytes: ArrayBuffer, signal: AbortSignal, use: (gltf: A
 }
 
 export function inspectGlb(bytes: ArrayBuffer, signal: AbortSignal) {
-    return withGlb(bytes, signal, gltf => modelStats(gltf.scene, glbPartNames(gltf)));
+    return withGlb(bytes, signal, ({ scene }) => {
+        const { parts, ...stats } = modelStats(scene);
+        return stats;
+    });
+}
+
+export function listGlbParts(bytes: ArrayBuffer, signal: AbortSignal, match?: string) {
+    return withGlb(bytes, signal, gltf => {
+        const names = glbPartNames(gltf);
+        const parts = new Set<string>();
+        const query = match?.toLowerCase();
+        gltf.scene.traverseVisible(object => {
+            if (object === gltf.scene) return;
+            const name = names.get(object) ?? object.name;
+            if (name && (!query || name.toLowerCase().includes(query))) parts.add(name);
+        });
+        return { parts: [...parts] };
+    });
 }
 
 export function inspectGlbElevations(bytes: ArrayBuffer, minimumAreaM2: number, signal: AbortSignal) {
@@ -53,7 +70,7 @@ function furnitureRoots(gltf: Awaited<ReturnType<typeof loadLocalGlb>>, parts?: 
         missing.delete(name);
         if (!isInside(object, roots)) roots.set(object, name);
     });
-    if (missing.size) throw new Error(`找不到家具部件：${[...missing].join("、")}。请根据模型检查回执填写完整部件名。`);
+    if (missing.size) throw new Error(`找不到家具部件：${[...missing].join("、")}。请用 cad_list_model_parts 查询完整部件名。`);
     return roots;
 }
 
@@ -70,30 +87,31 @@ function isFurnitureName(name: string) {
         .test(name.replaceAll("_", " "));
 }
 
+function partFilter(gltf: Awaited<ReturnType<typeof loadLocalGlb>>, parts?: string[]) {
+    if (!parts?.length) return;
+    const names = glbPartNames(gltf);
+    const roots = new Map<ModelObject, string>();
+    const selected = new Set(parts);
+    const missing = new Set(parts);
+    gltf.scene.traverseVisible(object => {
+        if (object === gltf.scene) return;
+        const name = names.get(object) ?? object.name;
+        if (selected.has(name)) {
+            roots.set(object, name);
+            missing.delete(name);
+        }
+    });
+    if (missing.size) throw new Error(`找不到以下模型部件：${[...missing].join("、")}。请用 cad_list_model_parts 查询完整部件名。`);
+    return (object: ModelObject) => isInside(object, roots);
+}
+
+export function extractGlbEdges(bytes: ArrayBuffer, signal: AbortSignal, parts?: string[]) {
+    return withGlb(bytes, signal, gltf => extractModelEdges(gltf.scene, signal, partFilter(gltf, parts)));
+}
+
 export function projectGlb(
     bytes: ArrayBuffer, view: Parameters<typeof projectModelEdges>[1], signal: AbortSignal,
     parts?: string[], boundsM?: ModelProjectionBounds,
 ) {
-    return withGlb(bytes, signal, gltf => {
-        if (!parts?.length) return projectModelEdges(gltf.scene, view, signal, undefined, boundsM);
-        const names = glbPartNames(gltf);
-        const selected = new Set(parts);
-        const roots = new Set<(typeof gltf.scene.children)[number]>();
-        const missing = new Set(parts);
-        gltf.scene.traverseVisible(object => {
-            if (object === gltf.scene) return;
-            const name = names.get(object) ?? object.name;
-            if (selected.has(name)) {
-                roots.add(object);
-                missing.delete(name);
-            }
-        });
-        if (missing.size) throw new Error(`找不到以下模型部件：${[...missing].join("、")}。请使用检查 GLB 回执中的完整部件名。`);
-        return projectModelEdges(gltf.scene, view, signal, object => {
-            for (let ancestor: typeof object | null = object; ancestor; ancestor = ancestor.parent) {
-                if (roots.has(ancestor)) return true;
-            }
-            return false;
-        }, boundsM);
-    });
+    return withGlb(bytes, signal, gltf => projectModelEdges(gltf.scene, view, signal, partFilter(gltf, parts), boundsM));
 }
