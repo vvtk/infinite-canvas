@@ -15,8 +15,6 @@ import { createSketchupTask, stepIdSchema, type SketchupTask } from "./task";
 import { generateAgentGlb, readModel } from "../viewer/parse-model";
 import { createTaskTools, importArtifact, sketchupTool as tool } from "./task-tools";
 
-const SKETCHUP_AGENT_PROCESSING = "Agent 正在处理";
-
 const imageTypes = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 const system = [
     "你是 SketchUp 查看器专属 Agent，负责分析参考资料、细化家具与其他三维模型、生成独立 GLB，以及在当前查看器中导入、检查和截图。保留原始附件与已保存的节点模型。",
@@ -40,7 +38,7 @@ const system = [
     "生成前核对部件厚度、中心坐标、对称、对齐、落地高度和必要间隙，检查明显穿插或悬空。外墙与方柱、墙面与饰面等部件不得有同向外表面共面重叠。墙柱可用分段填充墙保持齐平并让接缝只相接，或按设计让柱面突出或退进。收到共面重叠的工具错误时，按报告的部件名修订尺寸和位置，重新生成并导入。生成后用工具回执核对部件名称、数量和包围盒，GLB 回执的尺寸单位为米。对照计划的验收条件修正明显偏差。将根据参数计算的关系与工具实际回读的结果分开说明。",
     "",
     "交付",
-    "用生成的 artifactId 和导入步骤的 stepId 调用 sketchup_import_model。工具确认 loaded 后，说明已在左侧打开，简要列出外廓尺寸、主要部件和影响结果的推断。必要时用对应视图工具回读。导入失败时保留产物并提示重试导入。下载和保存状态以实际操作为准。",
+    "用生成的 artifactId 和导入步骤的 stepId 调用 sketchup_import_model。必要时用计划中的后续步骤验收最终产物。最后一步通过后系统会保存最终 GLB、视角和缩略图。收到 savedToNode 确认后才说明已保存。导入失败可重试导入，保存失败可重试保存。简要列出外廓尺寸、主要部件和影响结果的推断。",
 ].join("\n");
 
 function errorText(error: unknown) {
@@ -247,6 +245,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         const controller = new AbortController();
         const active = AbortSignal.any([signal, caller, controller.signal]);
         active.throwIfAborted();
+        if (currentTask?.snapshot()?.retrySave) throw new Error("请先重试保存已验收的 GLB。");
         const entry: SketchupTurn = { id: crypto.randomUUID(), prompt: text };
         if (textReferences.length) entry.textReferences = textReferences;
         const parts = createSketchupTurnParts();
@@ -255,11 +254,12 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         running.current = controller;
         let accepted = false;
         let task: SketchupTask | undefined;
+        const alreadyCompleted = currentTask?.snapshot();
         let modelText = "";
         let metrics: SketchupTurn["metrics"];
         let nextContext;
         setCompactNotice("");
-        setStatus(SKETCHUP_AGENT_PROCESSING);
+        setStatus("生成中");
         try {
             const turnReferences = retry ? draftReferences : draftReferences.map((attachment, index) => ({ ...attachment, id: `${entry.id}:${index + 1}` }));
             entry.attachments = turnReferences;
@@ -276,7 +276,11 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
             const threadId = history.activeId()!;
             task = tasks.current.get(threadId);
             if (!task) {
-                task = createSketchupTask(() => { if (!signal.aborted) renderTask(value => value + 1); });
+                task = createSketchupTask(() => { if (!signal.aborted) renderTask(value => value + 1); }, (file, active) => {
+                    const bridge = options.bridge.current;
+                    if (!bridge) throw new Error("查看器尚未准备好。");
+                    return bridge.saveArtifact(file, active);
+                });
                 tasks.current.set(threadId, task);
             }
             task.begin();
@@ -314,6 +318,11 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
                 const stopped = active.aborted;
                 const detail = errorText(error);
                 const busy = !stopped && isModelBusy(error);
+                if (task?.snapshot()?.done && task.snapshot() !== alreadyCompleted) {
+                    const summary = "最终 GLB 和视角已保存到节点。";
+                    await history.record({ ...entry, metrics, parts: parts.snapshot(stopped ? "stopped" : "failed"), result: { summary } }, "finish");
+                    return { text: summary };
+                }
                 await history.record({ ...entry, metrics, parts: parts.snapshot(stopped ? "stopped" : "failed"), error: stopped ? "任务已停止。" : busy ? `服务繁忙，请稍后重试（原始错误：${detail}）` : detail, ...(busy ? { retryable: true } : {}) }, "finish");
             }
             throw error;
@@ -343,14 +352,27 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         }
     }
 
+    async function retrySave() {
+        if (!currentTask?.snapshot()?.retrySave || !options.ready || running.current || signal.aborted) return;
+        const controller = new AbortController();
+        running.current = controller;
+        setStatus("正在保存到节点");
+        try { await currentTask.saveFinal(AbortSignal.any([signal, controller.signal])); }
+        catch { /* 保存状态由任务回执更新 */ }
+        finally {
+            running.current = null;
+            if (!signal.aborted) setStatus("");
+        }
+    }
+
     function sendDraft(draft: NonNullable<ReturnType<typeof snapshotDraft>>, caller: AbortSignal) {
         return start(draft.text, caller, draft.attachments, draft.selectedModel, draft.textReferences);
     }
 
     return {
-        task: currentTask?.snapshot(), retryImport,
+        task: currentTask?.snapshot(), retryImport, retrySave,
         continueTask() {
-            if (running.current || !currentTask?.snapshot()) return;
+            if (running.current || !currentTask?.snapshot() || currentTask.snapshot()?.retrySave) return;
             const draft = snapshotDraft();
             if (draft) void sendDraft(draft, signal).catch(() => {});
         },

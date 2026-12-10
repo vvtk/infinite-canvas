@@ -17,6 +17,7 @@ const dxf: AgentAttachment = { id: "upload:history", name: "cinema-seat-row.dxf"
 const skp: AgentAttachment = { ...dxf, id: "upload:reference", name: "seat.skp", storageKey: "reference" };
 
 function fixture(options: {
+    saveArtifact?: ViewerBridge["saveArtifact"];
     inspectCurrent?: ViewerBridge["inspectCurrent"];
     probeCurrent?: ViewerBridge["probeCurrent"];
     fail?: boolean;
@@ -26,7 +27,7 @@ function fixture(options: {
     saved?: ArrayBuffer;
     history?: ArrayBuffer;
 } = {}) {
-    const task = createSketchupTask(() => {});
+    const task = createSketchupTask(() => {}, options.saveArtifact);
     const attempts: { name: string; preset?: "top" }[] = [];
     const bytes = new ArrayBuffer(12);
     const generated: string[][] = [];
@@ -141,6 +142,39 @@ test("历史 DXF 可直接转换，导入失败后复用原产物并打开顶视
     assert.equal(generated.length, 1);
     assert.equal(task.snapshot()?.done, true);
     assert.throws(() => createSketchupTask(() => {}).artifact(artifactId), /当前任务/);
+});
+
+test("只在最终 GLB 验收后保存，失败或取消后复用同一产物", async () => {
+    const snapshots: File[] = [];
+    const { task, call, attempts, generated } = fixture({ saveArtifact: async (file, signal) => {
+        signal.throwIfAborted();
+        snapshots.push(file);
+        if (snapshots.length === 1) throw new Error("节点写入失败");
+    } });
+    const steps = [makeStep("初稿", "generate_glb"), makeStep("预览", "import_model"), makeStep("最终稿", "generate_glb"),
+        makeStep("最终导入", "import_model"), makeStep("验收", "analysis")];
+    assert.ok((await call("sketchup_plan", { goal: "生成并验收座面", steps })).ok);
+    for (const [build, importStep] of [[steps[0], steps[1]], [steps[2], steps[3]]]) {
+        const artifactId = getArtifactId(await call("sketchup_generate_glb", { stepId: build.id, name: build.id, parts: [part], assumptions: [] }));
+        assert.ok((await call("sketchup_import_model", { artifactId, stepId: importStep.id })).ok);
+        assert.equal(snapshots.length, 0);
+        assert.equal(task.snapshot()?.done, false);
+    }
+    const verified = await task.step("验收", "analysis", active, async () => ({ ok: true, result: { verified: true } }));
+    assert.equal(verified.ok, false);
+    assert.equal(task.snapshot()?.done, false);
+    assert.equal(task.snapshot()?.retrySave, true);
+    assert.match(task.snapshot()?.reason ?? "", /节点写入失败/);
+    assert.equal(snapshots[0].name, "最终稿.glb");
+    await assert.rejects(task.saveFinal(AbortSignal.abort(new Error("停止保存"))), /停止保存/);
+    assert.equal(snapshots.length, 1);
+    assert.equal(task.snapshot()?.retrySave, true);
+    assert.ok((await task.saveFinal(active)).ok);
+    assert.equal(task.snapshot()?.done, true);
+    assert.equal(task.snapshot()?.retrySave, undefined);
+    assert.equal(snapshots[1], snapshots[0]);
+    assert.equal(generated.length, 2);
+    assert.equal(attempts.length, 2);
 });
 
 test("纯文字任务可以直接从建模开始，停止转换不推进步骤或导入", async () => {

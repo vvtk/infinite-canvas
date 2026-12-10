@@ -2,7 +2,7 @@ import { Box, Download, FilePlus, PencilRuler, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useState } from "react";
 import type { CanvasNodeContentProps, CanvasNodeDefinition, NodeToolContribution } from "@infinite-canvas/plugin-sdk";
 import { imageNodeDefaultSize } from "@infinite-canvas/plugin-sdk/builtin";
-import { NodeAgentStatus } from "@infinite-canvas/plugin-sdk/ui/node-agent-status";
+import { NodeAgentStatus, useNodeAgentPreviewKey } from "@infinite-canvas/plugin-sdk/ui/node-agent-status";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { cadType, savedCad } from "./drawing";
 import { chooseDrawingImport, takeDrawingImport } from "./import-drawing";
@@ -13,8 +13,8 @@ import "../editor/editor.css";
 const Editor = lazy(() => import("../editor/editor"));
 
 function DrawingCard({ ctx }: CanvasNodeContentProps) {
-    const { images, scope, node, theme } = ctx;
-    const storageKey = node.metadata?.storageKey;
+    const { images, scope, theme } = ctx;
+    const storageKey = useNodeAgentPreviewKey(ctx);
     const [preview, setPreview] = useState<{ key: string; url: string }>();
     const url = preview?.key === storageKey ? preview?.url : undefined;
     useEffect(() => {

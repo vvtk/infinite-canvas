@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CanvasNodePanelProps } from "@infinite-canvas/plugin-sdk";
 import { canvasImportMedia } from "@infinite-canvas/plugin-sdk/builtin";
-import { useNodeAgentStatus } from "@infinite-canvas/plugin-sdk/ui/node-agent-status";
+import { savingNodeStatus, useNodeAgentStatus } from "@infinite-canvas/plugin-sdk/ui/node-agent-status";
 import { NodeAgentPanel, useInlineAgentRun } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
 import type { SavedView, ViewerAction } from "../session";
 import { takeModelImport } from "./model-import";
@@ -58,11 +58,12 @@ export default function ViewerPanel({ ctx, onClose, inline }: CanvasNodePanelPro
                         storageKey: thumbnail.storageKey,
                         mimeType: thumbnail.mimeType,
                     }, {
-                        keys: [action.view.slot], files: action.file ? [{ key: action.view.slot, file: action.file }] : [],
+                        signal, keys: [action.view.slot], files: action.file ? [{ key: action.view.slot, file: action.file }] : [],
                     });
                 } catch (error) {
+                    signal.throwIfAborted();
                     console.error("[sketchup-viewer] 保存节点失败", error);
-                    throw new Error("无法保存节点，请重试");
+                    throw error;
                 }
                 return;
             case "capture":
@@ -86,15 +87,18 @@ export default function ViewerPanel({ ctx, onClose, inline }: CanvasNodePanelPro
     const lastTurn = agent.turns.at(-1);
     const continuing = Boolean(agent.task && !agent.task.done);
     const step = agent.task?.steps.find(step => step.id === agent.task?.running);
-    const taskStatus = continuing && agent.task?.reason ? `${agent.task.paused ? "等待补充" : "任务暂停"} · ${agent.task.reason}` : "";
-    const taskError = queue.failure || agent.history.error || loadError || lastTurn?.error;
-    useNodeAgentStatus(ctx, agentStatus ? step?.title ?? "" : taskError || taskStatus, Boolean(agentStatus), Boolean(taskError && !agentStatus));
+    const taskStatus = continuing && agent.task?.reason ? `${agent.task.retrySave ? "保存未完成" : agent.task.paused ? "等待补充" : "任务暂停"} · ${agent.task.reason}` : "";
+    const taskError = agent.history.error || loadError || (agent.task?.done && lastTurn?.error === "任务已停止。" ? "" : queue.failure || lastTurn?.error);
+    const runningMessage = agent.task?.saving || agentStatus === savingNodeStatus ? savingNodeStatus : step?.title ?? "";
+    const idleMessage = agent.task?.retrySave ? taskStatus || taskError : taskError || taskStatus;
+    useNodeAgentStatus(ctx, agentStatus ? runningMessage : idleMessage, Boolean(agentStatus), Boolean(!agentStatus && (taskError || agent.task?.retrySave)));
     const stop = () => { queue.stop(); agent.stop(); };
     const panelAgent = { ...agent, status: agentStatus, stop };
     return <>
         {inline?.target && <NodeAgentPanel ctx={ctx} inline={inline} agent={agent} attachments={agent.references} remove={agent.removeReference}
             fileTypes="image/*,.dxf,.skp,.glb" running={Boolean(agentStatus)} canContinue={continuing}
-            canSend={Boolean(agent.selectedModel) && !busy && agent.history.canSend && !agent.history.saving}
+            canSend={!busy && (agent.task?.retrySave ? viewerReady : Boolean(agent.selectedModel) && agent.history.canSend && !agent.history.saving)}
+            retrySave={agent.task?.retrySave ? () => void agent.retrySave() : undefined}
             send={() => {
                 const draft = agent.snapshotDraft();
                 if (draft) queue.submit(draft, inline.activate);

@@ -23,22 +23,42 @@ export type TaskSnapshot = Plan & {
     reason?: string;
     paused?: boolean;
     retry?: ImportRetry;
+    retrySave?: boolean;
+    saving?: boolean;
     done: boolean;
 };
 
 type Result = TextAgentToolResult;
 function fail(error: string): Result { return { ok: false, error }; }
 
-export function createSketchupTask(onChange: () => void) {
+export function createSketchupTask(onChange: () => void, saveArtifact?: (file: File, signal: AbortSignal) => Promise<void>) {
     const artifacts = new Map<string, Artifact>();
     const receipts = new Map<string, ReturnType<typeof summarizeOutput>>();
     let state: TaskSnapshot | undefined;
-    let imported = false;
+    let imported: string | undefined;
     let pausedThisRun = false;
     const next = () => state?.steps.find(step => !Object.hasOwn(state!.completed, step.id));
     const publish = (updated: TaskSnapshot) => { state = updated; onChange(); };
 
+    async function saveFinal(signal: AbortSignal): Promise<Result> {
+        if (!state || !state.retrySave || state.saving || !imported || !saveArtifact) return fail("没有可保存的 GLB 产物。");
+        const file = artifacts.get(imported)!.file;
+        publish({ ...state, saving: true, reason: undefined });
+        try {
+            signal.throwIfAborted();
+            await saveArtifact(file, signal);
+        } catch (error) {
+            const reason = signal.aborted ? "任务已停止。" : `保存到节点失败：${error instanceof Error ? error.message : String(error)}`;
+            publish({ ...state, saving: false, reason });
+            signal.throwIfAborted();
+            return fail(reason);
+        }
+        publish({ ...state, saving: false, retrySave: undefined, done: true });
+        return { ok: true, result: { savedToNode: true } };
+    }
+
     return {
+        saveFinal,
         snapshot: () => state,
         blocked: () => pausedThisRun,
         begin() { pausedThisRun = false; },
@@ -54,6 +74,7 @@ export function createSketchupTask(onChange: () => void) {
             return progress + (available.length ? `\n本对话可用生成产物：${JSON.stringify(available)}` : "");
         },
         plan(input: Plan): Result {
+            if (state?.retrySave) return fail("最终 GLB 已验收，请重试保存到节点。");
             if (state?.running || pausedThisRun) return fail("当前步骤尚未结束，暂不能修改计划。");
             if (new Set(input.steps.map(step => step.id)).size !== input.steps.length) return fail("计划步骤 ID 不能重复。");
             const lastBuild = input.steps.findLastIndex(step => step.operation === "generate_glb" || step.operation === "convert_dxf_to_glb" || step.operation === "edit_materials" || step.operation === "merge_models");
@@ -66,15 +87,17 @@ export function createSketchupTask(onChange: () => void) {
                 return fail("修订计划时必须保留已完成步骤的顺序、内容和验收条件。");
             }
             if (!prior) {
-                imported = false;
+                imported = undefined;
                 receipts.clear();
             }
             const completed = prior?.completed ?? {};
-            publish({ ...input, completed, done: imported && Object.keys(completed).length === input.steps.length });
+            const complete = Boolean(imported) && Object.keys(completed).length === input.steps.length;
+            if (complete && saveArtifact) return fail("计划须保留待执行步骤，由最后一步触发保存。");
+            publish({ ...input, completed, done: complete });
             return { ok: true, result: { goal: input.goal, nextStepId: next()?.id ?? null } };
         },
         pause(reason: string): Result {
-            if (!state || state.done || state.running) return fail("当前没有可暂停的任务。");
+            if (!state || state.done || state.running || state.retrySave) return fail("当前没有可暂停的任务。");
             pausedThisRun = true;
             publish({ ...state, reason, paused: true });
             return { ok: true, result: { reason, nextStepId: next()?.id ?? null } };
@@ -92,6 +115,7 @@ export function createSketchupTask(onChange: () => void) {
         async step(stepId: string | undefined, operation: Operation, signal: AbortSignal, work: () => Promise<Result>, receipt?: string, artifactId?: string): Promise<Result> {
             signal.throwIfAborted();
             if (pausedThisRun) return fail("任务已暂停，请等待用户补充后再继续。");
+            if (state?.retrySave) return fail("最终 GLB 已验收，请重试保存到节点。");
             if (state?.running) return fail("请等待当前任务步骤执行完毕。");
             if (!stepId) return work();
             const current = next();
@@ -116,12 +140,18 @@ export function createSketchupTask(onChange: () => void) {
                 signal.throwIfAborted();
                 return result;
             }
-            if (operation === "import_model") imported = true;
+            if (operation === "import_model") imported = artifactId;
             receipts.set(stepId, summarizeOutput(result));
             const completed = { ...settled.completed, [stepId]: receipt ?? "工具执行成功" };
-            const done = Object.keys(completed).length === settled.steps.length && imported;
-            publish({ ...settled, completed, done });
-            return result;
+            const complete = Object.keys(completed).length === settled.steps.length && Boolean(imported);
+            const retrySave = complete && Boolean(saveArtifact);
+            publish({ ...settled, completed, done: complete && !retrySave, retrySave: retrySave || undefined });
+            if (!retrySave) return result;
+            const saved = await saveFinal(signal);
+            if (!saved.ok) return { ...saved, result: result.result };
+            const details = result.result;
+            return { ok: true, result: details && typeof details === "object" && !Array.isArray(details)
+                ? { ...details, savedToNode: true } : { result: details, savedToNode: true } };
         },
     };
 }

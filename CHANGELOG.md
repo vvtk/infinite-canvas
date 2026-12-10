@@ -4,6 +4,7 @@
 
 + [优化] CADCraft 与 SketchUp Agent 的生成进度、暂停和错误提示统一显示在画布节点内。
 + [新增] CADCraft Agent 默认将验收通过的最终 DXF 和缩略图保存到节点，并支持重试保存。
++ [新增] SketchUp Agent 在最终 GLB 完成验收后自动保存模型、视角与缩略图，并支持重试保存。
 + [新增] CAD Agent 可将上游 GLB 按前后左右或顶视图投影为可编辑的二维 DXF。
 + [修复] CAD Agent 可在同一张 DXF 中按原比例追加 GLB 视图，续做时保留已验收的视图，并可按部件名投影局部。
 + [新增] CAD Agent 可从 GLB 网格查找候选楼板标高，批量生成楼层剖切 DXF，并按图层导出 PNG。

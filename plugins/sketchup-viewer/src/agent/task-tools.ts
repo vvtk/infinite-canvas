@@ -20,7 +20,7 @@ export async function importArtifact(task: SketchupTask, bridge: ViewerBridge | 
     return task.step(stepId, "import_model", signal, async () => {
         const artifact = task.artifact(artifactId);
         if (!bridge) return { ok: false, error: "查看器尚未准备好。" };
-        const view = await bridge.importModel(artifact.file, signal, artifact.planar ? "top" : undefined);
+        const view = await bridge.importModel(artifact.file, signal, artifact.planar ? "top" : undefined, true);
         if (!view.model || !view.view) return { ok: false, error: "查看器未确认 GLB 加载完成。" };
         return { ok: true, result: { ...view, artifactId, loaded: true } };
     }, "查看器已加载 GLB", artifactId);

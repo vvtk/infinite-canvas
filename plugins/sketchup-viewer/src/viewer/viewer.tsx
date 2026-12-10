@@ -63,6 +63,7 @@ export function Viewer({ ctx, request, scope, agent, bridgeRef, onReadyChange, i
     const [replacement, setReplacement] = useState<File | null>(null);
     const [source, setSource] = useState<Source | null>(null);
     const activeSource = useRef<Source | null>(null);
+    const stagedArtifact = useRef<File | null>(null);
     const previousSource = useRef<Source | null>(null);
     const busyLock = useRef(false);
     const focusToggle = useRef(false);
@@ -128,12 +129,16 @@ export function Viewer({ ctx, request, scope, agent, bridgeRef, onReadyChange, i
         const slot = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
         await show(file, { slot, name: file.name }, undefined, false, signal, preset);
     }
-    async function save() {
+    async function save(caller?: AbortSignal) {
         const current = viewport.current;
-        const signal = session.current;
+        const source = activeSource.current;
+        const owner = session.current;
+        const signal = caller && owner ? AbortSignal.any([caller, owner]) : owner;
         if (!source || !current || !signal) throw new Error("无法保存当前视角，请重试");
         signal.throwIfAborted();
+        const display = current.getState().display;
         const { image, camera } = await current.capture();
+        signal.throwIfAborted();
         await request({ action: "save", view: { name: source.name, slot: source.slot, camera, display }, image, file: source.pending ? source.original : undefined }, signal);
         activeSource.current = { ...source, pending: false };
         setSource(activeSource.current);
@@ -150,7 +155,8 @@ export function Viewer({ ctx, request, scope, agent, bridgeRef, onReadyChange, i
     }
     async function closeViewer() {
         if (busyLock.current || agent.status || scope.aborted) return;
-        if (needsSave) { try { await run("正在保存节点…", save, "模型与视角已保存到节点"); } catch { return; } }
+        const source = activeSource.current;
+        if (needsSave && !(source?.pending && source.original === stagedArtifact.current)) { try { await run("正在保存节点…", save, "模型与视角已保存到节点"); } catch { return; } }
         if (!scope.aborted) await request({ action: "close" }, scope);
     }
     function openModel(file: File) { void run("正在加载模型…", async () => { await showNewFile(file); onReadyChange(true); }).catch(() => {}); }
@@ -221,13 +227,21 @@ export function Viewer({ ctx, request, scope, agent, bridgeRef, onReadyChange, i
                     throw new Error(`无法读取「${model.name}」：${error instanceof Error ? error.message : String(error)}`);
                 }
             },
-            async importModel(file, signal, preset) {
+            async importModel(file, signal, preset, staged) {
                 signal.throwIfAborted();
                 if (busyLock.current) throw new Error("查看器正在执行其他操作");
                 const active = AbortSignal.any([signal, session.current!]);
-                await run("Agent 正在导入模型…", () => showNewFile(file, active, preset));
+                await run("Agent 正在导入模型…", async () => {
+                    await showNewFile(file, active, preset);
+                    stagedArtifact.current = staged ? file : null;
+                });
                 signal.throwIfAborted();
                 return getState();
+            },
+            async saveArtifact(file, signal) {
+                signal.throwIfAborted();
+                if (activeSource.current?.original !== file) throw new Error("当前查看器中的模型不是本任务的最终 GLB。");
+                await run("正在保存到节点", () => save(signal), "模型与视角已保存到节点");
             },
             async setView(input, signal) {
                 signal.throwIfAborted();

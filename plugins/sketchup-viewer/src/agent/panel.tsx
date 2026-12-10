@@ -99,7 +99,8 @@ export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClos
                 {agent.task.reason && <p className="m-0 wrap-anywhere text-muted-foreground" role="status">{agent.task.reason}</p>}
                 {!busy && !agent.task.done && <div className="flex flex-wrap gap-2">
                     {agent.task.retry && <Button type="button" size="xs" variant="outline" disabled={!ready || agent.history.saving} onClick={() => void agent.retryImport()}>重试导入</Button>}
-                    {(agent.task.reason || agent.task.retry) && <Button type="button" size="xs" variant="ghost" disabled={!ready || !agent.history.canSend || agent.history.saving} onClick={agent.continueTask}>继续任务</Button>}
+                    {agent.task.retrySave && <Button type="button" size="xs" variant="outline" disabled={!ready} onClick={() => void agent.retrySave()}>重试保存</Button>}
+                    {!agent.task.retrySave && (agent.task.reason || agent.task.retry) && <Button type="button" size="xs" variant="ghost" disabled={!ready || !agent.history.canSend || agent.history.saving} onClick={agent.continueTask}>继续任务</Button>}
                 </div>}
             </CollapsibleContent>
         </Collapsible>}
@@ -135,13 +136,13 @@ export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClos
             <AgentUsageBar showMissing theme={theme} usage={agent.usage} outputTokensPerSecond={agent.outputTokensPerSecond} contextTokens={agent.contextTokens} contextWindow={agent.contextWindow} />
             <AgentComposer theme={theme} onDragOver={event => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }} onDrop={event => { if (!event.dataTransfer.files.length) return; event.preventDefault(); referenceInput(Array.from(event.dataTransfer.files)); }} onPaste={event => { const files = Array.from(event.clipboardData.files); if (!files.length) return; event.preventDefault(); referenceInput(files); }}>
                 {agent.references.length > 0 && <div className="mb-2 flex max-h-24 flex-wrap items-center gap-2 overflow-y-auto p-1">{agent.references.map(reference => <AttachmentCard key={`${threadId ?? ""}:${reference.id}`} attachment={reference} images={agent.images} readAttachmentFile={agent.readAttachmentFile} signal={agent.signal} onRemove={() => agent.removeReference(reference)} />)}</div>}
-                <NodeAgentPrompt Input={PromptInput} references={agent.promptReferences} signal={agent.signal} readOnly={busy || agent.history.saving} value={agent.prompt} onChange={agent.setPrompt} onSend={() => { if (ready && !busy && !agent.history.saving && agent.history.canSend) agent.submit(); }} />
+                <NodeAgentPrompt Input={PromptInput} references={agent.promptReferences} signal={agent.signal} readOnly={busy || agent.history.saving} value={agent.prompt} onChange={agent.setPrompt} onSend={() => { if (ready && !busy && !agent.history.saving && agent.history.canSend && !agent.task?.retrySave) agent.submit(); }} />
                 <div className={agentComposerToolbar}>
                     <input ref={picker} type="file" accept="image/*,.dxf,.skp,.glb" multiple hidden onChange={event => { referenceInput(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
                     <Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label="添加附件" title="添加图片、DXF、SKP 或 GLB 附件" disabled={uploadDisabled} onClick={() => picker.current?.click()}><Upload className="size-4" /></Button>
                     <AgentModelSettingsPopover key={open ? agent.selectedModel : null} settings={agent.settings} theme={theme} open={open} busy={busy || agent.history.saving || agent.settingsSaving} canCompact={agent.canCompact} settingsError={agent.settingsError} compactDisabledReason="至少需要三轮有效对话，且聊天记录可用。" update={patch => void agent.updateSettings(patch)} onCompact={() => void agent.compact()}>{agent.model && <PopoverClose asChild><Button variant="ghost" size="sm" disabled={busy || agent.settingsSaving} onClick={() => agent.setModel("")}>跟随画布文本模型</Button></PopoverClose>}</AgentModelSettingsPopover>
                     <div className="min-w-0 flex-1"><ModelPickerControl className={agentComposerModel} disabled={busy || agent.settingsSaving} value={agent.selectedModel} onChange={agent.setModel} options={[...modelOptions.keys()]} label={value => modelOptions.get(value)?.name ?? value} description={value => modelOptions.get(value)?.description ?? ""} /></div>
-                    <AgentSend running={busy} disabled={!busy && (agent.history.saving || agent.settingsSaving || (!ready || !agent.history.canSend || !agent.prompt.trim()))} onClick={busy ? agent.stop : agent.submit} />
+                    <AgentSend running={busy} disabled={!busy && (agent.history.saving || agent.settingsSaving || (!ready || !agent.history.canSend || agent.task?.retrySave || !agent.prompt.trim()))} onClick={busy ? agent.stop : agent.submit} />
                 </div>
             </AgentComposer>
         </div>}

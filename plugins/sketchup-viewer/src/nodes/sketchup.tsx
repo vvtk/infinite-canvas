@@ -1,7 +1,7 @@
 import { Box } from "lucide-react";
 import type { CanvasNodeContentProps, CanvasNodeDefinition } from "@infinite-canvas/plugin-sdk";
 import { imageNodeDefaultSize } from "@infinite-canvas/plugin-sdk/builtin";
-import { NodeAgentStatus } from "@infinite-canvas/plugin-sdk/ui/node-agent-status";
+import { NodeAgentStatus, useNodeAgentPreviewKey } from "@infinite-canvas/plugin-sdk/ui/node-agent-status";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { lazy, Suspense, useEffect, useState } from "react";
 import type { SavedView } from "../session";
@@ -12,7 +12,8 @@ const ViewerPanel = lazy(() => import("./viewer-panel"));
 function SketchUpContent({ ctx }: CanvasNodeContentProps) {
     const { images, node, scope } = ctx;
     const view = node.metadata?.sketchupView as SavedView | undefined;
-    const storageKey = node.metadata?.mediaKind === "image" ? node.metadata.storageKey : undefined;
+    const previewKey = useNodeAgentPreviewKey(ctx);
+    const storageKey = node.metadata?.mediaKind === "image" ? previewKey : undefined;
     const [preview, setPreview] = useState<{ key: string; url: string } | null>(null);
     const previewUrl = preview?.key === storageKey ? preview?.url : undefined;
 

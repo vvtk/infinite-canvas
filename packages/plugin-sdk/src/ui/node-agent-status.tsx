@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useSyncExternalStore } from "react";
 import type { CanvasNodeContext } from "../types";
 
-type Activity = { text: string; running: boolean; error: boolean; owner: AbortSignal };
+type Activity = { text: string; running: boolean; error: boolean; owner: AbortSignal; previewKey?: string };
 const activities = new Map<string, Activity>();
 const changes = new EventTarget();
 const nodeKey = (ctx: CanvasNodeContext) => JSON.stringify([ctx.scope.projectId, ctx.node.id]);
@@ -10,6 +10,7 @@ export const savingNodeStatus = "正在保存到节点";
 export function useNodeAgentStatus(ctx: CanvasNodeContext, text: string, running: boolean, error = false) {
     const key = nodeKey(ctx);
     const { signal } = ctx.scope;
+    const storageKey = ctx.node.metadata?.storageKey;
     useLayoutEffect(() => {
         const clear = () => {
             if (activities.get(key)?.owner !== signal) return;
@@ -21,14 +22,18 @@ export function useNodeAgentStatus(ctx: CanvasNodeContext, text: string, running
     }, [key, signal]);
     useLayoutEffect(() => {
         if (signal.aborted) return;
-        if (text || running) activities.set(key, { text: text || "生成中", running, error, owner: signal });
-        else if (activities.get(key)?.owner === signal) activities.delete(key);
+        const current = activities.get(key);
+        if (text || running) {
+            // 写入回执前一直用已保存的预览。
+            const previewKey = current?.owner === signal ? current.previewKey : storageKey;
+            activities.set(key, { text: text || "生成中", running, error, owner: signal, previewKey });
+        } else if (current?.owner === signal) activities.delete(key);
         else return;
         changes.dispatchEvent(new Event(key));
-    }, [key, signal, text, running, error]);
+    }, [key, signal, text, running, error, storageKey]);
 }
 
-export function NodeAgentStatus({ ctx }: { ctx: CanvasNodeContext }) {
+function useNodeAgentActivity(ctx: CanvasNodeContext) {
     const key = nodeKey(ctx);
     const store = useMemo(() => ({
         subscribe(listener: () => void) {
@@ -37,7 +42,16 @@ export function NodeAgentStatus({ ctx }: { ctx: CanvasNodeContext }) {
         },
         snapshot: () => activities.get(key),
     }), [key]);
-    const activity = useSyncExternalStore(store.subscribe, store.snapshot);
+    return useSyncExternalStore(store.subscribe, store.snapshot);
+}
+
+export function useNodeAgentPreviewKey(ctx: CanvasNodeContext) {
+    const activity = useNodeAgentActivity(ctx);
+    return activity ? activity.previewKey : ctx.node.metadata?.storageKey;
+}
+
+export function NodeAgentStatus({ ctx }: { ctx: CanvasNodeContext }) {
+    const activity = useNodeAgentActivity(ctx);
     if (!activity) return null;
     const { text, running, error } = activity;
     const { theme } = ctx;

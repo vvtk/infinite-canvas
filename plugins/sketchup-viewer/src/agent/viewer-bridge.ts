@@ -14,7 +14,8 @@ export type ViewerBridge = {
     inspectCurrent(target: InspectionTarget | undefined, signal: AbortSignal): Promise<{ name: string } & ReturnType<typeof inspectLoadedModel>>;
     probeCurrent(segments: ProbeSegment[], signal: AbortSignal): Promise<{ name: string } & ReturnType<typeof probeGeometry>>;
     readGlb(source: "current" | "previous", signal: AbortSignal): Promise<{ name: string; bytes: ArrayBuffer }>;
-    importModel(file: File, signal: AbortSignal, preset?: "top"): Promise<ViewerState>;
+    importModel(file: File, signal: AbortSignal, preset?: "top", staged?: boolean): Promise<ViewerState>;
+    saveArtifact(file: File, signal: AbortSignal): Promise<void>;
     setView(input: {
         preset?: "front" | "back" | "left" | "right" | "top" | "fit";
         tool?: Tool;
