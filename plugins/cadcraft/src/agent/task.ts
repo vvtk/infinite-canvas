@@ -33,7 +33,7 @@ const stepCheck = z.discriminatedUnion("kind", [
 ]);
 const planInput = z.object({
     steps: z.array(z.object({ id: label, title: label, goal: label, checks: z.array(stepCheck).nonempty() }).strict()).nonempty(),
-    delivery,
+    delivery: delivery.default("saved"),
 }).strict();
 const targetSize = z.number().finite().positive().optional();
 const placement = z.object({
@@ -55,7 +55,7 @@ const clipEdges = z.object({ edgeSetId: label, boundsM: boundsInput }).strict();
 const projectEdges = z.object({ edgeSetId: label, view: projectionView }).strict();
 const modelProjection = extractEdges.extend({ view: projectionView, boundsM: boundsInput.optional() });
 const projectCandidate = z.object({
-    kind: z.literal("project_glb"), name: label.optional(), delivery,
+    kind: z.literal("project_glb"), name: label.optional(), delivery: delivery.default("saved"),
     mode: z.enum(["new", "append"]).optional(), layer: label.optional(),
 }).strict();
 const elevation = z.number().finite();
@@ -65,14 +65,14 @@ const pngInput = z.object({ layer: label.optional(), includeLayers: z.array(labe
 const downloadInput = z.object({ artifactIds: z.array(label).nonempty() }).strict();
 const safeFileStem = (name: string) => name.replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").trim().replace(/[. ]+$/g, "") || "图纸";
 const proposal = z.object({ stepId: label.optional(), baseRevision: revisionNumber.optional(), candidate: z.union([
-    z.object({ kind: z.literal("new"), name: z.string().trim().min(1), units: z.enum(["unitless", "mm", "cm", "m", "in", "ft"]), ...drawingOperations, delivery: z.enum(["draft", "saved"]) }).strict(),
+    z.object({ kind: z.literal("new"), name: z.string().trim().min(1), units: z.enum(["unitless", "mm", "cm", "m", "in", "ft"]), ...drawingOperations, delivery: delivery.default("saved") }).strict(),
     projectCandidate.extend(modelProjection.shape),
     projectCandidate.extend({ projectionId: label }),
     z.object({
-        kind: z.literal("section_glb"), attachmentId: label, name: label.optional(), delivery,
+        kind: z.literal("section_glb"), attachmentId: label, name: label.optional(), delivery: delivery.default("saved"),
         mode: z.enum(["new", "append"]), cuts: z.array(sectionCut).nonempty(), furniture: sectionFurniture.optional(),
     }).strict(),
-    z.object({ kind: z.literal("patch"), hunks: z.array(hunk).nonempty(), renameLayer: rename.nullable(), delivery }).strict(),
+    z.object({ kind: z.literal("patch"), hunks: z.array(hunk).nonempty(), renameLayer: rename.nullable(), delivery: delivery.default("saved") }).strict(),
     z.object({ kind: z.literal("append"), ...drawingOperations }).strict(),
     z.object({ kind: z.literal("current"), delivery: z.enum(["downloaded", "saved"]) }).strict(),
 ]) }).strict();
@@ -98,7 +98,7 @@ const system = `你是 CADCraft 专属 Agent。只在当前节点新建、修改
 采用 2D AutoCAD 施工图风格。线条干净、笔直、无扭曲，
 以黑白线稿表现，省略出图时间和设计单位名称。
 只有本轮任务明确要求新建、修改、保存或下载时才提交候选文件。单独保存或下载当前图纸用 current。缺少关键尺寸时先询问。只读问题直接回答。
-新建 DXF 校验通过后直接载入浏览器编辑器。新建默认用 draft，只有明确要求保存到节点时才用 saved。修改图纸默认用 draft，明确要求下载 DXF 或保存到节点时分别用 downloaded 或 saved。
+新建和修改 DXF 校验通过后默认用 saved 自动保存到当前节点，包括多步计划的最终图纸。只有用户明确要求仅保留草稿时用 draft，仅下载 DXF 时用 downloaded。
 需要多个相互依赖的绘图成果时，先用 cad_plan 提交顺序、每步产物和可计算的验收项。已有计划时，先从 cad_inspect 获取当前步骤和 revision，只提交该 stepId 与 baseRevision；失败则修正当前候选，通过则按新版本继续。绘图配方新图首步用 new，后续可用 append 向已验收 DXF 追加配方；修改已有几何用 patch，按当前版本重新读原文。每步通过后会在编辑器打开草稿，若用户还要求交付图片，先完成所需图片的渲染和下载，再调用 cad_finish_plan 完成 DXF 复验和交付。缺少关键尺寸或定位依据时，已有计划则用 cad_pause 说明缺项，等待用户补充。续做时只有确实补充了缺失依据才用 cad_plan 修订尚未通过的步骤，保留已通过的步骤和交付方式。单步候选通过后，完成用户要求的图片工具调用，再结束本轮。简述候选图纸的实际变化，宿主会追加交付回执。不要声称已保存或下载。工具返回的 loaded 是 CADCraft 试开后对当前空间的统计。文字实体数量不能证明字形可见，也不能用来推断未显示的原因。仅在有文件或回读依据时说明具体修改。
 
 ## CADCraft 绘图说明
@@ -126,6 +126,7 @@ export type CadTaskProgress = {
     steps: { id: string; title: string }[];
     completed: number;
     reason?: string;
+    retrySave?: boolean;
 };
 type ModelProjection = Omit<z.infer<typeof modelProjection>, "attachmentId"> & { source: string };
 type ProjectionSegments = Awaited<ReturnType<typeof import("./inspect-model").projectGlb>>;
@@ -159,6 +160,7 @@ export type CadTaskState = {
     pngArtifacts?: Map<string, PngArtifact>;
     materials?: Map<number, Awaited<ReturnType<MaterialLibrary["getDxf"]>>>;
     finalized?: boolean;
+    pendingSave?: { file: CadFile; summary: string; checks: string };
     sources?: Record<string, Geometry>;
     measurements?: ReturnType<typeof verifyGeometry>;
     summary?: string;
@@ -313,7 +315,8 @@ export async function runCadTask(
     const validationError = (error: unknown) => error instanceof GeometryMismatch ? { result: { ...error.measurement } } : {};
     const progress = (status: CadTaskProgress["status"], reason?: string) => {
         if (!state.plan) return;
-        runtime.onProgress?.({ status, completed: state.completed, steps: state.plan.steps.map(({ id, title }) => ({ id, title })), reason });
+        runtime.onProgress?.({ status, completed: state.completed, steps: state.plan.steps.map(({ id, title }) => ({ id, title })), reason,
+            ...(status === "delivery" && state.plan.delivery === "saved" ? { retrySave: true } : {}) });
     };
     const pause = (reason: string): CadAgentResult => {
         progress(state.finalized ? "delivery" : "paused", reason);
@@ -324,17 +327,31 @@ export async function runCadTask(
         return { status: mode, summary: [summary, checks, readback, receipts[mode]].filter(Boolean).join("\n") };
     };
     const deliverPlan = async (summary: string) => {
-        runtime.onStatus?.("正在交付 DXF");
         const mode = state.plan!.delivery;
+        runtime.onStatus?.(mode === "saved" ? "正在保存到节点" : "正在交付 DXF");
         const objects = [...new Set(state.measurements?.map(item => item.object))];
         const measured = objects.length ? `\n已实测几何：${objects.join("、")}。` : "";
         await runtime.deliverDraft(state.file!, mode, signal);
         runtime.onProgress?.(null);
         return receipt(mode, summary, `已通过 ${state.completed} 步的 DXF 结构、验收项和 CADCraft 试开校验。${measured}`, state.loaded!);
     };
+    const saveCandidate = async (candidate: CadCandidate, summary: string, checks: string) => {
+        runtime.onStatus?.("正在保存到节点");
+        await candidate.deliver("saved", signal);
+        state.pendingSave = undefined;
+        runtime.onProgress?.(null);
+        return receipt("saved", summary, checks, candidate.loaded);
+    };
     progress("running");
     runtime.onStatus?.("正在分析图纸");
     try {
+        if (state.pendingSave) {
+            const { file, summary, checks } = state.pendingSave;
+            runtime.onStatus?.("正在保存到节点");
+            const candidate = await runtime.prepare(file, signal);
+            try { return await saveCandidate(candidate, summary, checks); }
+            finally { candidate.dispose(); }
+        }
         if (state.finalized) return await deliverPlan(state.summary ?? "");
         const output = await runtime.runAgent({
             ...input, system, signal,
@@ -975,11 +992,22 @@ export async function runCadTask(
             if (!summary) throw new Error("CAD Agent 未返回答复，请重试。");
             return { status: "answered", summary };
         }
-        const { candidate, delivery: mode, checks } = accepted;
+        const { candidate, file: acceptedFile, delivery: mode, checks } = accepted;
+        if (mode === "saved") {
+            const summary = output.text.trim();
+            state.pendingSave = { file: acceptedFile, summary, checks };
+            return await saveCandidate(candidate, summary, checks);
+        }
         runtime.onStatus?.("正在交付 DXF");
         await candidate.deliver(mode, signal);
         return receipt(mode, output.text.trim(), checks, candidate.loaded);
     } catch (error) {
+        if (state.pendingSave) {
+            const reason = signal.aborted ? "任务已停止。" : errorText(error);
+            runtime.onProgress?.({ status: "delivery", completed: 0, steps: [], reason, retrySave: true });
+            signal.throwIfAborted();
+            return { status: "answered", summary: `DXF 已验收，保存未完成。${reason}` };
+        }
         if (!state.plan) throw error;
         if (signal.aborted) {
             progress(state.finalized ? "delivery" : "paused", "任务已停止。");

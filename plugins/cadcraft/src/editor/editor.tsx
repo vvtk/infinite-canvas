@@ -2,7 +2,7 @@ import { Download, FilePlus, ImagePlus, LoaderCircle, PanelLeft, PanelRightOpen,
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CanvasNodePanelProps } from "@infinite-canvas/plugin-sdk";
 import { canvasImportMedia } from "@infinite-canvas/plugin-sdk/builtin";
-import { useNodeAgentStatus } from "@infinite-canvas/plugin-sdk/ui/node-agent-status";
+import { savingNodeStatus, useNodeAgentStatus } from "@infinite-canvas/plugin-sdk/ui/node-agent-status";
 import { NodeAgentPanel, useInlineAgentRun } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@infinite-canvas/plugin-sdk/ui/alert-dialog";
@@ -77,12 +77,17 @@ export default function Editor({ ctx, onClose, inline }: CanvasNodePanelProps) {
     const lastTurn = agent.turns.at(-1);
     const taskProgress = agent.taskProgress;
     const stepTitle = taskProgress?.status === "running" ? taskProgress.steps[taskProgress.completed]?.title : undefined;
-    const taskStatus = taskProgress ? `${taskProgress.status === "delivery" ? "等待交付" : "任务暂停"}${taskProgress.reason ? ` · ${taskProgress.reason}` : ""}` : "";
+    const taskStatus = taskProgress ? `${taskProgress.retrySave ? "保存未完成" : taskProgress.status === "delivery" ? "等待交付" : "任务暂停"}${taskProgress.reason ? ` · ${taskProgress.reason}` : ""}` : "";
     const taskError = queue.failure || agent.history.error || loadError || lastTurn?.error;
-    useNodeAgentStatus(ctx, agentStatus ? stepTitle ?? "" : taskError || taskStatus, Boolean(agentStatus), Boolean(taskError && !agentStatus));
+    const runningMessage = agentStatus === savingNodeStatus ? savingNodeStatus : stepTitle ?? "";
+    useNodeAgentStatus(ctx, agentStatus ? runningMessage : taskError || taskStatus, Boolean(agentStatus), Boolean(!agentStatus && (taskError || taskProgress?.retrySave)));
     const stop = () => { queue.stop(); agent.stop(); };
     const panelAgent = { ...agent, status: agentStatus, stop };
     const active = !inline || inline.active;
+    const submitInline = () => {
+        const draft = agent.snapshotDraft();
+        if (draft && inline) queue.submit(draft, inline.activate);
+    };
     useEffect(() => {
         if (inline?.visible || agent.status === "正在读取图纸") setAgentOpen(true);
     }, [agent.status, inline?.visible]);
@@ -333,11 +338,8 @@ export default function Editor({ ctx, onClose, inline }: CanvasNodePanelProps) {
     return <>
         {inline?.target && <NodeAgentPanel ctx={ctx} inline={inline} agent={agent} attachments={agent.attachments} remove={agent.removeAttachment}
             fileTypes="image/*" running={Boolean(agentStatus)} canContinue={Boolean(agent.taskProgress)}
-            canSend={Boolean(agent.selectedModel) && !busy && !confirm && agent.history.canSend && !agent.history.saving}
-            send={() => {
-                const draft = agent.snapshotDraft();
-                if (draft) queue.submit(draft, inline.activate);
-            }} stop={stop} />}
+            canSend={Boolean(agent.selectedModel || taskProgress?.retrySave) && !busy && !confirm && agent.history.canSend && !agent.history.saving}
+            retrySave={taskProgress?.retrySave ? submitInline : undefined} send={submitInline} stop={stop} />}
         {active && <div className="flex h-full min-h-0 flex-col" style={{ background: ctx.theme.canvas.background, color: ctx.theme.node.text }}
         onKeyDown={event => { if (event.key === "Escape" && !event.defaultPrevented && !confirm) { event.preventDefault(); (inline?.minimize ?? close)(); } }}>
         <header className="cadcraft-editor-header" style={{ background: ctx.theme.node.panel, borderColor: ctx.theme.node.stroke }}>

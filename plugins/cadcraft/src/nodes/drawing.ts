@@ -40,6 +40,6 @@ export async function saveDrawing(ctx: StorageContext, request: CadRequest, file
     // 新槽位上传新文件，旧槽位仍供画布撤销使用。
     const slot = `drawing-${crypto.randomUUID()}`;
     await ctx.updateMetadata({ cadSlot: slot, cadName: file.name, mediaKind: "image", storageKey: thumbnail.storageKey, mimeType: thumbnail.mimeType }, {
-        keys: [slot], files: [{ key: slot, file: new Blob([file.bytes], { type: mime.dxf }) }],
+        signal, keys: [slot], files: [{ key: slot, file: new Blob([file.bytes], { type: mime.dxf }) }],
     });
 }

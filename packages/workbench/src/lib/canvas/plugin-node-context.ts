@@ -22,7 +22,8 @@ export function buildNodeContext(host: CanvasPluginHost, node: CanvasNodeData, t
         setExpanded: (expanded) => { canvas.signal.throwIfAborted(); host.setExpanded(node.id, expanded); },
         async updateMetadata(patch, attachments) {
             if (!attachments) return canvas.transact([{ type: "update_node", id: node.id, metadata: patch }]);
-            const signal = canvas.signal;
+            const signal = attachments.signal ? AbortSignal.any([canvas.signal, attachments.signal]) : canvas.signal;
+            signal.throwIfAborted();
             const previous = new Map(canvas.getNodes().find(item => item.id === node.id)?.metadata?.attachments?.map(file => [file.slot, file.storageKey]));
             const files = new Map(attachments.files.map(file => [file.key, file.file]));
             const slots: { slot: string; storageKey: string }[] = [];

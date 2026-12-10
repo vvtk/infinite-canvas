@@ -209,7 +209,7 @@ export type CanvasNodeContext = {
     isGenerating: boolean;
     expanded: boolean;
     setExpanded(expanded: boolean): void;
-    updateMetadata: (patch: CanvasNodeMetadata, attachments?: { keys: readonly string[]; files: readonly PluginProjectDataFile[] }) => Promise<CanvasSnapshot>;
+    updateMetadata: (patch: CanvasNodeMetadata, attachments?: { keys: readonly string[]; files: readonly PluginProjectDataFile[]; signal?: AbortSignal }) => Promise<CanvasSnapshot>;
     updateNode: (patch: Partial<Pick<CanvasNodeData, "title" | "width" | "height">>) => Promise<CanvasSnapshot>;
     // 图访问
     getSnapshot: () => CanvasSnapshot;

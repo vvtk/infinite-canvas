@@ -144,7 +144,7 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
             {(agent.referenceError || agent.uploading) && <p role="status" className="mb-2 text-xs" style={{ color: theme.node.muted }}>{agent.uploading ? "正在添加图片…" : agent.referenceError}</p>}
             {agent.taskProgress && agent.taskProgress.status !== "running" && !busy && <div className="mb-2 flex gap-1">
                 <Button type="button" size="xs" variant="outline" onClick={agent.continueTask} disabled={!ready || !agent.history.canSend || agent.history.saving || agent.uploading}>
-                    {agent.taskProgress.status === "delivery" ? "重试交付" : "继续任务"}
+                    {agent.taskProgress.retrySave ? "重试保存" : agent.taskProgress.status === "delivery" ? "重试交付" : "继续任务"}
                 </Button>
                 <Button type="button" size="xs" variant="ghost" onClick={agent.invalidateTask}>结束任务</Button>
             </div>}

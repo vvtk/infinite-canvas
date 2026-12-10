@@ -120,7 +120,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         if (!options.ready) throw new Error("CADCraft 图纸尚未就绪");
         if (running.current || savingSettings.current || uploading || !options.canStart()) throw new Error("CADCraft 有正在执行的任务");
         if (!history.canWrite()) throw new Error("CAD 聊天记录暂时不可用");
-        if (!resume && task.current?.state.plan) throw new Error("请先继续或结束当前 CAD 任务。");
+        if (!resume && (task.current?.state.plan || task.current?.state.pendingSave)) throw new Error("请先继续或结束当前 CAD 任务。");
         if (resume && !task.current) return { status: "answered" as const, summary: "当前 CAD 任务已失效。" };
         const controller = new AbortController();
         const active = AbortSignal.any([signal, caller, controller.signal]);
@@ -146,7 +146,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         try {
             if (!await history.record(entry, "submit")) throw new Error("CAD 消息尚未保存");
             accepted = true;
-            if (!delegated) setPrompt("");
+            if (!delegated && !currentTask?.state.pendingSave && !currentTask?.state.finalized) setPrompt("");
             const sentIds = new Set(draft.attachments.map(item => item.id));
             setUploads(list => list.filter(item => !sentIds.has(item.id)));
             setHiddenUpstream(current => markAgentAttachments(current, draft.attachments.filter(item => item.source === "upstream"), "sent"));
@@ -191,7 +191,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
                 onStatus: setStatus,
                 onProgress: progress => { if (!signal.aborted && task.current === attempt) setTaskProgress(progress); },
             }, active, attempt.state);
-            if (result.status !== "answered" || !attempt.state.plan) invalidateTask();
+            if (result.status !== "answered" || (!attempt.state.plan && !attempt.state.pendingSave)) invalidateTask();
             if (!signal.aborted) {
                 parts.finish(result.summary, modelText);
                 const saved = await history.record({ ...entry, result, metrics, parts: parts.snapshot("failed") }, "finish", nextContext);
@@ -202,7 +202,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             return result;
         } catch (error) {
             if (currentTask && task.current === currentTask) {
-                if (!currentTask.state.plan || signal.aborted) invalidateTask();
+                if ((!currentTask.state.plan && !currentTask.state.pendingSave) || signal.aborted) invalidateTask();
                 else if (!active.aborted) {
                     try { currentTask.session.assertCurrent?.(signal); }
                     catch { invalidateTask(); }
@@ -225,9 +225,12 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     }
 
     function snapshotDraft(input = prompt) {
+        if (task.current?.state.pendingSave || task.current?.state.finalized) {
+            return { text: "", attachments: [], textReferences: [], resume: true, selectedModel };
+        }
         const resume = Boolean(task.current?.state.plan);
         try {
-            const draft = resolveAgentPrompt(resume && task.current?.state.finalized ? "" : input.trim(), promptSources, attachments, textReferences, id => ctx.getNode(id)?.title);
+            const draft = resolveAgentPrompt(input.trim(), promptSources, attachments, textReferences, id => ctx.getNode(id)?.title);
             return { ...draft, resume, selectedModel };
         } catch (error) {
             setReferenceError(errorText(error));
@@ -284,7 +287,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         history, status, liveTurn, attachments, textReferences, usage, outputTokensPerSecond: latestMetrics?.outputTokensPerSecond, contextTokens: storedContext?.tokens, contextWindow, uploading, referenceError, taskProgress, invalidateTask,
         images: ctx.images, readAttachmentFile: ctx.plugin.files.read, signal,
         async selectChat(id: string | null) {
-            if (running.current || uploading || task.current?.state.plan || !await history.select(id)) return false;
+            if (running.current || uploading || (task.current?.state.plan || task.current?.state.pendingSave) || !await history.select(id)) return false;
             setPrompt("");
             setUploads([]);
             setHiddenUpstream(new Map());
@@ -297,12 +300,12 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         isRunning: () => Boolean(running.current),
         stop: () => running.current?.abort(new Error("用户停止了 CAD 任务")),
         continueTask() {
-            if (running.current || !task.current?.state.plan || uploading || !ready || !history.canSend || !history.canWrite() || !options.canStart() || signal.aborted) return;
+            if (running.current || (!task.current?.state.plan && !task.current?.state.pendingSave) || uploading || !ready || !history.canSend || !history.canWrite() || !options.canStart() || signal.aborted) return;
             const draft = snapshotDraft();
             if (draft) void start(draft.text, false, signal, true, draft).catch(() => {});
         },
         submit() {
-            if (task.current?.state.plan) return;
+            if (task.current?.state.plan || task.current?.state.pendingSave) return;
             const text = prompt.trim();
             if (!text || running.current || uploading || !ready || !history.canSend || !history.canWrite() || !options.canStart() || signal.aborted) return;
             const draft = snapshotDraft();

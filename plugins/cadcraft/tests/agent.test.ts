@@ -38,7 +38,7 @@ function fixture(runAgent: Run, file: typeof original | null = original) {
 
 const change = { candidate: { kind: "patch", hunks: [{ line: 14, before: "100\n", after: "200\n" }], renameLayer: null, delivery: "draft" } };
 
-for (const mode of ["draft", "saved"] as const) {
+for (const mode of ["draft", "saved", "downloaded"] as const) {
     test(`CAD Agent 直接用完整说明，以 ezdxf 生成并校验后交付 ${mode}`, async () => {
         const recipe = JSON.stringify([
             { target: "layers", method: "new", args: ["WALL"] },
@@ -51,7 +51,7 @@ for (const mode of ["draft", "saved"] as const) {
             assert.match(system ?? "", /add_lwpolyline[\s\S]*add_arc[\s\S]*add_text[\s\S]*add_blockref/);
             assert.ok(!tools.cad_ezdxf_docs);
             const candidate = { kind: "new", name: "新图", units: "mm", recipe, delivery: mode };
-            assert.equal(tools.cad_submit_dxf.inputSchema.safeParse({ candidate: { ...candidate, delivery: "downloaded" } }).success, false);
+            assert.equal(tools.cad_submit_dxf.inputSchema.safeParse({ candidate: { ...candidate, delivery: "invalid" } }).success, false);
             const result = await tools.cad_submit_dxf.execute({ candidate }, signal);
             assert.equal(result.ok, true);
             assert.ok(result.ok && result.result && typeof result.result === "object" && "loaded" in result.result);
@@ -141,18 +141,32 @@ test("验证后取消任务或切换画布，候选预览被释放且不会交�
     }
 });
 
-test("节点写入失败时不返回已保存结果", async () => {
+test("默认保存验收后的 DXF，写入失败后用同一份成果重试", async () => {
     const io = fixture(async ({ tools }) => {
         await tools.cad_inspect.execute({}, signal);
-        assert.equal((await tools.cad_submit_dxf.execute({ candidate: { kind: "current", delivery: "saved" } }, signal)).ok, true);
-        return { text: "保存当前图纸" };
+        const { delivery: _delivery, ...candidate } = change.candidate;
+        assert.equal((await tools.cad_submit_dxf.execute({ candidate }, signal)).ok, true);
+        return { text: "已修改图纸" };
     });
+    const prepare = io.prepare;
     io.prepare = async file => {
-        assert.equal(file.bytes, original.bytes);
-        return { loaded: { space: "Model", counts: {} }, async deliver() { throw new Error("节点写入失败"); }, dispose() { io.calls.push("释放预览"); } };
+        assert.equal(readDxfText(file.bytes), text.replace("100", "200"));
+        const candidate = await prepare(file);
+        return { ...candidate, async deliver(mode) {
+            assert.equal(mode, "saved");
+            throw new Error("节点写入失败");
+        } };
     };
-    await assert.rejects(runCadTask({ prompt: "保存当前图纸" }, io, signal), /节点写入失败/);
-    assert.deepEqual(io.calls, ["释放预览"]);
+    const state: CadTaskState = { completed: 0 };
+    const failed = await runCadTask({ prompt: "修改图纸" }, io, signal, state);
+    assert.equal(failed.status, "answered");
+    assert.match(failed.summary, /节点写入失败/);
+    const verifiedFile = state.pendingSave?.file;
+    assert.ok(verifiedFile);
+    io.runAgent = async () => assert.fail("重试保存不应调用模型");
+    io.prepare = async file => { assert.equal(file, verifiedFile); return prepare(file); };
+    assert.equal((await runCadTask({ prompt: "重试保存" }, io, signal, state)).status, "saved");
+    assert.equal(state.pendingSave, undefined);
 });
 
 test("二进制 DXF 可读摘要，只读答复不创建候选文件", async () => {
