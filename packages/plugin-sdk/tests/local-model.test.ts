@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BoxGeometry, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial } from "three";
-import { projectModelEdges, sectionModelWithFurniture, type ModelProjectionBounds } from "../src/local-model";
+import { clipModelEdges, extractModelEdges, projectExtractedEdges, projectModelEdges, sectionModelWithFurniture, type ModelProjectionBounds, type ModelProjectionView } from "../src/local-model";
 
 const signal = new AbortController().signal;
 
@@ -37,6 +37,32 @@ test("GLB 斜视从裁剪后的世界坐标投影，范围反转或无边线时�
     await assert.rejects(projectModelEdges(root, view, signal, undefined, { min: [0, 0, 0], max: [1, 1, 1] }), /指定空间范围.*没有可投影/);
 });
 
+
+test("一次提取世界坐标边线，裁剪和多视角投影与直出一致", async () => {
+    const root = instancedModel();
+    const edges = await extractModelEdges(root, signal);
+    assert.equal(edges.lineSegments, 24);
+    assert.deepEqual(edges.boundsM, { min: [9, 1, -1], max: [32, 3, 1] });
+    const clipped = await clipModelEdges(edges, bounds, signal);
+    assert.deepEqual(clipped.boundsM, bounds);
+    assert.equal(clipped.lineSegments, 4);
+    const views: ModelProjectionView[] = ["front", "back", "left", "right", "top", { azimuthDeg: 45, elevationDeg: 30 }];
+    for (const view of views) {
+        assert.deepEqual(await projectExtractedEdges(edges, view, signal), await projectModelEdges(root, view, signal));
+        if (view === "left" || view === "right") {
+            await assert.rejects(projectExtractedEdges(clipped, view, signal), /没有可投影/);
+        } else {
+            assert.deepEqual(await projectExtractedEdges(clipped, view, signal), await projectModelEdges(root, view, signal, undefined, bounds));
+        }
+    }
+    assert.equal(edges.lineSegments, 24);
+    await assert.rejects(clipModelEdges(edges, { min: bounds.max, max: bounds.min }, signal), /空间范围无效/);
+    await assert.rejects(clipModelEdges(edges, { min: [0, 0, 0], max: [1, 1, 1] }, signal), /没有可用的边线/);
+    const stopped = AbortSignal.abort(new Error("已停止"));
+    await assert.rejects(extractModelEdges(root, stopped), /已停止/);
+    await assert.rejects(clipModelEdges(edges, bounds, stopped), /已停止/);
+    await assert.rejects(projectExtractedEdges(edges, "front", stopped), /已停止/);
+});
 
 test("家具按实例底部与实际楼板重叠归层，低桌与高柜线条单独叠加", async () => {
     const root = new Group();

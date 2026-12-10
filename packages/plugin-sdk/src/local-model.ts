@@ -88,7 +88,7 @@ export function modelStats(root: Object3D, names?: ReadonlyMap<Object3D, string>
     };
 }
 
-type ModelProjectionView = "front" | "back" | "left" | "right" | "top" | { azimuthDeg: number; elevationDeg: number };
+export type ModelProjectionView = "front" | "back" | "left" | "right" | "top" | { azimuthDeg: number; elevationDeg: number };
 export type ModelProjectionBounds = { min: [number, number, number]; max: [number, number, number] };
 
 type ProjectedPoint = [number, number];
@@ -115,25 +115,141 @@ function clipSegment(start: Vector3, end: Vector3, delta: Vector3, bounds: Model
     return true;
 }
 
-export async function projectModelEdges(
-    root: Object3D, view: ModelProjectionView, signal: AbortSignal,
-    include?: (object: Object3D) => boolean, boundsM?: ModelProjectionBounds,
+type EdgeVisitor = (start: Vector3, end: Vector3) => void;
+
+async function forEachWorldEdge(
+    root: Object3D, signal: AbortSignal, visit: EdgeVisitor,
+    include?: (object: Object3D) => boolean,
     includeInstance?: (object: InstancedMesh, index: number) => boolean,
 ) {
     signal.throwIfAborted();
-    if (boundsM && boundsM.min.some((min, axis) => !Number.isFinite(min) || !Number.isFinite(boundsM.max[axis]) || min > boundsM.max[axis])) {
-        throw new Error("空间范围无效。boundsM 的 min 和 max 必须是米制 [X, Y, Z] 坐标，且各轴 min 不得大于 max。");
-    }
     root.updateWorldMatrix(true, true);
     const objects: (Mesh | Line)[] = [];
     root.traverseVisible(object => {
         if ((object instanceof Mesh || object instanceof Line) && (!include || include(object))) objects.push(object);
     });
-    const segments = new Map<string, ProjectedSegment>();
     const instance = new Matrix4();
     const world = new Matrix4();
-    const start = new Vector3(), end = new Vector3(), delta = new Vector3();
+    const start = new Vector3(), end = new Vector3();
     let lastYield = performance.now();
+    for (const object of objects) {
+        const edges = object instanceof Mesh ? new EdgesGeometry(object.geometry) : undefined;
+        try {
+            const geometry = edges ?? object.geometry;
+            const positions = geometry.getAttribute("position");
+            if (!positions) continue;
+            const { index } = geometry;
+            const count = index?.count ?? positions.count;
+            const pairs = !!edges || object instanceof LineSegments;
+            const endpoint = (point: Vector3, i: number) => point.fromBufferAttribute(positions, index?.getX(i) ?? i).applyMatrix4(world);
+            const visitSegment = (a: number, b: number) => {
+                endpoint(start, a);
+                endpoint(end, b);
+                visit(start, end);
+            };
+            for (let i = 0; i < (object instanceof InstancedMesh ? object.count : 1); i++) {
+                if (object instanceof InstancedMesh && includeInstance && !includeInstance(object, i)) continue;
+                world.copy(object.matrixWorld);
+                if (object instanceof InstancedMesh) {
+                    object.getMatrixAt(i, instance);
+                    world.multiply(instance);
+                }
+                for (let j = 0; j + 1 < count; j += pairs ? 2 : 1) {
+                    if (performance.now() - lastYield >= 16) {
+                        await new Promise<void>(resolve => setTimeout(resolve, 0));
+                        signal.throwIfAborted();
+                        lastYield = performance.now();
+                    }
+                    visitSegment(j, j + 1);
+                }
+                if (object instanceof LineLoop && count > 1) visitSegment(count - 1, 0);
+            }
+        } finally {
+            edges?.dispose();
+        }
+    }
+    signal.throwIfAborted();
+}
+
+export type ModelEdgeSet = {
+    chunks: readonly Float64Array[];
+    boundsM: ModelProjectionBounds;
+    lineSegments: number;
+};
+
+function collectEdges() {
+    // Chunked storage keeps double-precision world coordinates without retaining scene objects or copying earlier edges.
+    const chunks: Float64Array[] = [];
+    const bounds = new Box3();
+    let chunk = new Float64Array(0), offset = 0, lineSegments = 0;
+    return {
+        visit(start: Vector3, end: Vector3) {
+            if (offset === chunk.length) {
+                chunk = new Float64Array(1024 * 6);
+                chunks.push(chunk);
+                offset = 0;
+            }
+            start.toArray(chunk, offset);
+            end.toArray(chunk, offset + 3);
+            offset += 6;
+            lineSegments++;
+            bounds.expandByPoint(start).expandByPoint(end);
+        },
+        finish(emptyMessage: string): ModelEdgeSet {
+            if (!lineSegments) throw new Error(emptyMessage);
+            if (![...bounds.min.toArray(), ...bounds.max.toArray()].every(Number.isFinite)) {
+                throw new Error("模型包含无效的顶点坐标。");
+            }
+            chunks[chunks.length - 1] = chunk.subarray(0, offset);
+            return { chunks, lineSegments, boundsM: { min: [bounds.min.x, bounds.min.y, bounds.min.z], max: [bounds.max.x, bounds.max.y, bounds.max.z] } };
+        },
+    };
+}
+
+async function forEachExtractedEdge(edges: ModelEdgeSet, signal: AbortSignal, visit: EdgeVisitor) {
+    signal.throwIfAborted();
+    const start = new Vector3(), end = new Vector3();
+    let lastYield = performance.now();
+    for (const chunk of edges.chunks) {
+        for (let offset = 0; offset < chunk.length; offset += 6) {
+            if (performance.now() - lastYield >= 16) {
+                await new Promise<void>(resolve => setTimeout(resolve, 0));
+                signal.throwIfAborted();
+                lastYield = performance.now();
+            }
+            visit(start.fromArray(chunk, offset), end.fromArray(chunk, offset + 3));
+        }
+    }
+    signal.throwIfAborted();
+}
+
+function clipEdges(bounds: ModelProjectionBounds, visit: EdgeVisitor): EdgeVisitor {
+    if (bounds.min.some((min, axis) => !Number.isFinite(min) || !Number.isFinite(bounds.max[axis]) || min > bounds.max[axis])) {
+        throw new Error("空间范围无效。boundsM 的 min 和 max 必须是米制 [X, Y, Z] 坐标，且各轴 min 不得大于 max。");
+    }
+    const delta = new Vector3();
+    return (start, end) => {
+        if (clipSegment(start, end, delta, bounds)) visit(start, end);
+    };
+}
+
+export async function extractModelEdges(root: Object3D, signal: AbortSignal, include?: (object: Object3D) => boolean) {
+    const collected = collectEdges();
+    await forEachWorldEdge(root, signal, collected.visit, include);
+    return collected.finish("模型或选定部件没有可提取的边线。");
+}
+
+export async function clipModelEdges(edges: ModelEdgeSet, boundsM: ModelProjectionBounds, signal: AbortSignal) {
+    signal.throwIfAborted();
+    const collected = collectEdges();
+    await forEachExtractedEdge(edges, signal, clipEdges(boundsM, (start, end) => {
+        if (!start.equals(end)) collected.visit(start, end);
+    }));
+    return collected.finish("指定空间范围内没有可用的边线，请检查米制坐标。");
+}
+
+function edgeProjector(view: ModelProjectionView) {
+    const segments = new Map<string, ProjectedSegment>();
     const millimeters = (metres: number) => Math.round(metres * 1e6) / 1e3;
     let axes: { right: Vector3; up: Vector3 } | undefined;
     if (typeof view !== "string") {
@@ -155,47 +271,35 @@ export async function projectModelEdges(
         const key = start < end ? `${start}/${end}` : `${end}/${start}`;
         segments.set(key, [a, b]);
     };
-    for (const object of objects) {
-        const edges = object instanceof Mesh ? new EdgesGeometry(object.geometry) : undefined;
-        try {
-            const geometry = edges ?? object.geometry;
-            const positions = geometry.getAttribute("position");
-            if (!positions) continue;
-            const { index } = geometry;
-            const count = index?.count ?? positions.count;
-            const pairs = !!edges || object instanceof LineSegments;
-            const endpoint = (point: Vector3, i: number) => point.fromBufferAttribute(positions, index?.getX(i) ?? i).applyMatrix4(world);
-            const projectSegment = (a: number, b: number) => {
-                endpoint(start, a);
-                endpoint(end, b);
-                if (!boundsM || clipSegment(start, end, delta, boundsM)) add(project(start), project(end));
-            };
-            for (let i = 0; i < (object instanceof InstancedMesh ? object.count : 1); i++) {
-                if (object instanceof InstancedMesh && includeInstance && !includeInstance(object, i)) continue;
-                world.copy(object.matrixWorld);
-                if (object instanceof InstancedMesh) {
-                    object.getMatrixAt(i, instance);
-                    world.multiply(instance);
-                }
-                for (let j = 0; j + 1 < count; j += pairs ? 2 : 1) {
-                    if (performance.now() - lastYield >= 16) {
-                        await new Promise<void>(resolve => setTimeout(resolve, 0));
-                        signal.throwIfAborted();
-                        lastYield = performance.now();
-                    }
-                    projectSegment(j, j + 1);
-                }
-                if (object instanceof LineLoop && count > 1) projectSegment(count - 1, 0);
-            }
-        } finally {
-            edges?.dispose();
-        }
-    }
+    return {
+        visit(start: Vector3, end: Vector3) {
+            add(project(start), project(end));
+        },
+        finish(boundsM?: ModelProjectionBounds) {
+            if (!segments.size) throw new Error(boundsM
+                ? "指定空间范围在该视角下没有可投影的线段，请检查米制坐标或选择其他方向。"
+                : "该方向没有可投影的线段，请检查模型或选择其他方向。");
+            return [...segments.values()];
+        },
+    };
+}
+
+export async function projectExtractedEdges(edges: ModelEdgeSet, view: ModelProjectionView, signal: AbortSignal) {
+    const projector = edgeProjector(view);
+    await forEachExtractedEdge(edges, signal, projector.visit);
+    return projector.finish();
+}
+
+export async function projectModelEdges(
+    root: Object3D, view: ModelProjectionView, signal: AbortSignal,
+    include?: (object: Object3D) => boolean, boundsM?: ModelProjectionBounds,
+    includeInstance?: (object: InstancedMesh, index: number) => boolean,
+) {
     signal.throwIfAborted();
-    if (!segments.size) throw new Error(boundsM
-        ? "指定空间范围在该视角下没有可投影的线段，请检查米制坐标或选择其他方向。"
-        : "该方向没有可投影的线段，请检查模型或选择其他方向。");
-    return [...segments.values()];
+    const projector = edgeProjector(view);
+    const visit = boundsM ? clipEdges(boundsM, projector.visit) : projector.visit;
+    await forEachWorldEdge(root, signal, visit, include, includeInstance);
+    return projector.finish(boundsM);
 }
 
 async function forEachWorldTriangle(
