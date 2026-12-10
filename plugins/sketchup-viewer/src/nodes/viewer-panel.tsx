@@ -7,7 +7,7 @@ import { takeModelImport } from "./model-import";
 import "../viewer/viewer.css";
 import "../viewer/agent-layout.css";
 import type { ViewerBridge } from "../agent/viewer-bridge";
-import { useSketchupAgent } from "../agent/use-sketchup-agent";
+import { SKETCHUP_AGENT_PROCESSING, useSketchupAgent } from "../agent/use-sketchup-agent";
 
 export default function ViewerPanel({ ctx, onClose, inline }: CanvasNodePanelProps) {
     const current = useRef({ ctx, onClose });
@@ -86,7 +86,9 @@ export default function ViewerPanel({ ctx, onClose, inline }: CanvasNodePanelPro
     const continuing = Boolean(agent.task && !agent.task.done);
     const step = agent.task?.steps.find(step => step.id === agent.task?.running);
     const taskStatus = continuing && agent.task?.reason ? `${agent.task.paused ? "等待补充" : "任务暂停"} · ${agent.task.reason}` : "";
-    const panelStatus = (step && agentStatus ? `${agentStatus} · ${step.title}` : agentStatus)
+    const panelStatus = agentStatus === SKETCHUP_AGENT_PROCESSING
+        ? step?.title ?? ""
+        : (step && agentStatus ? `${agentStatus} · ${step.title}` : agentStatus)
         || queue.failure || agent.history.error || loadError || lastTurn?.error || taskStatus || busy;
     const stop = () => { queue.stop(); agent.stop(); };
     const panelAgent = { ...agent, status: agentStatus, stop };

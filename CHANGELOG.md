@@ -2,6 +2,7 @@
 
 ## Unreleased
 
++ [优化] SketchUp 节点的画布 Agent 面板隐藏重复的运行提示，仍显示具体任务步骤。
 + [新增] CAD Agent 可将上游 GLB 按前后左右或顶视图投影为可编辑的二维 DXF。
 + [修复] CAD Agent 可在同一张 DXF 中按原比例追加 GLB 视图，续做时保留已验收的视图，并可按部件名投影局部。
 + [新增] CAD Agent 可从 GLB 网格查找候选楼板标高，批量生成楼层剖切 DXF，并按图层导出 PNG。

@@ -15,6 +15,8 @@ import { createSketchupTask, stepIdSchema, type SketchupTask } from "./task";
 import { generateAgentGlb, readModel } from "../viewer/parse-model";
 import { createTaskTools, importArtifact, sketchupTool as tool } from "./task-tools";
 
+export const SKETCHUP_AGENT_PROCESSING = "Agent 正在处理";
+
 const imageTypes = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 const system = [
     "你是 SketchUp 查看器专属 Agent，负责分析参考资料、细化家具与其他三维模型、生成独立 GLB，以及在当前查看器中导入、检查和截图。保留原始附件与已保存的节点模型。",
@@ -257,7 +259,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         let metrics: SketchupTurn["metrics"];
         let nextContext;
         setCompactNotice("");
-        setStatus("Agent 正在处理");
+        setStatus(SKETCHUP_AGENT_PROCESSING);
         try {
             const turnReferences = retry ? draftReferences : draftReferences.map((attachment, index) => ({ ...attachment, id: `${entry.id}:${index + 1}` }));
             entry.attachments = turnReferences;
