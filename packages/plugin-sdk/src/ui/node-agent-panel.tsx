@@ -89,7 +89,7 @@ type ComposerAgent = {
     addFiles(files: File[]): Promise<void>;
 };
 
-export function NodeAgentPanel({ ctx, inline, agent, attachments, remove, fileTypes, running, canSend, canContinue, status, error, send, stop }: {
+export function NodeAgentPanel({ ctx, inline, agent, attachments, remove, fileTypes, running, canSend, canContinue, retrySave, send, stop }: {
     ctx: CanvasNodeContext;
     inline: CanvasInlinePanel;
     agent: ComposerAgent;
@@ -99,8 +99,7 @@ export function NodeAgentPanel({ ctx, inline, agent, attachments, remove, fileTy
     running: boolean;
     canSend: boolean;
     canContinue: boolean;
-    status: string;
-    error?: boolean;
+    retrySave?(): void;
     send(): void;
     stop(): void;
 }) {
@@ -110,12 +109,12 @@ export function NodeAgentPanel({ ctx, inline, agent, attachments, remove, fileTy
     const { PromptInput, PromptLibrary } = inline;
     const pinned = Boolean(ctx.node.metadata?.panelPinned);
     const disabled = running || agent.uploading || agent.settingsSaving;
-    const sendDisabled = !running && (disabled || !canSend || (!canContinue && !agent.prompt.trim()));
+    const sendDisabled = !running && (disabled || !canSend || (!retrySave && !canContinue && !agent.prompt.trim()));
     const add = (files: File[]) => { if (!disabled && files.length) void agent.addFiles(files); };
-    const submit = () => { if (!running && !sendDisabled) send(); };
+    const submit = () => { if (!running && !sendDisabled) (retrySave ?? send)(); };
     const models = new Map(agent.models.map(option => [option.value, modelOptionDisplay(option)]));
-    const statusText = agent.referenceError || status;
-    const hasError = Boolean(agent.referenceError || error);
+    const statusText = agent.referenceError;
+    const actionText = retrySave ? "重试保存" : canContinue ? "继续任务" : "发送";
     return createPortal(<div data-canvas-shortcuts-ignore data-canvas-no-zoom
         className="relative isolate rounded-2xl border p-3 shadow-2xl backdrop-blur"
         style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text, "--agent-input-border": theme.node.stroke } as CSSProperties}
@@ -158,12 +157,12 @@ export function NodeAgentPanel({ ctx, inline, agent, attachments, remove, fileTy
             </AgentModelSettingsPopover>
             <Button type="button" variant={running ? "destructive" : "default"} className="col-span-full h-9 w-full gap-1.5 rounded-lg px-3 disabled:border disabled:opacity-100"
                 style={sendDisabled ? { background: theme.toolbar.activeBg, borderColor: theme.node.stroke, color: theme.node.faint } : undefined}
-                disabled={sendDisabled} aria-label={running ? "停止任务" : canContinue ? "继续任务" : "发送消息"} onClick={running ? stop : submit}>
+                disabled={sendDisabled} aria-label={running ? "停止任务" : actionText} onClick={running ? stop : submit}>
                 {running ? <><LoaderCircle className="size-4 animate-spin" /><Square className="size-3.5 fill-current" /></> : <Play className="size-4" />}
-                {running ? "停止" : canContinue ? "继续任务" : "发送"}
+                {running ? "停止" : actionText}
             </Button>
         </div>
         {statusText && <p title={statusText} className="thin-scrollbar absolute inset-x-0 top-full m-0 mt-1 max-h-20 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border px-3 py-1.5 text-xs"
-            role={hasError ? "alert" : "status"} style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: hasError ? "var(--destructive)" : theme.node.muted }}>{statusText}</p>}
+            role="alert" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: "var(--destructive)" }}>{statusText}</p>}
     </div>, inline.target);
 }

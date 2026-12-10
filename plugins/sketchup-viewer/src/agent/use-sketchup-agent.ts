@@ -15,7 +15,7 @@ import { createSketchupTask, stepIdSchema, type SketchupTask } from "./task";
 import { generateAgentGlb, readModel } from "../viewer/parse-model";
 import { createTaskTools, importArtifact, sketchupTool as tool } from "./task-tools";
 
-export const SKETCHUP_AGENT_PROCESSING = "Agent 正在处理";
+const SKETCHUP_AGENT_PROCESSING = "Agent 正在处理";
 
 const imageTypes = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 const system = [

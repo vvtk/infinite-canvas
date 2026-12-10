@@ -2,6 +2,7 @@ import { Download, FilePlus, ImagePlus, LoaderCircle, PanelLeft, PanelRightOpen,
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CanvasNodePanelProps } from "@infinite-canvas/plugin-sdk";
 import { canvasImportMedia } from "@infinite-canvas/plugin-sdk/builtin";
+import { useNodeAgentStatus } from "@infinite-canvas/plugin-sdk/ui/node-agent-status";
 import { NodeAgentPanel, useInlineAgentRun } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@infinite-canvas/plugin-sdk/ui/alert-dialog";
@@ -77,8 +78,8 @@ export default function Editor({ ctx, onClose, inline }: CanvasNodePanelProps) {
     const taskProgress = agent.taskProgress;
     const stepTitle = taskProgress?.status === "running" ? taskProgress.steps[taskProgress.completed]?.title : undefined;
     const taskStatus = taskProgress ? `${taskProgress.status === "delivery" ? "等待交付" : "任务暂停"}${taskProgress.reason ? ` · ${taskProgress.reason}` : ""}` : "";
-    const panelStatus = (stepTitle && agentStatus ? `${agentStatus} · ${stepTitle}` : agentStatus)
-        || queue.failure || agent.history.error || loadError || lastTurn?.error || taskStatus || busy;
+    const taskError = queue.failure || agent.history.error || loadError || lastTurn?.error;
+    useNodeAgentStatus(ctx, agentStatus ? stepTitle ?? "" : taskError || taskStatus, Boolean(agentStatus), Boolean(taskError && !agentStatus));
     const stop = () => { queue.stop(); agent.stop(); };
     const panelAgent = { ...agent, status: agentStatus, stop };
     const active = !inline || inline.active;
@@ -333,7 +334,6 @@ export default function Editor({ ctx, onClose, inline }: CanvasNodePanelProps) {
         {inline?.target && <NodeAgentPanel ctx={ctx} inline={inline} agent={agent} attachments={agent.attachments} remove={agent.removeAttachment}
             fileTypes="image/*" running={Boolean(agentStatus)} canContinue={Boolean(agent.taskProgress)}
             canSend={Boolean(agent.selectedModel) && !busy && !confirm && agent.history.canSend && !agent.history.saving}
-            status={panelStatus} error={!agentStatus && Boolean(queue.failure || loadError || (lastTurn?.error && lastTurn.error !== "任务已停止。") || agent.history.error)}
             send={() => {
                 const draft = agent.snapshotDraft();
                 if (draft) queue.submit(draft, inline.activate);

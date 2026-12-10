@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CanvasNodePanelProps } from "@infinite-canvas/plugin-sdk";
 import { canvasImportMedia } from "@infinite-canvas/plugin-sdk/builtin";
+import { useNodeAgentStatus } from "@infinite-canvas/plugin-sdk/ui/node-agent-status";
 import { NodeAgentPanel, useInlineAgentRun } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
 import type { SavedView, ViewerAction } from "../session";
 import { takeModelImport } from "./model-import";
 import "../viewer/viewer.css";
 import "../viewer/agent-layout.css";
 import type { ViewerBridge } from "../agent/viewer-bridge";
-import { SKETCHUP_AGENT_PROCESSING, useSketchupAgent } from "../agent/use-sketchup-agent";
+import { useSketchupAgent } from "../agent/use-sketchup-agent";
 
 export default function ViewerPanel({ ctx, onClose, inline }: CanvasNodePanelProps) {
     const current = useRef({ ctx, onClose });
@@ -86,17 +87,14 @@ export default function ViewerPanel({ ctx, onClose, inline }: CanvasNodePanelPro
     const continuing = Boolean(agent.task && !agent.task.done);
     const step = agent.task?.steps.find(step => step.id === agent.task?.running);
     const taskStatus = continuing && agent.task?.reason ? `${agent.task.paused ? "等待补充" : "任务暂停"} · ${agent.task.reason}` : "";
-    const panelStatus = agentStatus === SKETCHUP_AGENT_PROCESSING
-        ? step?.title ?? ""
-        : (step && agentStatus ? `${agentStatus} · ${step.title}` : agentStatus)
-        || queue.failure || agent.history.error || loadError || lastTurn?.error || taskStatus || busy;
+    const taskError = queue.failure || agent.history.error || loadError || lastTurn?.error;
+    useNodeAgentStatus(ctx, agentStatus ? step?.title ?? "" : taskError || taskStatus, Boolean(agentStatus), Boolean(taskError && !agentStatus));
     const stop = () => { queue.stop(); agent.stop(); };
     const panelAgent = { ...agent, status: agentStatus, stop };
     return <>
         {inline?.target && <NodeAgentPanel ctx={ctx} inline={inline} agent={agent} attachments={agent.references} remove={agent.removeReference}
             fileTypes="image/*,.dxf,.skp,.glb" running={Boolean(agentStatus)} canContinue={continuing}
             canSend={Boolean(agent.selectedModel) && !busy && agent.history.canSend && !agent.history.saving}
-            status={panelStatus} error={!agentStatus && Boolean(queue.failure || loadError || (lastTurn?.error && lastTurn.error !== "任务已停止。") || agent.history.error)}
             send={() => {
                 const draft = agent.snapshotDraft();
                 if (draft) queue.submit(draft, inline.activate);

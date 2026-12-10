@@ -1,6 +1,7 @@
 import { Box } from "lucide-react";
 import type { CanvasNodeContentProps, CanvasNodeDefinition } from "@infinite-canvas/plugin-sdk";
 import { imageNodeDefaultSize } from "@infinite-canvas/plugin-sdk/builtin";
+import { NodeAgentStatus } from "@infinite-canvas/plugin-sdk/ui/node-agent-status";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { lazy, Suspense, useEffect, useState } from "react";
 import type { SavedView } from "../session";
@@ -55,7 +56,9 @@ export const sketchup: CanvasNodeDefinition = {
     icon: <Box />, defaultSize: imageNodeDefaultSize,
     appearance: { background: "fill", border: "normal", bottomGradient: false },
     panelPresentation: "fullscreen", inlinePanel: true,
-    Content: SketchUpContent,
+    Content: props => <div className="relative size-full rounded-[inherit]">
+        <SketchUpContent {...props} /><NodeAgentStatus ctx={props.ctx} />
+    </div>,
     onDoubleClick: ctx => { ctx.openPanel(); return true; },
     Panel: props => <Suspense fallback={<div className="grid h-full place-content-center gap-3 text-center" role="status">
         正在打开 SketchUp 查看器…<Button onClick={props.inline?.minimize ?? props.onClose} variant="ghost">返回画布</Button>
