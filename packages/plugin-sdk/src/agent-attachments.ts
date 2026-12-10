@@ -142,6 +142,6 @@ export function resolveAttachment(reference: string, attachments: readonly Agent
 
 export function formatAttachmentContext(label: string, attachments: readonly AgentAttachment[]) {
     if (!attachments.length) return "";
-    const metadata = attachments.map(({ id, name, mimeType, source }) => ({ attachmentId: id, name, mimeType, source }));
+    const metadata = attachments.map(({ id, name, mimeType, source, nodeId }) => ({ attachmentId: id, name, mimeType, source, nodeId }));
     return `\n${label}：${JSON.stringify(metadata)}`;
 }

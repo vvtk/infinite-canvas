@@ -16,6 +16,7 @@ export type PromptChipReference = Omit<CanvasResourceReference, "kind"> & {
     imageUrl?: string;
     unavailable?: boolean;
     promptToken?: string;
+    subtitle?: string;
 };
 
 type Props = {
@@ -274,11 +275,13 @@ function MentionMenu({ container, rect, references, activeIndex, theme, onSelect
             onMouseDown={stopCanvasInteraction}
             onClick={(event) => event.stopPropagation()}
         >
-            {references.map((reference, index) => (
-                <button
+            {references.map((reference, index) => {
+                const subtitle = reference.subtitle ?? (reference.text || reference.title);
+                return <button
                     key={reference.id}
                     ref={index === activeIndex ? activeItemRef : undefined}
                     type="button"
+                    title={reference.subtitle ? `${reference.label} · ${reference.subtitle}` : reference.subtitle}
                     className="flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition"
                     style={{ background: index === activeIndex ? theme.toolbar.activeBg : "transparent", color: index === activeIndex ? theme.toolbar.activeText : theme.node.text }}
                     onPointerDown={(event) => {
@@ -294,11 +297,11 @@ function MentionMenu({ container, rect, references, activeIndex, theme, onSelect
                 >
                     <ReferencePreview reference={reference} />
                     <span className="min-w-0 flex-1">
-                        <span className="block font-medium">{reference.label}</span>
-                        <span className="block truncate opacity-65">{reference.text || reference.title}</span>
+                        <span className={reference.subtitle === undefined ? "block font-medium" : "block break-all font-medium"}>{reference.label}</span>
+                        {(reference.subtitle === undefined || subtitle) && <span className="block truncate opacity-65">{subtitle}</span>}
                     </span>
-                </button>
-            ))}
+                </button>;
+            })}
         </div>,
         container,
     );
@@ -351,7 +354,7 @@ function createReferenceChip(reference: PromptChipReference, theme: (typeof canv
     } else {
         wrapper.className = "mx-px inline-flex h-6 max-w-40 items-center justify-center overflow-hidden rounded-md border px-1 text-xs leading-none align-middle";
         Object.assign(wrapper.style, { background: theme.toolbar.panel, borderColor: theme.node.stroke, color: theme.node.text } as CSSProperties);
-        wrapper.title = reference.text || reference.title;
+        wrapper.title = reference.subtitle ? `${reference.title} · ${reference.subtitle}` : reference.text || reference.title;
         const text = document.createElement("span");
         text.className = "block truncate";
         text.textContent = reference.kind === "text" ? reference.text || reference.title : reference.label;

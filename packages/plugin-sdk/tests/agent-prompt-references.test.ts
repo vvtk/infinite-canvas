@@ -1,0 +1,70 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { formatConfigReference } from "@infinite-canvas/shared/canvas/config-references";
+import { formatAttachmentContext, savedAttachments, upstreamAttachments } from "../src/agent-attachments";
+import { buildAgentPromptSources, resolveAgentPrompt } from "../src/agent-prompt-references";
+import type { ReadonlyCanvasNode } from "../src/types";
+
+function modelNode(id: string, type: "cadcraft:drawing" | "sketchup-viewer:model", title: string, name: string): ReadonlyCanvasNode {
+    return {
+        id, type, title, width: 400, height: 282, position: { x: 0, y: 0 },
+        metadata: {
+            ...(type === "cadcraft:drawing" ? { cadSlot: "original", cadName: name } : { sketchupView: { slot: "original", name } }),
+            mediaKind: "image", storageKey: `preview:${id}`, attachments: [{ slot: "original", storageKey: `file:${id}:${name}` }],
+        },
+    };
+}
+
+const targetId = "agent-node";
+
+test("CAD 与 SketchUp 的 @ 引用优先显示保存文件名，预览图保留节点标题", () => {
+    const cad = modelNode("cad", "cadcraft:drawing", "CAD", "首层.DXF");
+    const sketchup = modelNode("skp", "sketchup-viewer:model", "SketchUp", "原建筑.skp");
+    const glb = modelNode("glb", "sketchup-viewer:model", "SketchUp", "合并家具.glb");
+    const preview = { ...glb, id: "preview", metadata: { ...glb.metadata, attachments: [] } };
+    const nodes = [cad, sketchup, glb, preview];
+    const sources = buildAgentPromptSources(nodes, nodes, targetId);
+    assert.deepEqual([...sources.values()].map(({ title, kind, subtitle }) => [title, kind, subtitle]), [
+        ["首层.DXF", "file", ""], ["原建筑.skp", "file", ""], ["合并家具.glb", "file", ""], ["SketchUp", "image", undefined],
+    ]);
+    const resolved = resolveAgentPrompt(`读取 ${sources.get(glb.id)!.token}`, sources, [], [], () => undefined);
+    assert.equal(resolved.text, "读取 @合并家具.glb");
+    assert.deepEqual(resolved.attachments.map(({ nodeId, storageKey }) => [nodeId, storageKey]), [[glb.id, "file:glb:合并家具.glb"]]);
+});
+
+test("同名模型的候选提供节点标题或 ID，发送时能用节点 ID 找到本轮附件", () => {
+    const nodes = [
+        modelNode("west-a", "sketchup-viewer:model", "西侧", "建筑.glb"),
+        modelNode("west-b", "sketchup-viewer:model", "西侧", "建筑.glb"),
+        modelNode("east", "sketchup-viewer:model", "东侧", "建筑.glb"),
+        modelNode("cad-a", "cadcraft:drawing", "CAD", "平面.dxf"),
+        modelNode("cad-b", "cadcraft:drawing", "CAD", "平面.dxf"),
+    ];
+    const sources = buildAgentPromptSources(nodes, nodes, targetId);
+    assert.deepEqual([...sources.values()].map(source => source.subtitle), ["西侧 · west-a", "西侧 · west-b", "东侧", "CAD · cad-a", "CAD · cad-b"]);
+    assert.equal(sources.get("west-b")!.token, formatConfigReference("west-b"));
+    const resolved = resolveAgentPrompt(sources.get("west-b")!.token, sources, upstreamAttachments(nodes), [], () => undefined);
+    assert.equal(resolved.text, "@建筑.glb（节点 ID：west-b）");
+    const sent = resolved.attachments.map((attachment, index) => ({ ...attachment, id: `turn:${index + 1}` }));
+    const prefix = "\n本轮附件：";
+    const metadata = JSON.parse(formatAttachmentContext("本轮附件", sent).slice(prefix.length));
+    assert.deepEqual(metadata.find((item: { nodeId: string }) => item.nodeId === "west-b"), {
+        attachmentId: "turn:2", name: "建筑.glb", mimeType: "model/gltf-binary", source: "upstream", nodeId: "west-b",
+    });
+    assert.equal(sent.find(attachment => attachment.id === "turn:2")?.storageKey, "file:west-b:建筑.glb");
+});
+
+test("替换节点文件更新草稿引用，历史仍保存发送时的文件，断线后拒绝引用", () => {
+    const before = modelNode("cad", "cadcraft:drawing", "CAD", "旧图.dxf");
+    const after = modelNode("cad", "cadcraft:drawing", "CAD", "新图.dxf");
+    const token = formatConfigReference(before.id);
+    const resolve = (upstream: ReadonlyCanvasNode[], nodes = upstream) => resolveAgentPrompt(
+        token, buildAgentPromptSources(upstream, nodes, targetId), [], [], id => nodes.find(node => node.id === id)?.title,
+    );
+    const sent = resolve([before]);
+    const record = { attachments: sent.attachments };
+    assert.equal(sent.text, "@旧图.dxf");
+    assert.equal(resolve([after]).text, "@新图.dxf");
+    assert.deepEqual(savedAttachments(record).map(({ name, storageKey }) => [name, storageKey]), [["旧图.dxf", "file:cad:旧图.dxf"]]);
+    assert.throws(() => resolve([], [after]), /引用「CAD」已断开/);
+});

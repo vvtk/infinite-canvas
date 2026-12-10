@@ -6,6 +6,7 @@ export type AgentTextReference = { id: string; title: string; text: string };
 export type AgentPromptReference = {
     id: string;
     title: string;
+    subtitle?: string;
     token: string;
     kind: "image" | "text" | "video" | "audio" | "file" | "group";
     image?: AgentAttachment;
@@ -39,6 +40,7 @@ export function buildAgentPromptSources(upstream: readonly ReadonlyCanvasNode[],
         return { attachments, texts };
     };
     const sources = new Map<string, PromptSource>();
+    const modelFiles = new Map<string, { source: PromptSource; nodeTitle: string }[]>();
     for (const node of upstream) {
         if (node.id === nodeId) continue;
         const group = node.type === "group";
@@ -49,10 +51,27 @@ export function buildAgentPromptSources(upstream: readonly ReadonlyCanvasNode[],
         if (!attachments.length && !texts.length) continue;
         const media = attachments[0]?.mimeType.split("/")[0];
         const kind = group ? "group" : texts.length ? "text" : media === "image" || media === "video" || media === "audio" ? media : "file";
-        sources.set(node.id, {
-            id: node.id, title: node.title || attachments[0]?.name || node.id, token: formatConfigReference(node.id), kind,
+        const modelFileName = kind === "file" && (node.type === "cadcraft:drawing" || node.type === "sketchup-viewer:model")
+            ? attachments[0]?.name : undefined;
+        const source: PromptSource = {
+            id: node.id, title: modelFileName || node.title || attachments[0]?.name || node.id, token: formatConfigReference(node.id), kind,
+            subtitle: modelFileName ? "" : undefined,
             image: kind === "image" ? attachments[0] : undefined, attachments, texts,
-        });
+        };
+        sources.set(node.id, source);
+        if (modelFileName) {
+            const matches = modelFiles.get(modelFileName) ?? [];
+            matches.push({ source, nodeTitle: node.title });
+            modelFiles.set(modelFileName, matches);
+        }
+    }
+    for (const matches of modelFiles.values()) {
+        if (matches.length < 2) continue;
+        const titleCounts = new Map<string, number>();
+        for (const { nodeTitle } of matches) titleCounts.set(nodeTitle, (titleCounts.get(nodeTitle) ?? 0) + 1);
+        for (const { source, nodeTitle } of matches) {
+            source.subtitle = !nodeTitle ? source.id : titleCounts.get(nodeTitle) === 1 ? nodeTitle : `${nodeTitle} · ${source.id}`;
+        }
     }
     return sources;
 }
@@ -71,6 +90,7 @@ export function resolveAgentPrompt(prompt: string, sources: ReadonlyMap<string, 
         for (const file of source.attachments) files.set(file.id, file);
         for (const item of source.texts) textReferences.set(item.id, item);
         text += `@${source.title}`;
+        if (source.subtitle) text += `（节点 ID：${source.id}）`;
         if (source.kind === "group") {
             const names = new Set([...source.attachments.map(file => file.name), ...source.texts.map(item => item.title)]);
             text += `（${[...names].join("、")}）`;

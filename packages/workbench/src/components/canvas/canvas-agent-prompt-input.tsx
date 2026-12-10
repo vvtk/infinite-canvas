@@ -10,6 +10,7 @@ export function CanvasAgentPromptInput({ value, references, onChange, onSend, re
         kind: reference.kind,
         label: reference.title,
         title: reference.title,
+        subtitle: reference.subtitle,
         promptToken: reference.token,
         storageKey: reference.image?.storageKey,
         sourceUrl: reference.image?.url,
