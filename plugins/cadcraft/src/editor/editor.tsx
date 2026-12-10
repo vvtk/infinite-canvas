@@ -168,7 +168,7 @@ export default function Editor({ ctx, onClose, inline }: CanvasNodePanelProps) {
                 } });
             });
             const { warnings } = await editor<{ warnings?: string[] }>({ type: "open", file }, active);
-            if (warnings?.length) throw new Error(`CADCraft 试开报告问题：${warnings.join("；")}`);
+            if (warnings?.length) throw new Error(`CAD 试开报告问题：${warnings.join("；")}`);
             const { space, counts } = await editor<CadCandidate["loaded"]>({ type: "inspect", entities: false }, active);
             loaded = { space, counts };
             checkCurrent(active);
@@ -388,15 +388,15 @@ export default function Editor({ ctx, onClose, inline }: CanvasNodePanelProps) {
                     }} />)}
                 {(!ready || loadError) && <div className="absolute inset-0 grid place-content-center justify-items-center gap-3 p-8 text-center" style={{ background: ctx.theme.canvas.background }}>
                     {loadError ? <>
-                        <p role="alert">CADCraft 未能打开：{loadError}</p>
+                        <p role="alert">CAD 未能打开：{loadError}</p>
                         <Button variant="outline" onClick={() => { agent.invalidateTask(); setRequest(null); setLoadError(""); setSidebars(false); frameId.current = ++nextFrame.current; setFrameVersion(frameId.current); }}>重新加载</Button>
-                    </> : <><LoaderCircle className="animate-spin" aria-hidden /><span role="status">正在加载 CADCraft…</span></>}
+                    </> : <><LoaderCircle className="animate-spin" aria-hidden /><span role="status">正在加载 CAD…</span></>}
                 </div>}
                 {(busy || error || notes.length > 0) && <div className="absolute left-2 top-2 z-10 max-w-[calc(100%-1rem)] rounded-lg border px-3 py-2 text-xs"
                     style={{ background: ctx.theme.node.panel, borderColor: ctx.theme.node.stroke }}>
                     {busy && <p role="status" className="m-0">{busy}</p>}
                     {error && <p role="alert" className="m-0 text-destructive">{error}</p>}
-                    {notes.length > 0 && <details className="max-h-[30dvh] overflow-auto"><summary>CADCraft 提示（{notes.length}）</summary><ul>{notes.map((note, index) => <li key={index}>{note}</li>)}</ul></details>}
+                    {notes.length > 0 && <details className="max-h-[30dvh] overflow-auto"><summary>CAD 提示（{notes.length}）</summary><ul>{notes.map((note, index) => <li key={index}>{note}</li>)}</ul></details>}
                     {!busy && <Button variant="ghost" size="xs" onClick={() => { setError(""); setNotes([]); }}>关闭提示</Button>}
                 </div>}
             </main>

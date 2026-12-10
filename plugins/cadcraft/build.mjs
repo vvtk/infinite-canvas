@@ -16,7 +16,7 @@ await mkdir(dist, { recursive: true });
 for (const file of ["LICENSE-APACHE", "LICENSE-MIT", "ATTRIBUTION.md", "NOTICE"]) {
     await copyFile(join(engine, file), join(dist, file)).catch(error => {
         if (error.code !== "ENOENT") throw error;
-        throw new Error("缺少 CADCraft Web 引擎，请按 plugins/cadcraft/GUIDE.md 构建。", { cause: error });
+        throw new Error("缺少 CAD Web 引擎，请按 plugins/cadcraft/GUIDE.md 构建。", { cause: error });
     });
 }
 
@@ -30,9 +30,9 @@ for (const [name, url, target, hash] of [
     const cached = await readFile(path).catch(error => { if (error.code !== "ENOENT") throw error; });
     if (cached && digest(cached) === hash) continue;
     const response = await fetch(fonts + url);
-    if (!response.ok) throw new Error(`下载 CADCraft 字体资源失败 (${response.status})`);
+    if (!response.ok) throw new Error(`下载 CAD 字体资源失败 (${response.status})`);
     const downloaded = Buffer.from(await response.arrayBuffer());
-    if (digest(downloaded) !== hash) throw new Error(`CADCraft 字体资源校验失败：${name}`);
+    if (digest(downloaded) !== hash) throw new Error(`CAD 字体资源校验失败：${name}`);
     await writeFile(path, downloaded);
 }
 const wheelName = "ezdxf-1.4.5-py3-none-any.whl";
@@ -81,7 +81,7 @@ const embed = {
             return {
                 watchFiles: [entry, fileURLToPath(new URL("./src/editor/protocol.ts", import.meta.url))],
                 loader: "text",
-                contents: `<!doctype html><meta charset="utf-8"><style>html,body,canvas{margin:0;width:100%;height:100%;overflow:hidden}canvas{display:block}</style><canvas id="cadcraft_canvas" data-host="page" aria-label="CADCraft"></canvas><script type="module">${script}</script>`,
+                contents: `<!doctype html><meta charset="utf-8"><style>html,body,canvas{margin:0;width:100%;height:100%;overflow:hidden}canvas{display:block}</style><canvas id="cadcraft_canvas" data-host="page" aria-label="CAD"></canvas><script type="module">${script}</script>`,
             };
         });
     },

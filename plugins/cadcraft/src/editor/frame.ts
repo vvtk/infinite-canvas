@@ -21,7 +21,7 @@ async function apply(action: CadAction) {
             receiveSave = value => { bytes = value; };
             try {
                 const result = await api().execute("saveas", { path: action.name }) as { warnings?: string[] };
-                if (!bytes) throw new Error("CADCraft 未返回 DXF 文件");
+                if (!bytes) throw new Error("CAD 未返回 DXF 文件");
                 return { bytes, warnings: result.warnings };
             } finally {
                 receiveSave = undefined;

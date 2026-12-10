@@ -29,7 +29,7 @@ export async function delegateCad(nodeId: string, prompt: string, scope: ScopeBi
     signal.throwIfAborted();
     const open = active.get(key);
     if (open) return open(prompt, signal);
-    if (!openPanel) throw new Error("CADCraft 插件未就绪");
+    if (!openPanel) throw new Error("CAD 插件未就绪");
     if (waiting.has(key)) throw new Error("该 CAD 节点正在打开");
     const launch = openPanel;
     let abort: () => void;

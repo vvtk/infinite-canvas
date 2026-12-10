@@ -28,7 +28,7 @@ export function CadFrame({ signal, locked, hidden, onEvent }: {
             try {
                 const load = async (url: string, name: string) => {
                     const result = await fetch(url, { signal: active });
-                    if (!result.ok) throw new Error(`读取 CADCraft ${name}失败 (${result.status})`);
+                    if (!result.ok) throw new Error(`读取 CAD ${name}失败 (${result.status})`);
                     return result.arrayBuffer();
                 };
                 const [wasm, font] = await Promise.all([load(wasmUrl, "引擎"), load(fontUrl, "中文字体")]);
@@ -41,7 +41,7 @@ export function CadFrame({ signal, locked, hidden, onEvent }: {
         iframe.srcdoc = html;
         return () => { controller.abort(); port2.close(); };
     }, [signal]);
-    return <iframe ref={frame} title="CADCraft 绘图编辑器" sandbox="allow-scripts"
+    return <iframe ref={frame} title="CAD 绘图编辑器" sandbox="allow-scripts"
         aria-hidden={hidden} inert={locked} tabIndex={locked ? -1 : 0}
         className={`block size-full border-0${hidden ? " pointer-events-none absolute inset-0 opacity-0" : ""}`} />;
 }

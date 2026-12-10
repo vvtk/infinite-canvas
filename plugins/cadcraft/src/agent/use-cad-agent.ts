@@ -117,8 +117,8 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
 
     async function start(text: string, delegated: boolean, caller: AbortSignal, resume = false, draft = snapshotDraft("")) {
         if (!draft) throw new Error("CAD 任务的参考内容不可用");
-        if (!options.ready) throw new Error("CADCraft 图纸尚未就绪");
-        if (running.current || savingSettings.current || uploading || !options.canStart()) throw new Error("CADCraft 有正在执行的任务");
+        if (!options.ready) throw new Error("CAD 图纸尚未就绪");
+        if (running.current || savingSettings.current || uploading || !options.canStart()) throw new Error("CAD 有正在执行的任务");
         if (!history.canWrite()) throw new Error("CAD 聊天记录暂时不可用");
         if (!resume && (task.current?.state.plan || task.current?.state.pendingSave)) throw new Error("请先继续或结束当前 CAD 任务。");
         if (resume && !task.current) return { status: "answered" as const, summary: "当前 CAD 任务已失效。" };

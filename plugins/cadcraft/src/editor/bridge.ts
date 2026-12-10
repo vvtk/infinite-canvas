@@ -26,7 +26,7 @@ export function connectEditor(port: MessagePort, signal: AbortSignal, onEvent: (
     return function request<T>(action: CadAction, caller: AbortSignal): Promise<T> {
         const active = AbortSignal.any([signal, caller]);
         active.throwIfAborted();
-        if (!ready) return Promise.reject(new Error("CADCraft 尚未就绪"));
+        if (!ready) return Promise.reject(new Error("CAD 尚未就绪"));
         const id = crypto.randomUUID();
         let abort: () => void;
         return new Promise<T>((resolve, reject) => {
