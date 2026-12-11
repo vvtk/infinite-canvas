@@ -245,6 +245,7 @@ function ExpandedImageCard({ node, image, index, scope, selected, tools, onSelec
                 {image.pack ? <ImagePackCount image={image} /> : null}
                 {image.status === "error" ? <div className="absolute right-3 top-3 z-30"><BatchImageFailureActions onRetry={onRetry} onDelete={onDelete} /></div> : null}
             </CanvasNodeBatchFrame>
+            {selected ? <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-40 rounded-[inherit]" style={{ outline: `2px solid ${selectionColor}` }} /> : null}
         </div></ContextMenu.Trigger>
             <ContextMenu.Portal>
                 <ContextMenu.Content
