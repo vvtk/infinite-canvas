@@ -415,7 +415,7 @@ function LayerEditor({ input, preview, loading, error, onRetry, onClose, onSave,
                     <button disabled={!canChangeAll || Boolean(inlineText) || !doc.layers.length || !onImport} onClick={() => importLayers()}><Import />导入画布</button>
                     <button disabled={!canChangeAll || Boolean(inlineText)} onClick={() => void run("正在导出", async () => { const result = await exportLayerDocument(copy(historyRef.current.document), assets.current); saveAs(result.composite, `${baseName}.png`); })}><Download />导出 PNG</button>
                     {doc.layers.some(item => item.svg) && <button disabled={!canChangeAll || Boolean(inlineText)} onClick={() => void run("正在导出", async () => { const result = await exportLayerDocument(copy(historyRef.current.document), assets.current); if (result.svg) saveAs(new Blob([result.svg], { type: "image/svg+xml" }), `${baseName}.svg`); })}><Download />导出 SVG</button>}
-                    <button className="le-primary" disabled={!canChangeAll || Boolean(inlineText)} onClick={() => save()}>{busy ? <LoaderCircle className="le-spin" /> : <Save />}{busy || "保存"}</button>
+                    <button className="le-primary" disabled={!canChangeAll || Boolean(inlineText)} onClick={() => save(true)}>{busy ? <LoaderCircle className="le-spin" /> : <Save />}{busy || "保存"}</button>
                 </div></footer>
                 <CanvasDialog title="拆分图层" open={Boolean(splitting)} onClose={() => setSplitting(null)} width={460} zIndex={1200}>
                     <p className="mb-4 text-sm opacity-60">将当前图层交给拆分模型处理，完成后替换此图层。附加提示词可留空。</p>
