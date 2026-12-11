@@ -77,6 +77,11 @@
 .root :global(.le-context-menu [data-highlighted]) { background: var(--le-hover); }
 .root :global(.le-context-menu [data-disabled]) { opacity: .35; pointer-events: none; }
 .root :global(.le-context-danger) { color: var(--destructive); }
+.root :global(.le-context-note) { padding: 6px 10px; color: var(--le-muted); font-size: 11px; }
+.root :global(.le-split-indicator) { position: absolute; z-index: 2; display: flex; align-items: center; gap: 6px; max-width: calc(100% - 16px); padding: 7px 9px; border: 1px solid var(--le-border); border-radius: 6px; color: var(--le-text); background: var(--le-panel); font-size: 12px; }
+.root :global(.le-split-indicator>span) { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.root :global(.le-split-indicator svg) { flex: none; }
+.root :global(.le-split-indicator button) { padding: 3px 5px; border-radius: 4px; }
 .root :global(.le-text-properties) { border-top: 1px solid var(--le-border); margin-top: 20px; padding-top: 1px; }
 .root :global(.le-text-properties textarea) { margin-top: 8px; resize: vertical; line-height: 1.5; }
 .root :global(.le-text-style) { display: flex; align-items: center; gap: 4px; }.root :global(.le-text-style select) { width: 80px; }.root :global(.le-color) { display: flex; gap: 8px; }.root :global(.le-color input[type=color]) { width: 38px; padding: 3px; height: 34px; flex: none; }
