@@ -46,6 +46,7 @@ import { executeCommand } from "@workbench/lib/plugins/commands";
 import { registerChangedCanvasAssets } from "@workbench/lib/canvas/register-canvas-asset";
 import { builtinPlugin, pluginRegistry, workspaceBinding } from "@workbench/lib/plugins/registry";
 import { readImageBlob } from "@workbench/services/image-storage";
+import { createImagePackZip, getImagePack } from "@workbench/lib/canvas/image-pack";
 import { readMediaBlob } from "@workbench/services/file-storage";
 import { readVideoPlayhead } from "@workbench/components/media-player";
 import type { CanvasDocumentOp } from "@infinite-canvas/shared/canvas/ops/apply";
@@ -331,15 +332,26 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
                 } catch (error) { record.close(); throw error; }
             } },
         ];
+        const downloads = new Set<string>();
         const disposers: (() => void)[] = [bindHostActions(session, { nodeDownloadResource: async (input, context) => {
             const access = capture(input, context);
+            const key = `${input.nodeId}:${input.slotId ?? access.node.metadata?.primaryImageId ?? ""}`;
+            if (downloads.has(key)) { access.close(); return; }
+            downloads.add(key);
             try {
                 const { node, media, signal } = access;
+                const pack = media.kind === "image" ? getImagePack(node, input.slotId) : undefined;
+                if (pack) {
+                    const zip = await createImagePackZip(pack, signal);
+                    signal.throwIfAborted();
+                    saveAs(zip, `canvas-image-${node.id}-${input.slotId ?? node.metadata?.primaryImageId ?? "pack"}.zip`);
+                    return;
+                }
                 const blob = media.kind === "image" ? await readImageBlob(media.storageKey, media.url, { signal }) : await readMediaBlob(media.storageKey, media.url, { signal });
                 signal.throwIfAborted();
                 const extension = media.kind === "video" ? "mp4" : media.kind === "audio" ? audioExtension(blob.type || node.metadata?.mimeType) : imageExtension(blob.type);
                 saveAs(blob, `canvas-${media.kind}-${node.id}${input.slotId !== undefined ? `-${input.slotId}` : ""}.${extension}`);
-            } finally { access.close(); }
+            } finally { downloads.delete(key); access.close(); }
         } })];
         const release = () => { for (const dispose of disposers) dispose(); for (const close of [...reads]) close(); imagePreviewRef.current?.close(); };
         try { for (const value of contributions) disposers.push(builtinPlugin.extensions.contribute(commands, { id: value.command.id, value })); }

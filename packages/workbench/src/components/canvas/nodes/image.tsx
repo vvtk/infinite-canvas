@@ -5,7 +5,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import type { CSSProperties } from "react";
 import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
-import { Brush, Camera, ChevronRight, Copy, Download, FolderPlus, Grid2x2, Image as ImageIcon, Maximize2, RefreshCw, Scissors, Star, Trash2, ZoomIn } from "lucide-react";
+import { Brush, Camera, ChevronRight, Copy, Download, FolderPlus, Grid2x2, Image as ImageIcon, Layers, Maximize2, RefreshCw, Scissors, Star, Trash2, ZoomIn } from "lucide-react";
 import { nanoid } from "nanoid";
 import type { CanvasNodeContentProps, CanvasNodeToolbarItem, ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
 import type { ScopeBinding } from "@infinite-canvas/plugin-sdk/runtime";
@@ -93,13 +93,13 @@ export function ImageContent({ ctx }: CanvasNodeContentProps) {
     const primarySource = hasImage ? previewUrlFor(resource.storageKey) : undefined;
 
     let content;
-    if (!isBatchRoot && node.metadata?.status === "loading") content = (
+    if (!isBatchRoot && !primaryImage?.pack && node.metadata?.status === "loading") content = (
         <div className="flex h-full w-full flex-col items-center justify-center gap-3" style={{ color: theme.node.activeStroke }}>
             <div className="size-10 animate-spin rounded-full border-2" style={{ borderColor: theme.node.stroke, borderTopColor: theme.node.activeStroke }} />
             <span className="text-[10px] tracking-[0.2em]">生成中</span>
         </div>
     );
-    else if (!isBatchRoot && node.metadata?.status === "error") content = (
+    else if (!isBatchRoot && !primaryImage?.pack && node.metadata?.status === "error") content = (
         <div className="flex max-w-[260px] flex-col items-center gap-3 px-5 text-center">
             <div className="text-xs leading-5 text-red-300">{node.metadata.errorDetails || "生成失败"}</div>
             <button type="button" className="inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition hover:scale-[1.02]" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }} onClick={(event) => { event.stopPropagation(); onRetryBatchImage(); }} onMouseDown={(event) => event.stopPropagation()}>
@@ -107,13 +107,13 @@ export function ImageContent({ ctx }: CanvasNodeContentProps) {
             </button>
         </div>
     );
-    else if (!isBatchRoot && !hasImage) content = <div className="flex h-full w-full flex-col items-center justify-center gap-3" style={{ color: theme.node.placeholder, zoom: nodeContentScale(node.width, node.height) }}>
+    else if (!isBatchRoot && !primaryImage?.pack && !hasImage) content = <div className="flex h-full w-full flex-col items-center justify-center gap-3" style={{ color: theme.node.placeholder, zoom: nodeContentScale(node.width, node.height) }}>
         <ImageIcon className="size-7 opacity-35" />
         <span className="text-sm">空图片节点</span>
     </div>;
 
     else content = (
-        <CanvasNodeBatchFrame batchCount={batchCount} expanded={batchExpanded}>
+        <CanvasNodeBatchFrame batchCount={batchCount} expanded={batchExpanded} packCount={primaryImage?.pack?.images.length}>
             {batchExpanded
                 ? images
                       .filter((image) => image.id !== primaryImageId)
@@ -133,6 +133,7 @@ export function ImageContent({ ctx }: CanvasNodeContentProps) {
                     <ImageSlotStatus image={primaryImage} />
                 )}
             </div>
+            {primaryImage?.pack ? <ImagePackCount image={primaryImage} /> : null}
             {(batchExpanded || !isBatchRoot && node.metadata?.status === "success") && ctx.isSelected && !selectedSecondaryId && hasImage && primaryImage ? (
                 <CanvasNodeHoverToolbar
                     node={{ id: node.id, type: CanvasNodeType.Image, title: node.title, width: node.width, height: node.height, position: { x: 0, y: 0 } }}
@@ -163,13 +164,13 @@ export function ImageContent({ ctx }: CanvasNodeContentProps) {
                     onMouseDown={(event) => event.stopPropagation()}
                     onPointerDown={(event) => event.stopPropagation()}
                 >
-                    <span className="leading-none">{`${batchCount} 张`}</span>
+                    <span className="leading-none">{`${batchCount} ${images.some((image) => image.pack) ? "个结果" : "张"}`}</span>
                     <ChevronRight className={`size-3.5 opacity-80 transition-transform ${batchExpanded ? "rotate-90" : ""}`} />
                 </button>
             ) : null}
         </CanvasNodeBatchFrame>
     );
-    return <div className="flex h-full w-full items-center justify-center" onDoubleClick={(event) => { if (hasImage) { event.stopPropagation(); onViewBatchImage(); } }}>
+    return <div className="flex h-full w-full items-center justify-center rounded-[inherit]" onDoubleClick={(event) => { if (hasImage) { event.stopPropagation(); onViewBatchImage(); } }}>
         {content}
         {info}
     </div>;
@@ -203,7 +204,7 @@ function ExpandedImageCard({ node, image, index, scope, selected, tools, onSelec
 
     return (
         <><ContextMenu.Root><ContextMenu.Trigger asChild><div
-            className={`absolute z-20 overflow-hidden rounded-3xl ${hasImage ? (hideImageBackground ? "" : "border-2") : "border shadow-[0_18px_50px_rgba(28,25,23,.18)]"}`}
+            className={`absolute z-20 overflow-visible rounded-3xl ${hasImage ? (hideImageBackground ? "" : "border-2") : "border shadow-[0_18px_50px_rgba(28,25,23,.18)]"}`}
             style={{
                     left: x,
                     top: y,
@@ -229,8 +230,13 @@ function ExpandedImageCard({ node, image, index, scope, selected, tools, onSelec
                 onView();
             }}
         >
-            {source && source !== failedPreview ? <img src={source} alt={node.title} draggable={false} onError={() => setFailedPreview(source)} className="pointer-events-none h-full w-full select-none object-contain" /> : hasImage ? <div className="grid size-full place-items-center" title="双击查看图片"><ImageIcon className="size-6 opacity-40" /></div> : <ImageSlotStatus image={image} />}
-            {image.status === "error" ? <BatchImageFailureActions placement="right" onRetry={onRetry} onDelete={onDelete} /> : null}
+            <CanvasNodeBatchFrame batchCount={0} expanded={false} packCount={image.pack?.images.length}>
+                <div className="h-full w-full overflow-hidden rounded-[inherit]">
+                    {source && source !== failedPreview ? <img src={source} alt={node.title} draggable={false} onError={() => setFailedPreview(source)} className="pointer-events-none h-full w-full select-none object-contain" /> : hasImage ? <div className="grid size-full place-items-center" title="双击查看图片"><ImageIcon className="size-6 opacity-40" /></div> : <ImageSlotStatus image={image} />}
+                </div>
+                {image.pack ? <ImagePackCount image={image} /> : null}
+                {image.status === "error" ? <BatchImageFailureActions placement="right" onRetry={onRetry} onDelete={onDelete} /> : null}
+            </CanvasNodeBatchFrame>
         </div></ContextMenu.Trigger>
             <ContextMenu.Portal>
                 <ContextMenu.Content
@@ -258,6 +264,18 @@ function ExpandedImageCard({ node, image, index, scope, selected, tools, onSelec
         {selected && hasImage && <CanvasNodeHoverToolbar node={{ id: node.id, type: CanvasNodeType.Image, title: node.title, width: node.width, height: node.height, position: { x, y } }} viewport={{ x: 0, y: 0, k: 1 }} slotId={image.id} extraTools={tools} onKeep={onSelect} onLeave={() => {}} />}
         </>
     );
+}
+
+function ImagePackCount({ image }: { image: ImageSlot }) {
+    const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const files = image.pack!.images;
+    const saved = files.filter((file) => file.status === "success").length;
+    const description = `图片包，共 ${files.length} 张，已保存 ${saved} 张${saved < files.length ? `，${files.length - saved} 张尚未保存` : ""}`;
+    return <span tabIndex={0} title={description} aria-label={description}
+        className="absolute bottom-2.5 left-2.5 z-30 inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium outline-offset-2 backdrop-blur-md"
+        style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.toolbar.activeText }}>
+        <Layers aria-hidden="true" className="size-3.5" />{files.length} 张
+    </span>;
 }
 
 function BatchImageFailureActions({ placement, onRetry, onDelete }: { placement: "left" | "right"; onRetry: () => void; onDelete: () => void }) {
