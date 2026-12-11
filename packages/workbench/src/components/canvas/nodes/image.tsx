@@ -47,6 +47,13 @@ export function ImageContent({ ctx }: CanvasNodeContentProps) {
         return current;
     };
     const onViewBatchImage = (slotId?: string) => { void run(() => ctx.commands.execute(nodePreviewImage, { nodeId: node.id, slotId }, { scope: ctx.scope })); };
+    const onOpenImage = (slotId?: string) => { void run(async () => {
+        const current = currentNode();
+        const images = current.metadata?.images || [];
+        const image = images.find(item => item.id === (slotId ?? current.metadata?.primaryImageId ?? images[0]?.id));
+        if (image?.pack) await hostActions.nodeOpenLayersEditor({ nodeId: node.id, slotId: image.id }, ctx.scope.signal);
+        else await ctx.commands.execute(nodePreviewImage, { nodeId: node.id, slotId }, { scope: ctx.scope });
+    }); };
     const onDownloadBatchImage = (slotId: string) => { void run(() => hostActions.nodeDownloadResource({ nodeId: node.id, slotId }, ctx.scope.signal)); };
     const onRetryBatchImage = (slotId?: string) => { void run(() => executeNodeGeneration(ctx, nodeRetry, { nodeId: node.id, slotId })); };
     const onSetBatchPrimary = (slotId: string) => { void run(() => ctx.commands.execute(canvasApply, { ops: [buildImageSlotSelection(currentNode(), slotId)] }, { scope: ctx.scope })); };
@@ -117,7 +124,7 @@ export function ImageContent({ ctx }: CanvasNodeContentProps) {
             {batchExpanded
                 ? images
                       .filter((image) => image.id !== primaryImageId)
-                      .map((image, index) => <ExpandedImageCard key={image.id} node={node} image={image} index={index} scope={ctx.scope} selected={ctx.isSelected && selectedSecondaryId === image.id} tools={selectedSecondaryId === image.id ? slotTools(image) : undefined} onSelect={() => setSelectedSlot(image.id)} onView={() => onViewBatchImage(image.id)} onSetPrimary={() => onSetBatchPrimary(image.id)} onDuplicate={() => onDuplicateBatchImage(image.id)} onRetry={() => onRetryBatchImage(image.id)} onDelete={() => onDeleteBatchImage(image.id)} />)
+                      .map((image, index) => <ExpandedImageCard key={image.id} node={node} image={image} index={index} scope={ctx.scope} selected={ctx.isSelected && selectedSecondaryId === image.id} tools={selectedSecondaryId === image.id ? slotTools(image) : undefined} onSelect={() => setSelectedSlot(image.id)} onView={() => onOpenImage(image.id)} onSetPrimary={() => onSetBatchPrimary(image.id)} onDuplicate={() => onDuplicateBatchImage(image.id)} onRetry={() => onRetryBatchImage(image.id)} onDelete={() => onDeleteBatchImage(image.id)} />)
                 : null}
             <div className="h-full w-full overflow-hidden rounded-3xl" onClick={() => setSelectedSlot(undefined)}>
                 {primarySource && primarySource !== failedPreview ? (
@@ -170,7 +177,7 @@ export function ImageContent({ ctx }: CanvasNodeContentProps) {
             ) : null}
         </CanvasNodeBatchFrame>
     );
-    return <div className="flex h-full w-full items-center justify-center rounded-[inherit]" onDoubleClick={(event) => { if (hasImage) { event.stopPropagation(); onViewBatchImage(); } }}>
+    return <div className="flex h-full w-full items-center justify-center rounded-[inherit]" onDoubleClick={(event) => { if ((hasImage || primaryImage?.pack) && !(event.target as HTMLElement).closest("button")) { event.stopPropagation(); onOpenImage(); } }}>
         {content}
         {node.metadata?.layerSplitSource && node.metadata.status === "loading" && <div className="pointer-events-none absolute inset-0 grid place-items-center rounded-3xl" style={{ background: `color-mix(in srgb, ${theme.node.panel} 65%, transparent)` }}><RefreshCw className="size-8 animate-spin" /></div>}
         {info}
@@ -222,7 +229,7 @@ function ExpandedImageCard({ node, image, index, scope, selected, tools, onSelec
             onContextMenu={(event) => event.stopPropagation()}
             onClick={(event) => { event.stopPropagation(); onSelect(); }}
             onDoubleClick={(event) => {
-                if (!hasImage || (event.target instanceof Element && event.target.closest("button"))) return;
+                if ((!hasImage && !image.pack) || (event.target instanceof Element && event.target.closest("button"))) return;
                 event.stopPropagation();
                 onView();
             }}
