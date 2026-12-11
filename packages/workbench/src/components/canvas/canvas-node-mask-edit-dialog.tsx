@@ -367,8 +367,8 @@ export function CanvasNodeMaskEditDialog({ nodeId, slotId, scope, dataUrl, loadi
                         </div>
                         <Textarea
                             aria-label="修改要求"
-                            className="min-h-0 [field-sizing:fixed]"
-                            rows={4}
+                            className="min-h-[calc(3lh+1rem+2px)] max-h-[calc(5lh+1rem+2px)] resize-none overflow-y-auto"
+                            rows={3}
                             disabled={busy}
                             value={prompt}
                             aria-invalid={error === "请输入修改要求"}
