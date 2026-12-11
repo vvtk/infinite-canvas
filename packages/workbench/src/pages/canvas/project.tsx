@@ -344,7 +344,7 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
                 const { node, media, signal } = access;
                 const pack = media.kind === "image" ? getImagePack(node, input.slotId) : undefined;
                 if (pack) {
-                    const zip = await createImagePackZip(pack, signal);
+                    const zip = await createImagePackZip(pack, signal, node.title || "图片包");
                     signal.throwIfAborted();
                     saveAs(zip, `canvas-image-${node.id}-${input.slotId ?? node.metadata?.primaryImageId ?? "pack"}.zip`);
                     return;

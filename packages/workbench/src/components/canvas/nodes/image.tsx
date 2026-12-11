@@ -14,6 +14,7 @@ import { canvasApply, nodeOpenPanel, nodePreviewImage, nodeRetry } from "@infini
 import { getPluginErrorMessage, PluginError } from "@infinite-canvas/shared/plugins";
 import { executeNodeGeneration, hostActions } from "@workbench/lib/canvas/host-actions";
 import { formatBytes } from "@workbench/lib/image-utils";
+import { imagePackLayerCount } from "@workbench/lib/canvas/image-pack";
 import { readNodeResource } from "@workbench/lib/canvas/node-registry";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
@@ -121,7 +122,7 @@ export function ImageContent({ ctx }: CanvasNodeContentProps) {
     </div>;
 
     else content = (
-        <CanvasNodeBatchFrame image batchCount={batchCount} expanded={batchExpanded} packCount={primaryImage?.pack?.images.length}>
+        <CanvasNodeBatchFrame image batchCount={batchCount} expanded={batchExpanded} packCount={imagePackLayerCount(primaryImage?.pack)}>
             {batchExpanded
                 ? images
                       .filter((image) => image.id !== primaryImageId)
@@ -237,7 +238,7 @@ function ExpandedImageCard({ node, image, index, scope, selected, tools, onSelec
                 onView();
             }}
         >
-            <CanvasNodeBatchFrame image batchCount={0} expanded={false} packCount={image.pack?.images.length}>
+            <CanvasNodeBatchFrame image batchCount={0} expanded={false} packCount={imagePackLayerCount(image.pack)}>
                 <div className="relative h-full w-full overflow-hidden rounded-[inherit]" style={{ background: hasImage && !hideImageBackground ? theme.node.fill : "transparent" }}>
                     {source && source !== failedPreview ? <img src={source} alt={node.title} draggable={false} onError={() => setFailedPreview(source)} className="pointer-events-none h-full w-full select-none object-contain" /> : hasImage ? <div className="grid size-full place-items-center" title="双击查看图片"><ImageIcon className="size-6 opacity-40" /></div> : <ImageSlotStatus image={image} />}
                 </div>
@@ -275,13 +276,13 @@ function ExpandedImageCard({ node, image, index, scope, selected, tools, onSelec
 
 function ImagePackCount({ image }: { image: ImageSlot }) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
-    const files = image.pack!.images;
-    const saved = files.filter((file) => file.status === "success").length;
-    const description = `图片包，共 ${files.length} 张，已保存 ${saved} 张${saved < files.length ? `，${files.length - saved} 张尚未保存` : ""}`;
+    const pack = image.pack!, count = imagePackLayerCount(pack);
+    const saved = pack.editor ? count : pack.images.filter((file) => file.status === "success").length;
+    const description = `图片包，共 ${count} 张，已保存 ${saved} 张${saved < count ? `，${count - saved} 张尚未保存` : ""}`;
     return <span tabIndex={0} title={description} aria-label={description}
         className="absolute bottom-2.5 left-2.5 z-30 inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium outline-offset-2 backdrop-blur-md"
         style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.toolbar.activeText }}>
-        <Layers aria-hidden="true" className="size-3.5" />{files.length} 张
+        <Layers aria-hidden="true" className="size-3.5" />{count} 张
     </span>;
 }
 
