@@ -28,6 +28,7 @@ const selectionColor = "var(--canvas-node-activeStroke, #2f80ff)";
 
 export function ImageContent({ ctx }: CanvasNodeContentProps) {
     const { node, theme, expanded: batchExpanded } = ctx;
+    const hideImageBackground = useCanvasPreferencesStore((state) => state.hideImageBackground);
     const showImageInfo = useCanvasStore((state) => state.projects.find((project) => project.id === ctx.scope.projectId)?.showImageInfo);
     const resource = readNodeResource(node, "render", ctx.scope);
     const hasImage = resource?.kind === "image";
@@ -126,7 +127,7 @@ export function ImageContent({ ctx }: CanvasNodeContentProps) {
                       .filter((image) => image.id !== primaryImageId)
                       .map((image, index) => <ExpandedImageCard key={image.id} node={node} image={image} index={index} scope={ctx.scope} selected={ctx.isSelected && selectedSecondaryId === image.id} tools={selectedSecondaryId === image.id ? slotTools(image) : undefined} onSelect={() => setSelectedSlot(image.id)} onView={() => onOpenImage(image.id)} onSetPrimary={() => onSetBatchPrimary(image.id)} onDuplicate={() => onDuplicateBatchImage(image.id)} onRetry={() => onRetryBatchImage(image.id)} onDelete={() => onDeleteBatchImage(image.id)} />)
                 : null}
-            <div className="h-full w-full overflow-hidden rounded-3xl" onClick={() => setSelectedSlot(undefined)}>
+            <div className="relative h-full w-full overflow-hidden rounded-3xl" style={{ background: hasImage && !hideImageBackground ? theme.node.fill : "transparent" }} onClick={() => setSelectedSlot(undefined)}>
                 {primarySource && primarySource !== failedPreview ? (
                     <img
                         src={primarySource}
@@ -237,7 +238,7 @@ function ExpandedImageCard({ node, image, index, scope, selected, tools, onSelec
             }}
         >
             <CanvasNodeBatchFrame image batchCount={0} expanded={false} packCount={image.pack?.images.length}>
-                <div className="h-full w-full overflow-hidden rounded-[inherit]">
+                <div className="relative h-full w-full overflow-hidden rounded-[inherit]" style={{ background: hasImage && !hideImageBackground ? theme.node.fill : "transparent" }}>
                     {source && source !== failedPreview ? <img src={source} alt={node.title} draggable={false} onError={() => setFailedPreview(source)} className="pointer-events-none h-full w-full select-none object-contain" /> : hasImage ? <div className="grid size-full place-items-center" title="双击查看图片"><ImageIcon className="size-6 opacity-40" /></div> : <ImageSlotStatus image={image} />}
                 </div>
                 {image.pack ? <ImagePackCount image={image} /> : null}
