@@ -151,29 +151,31 @@ export function ImageContent({ ctx }: CanvasNodeContentProps) {
                     onLeave={() => {}}
                 />
             ) : null}
-            {primaryImage?.status === "error" ? <BatchImageFailureActions placement="left" belowDownload={hasImage} onRetry={() => onRetryBatchImage(primaryImage.id)} onDelete={() => onDeleteBatchImage(primaryImage.id)} /> : null}
             {primaryImage && hasImage ? (
                 <button type="button" className="pointer-events-none absolute left-2.5 top-2.5 z-30 flex h-8 items-center gap-1 rounded-lg border px-2 text-[10px] font-medium opacity-0 shadow-[0_6px_18px_rgba(15,23,42,.16)] backdrop-blur-md transition hover:scale-[1.02] group-hover/node:pointer-events-auto group-hover/node:opacity-100" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.toolbar.activeText }} title="下载" onClick={(event) => (event.stopPropagation(), onDownloadBatchImage(primaryImage.id))}>
                     <Download className="size-3" />
                     下载
                 </button>
             ) : null}
-            {isBatchRoot ? (
-                <button
-                    type="button"
-                    className="absolute right-2.5 top-2.5 z-30 flex h-8 items-center justify-center gap-1.5 rounded-full border px-3 text-xs font-semibold shadow-[0_6px_18px_rgba(28,25,23,.16)] backdrop-blur-md transition hover:scale-[1.02]"
-                    style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.toolbar.activeText }}
-                    aria-label={batchExpanded ? "图片组已展开" : "图片组已收起"}
-                    onClick={(event) => {
-                        event.stopPropagation();
-                        onToggleBatch();
-                    }}
-                    onMouseDown={(event) => event.stopPropagation()}
-                    onPointerDown={(event) => event.stopPropagation()}
-                >
-                    <span className="leading-none">{`${batchCount} ${images.some((image) => image.pack) ? "个结果" : "张"}`}</span>
-                    <ChevronRight className={`size-3.5 opacity-80 transition-transform ${batchExpanded ? "rotate-90" : ""}`} />
-                </button>
+            {isBatchRoot || primaryImage?.status === "error" ? (
+                <div className="absolute right-2.5 top-2.5 z-30 flex items-center gap-1.5">
+                    {primaryImage?.status === "error" ? <BatchImageFailureActions onRetry={() => onRetryBatchImage(primaryImage.id)} onDelete={() => onDeleteBatchImage(primaryImage.id)} /> : null}
+                    {isBatchRoot ? <button
+                        type="button"
+                        className="flex h-8 items-center justify-center gap-1.5 rounded-full border px-3 text-xs font-semibold shadow-[0_6px_18px_rgba(28,25,23,.16)] backdrop-blur-md transition hover:scale-[1.02]"
+                        style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.toolbar.activeText }}
+                        aria-label={batchExpanded ? "图片组已展开" : "图片组已收起"}
+                        onClick={(event) => {
+                            event.stopPropagation();
+                            onToggleBatch();
+                        }}
+                        onMouseDown={(event) => event.stopPropagation()}
+                        onPointerDown={(event) => event.stopPropagation()}
+                    >
+                        <span className="leading-none">{`${batchCount} ${images.some((image) => image.pack) ? "个结果" : "张"}`}</span>
+                        <ChevronRight className={`size-3.5 opacity-80 transition-transform ${batchExpanded ? "rotate-90" : ""}`} />
+                    </button> : null}
+                </div>
             ) : null}
         </CanvasNodeBatchFrame>
     );
@@ -239,7 +241,7 @@ function ExpandedImageCard({ node, image, index, scope, selected, tools, onSelec
                     {source && source !== failedPreview ? <img src={source} alt={node.title} draggable={false} onError={() => setFailedPreview(source)} className="pointer-events-none h-full w-full select-none object-contain" /> : hasImage ? <div className="grid size-full place-items-center" title="双击查看图片"><ImageIcon className="size-6 opacity-40" /></div> : <ImageSlotStatus image={image} />}
                 </div>
                 {image.pack ? <ImagePackCount image={image} /> : null}
-                {image.status === "error" ? <BatchImageFailureActions placement="right" onRetry={onRetry} onDelete={onDelete} /> : null}
+                {image.status === "error" ? <div className="absolute right-3 top-3 z-30"><BatchImageFailureActions onRetry={onRetry} onDelete={onDelete} /></div> : null}
             </CanvasNodeBatchFrame>
         </div></ContextMenu.Trigger>
             <ContextMenu.Portal>
@@ -282,11 +284,11 @@ function ImagePackCount({ image }: { image: ImageSlot }) {
     </span>;
 }
 
-function BatchImageFailureActions({ placement, belowDownload = false, onRetry, onDelete }: { placement: "left" | "right"; belowDownload?: boolean; onRetry: () => void; onDelete: () => void }) {
+function BatchImageFailureActions({ onRetry, onDelete }: { onRetry: () => void; onDelete: () => void }) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
 
     return (
-        <div className={`absolute z-30 flex items-center gap-1.5 ${belowDownload ? "top-14" : "top-3"} ${placement === "left" ? "left-3" : "right-3"}`}>
+        <div className="flex items-center gap-1.5">
             <button type="button" className="flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium shadow-sm transition hover:scale-[1.02]" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }} onClick={(event) => (event.stopPropagation(), onRetry())}>
                 <RefreshCw className="size-3.5" />
                 重试
