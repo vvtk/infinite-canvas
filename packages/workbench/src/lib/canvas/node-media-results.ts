@@ -1,5 +1,5 @@
 import { nanoid } from "nanoid";
-import { CanvasNodeType, type CanvasNodeData, type CanvasNodeImage, type CanvasNodeMediaResult, type CanvasNodeMetadata } from "@infinite-canvas/shared/canvas/schema/canvas";
+import { CanvasNodeType, type CanvasImageFile, type CanvasNodeData, type CanvasNodeImage, type CanvasNodeMediaResult, type CanvasNodeMetadata } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { fitNodeSize, resizeMediaFrame } from "./canvas-node-size";
 import { NODE_DEFAULT_SIZE } from "@infinite-canvas/shared/canvas/schema/node-specs";
 
@@ -23,7 +23,26 @@ export function replaceImageGroup(node: CanvasNodeData, image: CanvasNodeImage):
     };
 }
 
-/** 每次请求复用首张的槽位，其余结果紧随其后；任务恢复复用相同的结果 ID。 */
+/** 包内文件沿用接口顺序；外层槽位始终对应一次请求，并以第一张为封面。 */
+export function imageRequestResult(files: CanvasImageFile[], slot: CanvasNodeImage): CanvasNodeImage {
+    const first = files[0];
+    const failed = files.find((image) => image.status === "error");
+    return { ...first, id: slot.id, generation: slot.generation,
+        status: files.some((image) => image.status === "loading") ? "loading" : first.status,
+        errorDetails: failed?.errorDetails,
+        pack: files.length > 1 ? { images: files } : undefined };
+}
+
+export function hasSavedImageResult(image: CanvasNodeImage) {
+    return (image.pack?.images ?? [image]).some((file) => file.status === "success" && (file.storageKey || file.content));
+}
+
+export function failImageResult(image: CanvasNodeImage, errorDetails: string): CanvasNodeImage {
+    return { ...image, status: "error", errorDetails,
+        pack: image.pack && { images: image.pack.images.map((file) => file.status === "loading" ? { ...file, status: "error", errorDetails } : file) } };
+}
+
+/** 任务恢复时包内文件使用相同 ID，不新增外层请求槽位。 */
 export function imageResultSlots(node: CanvasNodeData, count: number, slotId?: string, taskId?: string): CanvasNodeImage[] {
     const firstId = slotId ?? node.metadata?.primaryImageId ?? taskId ?? nanoid();
     const slot = node.metadata?.images?.find((image) => image.id === firstId);

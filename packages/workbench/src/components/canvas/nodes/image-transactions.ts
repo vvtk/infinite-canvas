@@ -19,7 +19,7 @@ export function buildImageSlotSelection(node: ReadonlyCanvasNode, slotId: string
 export function buildImageSlotRemoval(node: ReadonlyCanvasNode, slotId: string): CanvasDocumentOp {
     const current = node.metadata?.images;
     if (!current?.some((image) => image.id === slotId)) throw new PluginError("PLUGIN_NOT_FOUND");
-    const images = current.filter((image) => image.id !== slotId).map((image) => ({ ...image, generation: image.generation ? { ...image.generation, references: image.generation.references.map((ref) => ({ ...ref })) } : undefined }));
+    const images = current.filter((image) => image.id !== slotId).map((image) => structuredClone(image));
     const removedPrimary = (node.metadata?.primaryImageId || current[0]?.id) === slotId;
     return { type: "update_node", id: node.id, metadata: {
         images,
@@ -40,6 +40,7 @@ export function buildImageSlotCopy(node: ReadonlyCanvasNode, slotId: string, id:
         position: { x: node.position.x + node.width * 2 + 96, y: node.position.y + (node.height - size.height) / 2 },
         ...size,
         metadata: {
+            ...(image.pack && { images: [structuredClone(image)], primaryImageId: image.id }),
             keepMediaFrame: node.metadata?.keepMediaFrame,
             content: image.content,
             storageKey: image.storageKey,

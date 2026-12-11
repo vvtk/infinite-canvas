@@ -22,6 +22,7 @@ export function cloneNodeForCopy(node: ReadonlyCanvasNode): CanvasNodeData {
     if (loadingImages) next.images = metadata.images!.map((image) => {
         if (image.status !== "loading") return image;
         const slot = { ...image };
+        if (slot.pack) slot.pack = { images: slot.pack.images.map((file) => ({ ...file, status: file.status === "loading" ? file.storageKey || file.content ? "success" : "idle" : file.status })) };
         slot.status = slot.storageKey || slot.content ? "success" : "idle";
         delete slot.errorDetails;
         return slot;

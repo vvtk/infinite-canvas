@@ -12,6 +12,7 @@ import { NODE_DEFAULT_SIZE } from "@infinite-canvas/shared/canvas/schema/node-sp
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
 import { reserveWebImageWrite } from "@workbench/lib/canvas/web-image-writes";
 import { prepareImage } from "@workbench/lib/canvas/canvas-session-media";
+import { failImageResult } from "@workbench/lib/canvas/node-media-results";
 import type { CanvasImageResultTarget } from "@workbench/lib/canvas/canvas-image-results";
 import { buildAngleLabel, buildAnglePrompt, buildGenerationConfig, isGenerationCanceled } from "@workbench/lib/canvas/canvas-generation-helpers";
 import { buildImageGenerationMetadata, getCanvasNodeCreationSpec, imageMetadata } from "@workbench/lib/canvas/canvas-node-factory";
@@ -169,7 +170,7 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
             canceled = signal.aborted || isGenerationCanceled(error);
             if (generate && created && !resultAccepted && !canceled && !session.signal.aborted) {
                 const errorDetails = error instanceof ModelExecutionError ? error.message : getPluginErrorMessage(error);
-                session.updateDocument((document) => ({ ...document, nodes: document.nodes.map((item) => item.id === childId ? { ...item, metadata: { ...item.metadata, status: "error", errorDetails, webImageWrites: undefined, images: item.metadata?.images?.map((slot) => slot.id === imageId ? { ...slot, status: "error", errorDetails } : slot) } } : item) }), { source: { kind: "system", id: "generation" }, history: false });
+                session.updateDocument((document) => ({ ...document, nodes: document.nodes.map((item) => item.id === childId ? { ...item, metadata: { ...item.metadata, status: "error", errorDetails, webImageWrites: undefined, images: item.metadata?.images?.map((slot) => slot.id === imageId ? failImageResult(slot, errorDetails) : slot) } } : item) }), { source: { kind: "system", id: "generation" }, history: false });
             }
             throw error;
         } finally {
@@ -182,7 +183,7 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
                 generation.setRunningNodeId((value) => value === childId ? null : value);
                 if (canceled && !targetLost && !session.signal.aborted) {
                     const pending = session.getSnapshot().nodes.find((item) => item.id === childId);
-                    if (pending?.metadata?.status === "loading" && !pending.metadata.tasks?.length) session.updateDocument((document) => ({ ...document, nodes: document.nodes.map((item) => item.id === childId ? { ...item, metadata: { ...item.metadata, status: "idle", errorDetails: undefined, webImageWrites: undefined, images: item.metadata?.images?.map((slot) => slot.status === "loading" ? { ...slot, status: "error", errorDetails: "生成已中断，请重试。" } : slot) } } : item) }), { source: { kind: "system", id: "generation" }, history: false });
+                    if (pending?.metadata?.status === "loading" && !pending.metadata.tasks?.length) session.updateDocument((document) => ({ ...document, nodes: document.nodes.map((item) => item.id === childId ? { ...item, metadata: { ...item.metadata, status: "idle", errorDetails: undefined, webImageWrites: undefined, images: item.metadata?.images?.map((slot) => slot.status === "loading" ? failImageResult(slot, "生成已中断，请重试。") : slot) } } : item) }), { source: { kind: "system", id: "generation" }, history: false });
                 }
             }
         }

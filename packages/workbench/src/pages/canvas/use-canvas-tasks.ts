@@ -3,7 +3,7 @@ import { assertModelTaskTarget, ModelExecutionError, modelAssetUrl, type ModelTa
 import { CanvasNodeType, isCanvasTaskBinding, type CanvasNodeData, type CanvasNodeMetadata, type CanvasTaskBinding } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { imageMetadata, audioMetadata, videoMetadata } from "@workbench/lib/canvas/canvas-node-factory";
 import { replaceTextGroup } from "@workbench/lib/canvas/canvas-generation-helpers";
-import { mergeImageResults, writeMediaResult } from "@workbench/lib/canvas/node-media-results";
+import { hasSavedImageResult, mergeImageResults, writeMediaResult } from "@workbench/lib/canvas/node-media-results";
 import { registerCanvasNodeAsset } from "@workbench/lib/canvas/register-canvas-asset";
 import { fitNodeSize } from "@workbench/lib/canvas/canvas-node-size";
 import { uploadMediaFile } from "@workbench/services/file-storage";
@@ -161,7 +161,7 @@ export function useCanvasTasks(session: CanvasSession, cancel: (signal: AbortSig
         let result: CanvasNodeMetadata;
         try { result = await resultMetadata(session, snapshot, item.binding, signal); }
         catch (error) { return publishFailure(item, signal, error, true); }
-        const success = !result.images || result.images.some((image) => image.status === "success");
+        const success = !result.images || result.images.some(hasSavedImageResult);
         publish(item, signal, { ...result, status: success ? "success" : "error", errorDetails: success ? undefined : result.errorDetails }, !success, success ? snapshot.action : undefined);
         return success;
     }

@@ -11,7 +11,7 @@ import { bindHostActions } from "@workbench/lib/canvas/host-actions";
 import { commands, nodeGenerate, nodeRetry, nodeStop, nodeOpenPanel, nodeSetTextContent } from "@infinite-canvas/plugin-sdk/builtin";
 import { PluginError, getPluginErrorMessage } from "@infinite-canvas/shared/plugins";
 import { ModelExecutionError } from "@infinite-canvas/shared/model-http";
-import { CanvasNodeType, isCanvasTaskBinding, isWebVideoTaskOwner, type CanvasNodeData, type CanvasNodeMetadata, type CanvasNodeText, type CanvasWebVideoTask } from "@infinite-canvas/shared/canvas/schema/canvas";
+import { CanvasNodeType, isCanvasTaskBinding, isWebVideoTaskOwner, type CanvasImageGenerationSnapshot, type CanvasNodeData, type CanvasNodeMetadata, type CanvasNodeText, type CanvasWebVideoTask } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { NODE_DEFAULT_SIZE } from "@infinite-canvas/shared/canvas/schema/node-specs";
 import type { CanvasDocumentOp } from "@infinite-canvas/shared/canvas/ops/apply";
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
@@ -21,7 +21,7 @@ import { prepareCanvasImageResults } from "@workbench/lib/canvas/canvas-image-re
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
 import { emitPluginEvent } from "@workbench/lib/plugins/runtime";
 import { getNodeDefinition, getNodeSpec, readNodeResource } from "@workbench/lib/canvas/node-registry";
-import { imageResultSlots, mergeImageResults, writeMediaResult } from "@workbench/lib/canvas/node-media-results";
+import { failImageResult, hasSavedImageResult, imageResultSlots, mergeImageResults, writeMediaResult } from "@workbench/lib/canvas/node-media-results";
 import { registerCanvasNodeAsset } from "@workbench/lib/canvas/register-canvas-asset";
 import { useCanvasTasks } from "../use-canvas-tasks";
 import { models } from "@workbench/services/api/models/runtime";
@@ -177,15 +177,12 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
         const { images, writes, error } = await prepareCanvasImageResults(session, target, urls);
         const merge = (nodes: CanvasNodeData[]) => nodes.map((node) => {
             if (node.id !== nodeId || slotId && !node.metadata?.images?.some((image) => image.id === slotId)) return node;
-            const remaining = images.filter((image, index) => writes[index]
-                ? pendingWebImageWrite(node, writes[index]!)
-                : node.metadata?.images?.some((slot) => slot.id === image.id && slot.status === NODE_STATUS_LOADING));
-            if (!remaining.length) return node;
-            let next = mergeImageResults(node, remaining, slotId, retry);
+            if (writes.some((write) => write && !pendingWebImageWrite(node, write))) return node;
+            let next = mergeImageResults(node, images, slotId, retry);
             for (const write of writes) if (write) next = clearWebImageWrite(next, write);
             return next;
         });
-        if (!images.some((image) => image.status === NODE_STATUS_SUCCESS)) {
+        if (!images.some(hasSavedImageResult)) {
             setGenerationNodes(merge);
             throw error ?? new ModelExecutionError("MODEL_RESULT_MISSING");
         }
@@ -380,7 +377,7 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
                         ...node.metadata, status: showCancellation ? NODE_STATUS_ERROR : hasContent ? NODE_STATUS_SUCCESS : NODE_STATUS_IDLE,
                         errorDetails: showCancellation ? "请求已取消" : undefined,
                         mediaRegenerate: node.metadata.webVideoTask ? node.metadata.mediaRegenerate : undefined, textReplaceIds: undefined, imageReplaceIds: undefined, webImageWrites: undefined,
-                        images: node.metadata.images?.map((image) => image.status === NODE_STATUS_LOADING ? { ...image, status: NODE_STATUS_ERROR, errorDetails: "请求已取消" } : image),
+                        images: node.metadata.images?.map((image) => image.status === NODE_STATUS_LOADING ? failImageResult(image, "请求已取消") : image),
                         texts: node.metadata.texts?.map((text) => text.status === NODE_STATUS_LOADING ? { ...text, status: NODE_STATUS_ERROR, errorDetails: "请求已取消" } : text),
                     } };
                 }));
@@ -425,7 +422,7 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
 
 
     const handleGenerateNode = useCallback(
-        async (nodeId: string, mode: CanvasNodeGenerationMode, prompt: string, commandContext: CommandContext, retryText = false) => {
+        async (nodeId: string, mode: CanvasNodeGenerationMode, prompt: string, commandContext: CommandContext, retryText = false, imageRetry?: CanvasImageGenerationSnapshot) => {
             const commitCanvas = (ops: CanvasDocumentOp[], nodeIds?: string[]) => commitHostTransaction(commandContext.canvas!, ops, nodeIds ? { selection: { nodeIds, connectionId: null } } : undefined);
             const sourceNode = nodesRef.current.find((node) => node.id === nodeId);
             if (!sourceNode) throw new PluginError("PLUGIN_NOT_FOUND");
@@ -433,7 +430,8 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
             if (sourceNode.type === CanvasNodeType.Config && mode !== (sourceNode.metadata?.generationMode ?? "image")) throw new PluginError("PLUGIN_OPERATION_FAILED");
             const definition = getNodeDefinition(sourceNode.type);
             if ((definition?.useBuiltinPanel && definition.useBuiltinPanel.mode !== mode) || sourceNode.type === CanvasNodeType.Group) throw new PluginError("PLUGIN_OPERATION_FAILED");
-            const generationConfig = buildGenerationConfig(effectiveConfig, sourceNode, mode);
+            const generationConfig = { ...buildGenerationConfig(effectiveConfig, sourceNode, mode),
+                ...(imageRetry && { ...imageRetry, count: "1" }) };
             if (!isAiConfigReady(generationConfig, generationConfig.model)) {
                 openConfigDialog(true, "builtin:channels", generationConfig.model);
                 throw new ModelExecutionError("MODEL_CONFIG_MISSING");
@@ -504,7 +502,7 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
                 y: sourceNode.position.y + sourceNode.height / 2,
             }));
             const rootId = target.id;
-            const effectivePrompt = generationContext.prompt;
+            const effectivePrompt = imageRetry?.prompt ?? generationContext.prompt;
             setRunningNodeId(nodeId);
             const controller = startGenerationRequest(nodeId, nodeId, nodeId, new AbortController(), AbortSignal.any([commandContext.signal, generationContext.signal, ...(sourceResource ? [sourceResource.signal] : [])]));
             const begin = (metadata: CanvasNodeMetadata) => {
@@ -531,7 +529,9 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
                     const count = getGenerationCount(generationConfig.count);
                     const sourceReference = sourceResource?.kind === "image" && (sourceResource.storageKey || sourceResource.url)
                         ? [{ id: sourceNode.id, name: `${sourceNode.title || sourceNode.id}.png`, type: sourceNode.metadata?.mimeType || "image/png", dataUrl: sourceResource.url, storageKey: sourceResource.storageKey }] : [];
-                    const referenceImages = generationContext.referenceImages.length ? generationContext.referenceImages : sourceReference;
+                    const referenceImages = imageRetry ? resolveMetadataReferences(imageRetry.references).images
+                        : generationContext.referenceImages.length ? generationContext.referenceImages : sourceReference;
+                    if (imageRetry?.generationType === "edit" && !referenceImages.length) throw new Error("参考图片已丢失，无法继续重试");
                     const generationType = referenceImages.length ? ("edit" as const) : ("generation" as const);
                     const generationMetadata = buildImageGenerationMetadata(generationType, generationConfig, count, referenceImages);
                     const imageConfig = NODE_DEFAULT_SIZE[CanvasNodeType.Image];
@@ -602,7 +602,7 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
                                 setGenerationNodes((prev) => prev.map((node) => {
                                     if (node.id !== rootId) return node;
                                     const current = write ? clearWebImageWrite(node, write) : node;
-                                    const images = current.metadata?.images?.map((image) => image.id === imageId ? { ...image, status: NODE_STATUS_ERROR, errorDetails } : image);
+                                    const images = current.metadata?.images?.map((image) => image.id === imageId ? failImageResult(image, errorDetails) : image);
                                     return { ...current, metadata: { ...current.metadata, images } };
                                 }));
                             } finally { release(); task.finish(rootId, signal); }
@@ -615,7 +615,7 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
                     setGenerationNodes((prev) =>
                         prev.map((node) =>
                             node.id === rootId
-                                ? { ...node, metadata: { ...node.metadata, imageReplaceIds: node.metadata?.tasks?.length ? node.metadata.imageReplaceIds : undefined, status: resultAccepted || node.metadata?.storageKey || node.metadata?.content ? NODE_STATUS_SUCCESS : NODE_STATUS_ERROR, errorDetails: resultAccepted || node.metadata?.storageKey || node.metadata?.content ? undefined : firstError || "全部图片生成失败" } }
+                                ? { ...node, metadata: { ...node.metadata, imageReplaceIds: node.metadata?.tasks?.length ? node.metadata.imageReplaceIds : undefined, status: node.metadata?.storageKey || node.metadata?.content ? NODE_STATUS_SUCCESS : NODE_STATUS_ERROR, errorDetails: node.metadata?.storageKey || node.metadata?.content ? undefined : firstError || node.metadata?.errorDetails || "全部图片生成失败" } }
                                 : node,
                         ),
                     );
@@ -754,7 +754,7 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
                 setGenerationNodes((prev) => prev.map((node) => {
                     if (node.id !== rootId || mode === "text" && node.metadata?.status === NODE_STATUS_ERROR) return node;
                     const status = mode === "image" && (node.metadata?.storageKey || node.metadata?.content) ? NODE_STATUS_SUCCESS : NODE_STATUS_ERROR;
-                    const images = node.metadata?.images?.map((image) => pendingImageIds.includes(image.id) && image.status === NODE_STATUS_LOADING ? { ...image, status: NODE_STATUS_ERROR, errorDetails } : image);
+                    const images = node.metadata?.images?.map((image) => pendingImageIds.includes(image.id) && image.status === NODE_STATUS_LOADING ? failImageResult(image, errorDetails) : image);
                     return { ...node, metadata: { ...node.metadata, status, errorDetails, images, imageReplaceIds: node.metadata?.tasks?.length ? node.metadata?.imageReplaceIds : undefined, webImageWrites: undefined, mediaRegenerate: node.metadata?.tasks?.length ? node.metadata?.mediaRegenerate : undefined } };
                 }));
                 throw error;
@@ -766,7 +766,7 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
                         errorDetails: node.metadata?.storageKey || node.metadata?.content ? undefined : "生成已中断，请重试。",
                         webImageWrites: undefined,
                         imageReplaceIds: undefined,
-                        images: node.metadata?.images?.map((image) => image.status === NODE_STATUS_LOADING ? { ...image, status: NODE_STATUS_ERROR, errorDetails: "生成已中断，请重试。" } : image),
+                        images: node.metadata?.images?.map((image) => image.status === NODE_STATUS_LOADING ? failImageResult(image, "生成已中断，请重试。") : image),
                     } } : node));
                 }
                 if (rootId !== nodeId) finishGenerationRequest(rootId, controller);
@@ -831,6 +831,18 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
             }
             const generationType = savedImageMetadata?.generationType;
             const useReferenceImages = generationType ? generationType === "edit" : Boolean(context?.referenceImages.length);
+            if (node.type === CanvasNodeType.Image) {
+                const saved = hasSavedImageMetadata ? resolveMetadataReferences(savedImageMetadata?.references ?? []) : undefined;
+                const references = saved?.images ?? (useReferenceImages ? context?.referenceImages.length ? context.referenceImages : sourceNodeReferenceImages(node, commandContext.scope) : []);
+                if (useReferenceImages && !references.length) throw new Error("参考图片已丢失，无法继续重试");
+                const metadata = buildImageGenerationMetadata(useReferenceImages ? "edit" : "generation", generationConfig, 1, references);
+                await handleGenerateNode(node.id, "image", prompt, commandContext, false, {
+                    generationType: useReferenceImages ? "edit" : "generation", prompt, model: generationConfig.model,
+                    size: generationConfig.size, quality: generationConfig.quality, background: generationConfig.background,
+                    systemPrompt: generationConfig.systemPrompt, references: metadata.references ?? [],
+                });
+                return;
+            }
             const sourceResource = useReferenceImages && !hasSavedImageMetadata ? readNodeResource(node, "execute", commandContext.scope) : null;
             setRunningNodeId(node.id);
             const webVideoSubmissionId = node.type === CanvasNodeType.Video && !models.tasks ? crypto.randomUUID() : undefined;
@@ -928,7 +940,7 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
                                       status: item.metadata?.storageKey || item.metadata?.content ? NODE_STATUS_SUCCESS : NODE_STATUS_ERROR,
                                       errorDetails: item.metadata?.storageKey || item.metadata?.content ? undefined : errorDetails,
                                       webImageWrites: undefined,
-                                      images: item.metadata?.images?.map((image) => (image.id === imageId ? { ...image, status: NODE_STATUS_ERROR, errorDetails } : image)),
+                                      images: item.metadata?.images?.map((image) => (image.id === imageId ? failImageResult(image, errorDetails) : image)),
                                   },
                               }
                             : item,

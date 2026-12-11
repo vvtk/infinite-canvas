@@ -32,10 +32,14 @@ export const imageGenerationSnapshotSchema = z.object({
     references: z.array(canvasMediaReferenceSchema),
 });
 export type CanvasImageGenerationSnapshot = z.infer<typeof imageGenerationSnapshotSchema>;
-export const nodeImageSchema = z.object({
+export const imageFileSchema = z.object({
     id: z.string(), status: nodeStatusSchema, errorDetails: z.string().optional(), content: z.string(),
-    generation: imageGenerationSnapshotSchema.optional(),
     storageKey: z.string().optional(), naturalWidth: z.number(), naturalHeight: z.number(), bytes: z.number(), mimeType: z.string(),
+});
+export type CanvasImageFile = z.infer<typeof imageFileSchema>;
+export const nodeImageSchema = imageFileSchema.extend({
+    generation: imageGenerationSnapshotSchema.optional(),
+    pack: z.object({ images: z.array(imageFileSchema).min(2) }).optional(),
 });
 export type CanvasNodeImage = z.infer<typeof nodeImageSchema>;
 export const webVideoTaskSchema = z.object({
@@ -102,7 +106,7 @@ export const nodeMetadataSchema = z.object({
     tasks: z.array(z.object({ taskId: z.string(), projectId: z.string(), nodeId: z.string(), slotId: z.string().optional(), sourceId: z.string() })).optional(),
     webImageWrites: z.array(z.object({
         projectId: z.string(), nodeId: z.string(), storageKey: z.string().startsWith("image:"),
-        slotId: z.string().optional(), kind: z.enum(["generate", "retry", "self"]),
+        slotId: z.string().optional(), memberId: z.string().optional(), kind: z.enum(["generate", "retry", "self"]),
     })).optional(),
     webVideoSubmissionId: z.string().min(1).optional(),
     webVideoTask: webVideoTaskSchema.optional(),

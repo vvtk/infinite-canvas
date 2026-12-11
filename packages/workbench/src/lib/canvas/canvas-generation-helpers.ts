@@ -4,6 +4,7 @@ import { PluginError } from "@infinite-canvas/shared/plugins";
 import { ModelExecutionError } from "@infinite-canvas/shared/model-http";
 
 import { canvasMediaReferences } from "@workbench/lib/canvas/canvas-node-factory";
+import { failImageResult } from "./node-media-results";
 import { hasNodeMedia } from "@workbench/lib/media-source";
 import type { CanvasNodeGenerationMode } from "@workbench/components/canvas/canvas-node-prompt-panel";
 import type { ImageAngleParams, ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
@@ -51,7 +52,7 @@ export function getGenerationCount(count: string) {
 }
 
 export function getNodeRegenerateBehavior(node: ReadonlyCanvasNode, mode: CanvasNodeGenerationMode, config: AiConfig) {
-    const hasExistingResult = Boolean(node.metadata?.content?.trim() || node.metadata?.storageKey);
+    const hasExistingResult = Boolean(node.metadata?.content?.trim() || node.metadata?.storageKey || node.metadata?.images?.some((image) => image.pack?.images.some((file) => file.storageKey || file.content)));
     return node.type === mode && hasExistingResult ? config.nodeRegenerateBehavior : undefined;
 }
 
@@ -136,7 +137,7 @@ export function resetInterruptedGeneration(nodes: CanvasNodeData[], projectId: s
                 textReplaceIds: undefined,
                 imageReplaceIds: undefined,
                 errorDetails: hasResult ? undefined : "页面刷新后生成已中断，请重新生成。",
-                images: node.metadata.images?.map((image) => (image.status === "loading" ? { ...image, status: "error" as const, errorDetails: "页面刷新后生成已中断，请重新生成。" } : image)),
+                images: node.metadata.images?.map((image) => (image.status === "loading" ? failImageResult(image, "页面刷新后生成已中断，请重新生成。") : image)),
                 texts: node.metadata.texts?.map((text) => (text.status === "loading" ? { ...text, status: "error" as const, errorDetails: "页面刷新后生成已中断，请重新生成。" } : text)),
             },
         };
