@@ -17,6 +17,7 @@ export async function prepareCanvasImageResults(session: CanvasSession, target: 
     session.signal.throwIfAborted();
     if (!urls.length) throw new ModelExecutionError("MODEL_RESULT_MISSING");
     const current = session.getSnapshot().nodes.find((node) => node.id === nodeId);
+    if (current?.metadata?.layerSplitSource && urls.length < 2) throw new ModelExecutionError("MODEL_RESULT_MISSING", "模型未返回多个图层，请选择支持图层拆分的图像模型。");
     if (!current || slotId && !current.metadata?.images?.some((image) => image.id === slotId) || write && !pendingWebImageWrite(current, write)) throw new PluginError("PLUGIN_NOT_FOUND");
     const slots = imageResultSlots(current, urls.length, slotId, taskId);
     const slot = { ...slots[0], generation: target.generation ?? slots[0].generation };

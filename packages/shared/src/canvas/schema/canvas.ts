@@ -37,9 +37,24 @@ export const imageFileSchema = z.object({
     storageKey: z.string().optional(), naturalWidth: z.number(), naturalHeight: z.number(), bytes: z.number(), mimeType: z.string(),
 });
 export type CanvasImageFile = z.infer<typeof imageFileSchema>;
+const layerTextSchema = z.object({
+    index: z.number().int().nonnegative(), text: z.string(), family: z.string(), size: z.number().finite().positive(),
+    weight: z.string(), italic: z.boolean(), fill: z.string(), spacing: z.number().finite(), anchor: z.string(),
+});
+export type CanvasImageLayerText = z.infer<typeof layerTextSchema>;
+const imageLayerSchema = z.object({
+    id: z.string(), sourceId: z.string(), name: z.string(), kind: z.enum(["background", "image", "text", "shape"]),
+    visible: z.boolean(), locked: z.boolean(), x: z.number().finite(), y: z.number().finite(),
+    width: z.number().finite().positive(), height: z.number().finite().positive(), scale: z.number().min(0.1).max(4), opacity: z.number().min(0).max(1),
+    crop: z.object({ x: z.number().finite(), y: z.number().finite(), width: z.number().positive(), height: z.number().positive() }),
+    svg: z.string().optional(), texts: z.array(layerTextSchema),
+});
+export type CanvasImageLayer = z.infer<typeof imageLayerSchema>;
+export const layerEditorStateSchema = z.object({ width: z.number().int().positive(), height: z.number().int().positive(), layers: z.array(imageLayerSchema) });
+export type CanvasLayerEditorState = z.infer<typeof layerEditorStateSchema>;
 export const nodeImageSchema = imageFileSchema.extend({
     generation: imageGenerationSnapshotSchema.optional(),
-    pack: z.object({ images: z.array(imageFileSchema).min(2) }).optional(),
+    pack: z.object({ images: z.array(imageFileSchema).min(2), editor: layerEditorStateSchema.optional() }).optional(),
 });
 export type CanvasNodeImage = z.infer<typeof nodeImageSchema>;
 export const webVideoTaskSchema = z.object({
@@ -97,6 +112,7 @@ export const nodeMetadataSchema = z.object({
     freeResize: z.boolean().optional(),
     keepMediaFrame: z.boolean().optional(),
     images: z.array(nodeImageSchema).optional(),
+    layerSplitSource: imageFileSchema.optional(),
     primaryImageId: z.string().optional(),
     imageReplaceIds: z.array(z.string()).optional(),
     storageKey: z.string().optional(),

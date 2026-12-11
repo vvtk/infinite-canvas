@@ -54,6 +54,7 @@ import { useAgentBridge } from "@workbench/pages/canvas/hooks/use-agent-bridge";
 import { createNodePanelSelection, usePluginHost, type OpenNodePanel } from "@workbench/pages/canvas/hooks/use-plugin-host";
 import { useNodeGeneration } from "@workbench/pages/canvas/hooks/use-node-generation";
 import { useImageNodeEdits } from "@workbench/components/canvas/use-image-node-edits";
+import { useImageLayerEditor } from "@workbench/components/canvas/use-image-layer-editor";
 import { useImageNodeActions } from "@workbench/pages/canvas/hooks/use-image-node-actions";
 import { useMediaPicker } from "@workbench/pages/canvas/hooks/use-media-picker";
 import { useCanvasView } from "@workbench/pages/canvas/hooks/use-canvas-view";
@@ -248,6 +249,7 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
     const [referencePickerNodeId, setReferencePickerNodeId] = useState<string | null>(null);
     const { stopConfirmation, setRunningNodeId, isGenerating, generationRequestsRef } = useNodeGeneration(session, { containerRef, setDialogNodeId, capturePanel, setReferencePickerNodeId, setExpandedBatchNodeIds });
     const imageEditors = useImageNodeEdits(session, setDialogNodeId);
+    const imageLayerEditor = useImageLayerEditor(session);
     useImageNodeActions(session);
     useLayoutEffect(() => registerCanvasMediaImport(session, generationRequestsRef.current), [session, generationRequestsRef]);
     useLayoutEffect(() => registerCanvasAssetInsert(session), [session]);
@@ -1207,7 +1209,7 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
                             isConnectionTarget={connectionTargetNodeId === node.id}
                             isConnecting={Boolean(connectingParams)}
                             referenceSelectionState={!referenceConnectedNodeIds ? undefined : node.id === referencePickerNodeId ? "target" : referenceConnectedNodeIds.has(node.id) || !isCanvasReferenceNode(node, nodes) ? "disabled" : "available"}
-                            showPanel={!fullscreenNode && !isNodeResizing && (dialogNodeId === node.id || (singleSelectedNodeId === node.id && getNodeDefinition(node.type)?.inlinePanel) || isGenerationPanelPinned(node, alwaysShowPanels)) && !referencePickerNodeId && !selectionBox && !getNodeDefinition(node.type)?.hidePanel}
+                            showPanel={!fullscreenNode && !isNodeResizing && !node.metadata?.layerSplitSource && (dialogNodeId === node.id || (singleSelectedNodeId === node.id && getNodeDefinition(node.type)?.inlinePanel) || isGenerationPanelPinned(node, alwaysShowPanels)) && !referencePickerNodeId && !selectionBox && !getNodeDefinition(node.type)?.hidePanel}
                             isGroupDropTarget={dropTargetGroupId === node.id}
                             pluginHost={pluginHost}
                             registryVersion={nodeRegistryVersion}
@@ -1284,6 +1286,7 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
                 {nodeInfo ? <CanvasNodeInfoModal node={infoNode} open={Boolean(infoNode)} onClose={nodeInfo.close} /> : null}
 
                 {imageEditors}
+                {imageLayerEditor}
 
                 <CanvasDialog title="图片详情" open={Boolean(imagePreview)} onClose={() => imagePreview?.close()}>
                     <div className="flex max-h-[80vh] items-center justify-center">

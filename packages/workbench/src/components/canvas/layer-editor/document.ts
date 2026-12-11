@@ -1,17 +1,13 @@
 import DOMPurify from "dompurify";
 import { createZip } from "@workbench/lib/zip";
+import type { CanvasImageLayer, CanvasImageLayerText, CanvasLayerEditorState } from "@infinite-canvas/shared/canvas/schema/canvas";
 
 export type LayerFile = { id: string; name?: string; source: Blob | string };
 export type LayerEditorInput = { name: string; width: number; height: number; files?: LayerFile[]; svg?: string; state?: LayerDocument };
-export type LayerText = { index: number; text: string; family: string; size: number; weight: string; italic: boolean; fill: string; spacing: number; anchor: string };
-export type Layer = {
-    id: string; name: string; kind: "background" | "image" | "text" | "shape";
-    visible: boolean; locked: boolean; x: number; y: number; width: number; height: number;
-    scale: number; opacity: number; sourceId: string; svg?: string;
-    crop: { x: number; y: number; width: number; height: number }; texts: LayerText[];
-};
+export type LayerText = CanvasImageLayerText;
+export type Layer = CanvasImageLayer;
 /** 图层按从后到前排列；文件由调用方持有，编辑状态不保存临时 URL。 */
-export type LayerDocument = { width: number; height: number; layers: Layer[] };
+export type LayerDocument = CanvasLayerEditorState;
 export type LayerEditorSave = { document: LayerDocument; composite: Blob; svg?: string };
 export type LayerBitmap = { image: HTMLImageElement; pixels: Uint8ClampedArray; width: number; height: number };
 export type LayerAssets = Map<string, LayerBitmap>;
@@ -91,8 +87,10 @@ function readTexts(svg: string): LayerText[] {
         return [...element.querySelectorAll("text")].map((text, index) => {
             const computed = getComputedStyle(text);
             const value = (name: string, fallback: string) => computed.getPropertyValue(name) || fallback;
+            const color = document.createElement("canvas").getContext("2d")!;
+            color.fillStyle = value("fill", "#000000");
             return { index, text: text.textContent ?? "", family: value("font-family", "serif"), size: parseFloat(value("font-size", "16")),
-                weight: value("font-weight", "400"), italic: value("font-style", "normal") === "italic", fill: value("fill", "#000000"),
+                weight: value("font-weight", "400"), italic: value("font-style", "normal") === "italic", fill: color.fillStyle,
                 spacing: parseFloat(value("letter-spacing", "0")) || 0, anchor: value("text-anchor", "start") };
         });
     } finally { host.remove(); }
@@ -174,8 +172,9 @@ export async function changeLayerText(layer: Layer, index: number, patch: Partia
         target.setAttribute(key, value); (target as SVGElement).style?.setProperty(key, value);
     }
     try {
-        await document.fonts.load(`${next.italic ? "italic " : ""}${next.weight} ${next.size}px ${next.family}`, next.text);
-        if (!document.fonts.check(`${next.size}px ${next.family}`, next.text)) throw new Error();
+        const loaded = await document.fonts.load(`${next.italic ? "italic " : ""}${next.weight} ${next.size}px ${next.family}`, next.text);
+        const family = next.family.split(",")[0].trim().replace(/^['"]|['"]$/g, "");
+        if (!loaded.length && !["serif", "sans-serif", "monospace", "system-ui", "cursive", "fantasy"].includes(family)) await new FontFace("LayerEditorFontProbe", `local(${JSON.stringify(family)})`).load();
     } catch { throw new Error(`字体「${next.family}」无法加载，请选择已安装的字体；修改内容仍保留在输入框中。`); }
     const svg = serialize(xml), bitmap = await loadBitmap(svgUrl(svg), signal), crop = alphaBounds(bitmap);
     const sx = layer.width / layer.crop.width, sy = layer.height / layer.crop.height;

@@ -23,6 +23,7 @@ import { emitPluginEvent } from "@workbench/lib/plugins/runtime";
 import { getNodeDefinition, getNodeSpec, readNodeResource } from "@workbench/lib/canvas/node-registry";
 import { failImageResult, hasSavedImageResult, imageResultSlots, mergeImageResults, writeMediaResult } from "@workbench/lib/canvas/node-media-results";
 import { registerCanvasNodeAsset } from "@workbench/lib/canvas/register-canvas-asset";
+import { layerSplitPrompt } from "@workbench/lib/canvas/image-pack";
 import { useCanvasTasks } from "../use-canvas-tasks";
 import { models } from "@workbench/services/api/models/runtime";
 import { requestEdit, requestGeneration, requestImageQuestion } from "@workbench/services/api/image";
@@ -430,7 +431,9 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
             if (sourceNode.type === CanvasNodeType.Config && mode !== (sourceNode.metadata?.generationMode ?? "image")) throw new PluginError("PLUGIN_OPERATION_FAILED");
             const definition = getNodeDefinition(sourceNode.type);
             if ((definition?.useBuiltinPanel && definition.useBuiltinPanel.mode !== mode) || sourceNode.type === CanvasNodeType.Group) throw new PluginError("PLUGIN_OPERATION_FAILED");
+            const splitSource = mode === "image" ? sourceNode.metadata?.layerSplitSource : undefined;
             const generationConfig = { ...buildGenerationConfig(effectiveConfig, sourceNode, mode),
+                ...(splitSource && { model: sourceNode.metadata!.model!, count: "1", systemPrompt: "", nodeRegenerateBehavior: "overwrite" as const }),
                 ...(imageRetry && { ...imageRetry, count: "1" }) };
             if (!isAiConfigReady(generationConfig, generationConfig.model)) {
                 openConfigDialog(true, "builtin:channels", generationConfig.model);
@@ -502,7 +505,7 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
                 y: sourceNode.position.y + sourceNode.height / 2,
             }));
             const rootId = target.id;
-            const effectivePrompt = imageRetry?.prompt ?? generationContext.prompt;
+            const effectivePrompt = splitSource ? layerSplitPrompt : imageRetry?.prompt ?? generationContext.prompt;
             setRunningNodeId(nodeId);
             const controller = startGenerationRequest(nodeId, nodeId, nodeId, new AbortController(), AbortSignal.any([commandContext.signal, generationContext.signal, ...(sourceResource ? [sourceResource.signal] : [])]));
             const begin = (metadata: CanvasNodeMetadata) => {
@@ -529,7 +532,8 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
                     const count = getGenerationCount(generationConfig.count);
                     const sourceReference = sourceResource?.kind === "image" && (sourceResource.storageKey || sourceResource.url)
                         ? [{ id: sourceNode.id, name: `${sourceNode.title || sourceNode.id}.png`, type: sourceNode.metadata?.mimeType || "image/png", dataUrl: sourceResource.url, storageKey: sourceResource.storageKey }] : [];
-                    const referenceImages = imageRetry ? resolveMetadataReferences(imageRetry.references).images
+                    const referenceImages = splitSource ? [{ id: splitSource.id, name: "原图", type: splitSource.mimeType, storageKey: splitSource.storageKey, dataUrl: splitSource.content }]
+                        : imageRetry ? resolveMetadataReferences(imageRetry.references).images
                         : generationContext.referenceImages.length ? generationContext.referenceImages : sourceReference;
                     if (imageRetry?.generationType === "edit" && !referenceImages.length) throw new Error("参考图片已丢失，无法继续重试");
                     const generationType = referenceImages.length ? ("edit" as const) : ("generation" as const);
@@ -543,9 +547,9 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
                         size: generationConfig.size, quality: generationConfig.quality, background: generationConfig.background,
                         systemPrompt: generationConfig.systemPrompt, references: generationMetadata.references || [],
                     };
-                    const images = [...(target.metadata?.images || [])];
+                    const images = splitSource ? [] : [...(target.metadata?.images || [])];
                     let primaryImageId = images.find((image) => image.id === target.metadata?.primaryImageId)?.id;
-                    if (!primaryImageId && (target.metadata?.storageKey || target.metadata?.content)) {
+                    if (!splitSource && !primaryImageId && (target.metadata?.storageKey || target.metadata?.content)) {
                         primaryImageId = images.find((image) => image.storageKey && image.storageKey === target.metadata?.storageKey || image.content && image.content === target.metadata?.content)?.id;
                         if (!primaryImageId) {
                             primaryImageId = nanoid();
@@ -586,7 +590,9 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
                             try {
                                 check();
                                 signal.throwIfAborted();
-                                const images = referenceImages.length
+                                const images = splitSource
+                                    ? await requestGeneration({ ...generationConfig, count: "1" }, effectivePrompt, { ...options, savedSystemPrompt: "" }, referenceImages)
+                                    : referenceImages.length
                                     ? await requestEdit({ ...generationConfig, count: "1" }, effectivePrompt, referenceImages, { ...options, savedSystemPrompt: generationConfig.systemPrompt })
                                     : await requestGeneration({ ...generationConfig, count: "1" }, effectivePrompt, { ...options, savedSystemPrompt: generationConfig.systemPrompt });
                                 const applied = await applyImageResults({ nodeId: rootId, slotId: imageId, signal, taskId: options.taskId, write }, images.map((image) => image.dataUrl), () => { accepted = true; resultAccepted = true; });
@@ -622,7 +628,10 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
                     if (writes[0]) await session.flush();
                     if (failedReceipt) throw failedReceipt.reason;
                     if (hasFailure) toast.error(resultAccepted ? "部分图片生成失败" : firstError || "生成失败", workbenchMessageOptions.error);
-                    if (!resultAccepted) throw new PluginError("PLUGIN_OPERATION_FAILED");
+                    if (!resultAccepted) {
+                        if (splitSource && firstError) throw new ModelExecutionError("MODEL_RESULT_MISSING", firstError);
+                        throw new PluginError("PLUGIN_OPERATION_FAILED");
+                    }
                     return;
                 }
 

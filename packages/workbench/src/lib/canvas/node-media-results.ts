@@ -64,6 +64,10 @@ export function imageResultSlots(node: CanvasNodeData, count: number, slotId?: s
 export function mergeImageResults(node: CanvasNodeData, results: CanvasNodeImage[], slotId = results[0]?.id, retry = false): CanvasNodeData {
     if (!results.length) return node;
     const metadata = node.metadata ?? {};
+    if (metadata.layerSplitSource) {
+        const { content, storageKey, naturalWidth, naturalHeight, bytes, mimeType } = metadata.layerSplitSource;
+        results = results.map(image => image.pack ? { ...image, content, storageKey, naturalWidth, naturalHeight, bytes, mimeType } : image);
+    }
     const ids = new Set(results.map((image) => image.id));
     const previous = metadata.images ?? [];
     const images = previous.some((image) => image.id === slotId)
@@ -74,7 +78,7 @@ export function mergeImageResults(node: CanvasNodeData, results: CanvasNodeImage
     if (first && metadata.imageReplaceIds?.length) next = replaceImageGroup(next, first);
     const current = next.metadata!;
     const primary = current.images?.find((image) => image.id === current.primaryImageId);
-    const selected = first && (current.primaryImageId === slotId || retry && !current.primaryImageId || !(current.storageKey || current.content)) ? first : primary;
+    const selected = first && (metadata.layerSplitSource || current.primaryImageId === slotId || retry && !current.primaryImageId || !(current.storageKey || current.content)) ? first : primary;
     const status = current.images?.some((image) => image.status === "loading") ? "loading" : first || current.storageKey || current.content ? "success" : "error";
     next = { ...next, metadata: { ...current, status, errorDetails: status === "error" ? results[0].errorDetails : undefined } };
     if (!selected || selected.status !== "success" || !ids.has(selected.id)) return next;

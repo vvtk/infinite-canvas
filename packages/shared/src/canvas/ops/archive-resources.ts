@@ -32,6 +32,7 @@ export function visitNodeMedia(node: CanvasNodeData, visit: (resource: NodeMedia
     for (const file of meta.attachments ?? []) visit({ collection: "media", key: file.storageKey }, file);
     for (const image of meta.images ?? []) if (image.storageKey) visit({ collection: "images", key: image.storageKey }, image);
     for (const image of meta.images ?? []) for (const file of image.pack?.images ?? []) if (file.storageKey) visit({ collection: "images", key: file.storageKey }, file);
+    if (meta.layerSplitSource?.storageKey) visit({ collection: "images", key: meta.layerSplitSource.storageKey }, meta.layerSplitSource);
     for (const ref of [...(meta.references ?? []), ...(meta.images ?? []).flatMap((image) => image.generation?.references ?? [])]) if ("storageKey" in ref) visit({ collection: ref.kind === "image" ? "images" : "media", key: ref.storageKey }, ref);
 }
 
@@ -59,6 +60,7 @@ export function mapCanvasResources<T extends CanvasDocument>(doc: T, map: MapRes
             if (image.generation) image.generation.references = image.generation.references.filter((ref) =>
                 "storageKey" in ref || !!withoutTemporaryUrl(ref.url, false, requireFiles));
         }
+        if (meta.layerSplitSource) meta.layerSplitSource.content = withoutTemporaryUrl(meta.layerSplitSource.content, !!meta.layerSplitSource.storageKey, requireFiles);
         if (meta.references) meta.references = meta.references.filter((ref) => {
             if ("storageKey" in ref) return true;
             return !!withoutTemporaryUrl(ref.url, false, requireFiles);

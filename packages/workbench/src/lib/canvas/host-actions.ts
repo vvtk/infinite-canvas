@@ -10,6 +10,7 @@ type Nodes = { nodeId: string };
 type ImageTarget = Nodes & { slotId?: string };
 type Media = { nodeId?: string; position?: Position };
 export type HostActionMap = {
+    nodeOpenLayersEditor: [ImageTarget, void];
     nodeSaveAsset: [ImageTarget, void];
     nodeSelectReferences: [Nodes, void];
     nodeUploadReferences: [Nodes & { files: File[] }, CanvasSnapshot];

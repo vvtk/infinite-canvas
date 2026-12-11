@@ -69,6 +69,8 @@
 .root :global(.le-text-style) { display: flex; align-items: center; gap: 4px; }.root :global(.le-text-style select) { width: 80px; }.root :global(.le-color) { display: flex; gap: 8px; }.root :global(.le-color input[type=color]) { width: 38px; padding: 3px; height: 34px; flex: none; }
 .root :global(.le-inline) { position: absolute; padding: 4px; background: var(--le-panel); border: 1px solid var(--le-accent); border-radius: 5px; }.root :global(.le-inline textarea) { min-height: 60px; resize: vertical; }.root :global(.le-inline button) { float: right; padding: 5px 8px; }
 .root :global(.le-loading) { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 9px; color: var(--le-muted); }.root :global(.le-loading button) { padding: 6px 12px; border: 1px solid var(--le-border); border-radius: 6px; }
+.root :global(.le-source-preview) { position: absolute; inset: 40px 48px 72px; width: calc(100% - 96px); height: calc(100% - 112px); object-fit: contain; }
+.root :global(.le-loading-over-image) { background: color-mix(in srgb,var(--le-bg) 72%,transparent); }
 .root :global(.le-spin) { animation: spin 1s linear infinite; }
 .root :global(.le-error) { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 16px; color: var(--destructive,#dc2626); border-top: 1px solid var(--le-border); }
 .root :global(.le-foot) { min-height: 60px; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; border-top: 1px solid var(--le-border); }

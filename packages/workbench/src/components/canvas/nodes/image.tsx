@@ -75,6 +75,7 @@ export function ImageContent({ ctx }: CanvasNodeContentProps) {
             { id: "builtin:image-mask", title: "添加蒙版遮罩后局部修改", label: "局部编辑", icon: <Brush />, onClick: editor("mask") },
             { id: "builtin:image-crop", title: "裁剪并生成新节点", label: "裁剪", icon: <Scissors />, onClick: editor("crop") },
             { id: "builtin:image-split", title: "按行列切分图片", label: "切图", icon: <Grid2x2 />, onClick: editor("split") },
+            { id: "builtin:image-layers", title: "拆分并编辑图片图层", label: "图层拆分", icon: <Layers />, onClick: () => hostActions.nodeOpenLayersEditor(target) },
             { id: "builtin:image-upscale", title: "放大图片分辨率", label: "放大", icon: <ZoomIn />, onClick: editor("upscale") },
             { id: "builtin:image-angle", title: "生成角度", label: "多角度", icon: <Camera />, defaultVisible: false, onClick: editor("angle") },
             { id: "builtin:image-primary", title: "设为主图", label: "设为主图", icon: <Star />, onClick: () => onSetBatchPrimary(image.id) },
@@ -93,7 +94,7 @@ export function ImageContent({ ctx }: CanvasNodeContentProps) {
     const primarySource = hasImage ? previewUrlFor(resource.storageKey) : undefined;
 
     let content;
-    if (!isBatchRoot && !primaryImage?.pack && node.metadata?.status === "loading") content = (
+    if (!isBatchRoot && !primaryImage?.pack && node.metadata?.status === "loading" && !(node.metadata.layerSplitSource && hasImage)) content = (
         <div className="flex h-full w-full flex-col items-center justify-center gap-3" style={{ color: theme.node.activeStroke }}>
             <div className="size-10 animate-spin rounded-full border-2" style={{ borderColor: theme.node.stroke, borderTopColor: theme.node.activeStroke }} />
             <span className="text-[10px] tracking-[0.2em]">生成中</span>
@@ -172,6 +173,7 @@ export function ImageContent({ ctx }: CanvasNodeContentProps) {
     );
     return <div className="flex h-full w-full items-center justify-center rounded-[inherit]" onDoubleClick={(event) => { if (hasImage) { event.stopPropagation(); onViewBatchImage(); } }}>
         {content}
+        {node.metadata?.layerSplitSource && node.metadata.status === "loading" && <div className="pointer-events-none absolute inset-0 grid place-items-center rounded-3xl" style={{ background: `color-mix(in srgb, ${theme.node.panel} 65%, transparent)` }}><RefreshCw className="size-8 animate-spin" /></div>}
         {info}
     </div>;
 }

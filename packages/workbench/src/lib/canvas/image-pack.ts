@@ -5,6 +5,7 @@ import { createZip } from "@workbench/lib/zip";
 import { imageExtension } from "./canvas-generation-helpers";
 
 type ImageResult = NonNullable<NonNullable<ReadonlyCanvasNode["metadata"]>["images"]>[number];
+export const layerSplitPrompt = "Unstack this image. Put each visual element on its own transparent layer, positioned exactly where it appears in the original.";
 
 /** 通过节点和结果槽位读取图片包；省略槽位时取主结果，包内保持模型返回顺序。 */
 export function getImagePack(node: ReadonlyCanvasNode, slotId = node.metadata?.primaryImageId) {
