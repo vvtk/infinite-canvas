@@ -216,13 +216,17 @@ function canvasBlob(canvas: HTMLCanvasElement) {
     return new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("无法导出图片")), "image/png"));
 }
 
-export async function exportLayerImage(layer: Layer, assets: LayerAssets, opacity = layer.opacity): Promise<LayerEditorImage> {
-    const bitmap = assets.get(layerKey(layer));
-    if (!bitmap) throw new Error(`图层「${layer.name}」无法读取`);
-    const canvas = document.createElement("canvas"), context = canvas.getContext("2d")!;
-    canvas.width = Math.max(1, Math.round(layer.width * layer.scale)); canvas.height = Math.max(1, Math.round(layer.height * layer.scale));
-    context.globalAlpha = opacity;
-    context.drawImage(bitmap.image, layer.crop.x, layer.crop.y, layer.crop.width, layer.crop.height, 0, 0, canvas.width, canvas.height);
+export async function exportLayerImage(layer: Layer, assets: LayerAssets, opacity = layer.opacity, frame?: LayerDocument): Promise<LayerEditorImage> {
+    const canvas = document.createElement("canvas");
+    if (frame) paintLayers(canvas, frame, assets, { ...layer, opacity });
+    else {
+        const bitmap = assets.get(layerKey(layer));
+        if (!bitmap) throw new Error(`图层「${layer.name}」无法读取`);
+        const context = canvas.getContext("2d")!;
+        canvas.width = Math.max(1, Math.round(layer.width * layer.scale)); canvas.height = Math.max(1, Math.round(layer.height * layer.scale));
+        context.globalAlpha = opacity;
+        context.drawImage(bitmap.image, layer.crop.x, layer.crop.y, layer.crop.width, layer.crop.height, 0, 0, canvas.width, canvas.height);
+    }
     return { name: layer.name, blob: await canvasBlob(canvas) };
 }
 

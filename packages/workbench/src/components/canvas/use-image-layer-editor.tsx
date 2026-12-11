@@ -11,8 +11,7 @@ import { canvasBinding } from "@workbench/lib/plugins/runtime";
 import { getImagePack, layerSplitPrompt } from "@workbench/lib/canvas/image-pack";
 import { readNodeResource } from "@workbench/lib/canvas/node-registry";
 import { prepareImage } from "@workbench/lib/canvas/canvas-session-media";
-import { imageMetadata } from "@workbench/lib/canvas/canvas-node-factory";
-import { fitNodeSize } from "@workbench/lib/canvas/canvas-node-size";
+import { getCanvasNodeCreationSpec, imageMetadata } from "@workbench/lib/canvas/canvas-node-factory";
 import { blobToDataUrl, readImageBlob } from "@workbench/services/image-storage";
 import { requestGeneration } from "@workbench/services/api/image";
 import { useConfigStore, modelCapabilityOf } from "@workbench/stores/use-config-store";
@@ -191,11 +190,11 @@ export function useImageLayerEditor(session: CanvasSession) {
         slot(record);
         const prepared = await Promise.all(images.map(async image => ({ name: image.name, image: await prepareImage(image.blob, record.controller.signal) })));
         const { node } = slot(record), snapshot = session.getSnapshot();
+        const imageSpec = getCanvasNodeCreationSpec(CanvasNodeType.Image);
         const outputs = new Set(snapshot.connections.filter(edge => edge.fromNodeId === node.id).map(edge => edge.toNodeId));
         let y = snapshot.nodes.reduce((value, item) => outputs.has(item.id) ? Math.max(value, item.position.y + item.height + 32) : value, node.position.y);
         const nodes = prepared.map(item => {
-            const size = fitNodeSize(item.image.width, item.image.height);
-            const result: CanvasNodeData = { id: nanoid(), type: CanvasNodeType.Image, title: item.name, position: { x: node.position.x + node.width + 32, y }, ...size, metadata: imageMetadata(item.image) };
+            const result: CanvasNodeData = { ...imageSpec, id: nanoid(), type: CanvasNodeType.Image, title: item.name, position: { x: node.position.x + node.width + 32, y }, metadata: { ...imageSpec.metadata, ...imageMetadata(item.image) } };
             y += result.height + 32; return result;
         });
         try {

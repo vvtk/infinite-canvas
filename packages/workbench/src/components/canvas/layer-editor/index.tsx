@@ -160,8 +160,8 @@ function LayerEditor({ input, preview, loading, error, onRetry, onClose, onSave,
     useEffect(() => () => { if (cropping) URL.revokeObjectURL(cropping.url); }, [cropping]);
     const importLayers = (ids?: string[]) => void run("正在导入", async () => {
         if (splitTaskRef.current && (!ids || ids.some(isSplitting))) return;
-        const layers = [...historyRef.current.document.layers].reverse().filter(item => !ids || ids.includes(item.id));
-        const images = await Promise.all(layers.map(item => exportLayerImage(item, assets.current)));
+        const current = copy(historyRef.current.document), layers = [...current.layers].reverse().filter(item => !ids || ids.includes(item.id));
+        const images = await Promise.all(layers.map(item => exportLayerImage(item, assets.current, item.opacity, current)));
         await onImport?.(images); setMessage(`已导入 ${images.length} 个图层到画布`);
     });
     const duplicateLayer = (item: Layer) => {
