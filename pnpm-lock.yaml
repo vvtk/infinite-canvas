@@ -616,6 +616,9 @@ importers:
       dayjs:
         specifier: ^1.11.20
         version: 1.11.23
+      dompurify:
+        specifier: ^3.4.18
+        version: 3.4.18
       eventsource-parser:
         specifier: ^3.1.1
         version: 3.1.1

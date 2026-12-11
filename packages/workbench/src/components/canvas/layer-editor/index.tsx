@@ -1,0 +1,347 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { Dialog, Popover } from "radix-ui";
+import { AlignCenterHorizontal, AlignCenterVertical, AlignLeft, AlignCenter, AlignRight, ArrowDown, ArrowUp, ChevronsDown, ChevronsUp, Download, Eye, EyeOff, FolderArchive, GripVertical, Hand, Info, Italic, Keyboard, Layers, LoaderCircle, LockKeyhole, Minus, MousePointer2, Plus, Redo2, RotateCcw, Save, Undo2, X } from "lucide-react";
+import { saveAs } from "file-saver";
+import { canvasThemes } from "@workbench/lib/canvas-theme";
+import { useThemeStore } from "@workbench/stores/use-theme-store";
+import { changeLayerText, clamp, exportLayerDocument, exportLayersZip, hitLayer, layerKey, paintLayers, prepareLayerDocument, type Layer, type LayerAssets, type LayerDocument, type LayerEditorInput, type LayerEditorSave, type LayerText } from "./document";
+import styles from "./layer-editor.module.css";
+
+export type { LayerDocument, LayerEditorInput, LayerEditorSave } from "./document";
+type Props = { open: boolean; input?: LayerEditorInput; loading?: boolean; error?: string; onRetry?: () => void; onClose: () => void; onSave: (result: LayerEditorSave) => Promise<void> | void };
+type History = { document: LayerDocument; past: LayerDocument[]; future: LayerDocument[] };
+type Gesture = { kind: "move" | "resize" | "pan" | "property"; initial: LayerDocument; clientX: number; clientY: number; pan: { x: number; y: number }; layer?: Layer; corner?: string };
+const shortcuts = [["移动工具", "V"], ["平移画面", "Space + 拖动"], ["微调位置", "← ↑ → ↓ · Shift ×10"], ["隐藏 / 显示图层", "H"], ["下移 / 上移", "[  ]"], ["重命名图层", "F2"], ["撤销", "Ctrl / ⌘ Z"], ["重做", "Ctrl / ⌘ Shift Z"], ["缩放 / 适应画面", "+  −  ·  0"], ["自由移动（不吸附）", "按住 Alt"], ["取消选择 / 关闭", "Esc"]];
+const emptyDocument: LayerDocument = { width: 1, height: 1, layers: [] };
+const copy = <T,>(value: T): T => structuredClone(value);
+const identical = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+export function CanvasLayerEditorDialog(props: Props) {
+    if (!props.open) return null;
+    return <LayerEditor key={props.input?.name ?? "loading"} {...props} />;
+}
+
+function LayerEditor({ input, loading, error, onRetry, onClose, onSave }: Props) {
+    const theme = canvasThemes[useThemeStore(state => state.theme)];
+    const [history, setHistory] = useState<History>({ document: emptyDocument, past: [], future: [] });
+    const historyRef = useRef(history); historyRef.current = history;
+    const [ready, setReady] = useState(false), [message, setMessage] = useState(""), [textBusy, setTextBusy] = useState(false);
+    const [selected, setSelected] = useState<string | null>(null), [renaming, setRenaming] = useState<string | null>(null);
+    const [tool, setTool] = useState<"move" | "pan">("move"), [space, setSpace] = useState(false);
+    const [view, setView] = useState({ zoom: 1, x: 0, y: 0 });
+    const [frame, setFrame] = useState({ width: 800, height: 500 });
+    const [keysOpen, setKeysOpen] = useState(false), [confirmClose, setConfirmClose] = useState(false), [busy, setBusy] = useState("");
+    const [guides, setGuides] = useState<{ x?: number; y?: number }>({});
+    const [inlineText, setInlineText] = useState<{ layerId: string; index: number; value: string } | null>(null);
+    const [activeText, setActiveText] = useState(0);
+    const content = useRef<HTMLDivElement>(null), stage = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null);
+    const opener = useRef<HTMLElement | null>(null), assets = useRef<LayerAssets>(new Map());
+    const initial = useRef(emptyDocument), saved = useRef(emptyDocument), gesture = useRef<Gesture | null>(null);
+    const lifetime = useRef<AbortController | null>(null), textOperation = useRef(0), listDrag = useRef<string | null>(null);
+    const pendingText = useRef<Promise<boolean> | null>(null);
+    const doc = history.document, layer = doc.layers.find(item => item.id === selected);
+    const dirty = ready && !identical(doc, saved.current);
+    const fit = Math.max(0.001, Math.min((frame.width - (frame.width < 640 ? 24 : 96)) / doc.width, (frame.height - 100) / doc.height));
+    const scale = fit * view.zoom;
+    const boardLeft = (frame.width - doc.width * scale) / 2 + view.x, boardTop = (frame.height - doc.height * scale) / 2 + view.y;
+    const canEdit = ready && !busy && !textBusy;
+    const bottomIndex = doc.layers[0]?.locked ? 1 : 0;
+    const changeHistory = useCallback((next: History) => { historyRef.current = next; setHistory(next); }, []);
+    const change = useCallback((next: LayerDocument, record = true) => {
+        const current = historyRef.current;
+        if (identical(current.document, next)) return;
+        changeHistory({ document: next, past: record ? [...current.past, current.document] : current.past, future: [] });
+    }, [changeHistory]);
+    const patchLayer = (id: string, patch: Partial<Layer>, record = !gesture.current) => {
+        const current = historyRef.current.document;
+        change({ ...current, layers: current.layers.map(item => item.id === id ? { ...item, ...patch } : item) }, record);
+    };
+    const finishGesture = useCallback(() => {
+        const current = gesture.current; gesture.current = null; setGuides({});
+        if (!current || current.kind === "pan" || identical(current.initial, historyRef.current.document)) return;
+        changeHistory({ ...historyRef.current, past: [...historyRef.current.past, current.initial], future: [] });
+    }, [changeHistory]);
+    const select = (id: string | null) => { setSelected(id); setInlineText(null); setActiveText(0); };
+
+    useEffect(() => {
+        const controller = new AbortController(); lifetime.current = controller;
+        setReady(false); setMessage("");
+        if (input) void prepareLayerDocument(input, controller.signal).then(result => {
+            if (controller.signal.aborted) return;
+            assets.current = result.assets; initial.current = copy(result.original); saved.current = copy(result.document);
+            changeHistory({ document: result.document, past: [], future: [] }); setReady(true);
+        }).catch(reason => { if (!controller.signal.aborted) setMessage(reason instanceof Error ? reason.message : "图层无法加载"); });
+        return () => { controller.abort(); textOperation.current++; assets.current.clear(); };
+    }, [input, changeHistory]);
+
+    useLayoutEffect(() => {
+        if (!stage.current) return;
+        const observer = new ResizeObserver(([entry]) => setFrame({ width: entry.contentRect.width, height: entry.contentRect.height }));
+        observer.observe(stage.current); return () => observer.disconnect();
+    }, [ready]);
+
+    useLayoutEffect(() => {
+        if (!ready || !canvas.current) return;
+        try { paintLayers(canvas.current, doc, assets.current); }
+        catch (reason) { setMessage(reason instanceof Error ? reason.message : "图层预览失败"); }
+    }, [doc, ready]);
+
+    useEffect(() => {
+        const blur = () => { finishGesture(); setSpace(false); };
+        window.addEventListener("blur", blur); window.addEventListener("pointerup", finishGesture); window.addEventListener("pointercancel", finishGesture);
+        return () => { window.removeEventListener("blur", blur); window.removeEventListener("pointerup", finishGesture); window.removeEventListener("pointercancel", finishGesture); };
+    }, [finishGesture]);
+
+    const undo = () => {
+        if (!canEdit) return;
+        finishGesture(); const current = historyRef.current, previous = current.past.at(-1);
+        if (previous) changeHistory({ document: previous, past: current.past.slice(0, -1), future: [...current.future, current.document] });
+    };
+    const redo = () => {
+        if (!canEdit) return;
+        finishGesture(); const current = historyRef.current, next = current.future.at(-1);
+        if (next) changeHistory({ document: next, past: [...current.past, current.document], future: current.future.slice(0, -1) });
+    };
+    const arrange = (id: string, position: number) => {
+        const current = historyRef.current.document, index = current.layers.findIndex(item => item.id === id);
+        if (index < 0 || current.layers[index].locked) return;
+        const layers = [...current.layers], [item] = layers.splice(index, 1);
+        layers.splice(clamp(position, layers[0]?.locked ? 1 : 0, layers.length), 0, item); change({ ...current, layers });
+    };
+    const zoom = (factor: number, anchor?: { x: number; y: number }) => setView(current => {
+        const next = clamp(current.zoom * factor, 0.25, 8), ratio = next / current.zoom;
+        const x = anchor ? anchor.x - frame.width / 2 : 0, y = anchor ? anchor.y - frame.height / 2 : 0;
+        return { zoom: next, x: x - (x - current.x) * ratio, y: y - (y - current.y) * ratio };
+    });
+    const requestClose = () => { if (busy) return; if (dirty || inlineText) setConfirmClose(true); else onClose(); };
+    const run = async (label: string, action: () => Promise<void>) => {
+        if (busy || !ready) return;
+        finishGesture(); setBusy(label); setMessage("");
+        try { if (pendingText.current && !await pendingText.current) throw new Error("文字修改未成功，请先检查输入内容"); await action(); }
+        catch (reason) { if (!lifetime.current?.signal.aborted) setMessage(reason instanceof Error ? reason.message : "操作失败，请重试"); }
+        finally { if (!lifetime.current?.signal.aborted) setBusy(""); }
+    };
+    const save = (close = false) => void run("正在保存", async () => {
+        const current = copy(historyRef.current.document), result = await exportLayerDocument(current, assets.current);
+        if (lifetime.current?.signal.aborted) return;
+        await onSave(result); if (lifetime.current?.signal.aborted) return;
+        saved.current = current; setConfirmClose(false); if (close) onClose();
+    });
+    const editText = (id: string, index: number, patch: Partial<LayerText>) => {
+        const current = historyRef.current.document.layers.find(item => item.id === id), signal = lifetime.current?.signal;
+        if (!current || !signal || busy) return Promise.resolve(false);
+        const operation = ++textOperation.current;
+        setTextBusy(true);
+        const task = (async () => {
+            try {
+                const updated = await changeLayerText(current, index, patch, assets.current, signal);
+                if (signal.aborted || operation !== textOperation.current) return false;
+                patchLayer(id, updated); setMessage(""); return true;
+            } catch (reason) { if (!signal.aborted) setMessage(reason instanceof Error ? reason.message : "文字修改失败"); return false; }
+            finally { if (!signal.aborted && operation === textOperation.current) setTextBusy(false); }
+        })();
+        pendingText.current = task;
+        void task.finally(() => { if (pendingText.current === task) pendingText.current = null; });
+        return task;
+    };
+
+    useEffect(() => {
+        const keydown = (event: KeyboardEvent) => {
+            if (!content.current || !content.current.contains(document.activeElement)) return;
+            const target = event.target instanceof HTMLElement ? event.target : null;
+            const typing = target?.matches("input,textarea,select,[contenteditable='true']");
+            if (event.key === "Escape") {
+                event.preventDefault(); event.stopImmediatePropagation();
+                if (confirmClose) setConfirmClose(false);
+                else if (keysOpen) setKeysOpen(false);
+                else if (inlineText) setInlineText(null);
+                else if (typing) { setRenaming(null); content.current.focus(); }
+                else if (selected) select(null);
+                else requestClose();
+                return;
+            }
+            if (typing || !canEdit || confirmClose) return;
+            const key = event.key.toLowerCase(), mod = event.ctrlKey || event.metaKey;
+            if (key === " " || key === "v" || key === "h" || key === "f2" || ["arrowleft", "arrowright", "arrowup", "arrowdown", "[", "]", "+", "=", "-", "0"].includes(key) || mod && (key === "z" || key === "y")) {
+                event.preventDefault(); event.stopImmediatePropagation();
+            } else return;
+            if (key === " ") setSpace(true);
+            else if (mod && (key === "z" || key === "y")) { if (event.shiftKey || key === "y") redo(); else undo(); }
+            else if (key === "v") setTool("move");
+            else if (key === "+" || key === "=") zoom(1.2);
+            else if (key === "-") zoom(1 / 1.2);
+            else if (key === "0") setView({ zoom: 1, x: 0, y: 0 });
+            else if (layer && key === "h") patchLayer(layer.id, { visible: !layer.visible });
+            else if (layer && !layer.locked) {
+                if (key === "f2") setRenaming(layer.id);
+                else if (key === "[" || key === "]") arrange(layer.id, doc.layers.indexOf(layer) + (key === "]" ? 1 : -1));
+                else { const step = event.shiftKey ? 10 : 1; if (key.startsWith("arrow")) patchLayer(layer.id, { x: layer.x + (key === "arrowright" ? step : key === "arrowleft" ? -step : 0), y: layer.y + (key === "arrowdown" ? step : key === "arrowup" ? -step : 0) }); }
+            }
+        };
+        const keyup = (event: KeyboardEvent) => { if (event.code === "Space") setSpace(false); };
+        window.addEventListener("keydown", keydown, true); window.addEventListener("keyup", keyup, true);
+        return () => { window.removeEventListener("keydown", keydown, true); window.removeEventListener("keyup", keyup, true); };
+    });
+
+    useEffect(() => {
+        const element = stage.current; if (!element) return;
+        const wheel = (event: WheelEvent) => {
+            event.preventDefault(); event.stopPropagation(); if (!ready || busy) return;
+            const rect = element.getBoundingClientRect(); zoom(Math.pow(1.0015, -event.deltaY), { x: event.clientX - rect.left, y: event.clientY - rect.top });
+        };
+        element.addEventListener("wheel", wheel, { passive: false }); return () => element.removeEventListener("wheel", wheel);
+    });
+
+    const world = (event: { clientX: number; clientY: number }) => {
+        const rect = stage.current!.getBoundingClientRect(); return { x: (event.clientX - rect.left - boardLeft) / scale, y: (event.clientY - rect.top - boardTop) / scale };
+    };
+    const pointerDown = (event: ReactPointerEvent, corner?: string) => {
+        if (!canEdit || event.button !== 0 && event.button !== 1 || inlineText) return;
+        event.preventDefault(); content.current?.focus({ preventScroll: true }); finishGesture();
+        const position = world(event), hit = corner ? layer : hitLayer(doc, assets.current, position.x, position.y);
+        const pan = event.button === 1 || tool === "pan" || space;
+        if (!pan && !corner) select(hit?.id ?? null);
+        if (!pan && (!hit || hit.locked)) return;
+        stage.current?.setPointerCapture(event.pointerId);
+        gesture.current = { kind: pan ? "pan" : corner ? "resize" : "move", initial: copy(doc), clientX: event.clientX, clientY: event.clientY, pan: { x: view.x, y: view.y }, layer: hit, corner };
+    };
+    const pointerMove = (event: ReactPointerEvent) => {
+        const current = gesture.current; if (!current) return;
+        const dx = (event.clientX - current.clientX) / scale, dy = (event.clientY - current.clientY) / scale, item = current.layer;
+        if (current.kind === "pan") { setView(value => ({ ...value, x: current.pan.x + event.clientX - current.clientX, y: current.pan.y + event.clientY - current.clientY })); return; }
+        if (!item) return;
+        if (current.kind === "resize") {
+            const corner = current.corner!, width = item.width * item.scale, height = item.height * item.scale;
+            const ratio = Math.abs(dx) > Math.abs(dy) ? (width + (corner.includes("w") ? -dx : dx)) / width : (height + (corner.includes("n") ? -dy : dy)) / height;
+            const next = clamp(item.scale * ratio, 0.1, 4);
+            patchLayer(item.id, { scale: next, x: item.x + (corner.includes("w") ? item.width * (item.scale - next) : 0), y: item.y + (corner.includes("n") ? item.height * (item.scale - next) : 0) }, false); return;
+        }
+        if (current.kind !== "move") return;
+        let x = item.x + dx, y = item.y + dy;
+        const lockX = event.shiftKey && Math.abs(dx) <= Math.abs(dy), lockY = event.shiftKey && !lockX;
+        if (lockX) x = item.x; if (lockY) y = item.y;
+        const nextGuides: { x?: number; y?: number } = {};
+        if (!event.altKey) {
+            const xs = [0, doc.width / 2, doc.width], ys = [0, doc.height / 2, doc.height];
+            for (const other of doc.layers) if (other.id !== item.id && other.visible && !other.locked) { xs.push(other.x, other.x + other.width * other.scale / 2, other.x + other.width * other.scale); ys.push(other.y, other.y + other.height * other.scale / 2, other.y + other.height * other.scale); }
+            const snap = (position: number, size: number, targets: number[]) => {
+                let delta = Infinity, guide: number | undefined;
+                for (const target of targets) for (const offset of [0, size / 2, size]) if (Math.abs(target - position - offset) < Math.abs(delta)) { delta = target - position - offset; guide = target; }
+                return Math.abs(delta) <= 6 / scale ? { position: position + delta, guide } : { position };
+            };
+            if (!lockX) { const next = snap(x, item.width * item.scale, xs); x = next.position; nextGuides.x = next.guide; }
+            if (!lockY) { const next = snap(y, item.height * item.scale, ys); y = next.position; nextGuides.y = next.guide; }
+        }
+        setGuides(nextGuides); patchLayer(item.id, { x, y }, false);
+    };
+
+    const variables = { "--le-bg": theme.canvas.background, "--le-panel": theme.node.panel, "--le-text": theme.node.text, "--le-muted": theme.toolbar.item, "--le-faint": theme.node.faint, "--le-border": theme.toolbar.border, "--le-hover": theme.toolbar.itemHover, "--le-active": theme.toolbar.activeBg, "--le-accent": theme.node.activeStroke } as CSSProperties;
+    const baseName = (input?.name || "图片").replace(/\.[^.]+$/, "");
+    const status = error || message;
+    return <Dialog.Root open onOpenChange={next => { if (!next) requestClose(); }}>
+        <Dialog.Portal>
+            <Dialog.Overlay className={styles.overlay} />
+            <Dialog.Content ref={content} className={styles.root} style={variables} aria-describedby={undefined} data-canvas-shortcuts-ignore data-canvas-no-zoom
+                onOpenAutoFocus={event => { opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; event.preventDefault(); content.current?.focus(); }}
+                onCloseAutoFocus={event => { event.preventDefault(); opener.current?.isConnected && opener.current.focus({ preventScroll: true }); }}
+                onEscapeKeyDown={event => event.preventDefault()} onInteractOutside={event => event.preventDefault()}
+                onPointerDown={event => event.stopPropagation()} onMouseDown={event => event.stopPropagation()} onWheel={event => event.stopPropagation()}>
+                <header className="le-head"><div className="le-title"><Layers size={18} /><Dialog.Title>图层编辑器</Dialog.Title><span className="le-file">{input?.name} · {ready ? doc.width : input?.width} × {ready ? doc.height : input?.height}</span>{dirty && <span className="le-edited">已修改</span>}</div><div className="le-actions">
+                    <Popover.Root open={keysOpen} onOpenChange={setKeysOpen}><Popover.Trigger asChild><IconButton label="快捷键" active={keysOpen}><Keyboard /></IconButton></Popover.Trigger><Popover.Portal><Popover.Content className={styles.keys} style={variables} side="bottom" align="end" sideOffset={8} onOpenAutoFocus={event => event.preventDefault()}>
+                        <p>键盘快捷键</p>{shortcuts.map(([name, key]) => <div key={name}><span>{name}</span><kbd>{key}</kbd></div>)}
+                    </Popover.Content></Popover.Portal></Popover.Root>
+                    <IconButton label="关闭" disabled={Boolean(busy)} onClick={requestClose}><X /></IconButton>
+                </div></header>
+                <div className="le-body"><div className="le-canvas">
+                    <div ref={stage} className={`le-stage ${tool === "pan" || space ? "le-pan" : ""}`} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={finishGesture} onPointerCancel={finishGesture}
+                        onDoubleClick={event => { if (!canEdit) return; const point = world(event), target = hitLayer(doc, assets.current, point.x, point.y); if (target?.texts.length) { select(target.id); setInlineText({ layerId: target.id, index: activeText < target.texts.length ? activeText : 0, value: target.texts[activeText < target.texts.length ? activeText : 0].text }); } }}>
+                        {ready && <div className="le-board" style={{ width: doc.width, height: doc.height, left: boardLeft, top: boardTop, transform: `scale(${scale})` }}>
+                            <canvas ref={canvas} aria-label="图层合成画面" />
+                            {guides.x !== undefined && <div className="le-guide le-guide-x" style={{ left: guides.x, width: 1 / scale }} />}{guides.y !== undefined && <div className="le-guide le-guide-y" style={{ top: guides.y, height: 1 / scale }} />}
+                            {layer && layer.visible && <div className="le-selection" style={{ left: layer.x, top: layer.y, width: layer.width * layer.scale, height: layer.height * layer.scale, borderWidth: 1 / scale }}>
+                                <span className="le-selection-name" style={{ transform: `scale(${1 / scale})` }}>{layer.name}{layer.locked && <LockKeyhole size={11} />}</span>
+                                <span className="le-selection-size" style={{ transform: `translateX(-50%) scale(${1 / scale})` }}>{Math.round(layer.width * layer.scale)} × {Math.round(layer.height * layer.scale)}</span>
+                                {!layer.locked && ["nw", "ne", "sw", "se"].map(corner => <button type="button" key={corner} aria-label={`${corner} 缩放图层`} className={`le-handle le-${corner}`} style={{ transform: `translate(-50%,-50%) scale(${1 / scale})` }} onPointerDown={event => { event.stopPropagation(); pointerDown(event, corner); }} />)}
+                            </div>}
+                        </div>}
+                        {inlineText && layer && <div className="le-inline" style={{ left: boardLeft + layer.x * scale, top: boardTop + layer.y * scale, width: Math.max(180, layer.width * layer.scale), minHeight: Math.max(60, layer.height * layer.scale) }} onPointerDown={event => event.stopPropagation()}>
+                            <textarea autoFocus aria-label="画面内文字编辑" value={inlineText.value} onChange={event => setInlineText({ ...inlineText, value: event.target.value })} onKeyDown={event => { if ((event.ctrlKey || event.metaKey) && event.key === "Enter") { event.preventDefault(); void editText(inlineText.layerId, inlineText.index, { text: inlineText.value }).then(success => { if (success) setInlineText(null); }); } }} />
+                            <button type="button" onClick={() => void editText(inlineText.layerId, inlineText.index, { text: inlineText.value }).then(success => { if (success) setInlineText(null); })}>完成</button>
+                        </div>}
+                        {!ready && <div className="le-loading" role="status">{status ? <><Info /><span>{status}</span>{onRetry && <button type="button" onClick={onRetry}>重试</button>}</> : <><LoaderCircle className="le-spin" /><span>{loading ? "正在拆分图层" : input ? "正在准备图层" : "暂无图层"}</span></>}</div>}
+                    </div>
+                    <div className="le-tools" onPointerDown={event => event.stopPropagation()}>
+                        <IconButton label="移动工具 (V)" active={tool === "move"} disabled={!canEdit} onClick={() => setTool("move")}><MousePointer2 /></IconButton>
+                        <IconButton label="平移画面 (Space)" active={tool === "pan"} disabled={!canEdit} onClick={() => setTool("pan")}><Hand /></IconButton><span className="le-divider" />
+                        <IconButton label="缩小 (-)" disabled={!canEdit || view.zoom <= 0.25} onClick={() => zoom(1 / 1.2)}><Minus /></IconButton><button className="le-zoom" title="适应画面 (0)" disabled={!canEdit} onClick={() => setView({ zoom: 1, x: 0, y: 0 })}>{Math.round(scale * 100)}%</button><IconButton label="放大 (+)" disabled={!canEdit || view.zoom >= 8} onClick={() => zoom(1.2)}><Plus /></IconButton><span className="le-divider" />
+                        <IconButton label="撤销" disabled={!canEdit || !history.past.length} onClick={undo}><Undo2 /></IconButton><IconButton label="重做" disabled={!canEdit || !history.future.length} onClick={redo}><Redo2 /></IconButton><span className="le-divider" />
+                        <button disabled={!canEdit || identical(doc, initial.current)} onClick={() => { select(null); change(copy(initial.current)); }}><RotateCcw size={14} /><span className="le-reset-label">重置</span></button>
+                    </div>
+                </div><aside className="le-panel" aria-label="图层控制面板"><div className="le-panel-head"><span>图层 <small>{doc.layers.length}</small></span><IconButton label="显示全部图层" disabled={!canEdit || doc.layers.every(item => item.visible)} onClick={() => change({ ...doc, layers: doc.layers.map(item => ({ ...item, visible: true })) })}><Eye /></IconButton></div><div className="le-scroll">
+                    <div className="le-list">{[...doc.layers].reverse().map(item => <div key={item.id} className={`le-row ${item.id === selected ? "le-row-selected" : ""}`} draggable={canEdit && !item.locked && renaming !== item.id}
+                        onDragStart={event => { listDrag.current = item.id; event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", item.id); }} onDragOver={event => { if (!item.locked) { event.preventDefault(); event.dataTransfer.dropEffect = "move"; } }} onDrop={event => { event.preventDefault(); const id = listDrag.current; listDrag.current = null; if (id) arrange(id, doc.layers.indexOf(item)); }} onDragEnd={() => { listDrag.current = null; }}>
+                        <span className="le-grip">{item.locked ? <LockKeyhole size={12} /> : <GripVertical size={13} />}</span>
+                        <button className="le-layer-select" type="button" disabled={!canEdit} aria-label={`选择图层 ${item.name}`} aria-pressed={item.id === selected} onClick={() => select(item.id)}><LayerThumbnail layer={item} assets={assets.current} /><span className="le-layer-label"><span onDoubleClick={event => { event.stopPropagation(); setRenaming(item.id); }}>{item.name}</span><small>{item.kind === "background" ? "背景" : item.texts.length ? "文字" : item.kind === "shape" ? "图形" : "图片"} · {Math.round(item.width)}×{Math.round(item.height)}</small></span></button>
+                        {renaming === item.id && <input className="le-rename" aria-label="图层名称" autoFocus defaultValue={item.name} onBlur={event => { const value = event.currentTarget.value.trim(); if (value) patchLayer(item.id, { name: value }); setRenaming(null); content.current?.focus({ preventScroll: true }); }} onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); if (event.key === "Escape") { event.currentTarget.value = item.name; setRenaming(null); } }} />}
+                        <IconButton label={`${item.visible ? "隐藏" : "显示"}图层 ${item.name}`} disabled={!canEdit} onClick={() => patchLayer(item.id, { visible: !item.visible })}>{item.visible ? <Eye /> : <EyeOff />}</IconButton>
+                    </div>)}</div>
+                    <div className="le-properties">{layer ? <><div className="le-properties-title"><button title="重命名图层 (F2)" onClick={() => setRenaming(layer.id)}>{layer.name}</button><small>{layer.kind === "background" ? "背景" : layer.texts.length ? "文字" : "对象"}</small></div>
+                        {layer.locked ? <p className="le-muted"><LockKeyhole size={13} />背景已锁定，可切换显隐。</p> : <fieldset disabled={!canEdit}>
+                            <label className="le-label">排列</label><div className="le-arrange"><IconButton label="置顶" disabled={doc.layers.at(-1)?.id === layer.id} onClick={() => arrange(layer.id, doc.layers.length - 1)}><ChevronsUp /></IconButton><IconButton label="上移 (])" disabled={doc.layers.at(-1)?.id === layer.id} onClick={() => arrange(layer.id, doc.layers.indexOf(layer) + 1)}><ArrowUp /></IconButton><IconButton label="下移 ([)" disabled={doc.layers.indexOf(layer) === bottomIndex} onClick={() => arrange(layer.id, doc.layers.indexOf(layer) - 1)}><ArrowDown /></IconButton><IconButton label="置底" disabled={doc.layers.indexOf(layer) === bottomIndex} onClick={() => arrange(layer.id, bottomIndex)}><ChevronsDown /></IconButton><span /><IconButton label="水平居中" onClick={() => patchLayer(layer.id, { x: (doc.width - layer.width * layer.scale) / 2 })}><AlignCenterHorizontal /></IconButton><IconButton label="垂直居中" onClick={() => patchLayer(layer.id, { y: (doc.height - layer.height * layer.scale) / 2 })}><AlignCenterVertical /></IconButton></div>
+                            <label className="le-label">位置</label><div className="le-position"><NumberField label="X" value={layer.x} unit="px" onChange={x => patchLayer(layer.id, { x })} /><NumberField label="Y" value={layer.y} unit="px" onChange={y => patchLayer(layer.id, { y })} /></div>
+                            {([{ key: "scale", label: "缩放", min: 10, max: 400 }, { key: "opacity", label: "不透明度", min: 0, max: 100 }] as const).map(field => <div key={field.key}><label className="le-label" htmlFor={`layer-${field.key}`}>{field.label}</label><div className="le-slider"><input id={`layer-${field.key}`} type="range" min={field.min} max={field.max} value={Math.round(layer[field.key] * 100)} onPointerDown={() => { gesture.current = { kind: "property", initial: copy(doc), clientX: 0, clientY: 0, pan: view }; }} onChange={event => patchLayer(layer.id, { [field.key]: Number(event.target.value) / 100 })} /><NumberField label={field.label} value={layer[field.key] * 100} min={field.min} max={field.max} unit="%" onChange={value => patchLayer(layer.id, { [field.key]: value / 100 })} /></div></div>)}
+                            {layer.texts.length > 0 && <TextProperties key={layer.id} layer={layer} active={Math.min(activeText, layer.texts.length - 1)} onActive={setActiveText} onChange={(index, patch) => editText(layer.id, index, patch)} />}
+                        </fieldset>}
+                    </> : <><p className="le-label">图层</p><p className="le-empty">在画面或列表中选择图层，可移动、缩放或调整不透明度。</p><div className="le-meta"><span>画面</span><span>{input?.width} × {input?.height}</span></div><div className="le-meta"><span>图层</span><span>{doc.layers.filter(item => item.kind !== "background").length}{doc.layers.some(item => item.kind === "background") ? " + 背景" : ""}</span></div></>}</div>
+                </div></aside></div>
+                {ready && status && <div className="le-error" role="alert">{status}<button type="button" aria-label="关闭提示" onClick={() => setMessage("")}><X size={14} /></button></div>}
+                <footer className="le-foot"><span className="le-note"><Info size={13} />移动、隐藏与排序均在本地完成，不额外调用模型</span><div className="le-export">
+                    <button disabled={!canEdit || Boolean(inlineText)} onClick={() => void run("正在打包", async () => { saveAs(await exportLayersZip(copy(historyRef.current.document), assets.current, input?.name ?? "图片"), `${baseName}_图层.zip`); })}><FolderArchive />下载图层 (.zip)</button>
+                    <button disabled={!canEdit || Boolean(inlineText)} onClick={() => void run("正在导出", async () => { const result = await exportLayerDocument(copy(historyRef.current.document), assets.current); saveAs(result.composite, `${baseName}.png`); })}><Download />导出 PNG</button>
+                    {doc.layers.some(item => item.svg) && <button disabled={!canEdit || Boolean(inlineText)} onClick={() => void run("正在导出", async () => { const result = await exportLayerDocument(copy(historyRef.current.document), assets.current); if (result.svg) saveAs(new Blob([result.svg], { type: "image/svg+xml" }), `${baseName}.svg`); })}><Download />导出 SVG</button>}
+                    <button className="le-primary" disabled={!canEdit || Boolean(inlineText)} onClick={() => save()}>{busy ? <LoaderCircle className="le-spin" /> : <Save />}{busy || "保存"}</button>
+                </div></footer>
+                {confirmClose && <div className="le-confirm-scrim"><section role="alertdialog" aria-modal="true" aria-labelledby="layer-close-title" onKeyDown={event => {
+                    if (event.key !== "Tab") return;
+                    const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")], first = buttons[0], last = buttons.at(-1);
+                    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+                    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+                }}><h2 id="layer-close-title">保存图层修改？</h2><p>关闭前可保存当前编辑结果。</p><div><button data-cancel autoFocus onClick={() => { setConfirmClose(false); content.current?.focus(); }}>取消</button><button onClick={onClose}>放弃修改</button><button className="le-primary" disabled={Boolean(busy) || Boolean(inlineText)} onClick={() => save(true)}>保存并关闭</button></div></section></div>}
+            </Dialog.Content>
+        </Dialog.Portal>
+    </Dialog.Root>;
+}
+
+function IconButton({ label, children, active, ...props }: { label: string; children: ReactNode; active?: boolean } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
+    return <button type="button" className="le-icon" title={label} aria-label={label} aria-pressed={active} {...props}>{children}</button>;
+}
+
+function LayerThumbnail({ layer, assets }: { layer: Layer; assets: LayerAssets }) {
+    const ref = useRef<HTMLCanvasElement>(null);
+    useLayoutEffect(() => {
+        const bitmap = assets.get(layerKey(layer)), canvas = ref.current; if (!bitmap || !canvas) return;
+        canvas.width = 72; canvas.height = 72; const context = canvas.getContext("2d")!, crop = layer.crop;
+        const factor = Math.min(72 / crop.width, 72 / crop.height);
+        context.clearRect(0, 0, 72, 72); context.drawImage(bitmap.image, crop.x, crop.y, crop.width, crop.height, (72 - crop.width * factor) / 2, (72 - crop.height * factor) / 2, crop.width * factor, crop.height * factor);
+    }, [layer.svg, layer.sourceId, layer.crop, assets]);
+    return <canvas ref={ref} className="le-thumb" aria-hidden />;
+}
+
+function NumberField({ label, value, onChange, unit, min, max }: { label: string; value: number; onChange: (value: number) => void; unit?: string; min?: number; max?: number }) {
+    const [draft, setDraft] = useState<string>();
+    return <label className="le-number"><span>{unit === "px" ? label : null}</span><input type="number" aria-label={unit === "px" ? `${label} 坐标` : label} value={draft ?? Math.round(value * 100) / 100} min={min} max={max}
+        onChange={event => setDraft(event.target.value)} onBlur={event => { const next = Number(event.target.value); if (event.target.value.trim() && Number.isFinite(next)) onChange(clamp(next, min ?? -Infinity, max ?? Infinity)); setDraft(undefined); }} onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }} /><span>{unit}</span></label>;
+}
+
+function TextProperties({ layer, active, onActive, onChange }: { layer: Layer; active: number; onActive: (index: number) => void; onChange: (index: number, patch: Partial<LayerText>) => Promise<boolean> }) {
+    const text = layer.texts[active], [draft, setDraft] = useState(text);
+    useEffect(() => setDraft(text), [text]);
+    const submit = (patch: Partial<LayerText>) => { setDraft(current => ({ ...current, ...patch })); void onChange(active, patch); };
+    return <div className="le-text-properties"><label className="le-label">文字</label>{layer.texts.length > 1 && <select aria-label="文字元素" value={active} onChange={event => onActive(Number(event.target.value))}>{layer.texts.map((item, index) => <option key={index} value={index}>{item.text || `文字 ${index + 1}`}</option>)}</select>}
+        <textarea aria-label="文字内容" rows={3} value={draft.text} onChange={event => setDraft({ ...draft, text: event.target.value })} onBlur={() => { if (draft.text !== text.text) submit({ text: draft.text }); }} />
+        <label className="le-label" htmlFor="layer-font">字体</label><input id="layer-font" list="layer-fonts" value={draft.family} onChange={event => setDraft({ ...draft, family: event.target.value })} onBlur={() => { if (draft.family !== text.family) submit({ family: draft.family }); }} /><datalist id="layer-fonts">{["Arial", "Georgia", "Times New Roman", "Microsoft YaHei", "SimSun", "sans-serif", "serif", "monospace"].map(family => <option key={family} value={family} />)}</datalist>
+        <div className="le-position"><div><label className="le-label">字号</label><NumberField label="字号" value={text.size} min={1} onChange={size => submit({ size })} /></div><div><label className="le-label">字距</label><NumberField label="字距" value={text.spacing} onChange={spacing => submit({ spacing })} /></div></div>
+        <label className="le-label">样式</label><div className="le-text-style"><select aria-label="字重" value={text.weight} onChange={event => submit({ weight: event.target.value })}>{["300", "400", "500", "600", "700", "800", "900"].map(weight => <option key={weight}>{weight}</option>)}{!["300", "400", "500", "600", "700", "800", "900"].includes(text.weight) && <option>{text.weight}</option>}</select><IconButton label="斜体" active={text.italic} onClick={() => submit({ italic: !text.italic })}><Italic /></IconButton>{([{ anchor: "start", icon: AlignLeft, label: "左对齐" }, { anchor: "middle", icon: AlignCenter, label: "居中对齐" }, { anchor: "end", icon: AlignRight, label: "右对齐" }]).map(({ anchor, icon: Icon, label }) => <IconButton key={anchor} label={label} active={text.anchor === anchor} onClick={() => submit({ anchor })}><Icon /></IconButton>)}</div>
+        <label className="le-label">颜色</label><div className="le-color"><input type="color" aria-label="文字颜色" value={/^#[a-f\d]{6}$/i.test(text.fill) ? text.fill : "#000000"} onChange={event => submit({ fill: event.target.value })} /><input aria-label="文字颜色值" value={draft.fill} onChange={event => setDraft({ ...draft, fill: event.target.value })} onBlur={() => { if (draft.fill !== text.fill) submit({ fill: draft.fill }); }} /></div>
+    </div>;
+}
