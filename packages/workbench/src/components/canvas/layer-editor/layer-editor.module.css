@@ -69,8 +69,8 @@
 .root :global(.le-background-toggle) { display: flex; align-items: center; justify-content: space-between; font-size: 12px; cursor: pointer; }
 .root :global(.le-background-toggle [data-slot="switch"]) { justify-content: flex-start; width: 32px; height: 18px; padding: 2px; border-radius: 999px; background: var(--le-border); }
 .root :global(.le-background-toggle [data-slot="switch"][data-state="checked"]) { background: var(--le-accent); }
-.root :global(.le-background-toggle [data-slot="switch-thumb"]) { display: block; width: 14px; height: 14px; border-radius: 50%; background: var(--le-panel); transform: translateX(0); }
-.root :global(.le-background-toggle [data-slot="switch-thumb"][data-state="checked"]) { transform: translateX(14px); }
+.root :global(.le-background-toggle [data-slot="switch-thumb"]) { display: block; width: 14px; height: 14px; border-radius: 50%; background: var(--le-panel); transform: none; translate: 0; }
+.root :global(.le-background-toggle [data-slot="switch-thumb"][data-state="checked"]) { translate: 14px 0; }
 .root :global(.le-text-properties) { border-top: 1px solid var(--le-border); margin-top: 20px; padding-top: 1px; }
 .root :global(.le-text-properties textarea) { margin-top: 8px; resize: vertical; line-height: 1.5; }
 .root :global(.le-text-style) { display: flex; align-items: center; gap: 4px; }.root :global(.le-text-style select) { width: 80px; }.root :global(.le-color) { display: flex; gap: 8px; }.root :global(.le-color input[type=color]) { width: 38px; padding: 3px; height: 34px; flex: none; }

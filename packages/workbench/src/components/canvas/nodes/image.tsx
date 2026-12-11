@@ -81,10 +81,10 @@ export function ImageContent({ ctx }: CanvasNodeContentProps) {
             { id: "builtin:image-mask", title: "添加蒙版遮罩后局部修改", label: "局部编辑", icon: <Brush />, onClick: editor("mask") },
             { id: "builtin:image-crop", title: "裁剪并生成新节点", label: "裁剪", icon: <Scissors />, onClick: editor("crop") },
             { id: "builtin:image-split", title: "按行列切分图片", label: "切图", icon: <Grid2x2 />, onClick: editor("split") },
-            { id: "builtin:image-layers", title: "拆分并编辑图片图层", label: "图层拆分", icon: <Layers />, onClick: () => hostActions.nodeOpenLayersEditor(target) },
+            { id: "builtin:image-layers", title: "拆分图片图层", label: "图层拆分", icon: <Layers />, onClick: () => hostActions.nodeOpenLayersEditor(target) },
             { id: "builtin:image-upscale", title: "放大图片分辨率", label: "放大", icon: <ZoomIn />, onClick: editor("upscale") },
             { id: "builtin:image-angle", title: "生成角度", label: "多角度", icon: <Camera />, defaultVisible: false, onClick: editor("angle") },
-            { id: "builtin:image-primary", title: "设为主图", label: "设为主图", icon: <Star />, onClick: () => onSetBatchPrimary(image.id) },
+            ...(image.id !== primaryImageId ? [{ id: "builtin:image-primary", title: "设为主图", label: "设为主图", icon: <Star />, onClick: () => onSetBatchPrimary(image.id) }] : []),
         ];
     };
     const onToggleBatch = () => {
