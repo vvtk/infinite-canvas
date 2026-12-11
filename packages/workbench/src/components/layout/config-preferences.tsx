@@ -9,7 +9,7 @@ import { defaultConfig, useConfigStore, type AiConfig } from "@workbench/stores/
 import { DefaultModelFields, PreferenceChip } from "./generation-preference-controls";
 import styles from "./app-config-modal.module.css";
 
-export type PreferenceField = "imageModel" | "videoModel" | "textModel" | "audioModel" | "quality" | "vquality" | "audioVoice" | "audioFormat" | "audioSpeed" | "size" | "canvasImageCount" | "nodeRegenerateBehavior" | "audioInstructions" | "systemPrompt";
+export type PreferenceField = "imageModel" | "layerSplitModel" | "videoModel" | "textModel" | "audioModel" | "quality" | "vquality" | "audioVoice" | "audioFormat" | "audioSpeed" | "size" | "canvasImageCount" | "nodeRegenerateBehavior" | "audioInstructions" | "systemPrompt";
 export type GenerationPreferencesValue = Pick<AiConfig, PreferenceField> & { generationOptions?: Partial<GenerationOptions> };
 
 export function ConfigPreferences() {

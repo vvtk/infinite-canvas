@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
-import { emptySystemChannel, generationOptionCategories, systemModelKeys } from "../../shared/system-channel.js";
+import { emptySystemChannel, generationOptionCategories, systemModelKeys, systemModelCapabilities } from "../../shared/system-channel.js";
 import { transaction } from "./db.js";
 import { audit, fail } from "./management.js";
 import type { Session } from "./auth.js";
@@ -18,6 +18,7 @@ const generationOptionsSchema = z.object(generationOptionsShape).strict().superR
 });
 export const systemPreferencesSchema = z.object({
     imageModel: z.string(), videoModel: z.string(), textModel: z.string(), audioModel: z.string(),
+    layerSplitModel: z.string().default(""),
     quality: z.string().trim().min(1), size: z.string().trim().min(1), background: z.string(),
     count: numeric.refine(value => Number.isInteger(Number(value)) && Number(value) >= 1 && Number(value) <= 15),
     canvasImageCount: numeric.refine(value => Number.isInteger(Number(value)) && Number(value) >= 1 && Number(value) <= 15),
@@ -36,7 +37,7 @@ export const systemChannelSchema = z.object({
 }).strict().superRefine((data, ctx) => {
     const names = new Set(data.models.map(model => model.name));
     if (names.size !== data.models.length || new Set(data.enabledModels).size !== data.enabledModels.length || data.enabledModels.some(name => !names.has(name))) ctx.addIssue({ code: "custom", message: "模型不能重复，开放模型必须存在于目录中" });
-    for (const key of systemModelKeys) if (data.defaults[key] && !data.models.some(model => model.name === data.defaults[key] && data.enabledModels.includes(model.name) && key === `${model.capability}Model`)) ctx.addIssue({ code: "custom", path: ["defaults", key], message: "默认模型必须已开放且能力匹配" });
+    for (const key of systemModelKeys) if (data.defaults[key] && !data.models.some(model => model.name === data.defaults[key] && data.enabledModels.includes(model.name) && model.capability === systemModelCapabilities[key])) ctx.addIssue({ code: "custom", path: ["defaults", key], message: "默认模型必须已开放且能力匹配" });
 });
 
 export async function systemChannelRoutes(app: FastifyInstance, pool: Pool, requireSuperAdmin: (request: FastifyRequest) => Promise<Session>, requireSession: (request: FastifyRequest) => Promise<Session>) {

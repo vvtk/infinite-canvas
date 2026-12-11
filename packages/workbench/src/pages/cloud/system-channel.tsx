@@ -27,7 +27,7 @@ export function SystemChannelPage({ modelsOnly = false }: { modelsOnly?: boolean
     const session=useCloudSession();
     const channel=useConfigStore(state=>state.config.channels.find(item=>item.id===`${accountChannelPrefix}${session?.userId}`));
     const query = useQuery({ queryKey: ["admin", "system-channel",cloudSessionKey()], queryFn: ({signal}) => adminRequest<SystemChannelSnapshot>("/system-channel",undefined,"GET",signal), refetchOnWindowFocus: false,refetchOnReconnect:false });
-    useEffect(() => { if (query.data) { setDraft(query.data.data); setPage(1); } }, [query.data]);
+    useEffect(() => { if (query.data) { setDraft(pruneSystemModels(query.data.data)); setPage(1); } }, [query.data]);
     const updateModels = (models: SystemModel[]) => {
         setDraft(current => current && pruneSystemModels({ ...current, models }));
         setPage(current => Math.min(current, Math.max(1, Math.ceil(models.length / pageSize))));

@@ -5,10 +5,10 @@ import { useConfigStore, encodeGroupModel, decodeGroupModel, defaultConfig, setA
 import { cloudRequest } from "./api";
 import { accountChannelPrefix, setupAccountChannel } from "./credentials";
 import { getSession, subscribe } from "./session-context";
-import { generationOptionCategories, type GenerationOption, type GenerationOptionCategory, type SystemChannelSnapshot, type SystemGenerationOptions } from "../../../../../shared/system-channel";
+import { generationOptionCategories, systemModelCapabilities, isDefaultLayerSplitModel, type GenerationOption, type GenerationOptionCategory, type SystemChannelSnapshot, type SystemGenerationOptions } from "../../../../../shared/system-channel";
 import { normalizeGenerationOptions } from "@workbench/lib/generation-options";
 
-export const systemSelectionKeys = ["imageModel", "videoModel", "textModel", "audioModel"] as const;
+export const systemSelectionKeys = ["imageModel", "videoModel", "textModel", "audioModel", "layerSplitModel"] as const;
 export const systemPreferenceKeys = [
     "quality", "size", "background", "count", "canvasImageCount", "videoSize", "videoSeconds", "vquality",
     "videoGenerateAudio", "videoWatermark", "videoMode", "audioVoice", "audioFormat", "audioSpeed",
@@ -151,11 +151,11 @@ export function applySystemPreferences(force = false) {
     const group = config.channels.find(item => item.id === `${accountChannelPrefix}${getSession().userId}`)?.groups[0];
     if (!group) return;
     const patch: Partial<AiConfig> = {};
-    for (const capability of ["image", "video", "text", "audio"] as const) {
-        const field = `${capability}Model` as const;
+    for (const field of systemSelectionKeys) {
+        const capability = systemModelCapabilities[field];
         const current = config[field];
         const managed = decodeGroupModel(current)?.groupId.startsWith(accountChannelPrefix);
-        const name = overrides[field] ?? snapshot.data.defaults[field];
+        const name = overrides[field] ?? (snapshot.data.defaults[field] || (field === "layerSplitModel" ? snapshot.data.models.find(item => item.capability === "image" && snapshot.data.enabledModels.includes(item.name) && isDefaultLayerSplitModel(item.name))?.name : ""));
         const model = snapshot.data.models.find(item => item.name === name && item.capability === capability && snapshot.data.enabledModels.includes(item.name));
         // An unavailable override stays persisted, but cannot silently generate with a different model.
         const selection = model ? encodeGroupModel(group.id, model.name) : "";
@@ -176,8 +176,7 @@ export function observeSystemPreferences() {
         if (config === before) return;
         const overrides = { ...useSystemChannelStore.getState().overrides };
         let changed = false;
-        for (const capability of ["image", "video", "text", "audio"] as const) {
-            const field = `${capability}Model` as const;
+        for (const field of systemSelectionKeys) {
             if (!config[field] && isAccountSelection(before[field]) && config.channels === before.channels) {
                 overrides[field] = "";
                 changed = true;

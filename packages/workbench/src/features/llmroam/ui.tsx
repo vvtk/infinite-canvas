@@ -14,6 +14,7 @@ import { loginAccount, initializeAccountSession, useUserStore } from "./session"
 import { logoutAccount } from "./cloud-bridge";
 import { getSession } from "./session-context";
 import { activateSystemChannel, refreshSystemChannel, useSystemChannelStore, updateSystemGenerationOptions, updateSystemPreference, resetSystemPreferences } from "./system-channel";
+import { pruneSystemModels } from "../../../../../shared/system-channel";
 
 function formatCloudStorageGiB(bytes: number) {
     return (bytes / 1024 ** 3).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -187,6 +188,7 @@ function SystemPreferencesForm() {
     const { defaults, enabledModels, models } = snapshot.data;
     const value: GenerationPreferencesValue = {
         ...defaultConfig, ...defaults, ...overrides,
+        layerSplitModel: overrides.layerSplitModel ?? pruneSystemModels(snapshot.data).defaults.layerSplitModel,
         nodeRegenerateBehavior: overrides.nodeRegenerateBehavior === "overwrite" || overrides.nodeRegenerateBehavior === "new-node" || overrides.nodeRegenerateBehavior === "append"
             ? overrides.nodeRegenerateBehavior : defaults.nodeRegenerateBehavior,
         systemPrompt: overrides.systemPrompt ?? defaults.systemPrompt ?? defaults.textSystemPrompt,

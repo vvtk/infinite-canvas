@@ -5,7 +5,7 @@ export type GenerationOption = { value: string; label: string; enabled: boolean 
 export type SystemGenerationOptions = Partial<Record<GenerationOptionCategory, GenerationOption[]>>;
 export type SystemModel = { name: string; capability: SystemCapability; script?: string; scriptName?: string };
 export type SystemPreferences = {
-    imageModel: string; videoModel: string; textModel: string; audioModel: string;
+    imageModel: string; layerSplitModel: string; videoModel: string; textModel: string; audioModel: string;
     quality: string; size: string; background: string; count: string; canvasImageCount: string;
     videoSeconds: string; vquality: string; videoGenerateAudio: string; videoWatermark: string; videoMode: string;
     audioVoice: string; audioFormat: string; audioSpeed: string; audioInstructions: string;
@@ -18,9 +18,13 @@ export type SystemPreferences = {
 };
 export type SystemChannelConfig = { models: SystemModel[]; enabledModels: string[]; defaults: SystemPreferences };
 export type SystemChannelSnapshot = { data: SystemChannelConfig; revision: number };
-export const systemModelKeys = ["imageModel", "videoModel", "textModel", "audioModel"] as const;
+export const systemModelKeys = ["imageModel", "videoModel", "textModel", "audioModel", "layerSplitModel"] as const;
+export const systemModelCapabilities = { imageModel: "image", videoModel: "video", textModel: "text", audioModel: "audio", layerSplitModel: "image" } as const;
+export function isDefaultLayerSplitModel(name: string) {
+    return ["nano banana 3", "gemini-nano-banana-3"].includes(name.toLowerCase());
+}
 export const defaultSystemPreferences: SystemPreferences = {
-    imageModel: "", videoModel: "", textModel: "", audioModel: "",
+    imageModel: "", layerSplitModel: "", videoModel: "", textModel: "", audioModel: "",
     quality: "auto", size: "1:1", background: "", count: "1", canvasImageCount: "3",
     videoSeconds: "6", vquality: "720", videoGenerateAudio: "true", videoWatermark: "false", videoMode: "frames",
     audioVoice: "longanhuan_v3.1", audioFormat: "mp3", audioSpeed: "1", audioInstructions: "",
@@ -37,6 +41,7 @@ export function sanitizeSystemOverrides(value: unknown): Partial<SystemPreferenc
 export function pruneSystemModels(data: SystemChannelConfig): SystemChannelConfig {
     const enabledModels = data.enabledModels.filter(name => data.models.some(model => model.name === name));
     const defaults = { ...data.defaults };
-    for (const key of systemModelKeys) if (!data.models.some(model => model.name === defaults[key] && enabledModels.includes(model.name) && key === `${model.capability}Model`)) defaults[key] = "";
+    for (const key of systemModelKeys) if (!data.models.some(model => model.name === defaults[key] && enabledModels.includes(model.name) && model.capability === systemModelCapabilities[key])) defaults[key] = "";
+    if (!data.defaults.layerSplitModel) defaults.layerSplitModel = data.models.find(model => model.capability === "image" && enabledModels.includes(model.name) && isDefaultLayerSplitModel(model.name))?.name ?? "";
     return { ...data, enabledModels, defaults };
 }

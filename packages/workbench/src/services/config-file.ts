@@ -70,7 +70,7 @@ export async function importAppConfig(file: File) {
     useConfigStore.setState(({ config: current }) => ({ config: !importPrivateChannels || privateChannelsRestricted() ? {
         ...config, channels: current.channels, models: current.models,
         baseUrl: current.baseUrl, apiKey: current.apiKey, channelMode: current.channelMode,
-        model: current.model, imageModel: current.imageModel, videoModel: current.videoModel,
+        model: current.model, imageModel: current.imageModel, layerSplitModel: current.layerSplitModel, videoModel: current.videoModel,
         textModel: current.textModel, audioModel: current.audioModel,
     } : { ...config, channels: current.channels, models: current.models } }));
     if (localSources && data.promptSources) usePromptSourceStore.getState().saveConfig(data.promptSources);

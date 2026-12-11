@@ -15,7 +15,7 @@ import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { listCallScripts, useCallScriptStore } from "./use-call-script-store";
 import { builtinCallScripts } from "@infinite-canvas/model-runtime/call-scripts/builtin";
 import { ModelExecutionError } from "@infinite-canvas/shared/model-http";
-import type { SystemModel } from "../../../../shared/system-channel";
+import { isDefaultLayerSplitModel, type SystemModel } from "../../../../shared/system-channel";
 import type { ModelChannel, ModelGroup, ChannelModel } from "@infinite-canvas/shared/channels";
 import { accountChannelPrefix, decodeGroupModel, groupModelSeparator, modelOptionName, type CallScript, type ModelCapability } from "@infinite-canvas/shared/models";
 import type { AgentModelSettings, ModelCall, ReasoningEffort } from "@infinite-canvas/shared/model-execution";
@@ -30,6 +30,7 @@ export type AiConfig = {
     channels: ModelChannel[];
     model: string;
     imageModel: string;
+    layerSplitModel: string;
     videoModel: string;
     textModel: string;
     audioModel: string;
@@ -71,6 +72,7 @@ export const defaultConfig: AiConfig = {
     channels: [{ id: "default", name: "默认渠道", baseUrl: "", groups: [] }],
     model: "",
     imageModel: "",
+    layerSplitModel: "",
     videoModel: "",
     textModel: "",
     audioModel: "",
@@ -100,7 +102,7 @@ export const defaultConfig: AiConfig = {
 };
 
 export type AccountSettingsSection = "usage" | "permissions" | "authorization";
-type ConfigSelection = { tab: string; channelId?: string; groupId?: string; accountSection?: AccountSettingsSection };
+type ConfigSelection = { tab: string; channelId?: string; groupId?: string; accountSection?: AccountSettingsSection; preferenceField?: "layerSplitModel" };
 
 type ConfigStore = {
     config: AiConfig;
@@ -441,6 +443,7 @@ function withChannels(config: AiConfig, channels: ModelChannel[]): AiConfig {
         ...next,
         generationOptions: normalizeGenerationOptions(config.generationOptions),
         imageModel: pickDefaultModel(next, "image", config.imageModel),
+        layerSplitModel: config.layerSplitModel ? normalizeModelOptionValue(config.layerSplitModel, next.channels) : selectableModelsByCapability(next, "image").find(value => isDefaultLayerSplitModel(modelOptionName(value))) ?? "",
         videoModel: pickDefaultModel(next, "video", config.videoModel),
         textModel: pickDefaultModel(next, "text", config.textModel),
         audioModel: pickDefaultModel(next, "audio", config.audioModel),
