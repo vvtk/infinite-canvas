@@ -17,6 +17,5 @@ apps/cli/agent-instructions.md
 
 # Local Playwright artifacts
 /.playwright-cli/
-/output/.playwright-cli/
-/output/playwright/
+/output/
 /test/
