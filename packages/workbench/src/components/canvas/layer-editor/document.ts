@@ -9,6 +9,7 @@ export type Layer = CanvasImageLayer;
 /** 图层按从后到前排列；文件由调用方持有，编辑状态不保存临时 URL。 */
 export type LayerDocument = CanvasLayerEditorState;
 export type LayerEditorSave = { document: LayerDocument; composite: Blob; svg?: string };
+export type LayerEditorImage = { name: string; blob: Blob };
 export type LayerBitmap = { image: HTMLImageElement; pixels: Uint8ClampedArray; width: number; height: number };
 export type LayerAssets = Map<string, LayerBitmap>;
 
@@ -213,6 +214,16 @@ export function paintLayers(canvas: HTMLCanvasElement, doc: LayerDocument, asset
 
 function canvasBlob(canvas: HTMLCanvasElement) {
     return new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("无法导出图片")), "image/png"));
+}
+
+export async function exportLayerImage(layer: Layer, assets: LayerAssets, opacity = layer.opacity): Promise<LayerEditorImage> {
+    const bitmap = assets.get(layerKey(layer));
+    if (!bitmap) throw new Error(`图层「${layer.name}」无法读取`);
+    const canvas = document.createElement("canvas"), context = canvas.getContext("2d")!;
+    canvas.width = Math.max(1, Math.round(layer.width * layer.scale)); canvas.height = Math.max(1, Math.round(layer.height * layer.scale));
+    context.globalAlpha = opacity;
+    context.drawImage(bitmap.image, layer.crop.x, layer.crop.y, layer.crop.width, layer.crop.height, 0, 0, canvas.width, canvas.height);
+    return { name: layer.name, blob: await canvasBlob(canvas) };
 }
 
 export function exportLayerSvg(doc: LayerDocument, assets: LayerAssets, only?: Layer) {

@@ -12,12 +12,13 @@ import { getImagePack, layerSplitPrompt } from "@workbench/lib/canvas/image-pack
 import { readNodeResource } from "@workbench/lib/canvas/node-registry";
 import { prepareImage } from "@workbench/lib/canvas/canvas-session-media";
 import { imageMetadata } from "@workbench/lib/canvas/canvas-node-factory";
+import { fitNodeSize } from "@workbench/lib/canvas/canvas-node-size";
 import { readImageBlob } from "@workbench/services/image-storage";
 import { useConfigStore, modelCapabilityOf } from "@workbench/stores/use-config-store";
 import { callScriptsReady } from "@workbench/stores/use-call-script-store";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
-import type { LayerEditorInput, LayerEditorSave } from "./layer-editor";
+import type { LayerEditorInput, LayerEditorSave, LayerEditorImage } from "./layer-editor";
 
 const LayerEditor = lazy(() => import("./layer-editor").then(module => ({ default: module.CanvasLayerEditorDialog })));
 type Record = { id: string; nodeId: string; slotId?: string; sourceNodeId?: string; sourceSlotId?: string; sourceKey?: string; sourceUrl?: string; controller: AbortController; input?: LayerEditorInput; preview?: { name: string; width: number; height: number; url: string }; error?: string; signature?: string; loadingFiles?: boolean; generating?: boolean };
@@ -175,8 +176,34 @@ export function useImageLayerEditor(session: CanvasSession) {
             throw error;
         }
     };
+    const importLayers = async (record: Record, images: LayerEditorImage[]) => {
+        slot(record);
+        const prepared = await Promise.all(images.map(async image => ({ name: image.name, image: await prepareImage(image.blob, record.controller.signal) })));
+        const { node } = slot(record), snapshot = session.getSnapshot();
+        const outputs = new Set(snapshot.connections.filter(edge => edge.fromNodeId === node.id).map(edge => edge.toNodeId));
+        let y = snapshot.nodes.reduce((value, item) => outputs.has(item.id) ? Math.max(value, item.position.y + item.height + 32) : value, node.position.y);
+        const nodes = prepared.map(item => {
+            const size = fitNodeSize(item.image.width, item.image.height);
+            const result: CanvasNodeData = { id: nanoid(), type: CanvasNodeType.Image, title: item.name, position: { x: node.position.x + node.width + 32, y }, ...size, metadata: imageMetadata(item.image) };
+            y += result.height + 32; return result;
+        });
+        try {
+            await executeCommand(canvasApply, { ops: [
+                ...nodes.map(item => ({ type: "add_node" as const, node: item })),
+                ...nodes.map(item => ({ type: "connect_nodes" as const, connection: { id: nanoid(), fromNodeId: node.id, toNodeId: item.id } })),
+            ], selection: { nodeIds: nodes.map(item => item.id), connectionId: null } }, options());
+            await session.flush(); record.controller.signal.throwIfAborted();
+        } catch (error) {
+            if (!session.signal.aborted) {
+                const ids = new Set(nodes.map(item => item.id));
+                session.updateDocument(document => ({ ...document, nodes: document.nodes.filter(item => !ids.has(item.id)), connections: document.connections.filter(edge => !ids.has(edge.toNodeId) && !ids.has(edge.fromNodeId)) }), { source: { kind: "ui" }, history: false });
+            }
+            throw error;
+        }
+    };
     if (!editor) return null;
     return <Suspense fallback={null}><LayerEditor key={editor.id} open input={editor.input} preview={editor.preview} loading={!editor.input && !editor.error} error={editor.error}
+        onImport={images => { const record = current.current; if (!record || record.id !== editor.id) throw new Error("图层编辑器已关闭"); return importLayers(record, images); }}
         onClose={() => { if (current.current?.id === editor.id) close(current.current); }}
         onRetry={() => { const record = current.current; if (!record) return; const node = session.getSnapshot().nodes.find(item => item.id === record.nodeId); if (!node) { close(record); return; } record.error = undefined; update(record); if (getImagePack(node, record.slotId)) void load(record); else if (node.metadata?.layerSplitSource) void generate(record); else { close(record); void hostActions.nodeOpenLayersEditor({ nodeId: node.id, slotId: record.slotId }); } }}
         onSave={result => { const record = current.current; if (!record || record.id !== editor.id) throw new Error("图层编辑器已关闭"); return save(record, result); }} /></Suspense>;

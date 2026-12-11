@@ -71,6 +71,12 @@
 .root :global(.le-background-toggle [data-slot="switch"][data-state="checked"]) { background: var(--le-accent); }
 .root :global(.le-background-toggle [data-slot="switch-thumb"]) { display: block; width: 14px; height: 14px; border-radius: 50%; background: var(--le-panel); transform: none; translate: 0; }
 .root :global(.le-background-toggle [data-slot="switch-thumb"][data-state="checked"]) { translate: 14px 0; }
+.root :global(.le-context-menu) { z-index: 1200; min-width: 160px; padding: 5px; border: 1px solid var(--le-border); border-radius: 8px; color: var(--le-text); background: var(--le-panel); box-shadow: 0 8px 24px #0002; }
+.root :global(.le-context-menu [role="menuitem"]) { display: flex; align-items: center; gap: 9px; padding: 8px 10px; outline: none; border-radius: 4px; font-size: 12px; cursor: pointer; }
+.root :global(.le-context-menu svg) { width: 14px; height: 14px; }
+.root :global(.le-context-menu [data-highlighted]) { background: var(--le-hover); }
+.root :global(.le-context-menu [data-disabled]) { opacity: .35; pointer-events: none; }
+.root :global(.le-context-danger) { color: var(--destructive); }
 .root :global(.le-text-properties) { border-top: 1px solid var(--le-border); margin-top: 20px; padding-top: 1px; }
 .root :global(.le-text-properties textarea) { margin-top: 8px; resize: vertical; line-height: 1.5; }
 .root :global(.le-text-style) { display: flex; align-items: center; gap: 4px; }.root :global(.le-text-style select) { width: 80px; }.root :global(.le-color) { display: flex; gap: 8px; }.root :global(.le-color input[type=color]) { width: 38px; padding: 3px; height: 34px; flex: none; }

@@ -194,6 +194,6 @@ export function useImageNodeEdits(session: CanvasSession, setDialogNodeId: Dispa
     };
     return <>{editors.map((record) => {
         const props: ImageNodeEditorProps = { nodeId: record.nodeId, slotId: record.slotId, scope: record.scope, dataUrl: record.dataUrl, image: record.image, loadingPreview: record.loadingPreview, open: true, onClose: () => close(record), onLoadPreview: () => { void loadPreview(record); } };
-        return record.tool === "crop" ? <CanvasNodeCropDialog key={record.id} {...props} /> : record.tool === "split" ? <CanvasNodeSplitDialog key={record.id} {...props} /> : record.tool === "upscale" ? <CanvasNodeUpscaleDialog key={record.id} {...props} /> : record.tool === "angle" ? <CanvasNodeAngleDialog key={record.id} {...props} /> : <CanvasNodeMaskEditDialog key={record.id} {...props} />;
+        return record.tool === "crop" ? <CanvasNodeCropDialog key={record.id} {...props} signal={record.scope.signal} onConfirm={crop => hostActions.nodeCropImage({ nodeId: record.nodeId, slotId: record.slotId, crop }, record.scope.signal)} /> : record.tool === "split" ? <CanvasNodeSplitDialog key={record.id} {...props} /> : record.tool === "upscale" ? <CanvasNodeUpscaleDialog key={record.id} {...props} /> : record.tool === "angle" ? <CanvasNodeAngleDialog key={record.id} {...props} /> : <CanvasNodeMaskEditDialog key={record.id} {...props} />;
     })}</>;
 }

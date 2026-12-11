@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { Dialog, Popover } from "radix-ui";
+import { ContextMenu, Dialog, Popover } from "radix-ui";
+import { nanoid } from "nanoid";
+import { Copy, Import, Scissors, Trash2 } from "lucide-react";
+import { CanvasNodeCropDialog } from "../canvas-node-crop-dialog";
 import { AlignCenterHorizontal, AlignCenterVertical, AlignLeft, AlignCenter, AlignRight, ArrowDown, ArrowUp, Download, Eye, EyeOff, FolderArchive, GripVertical, Hand, Info, Italic, Keyboard, Layers, LoaderCircle, LockKeyhole, Minus, MousePointer2, Plus, Redo2, RotateCcw, Save, Undo2, X } from "lucide-react";
 import { Switch } from "@infinite-canvas/plugin-sdk/ui/switch";
 import { saveAs } from "file-saver";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
-import { changeLayerText, clamp, exportLayerDocument, exportLayersZip, hitLayer, layerKey, paintLayers, prepareLayerDocument, type Layer, type LayerAssets, type LayerDocument, type LayerEditorInput, type LayerEditorSave, type LayerText } from "./document";
+import { changeLayerText, clamp, exportLayerDocument, exportLayerImage, exportLayersZip, hitLayer, layerKey, paintLayers, prepareLayerDocument, type Layer, type LayerAssets, type LayerDocument, type LayerEditorInput, type LayerEditorSave, type LayerEditorImage, type LayerText } from "./document";
 import styles from "./layer-editor.module.css";
 
-export type { LayerDocument, LayerEditorInput, LayerEditorSave } from "./document";
-type Props = { open: boolean; input?: LayerEditorInput; preview?: { name: string; width: number; height: number; url: string }; loading?: boolean; error?: string; onRetry?: () => void; onClose: () => void; onSave: (result: LayerEditorSave) => Promise<void> | void };
+export type { LayerDocument, LayerEditorInput, LayerEditorSave, LayerEditorImage } from "./document";
+type Props = { open: boolean; input?: LayerEditorInput; preview?: { name: string; width: number; height: number; url: string }; loading?: boolean; error?: string; onRetry?: () => void; onClose: () => void; onSave: (result: LayerEditorSave) => Promise<void> | void; onImport?: (images: LayerEditorImage[]) => Promise<void>; onSplit?: (image: LayerEditorImage, prompt: string, signal: AbortSignal) => Promise<LayerEditorInput> };
 type History = { document: LayerDocument; past: LayerDocument[]; future: LayerDocument[] };
 type Gesture = { kind: "move" | "resize" | "pan" | "property"; initial: LayerDocument; clientX: number; clientY: number; pan: { x: number; y: number }; layer?: Layer; corner?: string };
 const shortcuts = [["移动工具", "V"], ["平移画面", "Space + 拖动"], ["微调位置", "← ↑ → ↓ · Shift ×10"], ["隐藏 / 显示图层", "H"], ["下移 / 上移", "[  ]"], ["重命名图层", "F2"], ["撤销", "Ctrl / ⌘ Z"], ["重做", "Ctrl / ⌘ Shift Z"], ["缩放 / 适应画面", "+  −  ·  0"], ["自由移动（不吸附）", "按住 Alt"], ["取消选择 / 关闭", "Esc"]];
@@ -22,7 +25,7 @@ export function CanvasLayerEditorDialog(props: Props) {
     return <LayerEditor key={props.input?.name ?? "loading"} {...props} />;
 }
 
-function LayerEditor({ input, preview, loading, error, onRetry, onClose, onSave }: Props) {
+function LayerEditor({ input, preview, loading, error, onRetry, onClose, onSave, onImport, onSplit }: Props) {
     const theme = canvasThemes[useThemeStore(state => state.theme)];
     const [history, setHistory] = useState<History>({ document: emptyDocument, past: [], future: [] });
     const historyRef = useRef(history); historyRef.current = history;
@@ -35,6 +38,7 @@ function LayerEditor({ input, preview, loading, error, onRetry, onClose, onSave 
     const [guides, setGuides] = useState<{ x?: number; y?: number }>({});
     const [inlineText, setInlineText] = useState<{ layerId: string; index: number; value: string } | null>(null);
     const [activeText, setActiveText] = useState(0);
+    const [cropping, setCropping] = useState<{ layer: Layer; url: string } | null>(null);
     const content = useRef<HTMLDivElement>(null), stage = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null);
     const opener = useRef<HTMLElement | null>(null), assets = useRef<LayerAssets>(new Map());
     const initial = useRef(emptyDocument), saved = useRef(emptyDocument), gesture = useRef<Gesture | null>(null);
@@ -130,6 +134,30 @@ function LayerEditor({ input, preview, loading, error, onRetry, onClose, onSave 
         await onSave(result); if (lifetime.current?.signal.aborted) return;
         saved.current = current; setConfirmClose(false); if (close) onClose();
     });
+    useEffect(() => () => { if (cropping) URL.revokeObjectURL(cropping.url); }, [cropping]);
+    const importLayers = (ids?: string[]) => void run("正在导入", async () => {
+        const layers = [...historyRef.current.document.layers].reverse().filter(item => !ids || ids.includes(item.id));
+        const images = await Promise.all(layers.map(item => exportLayerImage(item, assets.current)));
+        await onImport?.(images); setMessage(`已导入 ${images.length} 个图层到画布`);
+    });
+    const duplicateLayer = (item: Layer) => {
+        finishGesture(); const current = historyRef.current.document, duplicate = { ...copy(item), id: nanoid(), name: `${item.name} 副本`, locked: false, kind: item.kind === "background" ? "image" as const : item.kind };
+        const layers = [...current.layers]; layers.splice(layers.findIndex(value => value.id === item.id) + 1, 0, duplicate);
+        change({ ...current, layers }); select(duplicate.id);
+    };
+    const cropLayer = (item: Layer) => void run("正在准备裁剪", async () => {
+        const image = await exportLayerImage(item, assets.current, 1);
+        setCropping({ layer: copy(item), url: URL.createObjectURL(image.blob) });
+    });
+    const layerMenu = (item: Layer | undefined, children: ReactNode) => <ContextMenu.Root><ContextMenu.Trigger asChild disabled={!canEdit || Boolean(inlineText)}>{children}</ContextMenu.Trigger><ContextMenu.Portal container={content.current}>
+        {item && <ContextMenu.Content className="le-context-menu" onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}>
+            <ContextMenu.Item onSelect={() => duplicateLayer(item)}><Copy />复制图层</ContextMenu.Item>
+            <ContextMenu.Item disabled={!onImport} onSelect={() => importLayers([item.id])}><Import />导入画布</ContextMenu.Item>
+            <ContextMenu.Item disabled={!onSplit}><Layers />拆分图层</ContextMenu.Item>
+            <ContextMenu.Item onSelect={() => cropLayer(item)}><Scissors />裁剪图层</ContextMenu.Item>
+            <ContextMenu.Item className="le-context-danger" onSelect={() => { finishGesture(); change({ ...historyRef.current.document, layers: historyRef.current.document.layers.filter(value => value.id !== item.id) }); select(null); }}><Trash2 />删除图层</ContextMenu.Item>
+        </ContextMenu.Content>}
+    </ContextMenu.Portal></ContextMenu.Root>;
     const editText = (id: string, index: number, patch: Partial<LayerText>) => {
         const signal = lifetime.current?.signal;
         if (!signal || busy) return Promise.resolve(false);
@@ -157,6 +185,7 @@ function LayerEditor({ input, preview, loading, error, onRetry, onClose, onSave 
         const keydown = (event: KeyboardEvent) => {
             if (!content.current || !content.current.contains(document.activeElement)) return;
             const target = event.target instanceof HTMLElement ? event.target : null;
+            if (target?.closest("[role='menu']")) return;
             const typing = target?.matches("input,textarea,select,[contenteditable='true']");
             if (event.key === "Escape") {
                 event.preventDefault(); event.stopImmediatePropagation();
@@ -263,7 +292,7 @@ function LayerEditor({ input, preview, loading, error, onRetry, onClose, onSave 
                     <IconButton label="关闭" disabled={Boolean(busy)} onClick={requestClose}><X /></IconButton>
                 </div></header>
                 <div className="le-body"><div className="le-canvas">
-                    <div ref={stage} className={`le-stage ${tool === "pan" || space ? "le-pan" : ""}`} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={finishGesture} onPointerCancel={finishGesture}
+                    {layerMenu(layer, <div ref={stage} onContextMenu={event => { if (!canEdit) return; const point = world(event); const hit = hitLayer(doc, assets.current, point.x, point.y) ?? (point.x >= 0 && point.y >= 0 && point.x <= doc.width && point.y <= doc.height ? doc.layers.find(item => item.kind === "background" && item.visible) : undefined); select(hit?.id ?? null); }} className={`le-stage ${tool === "pan" || space ? "le-pan" : ""}`} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={finishGesture} onPointerCancel={finishGesture}
                         onDoubleClick={event => { if (!canEdit) return; const point = world(event), target = hitLayer(doc, assets.current, point.x, point.y); if (target?.texts.length) { const index = target.id === selected && activeText < target.texts.length ? activeText : 0; select(target.id); setActiveText(index); setInlineText({ layerId: target.id, index, value: target.texts[index].text }); } }}>
                         {ready && <div className="le-board" style={{ width: doc.width, height: doc.height, left: boardLeft, top: boardTop, transform: `scale(${scale})` }}>
                             <canvas ref={canvas} aria-label="图层合成画面" />
@@ -278,9 +307,10 @@ function LayerEditor({ input, preview, loading, error, onRetry, onClose, onSave 
                             <textarea autoFocus aria-label="画面内文字编辑" value={inlineText.value} onChange={event => setInlineText({ ...inlineText, value: event.target.value })} onKeyDown={event => { if ((event.ctrlKey || event.metaKey) && event.key === "Enter") { event.preventDefault(); void editText(inlineText.layerId, inlineText.index, { text: inlineText.value }).then(success => { if (success) setInlineText(null); }); } }} />
                             <button type="button" onClick={() => void editText(inlineText.layerId, inlineText.index, { text: inlineText.value }).then(success => { if (success) setInlineText(null); })}>完成</button>
                         </div>}
+                        {ready && !doc.layers.length && <div className="le-loading" role="status">暂无图层，可撤销或重置恢复</div>}
                         {!ready && preview && <img className="le-source-preview" src={preview.url} alt="原图片预览" />}
                         {!ready && <div className={`le-loading ${preview ? "le-loading-over-image" : ""}`} role="status">{status ? <><Info /><span>{status}</span>{onRetry && <button type="button" onClick={onRetry}>重试</button>}</> : <><LoaderCircle className="le-spin" /><span>{loading ? "正在拆分图层" : input ? "正在准备图层" : "暂无图层"}</span></>}</div>}
-                    </div>
+                    </div>)}
                     <div className="le-tools" onPointerDown={event => event.stopPropagation()}>
                         <IconButton label="移动工具 (V)" active={tool === "move"} disabled={!canEdit} onClick={() => setTool("move")}><MousePointer2 /></IconButton>
                         <IconButton label="平移画面 (Space)" active={tool === "pan"} disabled={!canEdit} onClick={() => setTool("pan")}><Hand /></IconButton><span className="le-divider" />
@@ -289,13 +319,13 @@ function LayerEditor({ input, preview, loading, error, onRetry, onClose, onSave 
                         <button disabled={!canEdit || identical(doc, initial.current)} onClick={() => { textOperation.current++; select(null); setMessage(""); change(copy(initial.current)); }}><RotateCcw size={14} /><span className="le-reset-label">重置</span></button>
                     </div>
                 </div><aside className="le-panel" aria-label="图层控制面板"><div className="le-panel-head"><span>图层 <small>{doc.layers.length}</small></span><IconButton label="显示全部图层" disabled={!canEdit || doc.layers.every(item => item.visible)} onClick={() => change({ ...doc, layers: doc.layers.map(item => ({ ...item, visible: true })) })}><Eye /></IconButton></div><div className="le-scroll">
-                    <div className="le-list">{[...doc.layers].reverse().map(item => <div key={item.id} className={`le-row ${item.id === selected ? "le-row-selected" : ""}`} draggable={canEdit && !item.locked && renaming !== item.id}
+                    <div className="le-list">{[...doc.layers].reverse().map(item => <div key={item.id}>{layerMenu(item, <div onContextMenu={() => select(item.id)} className={`le-row ${item.id === selected ? "le-row-selected" : ""}`} draggable={canEdit && !item.locked && renaming !== item.id}
                         onDragStart={event => { listDrag.current = item.id; event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", item.id); }} onDragOver={event => { if (!item.locked) { event.preventDefault(); event.dataTransfer.dropEffect = "move"; } }} onDrop={event => { event.preventDefault(); const id = listDrag.current; listDrag.current = null; if (id) arrange(id, doc.layers.indexOf(item)); }} onDragEnd={() => { listDrag.current = null; }}>
                         <span className="le-grip">{item.locked ? <LockKeyhole size={12} /> : <GripVertical size={13} />}</span>
                         <button className="le-layer-select" type="button" disabled={!canEdit} aria-label={`选择图层 ${item.name}`} aria-pressed={item.id === selected} onClick={() => select(item.id)}><LayerThumbnail layer={item} assets={assets.current} /><span className="le-layer-label"><span onDoubleClick={event => { event.stopPropagation(); setRenaming(item.id); }}>{item.name}</span><small>{item.kind === "background" ? "背景" : item.texts.length ? "文字" : item.kind === "shape" ? "图形" : "图片"} · {Math.round(item.width)}×{Math.round(item.height)}</small></span></button>
                         {renaming === item.id && <input className="le-rename" aria-label="图层名称" autoFocus defaultValue={item.name} onBlur={event => { const value = event.currentTarget.value.trim(); if (value) patchLayer(item.id, { name: value }); setRenaming(null); content.current?.focus({ preventScroll: true }); }} onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); if (event.key === "Escape") { event.currentTarget.value = item.name; setRenaming(null); } }} />}
                         <IconButton label={`${item.visible ? "隐藏" : "显示"}图层 ${item.name}`} disabled={!canEdit} onClick={() => patchLayer(item.id, { visible: !item.visible })}>{item.visible ? <Eye /> : <EyeOff />}</IconButton>
-                    </div>)}</div>
+                    </div>)}</div>)}</div>
                     <div className="le-properties">{layer ? <><div className="le-properties-title"><button title="重命名图层 (F2)" onClick={() => setRenaming(layer.id)}>{layer.kind === "background" ? "背景" : layer.name}</button><small>{layer.kind === "background" ? "背景" : layer.texts.length ? "文字" : "对象"}</small></div>
                         {layer.kind === "background" ? <><p className="le-background-description">干净背景是移除所有前景图层并补全后的场景。它始终位于底部，不能移动。</p><label className="le-background-toggle"><span>显示背景</span><Switch checked={layer.visible} disabled={!canEdit} onCheckedChange={visible => patchLayer(layer.id, { visible })} /></label></> : <fieldset disabled={!canEdit || layer.locked}>
                             <label className="le-label">排列</label><div className="le-arrange"><IconButton label="置顶" disabled={doc.layers.at(-1)?.id === layer.id} onClick={() => arrange(layer.id, doc.layers.length - 1)}><svg viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M360-280q-33 0-56.5-23.5T280-360v-400q0-33 23.5-56.5T360-840h400q33 0 56.5 23.5T840-760v400q0 33-23.5 56.5T760-280H360Zm0-80h400v-400H360v400ZM200-200v80q-33 0-56.5-23.5T120-200h80Zm-80-80v-80h80v80h-80Zm0-160v-80h80v80h-80Zm0-160v-80h80v80h-80Zm160 480v-80h80v80h-80Zm160 0v-80h80v80h-80Zm160 0v-80h80v80h-80Z" /></svg></IconButton><IconButton label="上移 (])" disabled={doc.layers.at(-1)?.id === layer.id} onClick={() => arrange(layer.id, doc.layers.indexOf(layer) + 1)}><ArrowUp /></IconButton><IconButton label="下移 ([)" disabled={doc.layers.indexOf(layer) === bottomIndex} onClick={() => arrange(layer.id, doc.layers.indexOf(layer) - 1)}><ArrowDown /></IconButton><IconButton label="置底" disabled={doc.layers.indexOf(layer) === bottomIndex} onClick={() => arrange(layer.id, bottomIndex)}><svg viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M200-120q-33 0-56.5-23.5T120-200v-480h80v480h480v80H200Zm160-240v80q-33 0-56.5-23.5T280-360h80Zm-80-80v-80h80v80h-80Zm0-160v-80h80v80h-80Zm80-160h-80q0-33 23.5-56.5T360-840v80Zm80 480v-80h80v80h-80Zm0-480v-80h80v80h-80Zm160 0v-80h80v80h-80Zm0 480v-80h80v80h-80Zm160-480v-80q33 0 56.5 23.5T840-760h-80Zm0 400h80q0 33-23.5 56.5T760-280v-80Zm0-80v-80h80v80h-80Zm0-160v-80h80v80h-80Z" /></svg></IconButton><span /><IconButton label="水平居中" onClick={() => patchLayer(layer.id, { x: (doc.width - layer.width * layer.scale) / 2 })}><AlignCenterHorizontal /></IconButton><IconButton label="垂直居中" onClick={() => patchLayer(layer.id, { y: (doc.height - layer.height * layer.scale) / 2 })}><AlignCenterVertical /></IconButton></div>
@@ -308,10 +338,15 @@ function LayerEditor({ input, preview, loading, error, onRetry, onClose, onSave 
                 {ready && status && <div className="le-error" role="alert">{status}<button type="button" aria-label="关闭提示" onClick={() => setMessage("")}><X size={14} /></button></div>}
                 <footer className="le-foot"><span className="le-note"><Info size={13} />移动、隐藏与排序均在本地完成，不额外调用模型</span><div className="le-export">
                     <button disabled={!canEdit || Boolean(inlineText)} onClick={() => void run("正在打包", async () => { saveAs(await exportLayersZip(copy(historyRef.current.document), assets.current, input?.name ?? "图片"), `${baseName}_图层.zip`); })}><FolderArchive />下载图层 (.zip)</button>
+                    <button disabled={!canEdit || Boolean(inlineText) || !doc.layers.length || !onImport} onClick={() => importLayers()}><Import />导入画布</button>
                     <button disabled={!canEdit || Boolean(inlineText)} onClick={() => void run("正在导出", async () => { const result = await exportLayerDocument(copy(historyRef.current.document), assets.current); saveAs(result.composite, `${baseName}.png`); })}><Download />导出 PNG</button>
                     {doc.layers.some(item => item.svg) && <button disabled={!canEdit || Boolean(inlineText)} onClick={() => void run("正在导出", async () => { const result = await exportLayerDocument(copy(historyRef.current.document), assets.current); if (result.svg) saveAs(new Blob([result.svg], { type: "image/svg+xml" }), `${baseName}.svg`); })}><Download />导出 SVG</button>}
                     <button className="le-primary" disabled={!canEdit || Boolean(inlineText)} onClick={() => save()}>{busy ? <LoaderCircle className="le-spin" /> : <Save />}{busy || "保存"}</button>
                 </div></footer>
+                {cropping && lifetime.current && <CanvasNodeCropDialog open zIndex={1200} dataUrl={cropping.url} image={{ width: Math.max(1, Math.round(cropping.layer.width * cropping.layer.scale)), height: Math.max(1, Math.round(cropping.layer.height * cropping.layer.scale)) }} signal={lifetime.current.signal} onClose={() => setCropping(null)} onConfirm={crop => {
+                    const item = cropping.layer;
+                    patchLayer(item.id, { crop: { x: item.crop.x + item.crop.width * crop.x, y: item.crop.y + item.crop.height * crop.y, width: item.crop.width * crop.width, height: item.crop.height * crop.height }, x: item.x + item.width * item.scale * crop.x, y: item.y + item.height * item.scale * crop.y, width: item.width * crop.width, height: item.height * crop.height });
+                }} />}
                 {confirmClose && <div className="le-confirm-scrim"><section role="alertdialog" aria-modal="true" aria-labelledby="layer-close-title" onKeyDown={event => {
                     if (event.key !== "Tab") return;
                     const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")], first = buttons[0], last = buttons.at(-1);

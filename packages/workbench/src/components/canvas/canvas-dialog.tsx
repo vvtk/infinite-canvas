@@ -5,15 +5,15 @@ import { useRef, type ReactNode, type SyntheticEvent } from "react";
 const stopCanvasEvent = (event: SyntheticEvent) => event.stopPropagation();
 const isolatedEvents = { onPointerDown: stopCanvasEvent, onPointerMove: stopCanvasEvent, onPointerUp: stopCanvasEvent, onMouseDown: stopCanvasEvent, onMouseMove: stopCanvasEvent, onMouseUp: stopCanvasEvent, onClick: stopCanvasEvent, onDoubleClick: stopCanvasEvent, onWheel: stopCanvasEvent, onContextMenu: stopCanvasEvent };
 
-export function CanvasDialog({ title, open, onClose, description, width, top, hideTitle, closeDisabled, children }: { title: string; open: boolean; onClose: () => void; description?: string; width?: number; top?: boolean; hideTitle?: boolean; closeDisabled?: boolean; children: ReactNode }) {
+export function CanvasDialog({ title, open, onClose, description, width, top, hideTitle, closeDisabled, zIndex = 1000, children }: { title: string; open: boolean; onClose: () => void; description?: string; width?: number; top?: boolean; hideTitle?: boolean; closeDisabled?: boolean; zIndex?: number; children: ReactNode }) {
     const content = useRef<HTMLDivElement>(null);
     const opener = useRef<HTMLElement | null>(null);
     return <Dialog.Root open={open} onOpenChange={next => { if (!next && !closeDisabled) onClose(); }}>
         <Dialog.Portal>
-            <Dialog.Overlay {...isolatedEvents} data-canvas-no-zoom data-canvas-shortcuts-ignore className="fixed inset-0 z-[1000] bg-black/45" />
+            <Dialog.Overlay {...isolatedEvents} data-canvas-no-zoom data-canvas-shortcuts-ignore style={{ zIndex }} className="fixed inset-0 bg-black/45" />
             <Dialog.Content {...isolatedEvents} data-canvas-no-zoom ref={content} role={description ? "alertdialog" : "dialog"} aria-modal="true" data-canvas-shortcuts-ignore
                 {...(!description && { "aria-describedby": undefined })}
-                style={{ width }}
+                style={{ width, zIndex }}
                 className={`workbench-dialog fixed inset-x-0 z-[1000] mx-auto h-fit max-h-[calc(100dvh_-_16px)] max-w-[calc(100vw_-_16px)] overflow-auto rounded-lg bg-(--workbench-elevated-panel) px-6 py-5 text-(--workbench-elevated-text) outline-none ${top ? "top-[min(100px,5dvh)] sm:top-[min(100px,10dvh)]" : "inset-y-0 my-auto"} ${width ? "" : description ? "w-[520px]" : "w-max"}`}
                 onOpenAutoFocus={event => {
                     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;

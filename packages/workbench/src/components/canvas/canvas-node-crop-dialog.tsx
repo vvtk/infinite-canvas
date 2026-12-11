@@ -11,8 +11,6 @@ import { CanvasSegments } from "./canvas-segments";
 import { ImageEditorAction } from "./image-editor-action";
 import type { ImageCropRect } from "@infinite-canvas/plugin-sdk";
 import { getPluginErrorMessage } from "@infinite-canvas/shared/plugins";
-import { hostActions } from "@workbench/lib/canvas/host-actions";
-import type { ImageNodeEditorProps } from "@workbench/components/canvas/use-image-node-edits";
 
 type DragMode = "move" | "resize";
 type ResizeHandle = "n" | "e" | "s" | "w" | "ne" | "nw" | "se" | "sw";
@@ -22,7 +20,9 @@ const minSize = 0.06;
 const defaultCrop = { x: 0.12, y: 0.12, width: 0.76, height: 0.76 };
 const cropRatios = [{ label: "自由", value: "free" }, { label: "固定", value: "fixed" }, { label: "原图", value: "original" }, ...["1:1", "4:3", "16:9", "9:16"].map(value => ({ label: value, value }))];
 
-export function CanvasNodeCropDialog({ nodeId, slotId, scope, dataUrl, image, loadingPreview, open, onClose, onLoadPreview }: ImageNodeEditorProps) {
+type Props = { dataUrl?: string; image: { width: number; height: number } | null; loadingPreview?: boolean; onLoadPreview?: () => void; open: boolean; onClose: () => void; signal: AbortSignal; onConfirm: (crop: ImageCropRect) => unknown | Promise<unknown>; zIndex?: number };
+
+export function CanvasNodeCropDialog({ dataUrl, image, open, onClose, signal, onConfirm, loadingPreview, onLoadPreview, zIndex }: Props) {
     const [submitting, setSubmitting] = useState(false);
     const [failedPreview, setFailedPreview] = useState<string>();
     const hasPreview = Boolean(dataUrl && dataUrl !== failedPreview && image);
@@ -49,9 +49,12 @@ export function CanvasNodeCropDialog({ nodeId, slotId, scope, dataUrl, image, lo
 
     const confirm = async () => {
         setSubmitting(true);
-        try { await hostActions.nodeCropImage({ nodeId, slotId, crop }, scope.signal); onClose(); }
-        catch (error) { if (!scope.signal.aborted) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); }
-        finally { if (!scope.signal.aborted) setSubmitting(false); }
+        try {
+            await onConfirm(crop);
+            onClose();
+        }
+        catch (error) { if (!signal.aborted) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); }
+        finally { if (!signal.aborted) setSubmitting(false); }
     };
 
     const startDrag = (mode: DragMode, event: ReactPointerEvent, handle?: ResizeHandle) => {
@@ -75,7 +78,7 @@ export function CanvasNodeCropDialog({ nodeId, slotId, scope, dataUrl, image, lo
     };
 
     return (
-        <CanvasDialog title="裁剪图片" open={open} onClose={onClose} width={780}>
+        <CanvasDialog title="裁剪图片" open={open} onClose={onClose} width={780} zIndex={zIndex} closeDisabled={submitting}>
             <div className="space-y-4">
                 <div
                     ref={viewport.viewportRef}
