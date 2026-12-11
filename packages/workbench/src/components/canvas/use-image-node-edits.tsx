@@ -17,7 +17,7 @@ import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
 import { prepareImage } from "@workbench/lib/canvas/canvas-session-media";
 import { cropImage, splitImage, upscaleImage } from "@workbench/lib/canvas/canvas-image-data";
 import { fitNodeSize } from "@workbench/lib/canvas/canvas-node-size";
-import { imageMetadata } from "@workbench/lib/canvas/canvas-node-factory";
+import { getCanvasNodeCreationSpec, imageMetadata } from "@workbench/lib/canvas/canvas-node-factory";
 import { readNodeResource } from "@workbench/lib/canvas/node-registry";
 import { registerCanvasNodeAsset } from "@workbench/lib/canvas/register-canvas-asset";
 import { pluginRegistry } from "@workbench/lib/plugins/registry";
@@ -69,13 +69,13 @@ async function editImage(session: CanvasSession, nodeId: string, edit: ImageEdit
         const results = await Promise.allSettled(pieces.map(async (piece) => {
             try {
                 const image = await prepareImage(piece.blob, signal);
-                const width = Math.min(node.width, Math.max(220, image.width));
-                const size = edit.tool === "split" ? { width: node.width / edit.params.columns, height: node.height / edit.params.rows } : edit.tool === "crop" ? { width, height: width * image.height / image.width } : fitNodeSize(image.width, image.height);
+                const imageSpec = edit.tool === "crop" ? getCanvasNodeCreationSpec(CanvasNodeType.Image) : undefined;
+                const size = edit.tool === "split" ? { width: node.width / edit.params.columns, height: node.height / edit.params.rows } : imageSpec ?? fitNodeSize(image.width, image.height);
                 return {
-                    id: nanoid(), type: CanvasNodeType.Image,
+                    ...size, id: nanoid(), type: CanvasNodeType.Image,
                     title: edit.tool === "split" ? `${node.title || "图片"} ${piece.row + 1}-${piece.column + 1}` : edit.tool === "crop" ? "裁剪图片" : "放大图片",
                     position: { x: node.position.x + node.width + 96 + piece.column * (size.width + 16), y: node.position.y + piece.row * (size.height + 16) },
-                    ...size, metadata: { ...imageMetadata(image), prompt },
+                    metadata: { ...imageSpec?.metadata, ...imageMetadata(image), prompt },
                 } satisfies CanvasNodeData;
             } catch (error) { controller.abort(error); throw error; }
         }));
