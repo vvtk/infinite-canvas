@@ -231,7 +231,6 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
     useLayoutEffect(() => view ? registerCanvasViewCommands(session, view) : undefined, [session, view]);
     const [nodeCreatePosition, setNodeCreatePosition] = useState<Position | null>(null);
     const [assetPickerOpen, setAssetPickerOpen] = useState(false);
-    const [toolbarNodeId, setToolbarNodeId] = useState<string | null>(null);
     const [imageSettingsOwner, setImageSettingsOwner] = useState<AbortSignal | null>(null);
     const nodeImageSettingsOpen = imageSettingsOwner !== null && !imageSettingsOwner.aborted;
     const [dialogPanel, setDialogPanel] = useState<OpenNodePanel | null>(null);
@@ -251,8 +250,7 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
     useImageNodeActions(session);
     useLayoutEffect(() => registerCanvasMediaImport(session, generationRequestsRef.current), [session, generationRequestsRef]);
     useLayoutEffect(() => registerCanvasAssetInsert(session), [session]);
-    useLayoutEffect(() => registerCanvasNodeActions(session, (nodeIds) => {
-        setToolbarNodeId(nodeIds.length === 1 ? nodeIds[0] : null);
+    useLayoutEffect(() => registerCanvasNodeActions(session, () => {
         setDialogNodeId(null);
         setContextMenu(null);
     }), [session]);
@@ -262,7 +260,7 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
     useLayoutEffect(() => session.on("document.committed", () => {
         const currentSnapshot = session.getSnapshot();
         const ids = new Set(currentSnapshot.nodes.map((node) => node.id));
-        for (const setTarget of [setHoveredNodeId, setToolbarNodeId, setDialogNodeId, setReferencePickerNodeId, setRunningNodeId]) {
+        for (const setTarget of [setHoveredNodeId, setDialogNodeId, setReferencePickerNodeId, setRunningNodeId]) {
             setTarget((current) => current && !ids.has(current) ? null : current);
         }
         setExpandedBatchNodeIds((current) => [...current].some((id) => !ids.has(id)) ? new Set([...current].filter((id) => ids.has(id))) : current);
@@ -429,16 +427,6 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
         }
     }, []);
 
-    const keepNodeToolbar = useCallback(
-        (nodeId: string) => {
-            if (nodeDraggingRef.current || nodeImageSettingsOpen || !selectedNodeIdsRef.current.has(nodeId)) return;
-            setToolbarNodeId(nodeId);
-        },
-        [nodeImageSettingsOpen],
-    );
-
-    const hideNodeToolbar = useCallback(() => {}, []);
-
     const connectNodes = useCallback(
         (current: ConnectionHandle, targetNodeId: string) => {
             if (current.nodeId === targetNodeId) return;
@@ -538,7 +526,7 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
     // The toolbar follows a single selected node selected by click, creation, marquee, or keyboard.
     // It stays hidden for multi-selection and while isNodeDragging is true.
     const singleSelectedNodeId = selectedNodeIds.size === 1 ? Array.from(selectedNodeIds)[0] : null;
-    const toolbarNode = (toolbarNodeId ? nodeById.get(toolbarNodeId) || null : null) || (singleSelectedNodeId ? nodeById.get(singleSelectedNodeId) || null : null);
+    const toolbarNode = singleSelectedNodeId ? nodeById.get(singleSelectedNodeId) || null : null;
     const panelNode = dialogNodeId ? nodeById.get(dialogNodeId) : undefined;
     const fullscreenNode = panelNode && getNodeDefinition(panelNode.type)?.panelPresentation === "fullscreen" ? panelNode : null;
     const infoNode = nodeInfo ? nodeById.get(nodeInfo.nodeId) || null : null;
@@ -594,7 +582,7 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
         expandedNodeIds: expandedBatchNodeIds,
         setExpandedNodeIds: setExpandedBatchNodeIds,
         onImageSettingsOpenChange: useCallback((owner: AbortSignal, open: boolean) => {
-            if (open) { if (!owner.aborted) { setImageSettingsOwner(owner); setToolbarNodeId(null); } }
+            if (open) { if (!owner.aborted) setImageSettingsOwner(owner); }
             else setImageSettingsOwner((current) => current === owner ? null : current);
         }, []),
     });
@@ -631,7 +619,6 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
         setContextMenu(null);
         setSelectionBox(null);
         setHoveredNodeId(null);
-        setToolbarNodeId(null);
         setDialogNodeId(null);
     }, [cancelPendingConnectionCreate]);
 
@@ -640,7 +627,6 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
         setContextMenu(null);
         setSelectionBox(null);
         setHoveredNodeId(null);
-        setToolbarNodeId(null);
         setDialogNodeId(null);
         setImagePreview(null);
         setRunningNodeId(null);
@@ -702,7 +688,6 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
             setContextMenu(null);
             setNodeCreatePosition(null);
             setHoveredNodeId(null);
-            setToolbarNodeId(null);
             setDialogNodeId(null);
             if (pendingConnectionCreateRef.current) cancelPendingConnectionCreate();
             if (event.button !== 0) return;
@@ -728,7 +713,6 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
     );
 
     // Selection-only logic shared by the bubbling drag entry point and outer capture handler.
-    // Returns the single target ID after the click, or null for multi-selection or deselection, to sync the toolbar.
     const selectNodeByEvent = useCallback((event: Pick<ReactMouseEvent, "shiftKey" | "metaKey" | "ctrlKey">, nodeId: string) => {
         const nextSelected = new Set(selectedNodeIdsRef.current);
         if (event.shiftKey || event.metaKey || event.ctrlKey) {
@@ -739,9 +723,7 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
             nextSelected.add(nodeId);
         }
         setSelectedNodeIds(nextSelected);
-        const soloId = nextSelected.size === 1 && nextSelected.has(nodeId) ? nodeId : null;
-        setToolbarNodeId(soloId);
-        return { nextSelected, soloId };
+        return { nextSelected };
     }, []);
 
     // Capture-phase selection lets any inner element, including textarea or iframe, select the node and show its toolbar.
@@ -1042,7 +1024,6 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
                 setSelectionBox(null);
                 setConnecting(null);
                 setHoveredNodeId(null);
-                setToolbarNodeId(null);
                 setDialogNodeId(null);
                 nodeInfo?.close();
                 setPendingConnectionCreate(null);
@@ -1263,8 +1244,6 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
                     node={isNodeDragging || isNodeResizing || nodeImageSettingsOpen || Boolean(referencePickerNodeId) || expandedBatchNodeIds.has(toolbarNode?.id || "") ? null : toolbarNode}
                     viewport={viewport}
                     extraTools={toolbarNode ? buildNodeToolbarItems(toolbarNode) : undefined}
-                    onKeep={keepNodeToolbar}
-                    onLeave={hideNodeToolbar}
                 />
 
                 {hasMultipleSelectedNodes && !selectionBox ? (

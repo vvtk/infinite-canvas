@@ -19,8 +19,8 @@ type CanvasNodeHoverToolbarProps = {
     node: CanvasNodeData | null;
     viewport: ViewportTransform;
     slotId?: string;
-    onKeep: (nodeId: string) => void;
-    onLeave: () => void;
+    onKeep?: (nodeId: string) => void;
+    onLeave?: () => void;
     extraTools?: CanvasNodeToolbarItem[];
 };
 
@@ -46,7 +46,7 @@ export function CanvasNodeHoverToolbar({ node, viewport, slotId, onKeep, onLeave
     const hasImage = isImage && (slotId !== undefined || readNodeResource(node, "render")?.kind === "image");
 
     function openImageToolSettings() {
-        onKeep(activeNode.id);
+        onKeep?.(activeNode.id);
         setDraftPreferences(preferences);
         setImageToolSettingsOpen(true);
     }
@@ -58,7 +58,7 @@ export function CanvasNodeHoverToolbar({ node, viewport, slotId, onKeep, onLeave
 
     const closeImageToolSettings = () => {
         setImageToolSettingsOpen(false);
-        onLeave();
+        onLeave?.();
     };
 
     const setDraftImageToolVisible = (id: string, visible: boolean) => {
@@ -78,9 +78,9 @@ export function CanvasNodeHoverToolbar({ node, viewport, slotId, onKeep, onLeave
                 data-node-toolbar={node.id}
                 data-image-slot-toolbar={slotId}
                 style={{ left, top, transform: `translate(-50%, -100%) scale(${viewport.k})`, transformOrigin: "bottom center", background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}
-                onMouseEnter={() => onKeep(node.id)}
+                onMouseEnter={() => onKeep?.(node.id)}
                 onMouseLeave={() => {
-                    if (!imageToolSettingsOpen) onLeave();
+                    if (!imageToolSettingsOpen) onLeave?.();
                 }}
                 onMouseDown={(event) => event.stopPropagation()}
                 onPointerDown={(event) => event.stopPropagation()}
