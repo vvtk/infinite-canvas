@@ -24,6 +24,8 @@
 .root :global(.le-selection) { position: absolute; border: solid var(--le-accent); pointer-events: none; }
 .root :global(.le-selection-name), .root :global(.le-selection-size) { position: absolute; display: flex; align-items: center; gap: 3px; height: 20px; padding: 2px 5px; white-space: nowrap; color: var(--le-bg); background: var(--le-accent); border-radius: 3px; font-size: 11px; transform-origin: bottom left; }
 .root :global(.le-selection-name) { bottom: 100%; left: 0; margin-bottom: 2px; }
+.root :global(.le-selection-background) { border-style: dashed; }
+.root :global(.le-selection-background .le-selection-name) { bottom: auto; margin: 0; transform-origin: top left; }
 .root :global(.le-selection-size) { top: 100%; left: 50%; margin-top: 4px; transform-origin: top center; }
 .root :global(button.le-handle) { position: absolute; width: 8px; height: 8px; border: 1px solid var(--le-accent); background: var(--le-panel); border-radius: 1px; pointer-events: auto; padding: 0; }
 .root :global(.le-nw) { top: 0; left: 0; cursor: nwse-resize; }.root :global(.le-ne) { top: 0; left: 100%; cursor: nesw-resize; }.root :global(.le-sw) { top: 100%; left: 0; cursor: nesw-resize; }.root :global(.le-se) { top: 100%; left: 100%; cursor: nwse-resize; }
@@ -63,7 +65,12 @@
 .root :global(.le-slider) { display: flex; align-items: center; gap: 12px; }.root :global(.le-slider input[type=range]) { accent-color: var(--le-accent); min-width: 0; flex: 1; height: 18px; cursor: pointer; }.root :global(.le-slider .le-number) { width: 68px; flex: none; }
 .root :global(.le-empty) { line-height: 1.6; color: var(--le-muted); font-size: 12px; margin: 14px 0; }
 .root :global(.le-meta) { display: flex; justify-content: space-between; margin-top: 10px; font-size: 12px; }.root :global(.le-meta>span:first-child) { color: var(--le-muted); }
-.root :global(.le-muted) { display: flex; align-items: center; gap: 5px; color: var(--le-muted); font-size: 12px; }
+.root :global(.le-background-description) { margin: 0 0 20px; color: var(--le-muted); font-size: 12px; line-height: 1.7; }
+.root :global(.le-background-toggle) { display: flex; align-items: center; justify-content: space-between; font-size: 12px; cursor: pointer; }
+.root :global(.le-background-toggle [data-slot="switch"]) { justify-content: flex-start; width: 32px; height: 18px; padding: 2px; border-radius: 999px; background: var(--le-border); }
+.root :global(.le-background-toggle [data-slot="switch"][data-state="checked"]) { background: var(--le-accent); }
+.root :global(.le-background-toggle [data-slot="switch-thumb"]) { display: block; width: 14px; height: 14px; border-radius: 50%; background: var(--le-panel); transform: translateX(0); }
+.root :global(.le-background-toggle [data-slot="switch-thumb"][data-state="checked"]) { transform: translateX(14px); }
 .root :global(.le-text-properties) { border-top: 1px solid var(--le-border); margin-top: 20px; padding-top: 1px; }
 .root :global(.le-text-properties textarea) { margin-top: 8px; resize: vertical; line-height: 1.5; }
 .root :global(.le-text-style) { display: flex; align-items: center; gap: 4px; }.root :global(.le-text-style select) { width: 80px; }.root :global(.le-color) { display: flex; gap: 8px; }.root :global(.le-color input[type=color]) { width: 38px; padding: 3px; height: 34px; flex: none; }
