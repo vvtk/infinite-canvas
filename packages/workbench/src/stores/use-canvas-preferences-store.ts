@@ -14,7 +14,7 @@ export const defaultCanvasPreferences: CanvasPreferences = {
     alwaysShowPanels: false,
     showCanvasReferencePicker: false,
     matchNodePanelWidth: false,
-    hideImageBackground: true,
+    hideImageBackground: false,
     showAgent: false,
     developerMode: false,
 };
