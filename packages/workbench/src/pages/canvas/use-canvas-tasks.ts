@@ -3,7 +3,7 @@ import { assertModelTaskTarget, ModelExecutionError, modelAssetUrl, type ModelTa
 import { CanvasNodeType, isCanvasTaskBinding, type CanvasNodeData, type CanvasNodeMetadata, type CanvasTaskBinding } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { imageMetadata, audioMetadata, videoMetadata } from "@workbench/lib/canvas/canvas-node-factory";
 import { replaceTextGroup } from "@workbench/lib/canvas/canvas-generation-helpers";
-import { replaceImageGroup, writeMediaResult } from "@workbench/lib/canvas/node-media-results";
+import { mergeImageResults, writeMediaResult } from "@workbench/lib/canvas/node-media-results";
 import { registerCanvasNodeAsset } from "@workbench/lib/canvas/register-canvas-asset";
 import { fitNodeSize } from "@workbench/lib/canvas/canvas-node-size";
 import { uploadMediaFile } from "@workbench/services/file-storage";
@@ -11,6 +11,7 @@ import { models } from "@workbench/services/api/models/runtime";
 import type { ModelRequestOptions } from "@workbench/services/api/models/types";
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
 import { prepareImage } from "@workbench/lib/canvas/canvas-session-media";
+import { prepareCanvasImageResults } from "@workbench/lib/canvas/canvas-image-results";
 import { emitPluginEvent } from "@workbench/lib/plugins/runtime";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 
@@ -30,15 +31,23 @@ function hasBinding(nodes: readonly CanvasNodeData[], projectId: string, binding
     return !!node && isCanvasTaskBinding(projectId, node, binding) && !!node.metadata?.tasks?.some((item) => sameBinding(item, binding));
 }
 
-async function resultMetadata(session: CanvasSession, task: ModelTask, signal: AbortSignal): Promise<CanvasNodeMetadata> {
+async function resultMetadata(session: CanvasSession, task: ModelTask, binding: Binding, signal: AbortSignal): Promise<CanvasNodeMetadata> {
     if (task.action === "text") {
         if (typeof task.result !== "string") throw new ModelExecutionError("MODEL_RESULT_MISSING");
         return { content: task.result };
     }
     if (task.action === "image") {
-        const asset = Array.isArray(task.result) && task.result[0];
-        if (!asset || asset.collection !== "images" || !asset.key) throw new ModelExecutionError("MODEL_RESULT_MISSING");
-        const image = await prepareImage(modelAssetUrl(asset), signal);
+        if (!Array.isArray(task.result) || !task.result.length || task.result.some((asset) => asset.collection !== "images" || !asset.key)) throw new ModelExecutionError("MODEL_RESULT_MISSING");
+        const node = session.getSnapshot().nodes.find((node) => node.id === binding.nodeId);
+        if (node?.type === CanvasNodeType.Image) {
+            const slot = node.metadata?.images?.find((image) => image.id === binding.slotId);
+            const { images, error } = await prepareCanvasImageResults(session, {
+                nodeId: node.id, slotId: binding.slotId, taskId: binding.taskId, signal,
+                retry: !binding.slotId || Boolean(slot?.storageKey || slot?.content),
+            }, task.result.map(modelAssetUrl));
+            return { images, errorDetails: error instanceof ModelExecutionError ? error.message : "暂时无法读取生成结果，请重新打开画布。" };
+        }
+        const image = await prepareImage(modelAssetUrl(task.result[0]), signal);
         return { ...imageMetadata(image), content: "" };
     }
     const asset = task.result;
@@ -47,9 +56,14 @@ async function resultMetadata(session: CanvasSession, task: ModelTask, signal: A
     return task.action === "video" ? videoMetadata(media) : audioMetadata(media);
 }
 
-function updateRecovered(node: CanvasNodeData, binding: Binding, patch: CanvasNodeMetadata, keep: boolean) {
+function updateRecovered(node: CanvasNodeData, binding: Binding, patch: CanvasNodeMetadata, keep: boolean): CanvasNodeData {
     const meta = node.metadata!;
     const tasks = keep ? meta.tasks : meta.tasks?.filter((item) => !sameBinding(item, binding));
+    if (patch.images) {
+        const slot = meta.images?.find((image) => image.id === binding.slotId);
+        const next = mergeImageResults(node, patch.images, binding.slotId, !binding.slotId || Boolean(slot?.storageKey || slot?.content));
+        return { ...next, metadata: { ...next.metadata, tasks, status: tasks?.length && !keep ? "loading" : next.metadata?.status } };
+    }
     if (!binding.slotId && (node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Audio)) {
         const success = patch.status === "success";
         const metadata = success ? writeMediaResult(meta, patch) : { ...meta, ...patch, mediaRegenerate: keep ? meta.mediaRegenerate : undefined };
@@ -58,14 +72,6 @@ function updateRecovered(node: CanvasNodeData, binding: Binding, patch: CanvasNo
             return { ...node, ...size, position: { x: node.position.x + (node.width - size.width) / 2, y: node.position.y + (node.height - size.height) / 2 }, metadata: { ...metadata, tasks } };
         }
         return { ...node, metadata: { ...metadata, tasks } };
-    }
-    if (meta.imageReplaceIds?.length && patch.status === "success") {
-        const slot = meta.images?.find((image) => image.id === binding.slotId);
-        if (slot) {
-            return replaceImageGroup({ ...node, metadata: { ...meta, tasks, status: tasks?.length ? "loading" : "success", errorDetails: undefined } }, {
-                ...slot, ...patch, content: patch.content ?? slot.content,
-            });
-        }
     }
     const images = meta.images?.map((item) => item.id === binding.slotId ? { ...item, ...patch, content: patch.content ?? item.content } : item);
     const texts = meta.texts?.map((item) => item.id === binding.slotId ? { ...item, ...patch, content: patch.content ?? item.content } : item);
@@ -140,7 +146,7 @@ export function useCanvasTasks(session: CanvasSession, cancel: (signal: AbortSig
         if (kind) {
             emitPluginEvent("result.applied", { projectId, kind, nodeIds: [binding.nodeId], taskId: binding.taskId });
             const applied = session.getSnapshot().nodes.find((node) => node.id === binding.nodeId);
-            if (!session.tutorial && applied && applied.metadata?.mediaResults) void registerCanvasNodeAsset(applied, "生成");
+            if (!session.tutorial && applied && (applied.metadata?.images || applied.metadata?.mediaResults)) void registerCanvasNodeAsset(applied, "生成");
         }
     }
 
@@ -153,10 +159,11 @@ export function useCanvasTasks(session: CanvasSession, cancel: (signal: AbortSig
         assertOwned(item.binding, signal);
         assertModelTaskTarget(snapshot, item.binding.taskId, targetOf(item.binding));
         let result: CanvasNodeMetadata;
-        try { result = await resultMetadata(session, snapshot, signal); }
+        try { result = await resultMetadata(session, snapshot, item.binding, signal); }
         catch (error) { return publishFailure(item, signal, error, true); }
-        publish(item, signal, { ...result, status: "success", errorDetails: undefined }, false, snapshot.action);
-        return true;
+        const success = !result.images || result.images.some((image) => image.status === "success");
+        publish(item, signal, { ...result, status: success ? "success" : "error", errorDetails: success ? undefined : result.errorDetails }, !success, success ? snapshot.action : undefined);
+        return success;
     }
 
     function options(nodeId: string, sourceId: string, owner: AbortSignal, slotId?: string, slot?: AbortController): ModelRequestOptions {

@@ -12,9 +12,9 @@ import { NODE_DEFAULT_SIZE } from "@infinite-canvas/shared/canvas/schema/node-sp
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
 import { reserveWebImageWrite } from "@workbench/lib/canvas/web-image-writes";
 import { prepareImage } from "@workbench/lib/canvas/canvas-session-media";
+import type { CanvasImageResultTarget } from "@workbench/lib/canvas/canvas-image-results";
 import { buildAngleLabel, buildAnglePrompt, buildGenerationConfig, isGenerationCanceled } from "@workbench/lib/canvas/canvas-generation-helpers";
 import { buildImageGenerationMetadata, getCanvasNodeCreationSpec, imageMetadata } from "@workbench/lib/canvas/canvas-node-factory";
-import { fitNodeSize, resizeMediaFrame } from "@workbench/lib/canvas/canvas-node-size";
 import { readNodeResource } from "@workbench/lib/canvas/node-registry";
 import { executeCommand } from "@workbench/lib/plugins/commands";
 import { pluginRegistry } from "@workbench/lib/plugins/registry";
@@ -25,6 +25,7 @@ import type { useCanvasTasks } from "../use-canvas-tasks";
 
 type PreparedImage = Awaited<ReturnType<typeof prepareImage>>;
 export type ApplyCanvasImageResult = (target: { nodeId: string; signal: AbortSignal; taskId?: string; write?: CanvasWebImageWrite }, url: string, update: (nodes: CanvasNodeData[], image: PreparedImage) => CanvasNodeData[], onAccepted: () => void) => Promise<boolean>;
+export type ApplyCanvasImageResults = (target: CanvasImageResultTarget, urls: string[], onAccepted: () => void) => Promise<boolean>;
 
 type ImageEditGeneration = {
     session: CanvasSession;
@@ -33,7 +34,7 @@ type ImageEditGeneration = {
     startGenerationRequest: (targetNodeId: string, originNodeId: string, runningId?: string, controller?: AbortController, parentSignal?: AbortSignal) => AbortController;
     finishGenerationRequest: (targetNodeId: string, controller: AbortController) => boolean;
     task: Pick<ReturnType<typeof useCanvasTasks>, "options">;
-    applyImageResult: ApplyCanvasImageResult;
+    applyImageResults: ApplyCanvasImageResults;
     setRunningNodeId: Dispatch<SetStateAction<string | null>>;
 };
 
@@ -156,14 +157,10 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
             if (mask) void executeCommand(canvasFocusNode, { nodeId: childId }, { scope: context.scope, signal, session }).catch(() => undefined);
             if (generate) {
                 const options = generation.task.options(childId, node.id, signal, imageId);
-                const image = (await requestEdit(config, prompt, references, options))[0];
+                const images = await requestEdit(config, prompt, references, options);
                 signal.throwIfAborted();
-                const applied = await generation.applyImageResult({ nodeId: childId, signal, taskId: options.taskId, write }, image.dataUrl, (nodes, uploaded) => {
-                    checkNodes();
-                    signal.throwIfAborted();
-                    const imageSize = fitNodeSize(uploaded.width, uploaded.height, size.width, size.height);
-                    return nodes.map((item) => item.id === childId && item.type === CanvasNodeType.Image ? { ...item, ...resizeMediaFrame(item, imageSize), metadata: { ...item.metadata, ...imageMetadata(uploaded), prompt, ...generationMetadata, primaryImageId: imageId, images: item.metadata?.images?.map((slot) => slot.id === imageId ? { ...slot, content: uploaded.url || "", storageKey: uploaded.storageKey, naturalWidth: uploaded.width, naturalHeight: uploaded.height, bytes: uploaded.bytes, mimeType: uploaded.mimeType, status: "success" as const } : slot) } } : item);
-                }, () => { resultAccepted = true; });
+                checkNodes();
+                const applied = await generation.applyImageResults({ nodeId: childId, slotId: imageId, signal, taskId: options.taskId, write }, images.map((image) => image.dataUrl), () => { resultAccepted = true; });
                 if (!applied) throw new PluginError("PLUGIN_NOT_FOUND");
                 signal.throwIfAborted();
             }
@@ -185,7 +182,7 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
                 generation.setRunningNodeId((value) => value === childId ? null : value);
                 if (canceled && !targetLost && !session.signal.aborted) {
                     const pending = session.getSnapshot().nodes.find((item) => item.id === childId);
-                    if (pending?.metadata?.status === "loading" && !pending.metadata.tasks?.length) session.updateDocument((document) => ({ ...document, nodes: document.nodes.map((item) => item.id === childId ? { ...item, metadata: { ...item.metadata, status: "idle", errorDetails: undefined, webImageWrites: undefined, images: item.metadata?.images?.map((slot) => slot.id === imageId && slot.status === "loading" ? { ...slot, status: "error", errorDetails: "生成已中断，请重试。" } : slot) } } : item) }), { source: { kind: "system", id: "generation" }, history: false });
+                    if (pending?.metadata?.status === "loading" && !pending.metadata.tasks?.length) session.updateDocument((document) => ({ ...document, nodes: document.nodes.map((item) => item.id === childId ? { ...item, metadata: { ...item.metadata, status: "idle", errorDetails: undefined, webImageWrites: undefined, images: item.metadata?.images?.map((slot) => slot.status === "loading" ? { ...slot, status: "error", errorDetails: "生成已中断，请重试。" } : slot) } } : item) }), { source: { kind: "system", id: "generation" }, history: false });
                 }
             }
         }
