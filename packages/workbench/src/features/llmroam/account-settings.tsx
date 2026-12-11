@@ -115,7 +115,7 @@ function SignedInAccount({ user }: { user: LocalUser }) {
                     <p className="mt-1 break-words text-xs text-muted-foreground">ID：{user.displayId || user.id} · {admin ? "管理员" : "普通用户"}</p>
                 </div>
             </div>
-            <div className={showStorage ? "grid gap-3 @md:grid-cols-2" : "grid"}>
+            <div className={showStorage ? "grid gap-3 @md:grid-cols-2" : "grid justify-items-end"}>
                 <section className={`${panelClass} w-full max-w-xs self-start`}>
                     <h3 className="flex items-center gap-2 text-sm font-medium text-muted-foreground"><Wallet aria-hidden className="size-4" />积分余额</h3>
                     <p className="mt-1.5 text-2xl font-semibold tracking-tight tabular-nums">{formatAccountAmount(points)} <span className="text-xs font-normal text-muted-foreground">积分</span></p>
