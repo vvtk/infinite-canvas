@@ -72,9 +72,9 @@ export function CanvasNodeCropDialog({ dataUrl, image, open, onClose, signal, on
             setCrop(mode === "move" ? moveCrop(start.crop, dx, dy) : resizeCrop(start.crop, dx, dy, handle || "se", resolveRatio(ratioPreset, image, fixedRatio), box));
         };
         const stop = () => controller.abort();
-        document.addEventListener("pointermove", move, { signal: controller.signal });
-        document.addEventListener("pointerup", stop, { signal: controller.signal });
-        document.addEventListener("pointercancel", stop, { signal: controller.signal });
+        document.addEventListener("pointermove", move, { capture: true, signal: controller.signal });
+        document.addEventListener("pointerup", stop, { capture: true, signal: controller.signal });
+        document.addEventListener("pointercancel", stop, { capture: true, signal: controller.signal });
     };
 
     return (
