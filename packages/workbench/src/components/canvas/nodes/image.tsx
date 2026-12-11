@@ -89,6 +89,7 @@ export function ImageContent({ ctx }: CanvasNodeContentProps) {
     const isBatchRoot = batchCount > 1;
     const primaryImageId = node.metadata?.primaryImageId || images[0]?.id;
     const primaryImage = images.find((image) => image.id === primaryImageId);
+    const selectedSecondaryId = images.find((image) => image.id === selectedSlot && image.id !== primaryImageId)?.id;
     const primarySource = hasImage ? previewUrlFor(resource.storageKey) : undefined;
 
     let content;
@@ -116,7 +117,7 @@ export function ImageContent({ ctx }: CanvasNodeContentProps) {
             {batchExpanded
                 ? images
                       .filter((image) => image.id !== primaryImageId)
-                      .map((image, index) => <ExpandedImageCard key={image.id} node={node} image={image} index={index} scope={ctx.scope} selected={ctx.isSelected && selectedSlot === image.id} tools={selectedSlot === image.id ? slotTools(image) : undefined} onSelect={() => setSelectedSlot(image.id)} onView={() => onViewBatchImage(image.id)} onSetPrimary={() => onSetBatchPrimary(image.id)} onDuplicate={() => onDuplicateBatchImage(image.id)} onRetry={() => onRetryBatchImage(image.id)} onDelete={() => onDeleteBatchImage(image.id)} />)
+                      .map((image, index) => <ExpandedImageCard key={image.id} node={node} image={image} index={index} scope={ctx.scope} selected={ctx.isSelected && selectedSecondaryId === image.id} tools={selectedSecondaryId === image.id ? slotTools(image) : undefined} onSelect={() => setSelectedSlot(image.id)} onView={() => onViewBatchImage(image.id)} onSetPrimary={() => onSetBatchPrimary(image.id)} onDuplicate={() => onDuplicateBatchImage(image.id)} onRetry={() => onRetryBatchImage(image.id)} onDelete={() => onDeleteBatchImage(image.id)} />)
                 : null}
             <div className="h-full w-full overflow-hidden rounded-3xl" onClick={() => setSelectedSlot(undefined)}>
                 {primarySource && primarySource !== failedPreview ? (
@@ -132,6 +133,16 @@ export function ImageContent({ ctx }: CanvasNodeContentProps) {
                     <ImageSlotStatus image={primaryImage} />
                 )}
             </div>
+            {batchExpanded && ctx.isSelected && !selectedSecondaryId && hasImage && primaryImage ? (
+                <CanvasNodeHoverToolbar
+                    node={{ id: node.id, type: CanvasNodeType.Image, title: node.title, width: node.width, height: node.height, position: { x: 0, y: 0 } }}
+                    viewport={{ x: 0, y: 0, k: 1 }}
+                    slotId={primaryImage.id}
+                    extraTools={slotTools(primaryImage)}
+                    onKeep={() => setSelectedSlot(undefined)}
+                    onLeave={() => {}}
+                />
+            ) : null}
             {primaryImage?.status === "error" ? <BatchImageFailureActions placement="left" onRetry={() => onRetryBatchImage(primaryImage.id)} onDelete={() => onDeleteBatchImage(primaryImage.id)} /> : null}
             {primaryImage && hasImage ? (
                 <button type="button" className="pointer-events-none absolute left-2.5 top-2.5 z-30 flex h-8 items-center gap-1 rounded-lg border px-2 text-[10px] font-medium opacity-0 shadow-[0_6px_18px_rgba(15,23,42,.16)] backdrop-blur-md transition hover:scale-[1.02] group-hover/node:pointer-events-auto group-hover/node:opacity-100" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.toolbar.activeText }} title="下载" onClick={(event) => (event.stopPropagation(), onDownloadBatchImage(primaryImage.id))}>
