@@ -2,7 +2,6 @@ import { useCanvasPreferencesStore } from "@workbench/stores/use-canvas-preferen
 import { nodeContentScale } from "@workbench/lib/canvas/canvas-node-size";
 import { ContextMenu } from "radix-ui";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import type { CSSProperties } from "react";
 import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { Brush, Camera, ChevronRight, Copy, Download, FolderPlus, Grid2x2, Image as ImageIcon, Layers, Maximize2, RefreshCw, Scissors, Star, Trash2, ZoomIn } from "lucide-react";
@@ -114,7 +113,7 @@ export function ImageContent({ ctx }: CanvasNodeContentProps) {
     </div>;
 
     else content = (
-        <CanvasNodeBatchFrame batchCount={batchCount} expanded={batchExpanded} packCount={primaryImage?.pack?.images.length}>
+        <CanvasNodeBatchFrame image batchCount={batchCount} expanded={batchExpanded} packCount={primaryImage?.pack?.images.length}>
             {batchExpanded
                 ? images
                       .filter((image) => image.id !== primaryImageId)
@@ -214,11 +213,7 @@ function ExpandedImageCard({ node, image, index, scope, selected, tools, onSelec
                     height: node.height,
                     background: hasImage && !hideImageBackground ? theme.node.fill : "transparent",
                     borderColor: selected ? selectionColor : theme.node.stroke,
-                    "--batch-from-x": `${-x}px`,
-                    "--batch-from-y": `${-y}px`,
-                    "--batch-from-rotate": `${4 + index * 2}deg`,
-                    animation: `canvas-batch-child-in 320ms ${index * 35}ms cubic-bezier(.2,.85,.18,1) both`,
-                } as CSSProperties}
+                }}
             onMouseDown={(event) => event.stopPropagation()}
             onPointerDown={(event) => {
                 // Let a right click dismiss any open node menu before opening this one.
@@ -232,7 +227,7 @@ function ExpandedImageCard({ node, image, index, scope, selected, tools, onSelec
                 onView();
             }}
         >
-            <CanvasNodeBatchFrame batchCount={0} expanded={false} packCount={image.pack?.images.length}>
+            <CanvasNodeBatchFrame image batchCount={0} expanded={false} packCount={image.pack?.images.length}>
                 <div className="h-full w-full overflow-hidden rounded-[inherit]">
                     {source && source !== failedPreview ? <img src={source} alt={node.title} draggable={false} onError={() => setFailedPreview(source)} className="pointer-events-none h-full w-full select-none object-contain" /> : hasImage ? <div className="grid size-full place-items-center" title="双击查看图片"><ImageIcon className="size-6 opacity-40" /></div> : <ImageSlotStatus image={image} />}
                 </div>
