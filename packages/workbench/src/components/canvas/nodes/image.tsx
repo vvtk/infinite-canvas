@@ -133,7 +133,7 @@ export function ImageContent({ ctx }: CanvasNodeContentProps) {
                     <ImageSlotStatus image={primaryImage} />
                 )}
             </div>
-            {batchExpanded && ctx.isSelected && !selectedSecondaryId && hasImage && primaryImage ? (
+            {(batchExpanded || !isBatchRoot && node.metadata?.status === "success") && ctx.isSelected && !selectedSecondaryId && hasImage && primaryImage ? (
                 <CanvasNodeHoverToolbar
                     node={{ id: node.id, type: CanvasNodeType.Image, title: node.title, width: node.width, height: node.height, position: { x: 0, y: 0 } }}
                     viewport={{ x: 0, y: 0, k: 1 }}

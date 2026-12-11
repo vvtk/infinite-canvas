@@ -527,6 +527,7 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
     // It stays hidden for multi-selection and while isNodeDragging is true.
     const singleSelectedNodeId = selectedNodeIds.size === 1 ? Array.from(selectedNodeIds)[0] : null;
     const toolbarNode = singleSelectedNodeId ? nodeById.get(singleSelectedNodeId) || null : null;
+    const hasSingleImageToolbar = toolbarNode?.type === CanvasNodeType.Image && toolbarNode.metadata?.status === "success" && toolbarNode.metadata.images?.length === 1;
     const panelNode = dialogNodeId ? nodeById.get(dialogNodeId) : undefined;
     const fullscreenNode = panelNode && getNodeDefinition(panelNode.type)?.panelPresentation === "fullscreen" ? panelNode : null;
     const infoNode = nodeInfo ? nodeById.get(nodeInfo.nodeId) || null : null;
@@ -1241,7 +1242,7 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
                 <CanvasHoverPreview node={hoverNodeId ? nodeById.get(hoverNodeId) ?? null : null} size={size} />
 
                 <CanvasNodeHoverToolbar
-                    node={isNodeDragging || isNodeResizing || nodeImageSettingsOpen || Boolean(referencePickerNodeId) || expandedBatchNodeIds.has(toolbarNode?.id || "") ? null : toolbarNode}
+                    node={isNodeDragging || isNodeResizing || nodeImageSettingsOpen || Boolean(referencePickerNodeId) || hasSingleImageToolbar || expandedBatchNodeIds.has(toolbarNode?.id || "") ? null : toolbarNode}
                     viewport={viewport}
                     extraTools={toolbarNode ? buildNodeToolbarItems(toolbarNode) : undefined}
                 />
