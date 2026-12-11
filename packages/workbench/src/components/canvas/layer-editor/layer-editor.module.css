@@ -49,7 +49,6 @@
 .root :global(.le-layer-label) { display: flex; flex-direction: column; min-width: 0; gap: 3px; }
 .root :global(.le-layer-label>span) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .root :global(.le-layer-label small) { color: var(--le-muted); font-size: 11px; white-space: nowrap; }
-.root :global(.le-rename) { position: absolute; left: 62px; right: 34px; top: 5px; height: 26px; padding: 2px 5px; }
 .root :global(.le-properties) { margin: 12px 4px 0; border-top: 1px solid var(--le-border); padding-top: 18px; }
 .root :global(.le-properties fieldset) { border: 0; margin: 0; padding: 0; min-width: 0; }
 .root :global(.le-properties-title) { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; }
@@ -58,6 +57,7 @@
 .root :global(.le-arrange) { display: flex; align-items: center; justify-content: space-between; }.root :global(.le-arrange>span) { flex: 1; }
 .root :global(.le-position) { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .root :global(input:not([type=range])), .root :global(textarea), .root :global(select) { min-width: 0; width: 100%; border: 1px solid var(--le-border); border-radius: 7px; background: var(--le-hover); color: var(--le-text); font: inherit; padding: 7px 9px; outline: none; }
+.root :global(input.le-rename) { position: absolute; left: 62px; right: 34px; top: 5px; width: auto; height: 26px; padding: 2px 5px; }
 .root :global(.le-number) { display: flex; align-items: center; border: 1px solid var(--le-border); border-radius: 8px; padding: 0 8px; gap: 6px; min-width: 0; background: var(--le-hover); }
 .root :global(.le-number>span) { color: var(--le-muted); font-size: 11px; }
 .root :global(.le-number input) { background: transparent; padding: 8px 0; border: 0; border-radius: 0; appearance: textfield; }

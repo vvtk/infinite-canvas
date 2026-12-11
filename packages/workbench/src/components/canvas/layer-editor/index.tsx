@@ -262,7 +262,10 @@ function LayerEditor({ input, preview, loading, error, onRetry, onClose, onSave,
                 if (confirmClose) setConfirmClose(false);
                 else if (keysOpen) setKeysOpen(false);
                 else if (inlineText) setInlineText(null);
-                else if (typing) { setRenaming(null); content.current.focus(); }
+                else if (typing) {
+                    if (target instanceof HTMLInputElement && target.classList.contains("le-rename")) target.value = target.defaultValue;
+                    setRenaming(null); content.current.focus();
+                }
                 else if (selected) select(null);
                 else requestClose();
                 return;
