@@ -21,7 +21,7 @@ import { imageMetadata } from "@workbench/lib/canvas/canvas-node-factory";
 import { readNodeResource } from "@workbench/lib/canvas/node-registry";
 import { registerCanvasNodeAsset } from "@workbench/lib/canvas/register-canvas-asset";
 import { pluginRegistry } from "@workbench/lib/plugins/registry";
-import { bindHostActions } from "@workbench/lib/canvas/host-actions";
+import { bindHostActions, hostActions } from "@workbench/lib/canvas/host-actions";
 import { executeCommand } from "@workbench/lib/plugins/commands";
 import { CANVAS_IMAGE_PREVIEW_MAX_EDGE, createImageThumbnail } from "@workbench/lib/image-thumbnail";
 import { loadImagePreview, previewUrlFor, readImageBlob } from "@workbench/services/image-storage";
