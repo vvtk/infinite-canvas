@@ -3,12 +3,12 @@ import { createZip } from "@workbench/lib/zip";
 import type { CanvasImageLayer, CanvasImageLayerText, CanvasLayerEditorState } from "@infinite-canvas/shared/canvas/schema/canvas";
 
 export type LayerFile = { id: string; name?: string; source: Blob | string };
-export type LayerEditorInput = { name: string; width: number; height: number; files?: LayerFile[]; svg?: string; state?: LayerDocument };
+export type LayerEditorInput = { name: string; width: number; height: number; files?: LayerFile[]; editorFiles?: LayerFile[]; svg?: string; state?: LayerDocument };
 export type LayerText = CanvasImageLayerText;
 export type Layer = CanvasImageLayer;
 /** 图层按从后到前排列；文件由调用方持有，编辑状态不保存临时 URL。 */
 export type LayerDocument = CanvasLayerEditorState;
-export type LayerEditorSave = { document: LayerDocument; composite: Blob; svg?: string };
+export type LayerEditorSave = { document: LayerDocument; composite: Blob; svg?: string; files?: LayerFile[] };
 export type LayerEditorImage = { name: string; blob: Blob };
 export type LayerBitmap = { image: HTMLImageElement; pixels: Uint8ClampedArray; width: number; height: number };
 export type LayerAssets = Map<string, LayerBitmap>;
@@ -130,7 +130,7 @@ export async function prepareLayerDocument(input: LayerEditorInput, signal: Abor
         const restored = structuredClone(input.state);
         for (const layer of restored.layers) {
             if (layer.svg) { layer.svg = serialize(cleanSvg(layer.svg)); layer.texts = readTexts(layer.svg); }
-            const source = layer.svg ? svgUrl(layer.svg) : input.files?.find(file => file.id === layer.sourceId)?.source;
+            const source = layer.svg ? svgUrl(layer.svg) : [...input.files ?? [], ...input.editorFiles ?? []].find(file => file.id === layer.sourceId)?.source;
             if (!source) throw new Error(`图层「${layer.name}」的文件已丢失`);
             assets.set(layerKey(layer), await loadBitmap(source, signal));
         }

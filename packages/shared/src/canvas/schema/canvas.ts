@@ -54,7 +54,7 @@ export const layerEditorStateSchema = z.object({ width: z.number().int().positiv
 export type CanvasLayerEditorState = z.infer<typeof layerEditorStateSchema>;
 export const nodeImageSchema = imageFileSchema.extend({
     generation: imageGenerationSnapshotSchema.optional(),
-    pack: z.object({ images: z.array(imageFileSchema).min(2), editor: layerEditorStateSchema.optional() }).optional(),
+    pack: z.object({ images: z.array(imageFileSchema).min(2), editor: layerEditorStateSchema.optional(), editorFiles: z.array(imageFileSchema).optional() }).optional(),
 });
 export type CanvasNodeImage = z.infer<typeof nodeImageSchema>;
 export const webVideoTaskSchema = z.object({

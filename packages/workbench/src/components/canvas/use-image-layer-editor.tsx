@@ -13,7 +13,8 @@ import { readNodeResource } from "@workbench/lib/canvas/node-registry";
 import { prepareImage } from "@workbench/lib/canvas/canvas-session-media";
 import { imageMetadata } from "@workbench/lib/canvas/canvas-node-factory";
 import { fitNodeSize } from "@workbench/lib/canvas/canvas-node-size";
-import { readImageBlob } from "@workbench/services/image-storage";
+import { blobToDataUrl, readImageBlob } from "@workbench/services/image-storage";
+import { requestGeneration } from "@workbench/services/api/image";
 import { useConfigStore, modelCapabilityOf } from "@workbench/stores/use-config-store";
 import { callScriptsReady } from "@workbench/stores/use-call-script-store";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
@@ -49,12 +50,16 @@ export function useImageLayerEditor(session: CanvasSession) {
         if (pack.images.some(file => file.status !== "success")) return;
         record.loadingFiles = true; record.slotId = image.id; record.signature = packSignature(image);
         try {
-            const files = await Promise.all(pack.images.map(async (file, index) => ({ id: file.id, name: index ? `图层 ${index}` : "背景", source: await readImageBlob(file.storageKey, file.content, { signal: record.controller.signal }) })));
+            const read = async (file: CanvasImageFile) => ({ id: file.id, source: await readImageBlob(file.storageKey, file.content, { signal: record.controller.signal }) });
+            const [files, editorFiles] = await Promise.all([
+                Promise.all(pack.images.map(async (file, index) => ({ ...await read(file), name: index ? `图层 ${index}` : "背景" }))),
+                Promise.all((pack.editorFiles ?? []).map(read)),
+            ]);
             slot(record);
             const svg = files.find(file => file.source.type === "image/svg+xml");
             record.input = {
                 name: node.title || "生成图片包", width: image.naturalWidth, height: image.naturalHeight,
-                files, svg: svg ? await svg.source.text() : undefined, state: pack.editor ? structuredClone(pack.editor) : undefined,
+                files, editorFiles, svg: svg ? await svg.source.text() : undefined, state: pack.editor ? structuredClone(pack.editor) : undefined,
             };
             record.error = undefined; update(record);
         } catch (error) {
@@ -118,7 +123,7 @@ export function useImageLayerEditor(session: CanvasSession) {
                     record.preview = { name: node.title || "图片", width: original.width, height: original.height, url: URL.createObjectURL(blob) }; update(record);
                     const source: CanvasImageFile = { id: slotId ?? nodeId, status: "success", content: original.url ?? "", storageKey: original.storageKey, naturalWidth: original.width, naturalHeight: original.height, bytes: original.bytes, mimeType: original.mimeType };
                     const target: CanvasNodeData = { id: nanoid(), type: CanvasNodeType.Image, title: "生成图片包", position: { x: node.position.x + node.width + 96, y: node.position.y }, width: node.width, height: node.height,
-                        metadata: { ...imageMetadata(original), layerSplitSource: source, prompt: layerSplitPrompt, composerContent: layerSplitPrompt, count: 1, size: `${original.width}x${original.height}`, keepMediaFrame: true, model, panelPinned: false } };
+                        metadata: { ...imageMetadata(original), layerSplitSource: source, prompt: layerSplitPrompt, composerContent: layerSplitPrompt, count: 1, size: `${original.width}x${original.height}`, keepMediaFrame: true, model } };
                     record.nodeId = target.id; record.slotId = undefined; record.sourceNodeId = nodeId;
                     await executeCommand(canvasApply, { ops: [{ type: "add_node", node: target }, { type: "connect_nodes", connection: { id: nanoid(), fromNodeId: nodeId, toNodeId: target.id } }], selection: { nodeIds: [target.id], connectionId: null } }, options());
                     await session.flush(); record.controller.signal.throwIfAborted();
@@ -150,11 +155,17 @@ export function useImageLayerEditor(session: CanvasSession) {
     const save = async (record: Record, result: LayerEditorSave) => {
         const { image } = slot(record);
         if (!image?.pack || packSignature(image) !== record.signature) throw new Error("图片包内容已变化，请重新打开编辑器。");
+        const editorFiles = await Promise.all((result.files ?? []).map(async file => {
+            const previous = image.pack?.editorFiles?.find(item => item.id === file.id);
+            if (previous) return previous;
+            const saved = await prepareImage(file.source, record.controller.signal);
+            return { id: file.id, ...imageMetadata(saved), content: saved.url ?? "", status: "success" as const, naturalWidth: saved.width, naturalHeight: saved.height, bytes: saved.bytes, mimeType: saved.mimeType };
+        }));
         const cover = await prepareImage(result.composite, record.controller.signal);
         const { node, image: latest } = slot(record);
         if (!latest?.pack || packSignature(latest) !== record.signature) throw new Error("图片包内容已变化，请重新打开编辑器。");
         const fields = { ...imageMetadata(cover), content: cover.url ?? "" };
-        const updated = { ...latest, ...fields, pack: { ...latest.pack, editor: result.document } };
+        const updated = { ...latest, ...fields, pack: { ...latest.pack, editor: result.document, editorFiles } };
         try {
             await executeCommand(canvasApply, { ops: [{ type: "update_node", id: node.id, metadata: {
                 images: node.metadata!.images!.map(item => item.id === latest.id ? updated : item),
@@ -201,9 +212,25 @@ export function useImageLayerEditor(session: CanvasSession) {
             throw error;
         }
     };
+    const splitLayer = async (record: Record, image: LayerEditorImage, extraPrompt: string, requestSignal: AbortSignal): Promise<LayerEditorInput> => {
+        slot(record);
+        const model = splitModel();
+        if (!model) throw new Error("请先在生成偏好中选择可用的拆分模型");
+        const signal = AbortSignal.any([record.controller.signal, requestSignal]), bitmap = await createImageBitmap(image.blob);
+        const width = bitmap.width, height = bitmap.height; bitmap.close();
+        const config = { ...useConfigStore.getState().config, model, count: "1", size: `${width}x${height}` };
+        const prompt = extraPrompt.trim() ? `${layerSplitPrompt}\n\n${extraPrompt.trim()}` : layerSplitPrompt;
+        const results = await requestGeneration(config, prompt, { signal, savedSystemPrompt: "" }, [{ id: nanoid(), name: image.name, type: image.blob.type, dataUrl: await blobToDataUrl(image.blob) }]);
+        signal.throwIfAborted(); slot(record);
+        if (results.length < 2) throw new Error("模型未返回多个图层，请选择支持图层拆分的图像模型。");
+        const files = await Promise.all(results.map(async (result, index) => ({ id: nanoid(), name: index ? `${image.name} · 图层 ${index}` : `${image.name} · 背景`, source: await readImageBlob(undefined, result.dataUrl, { signal }) })));
+        signal.throwIfAborted(); slot(record);
+        return { name: image.name, width, height, files };
+    };
     if (!editor) return null;
     return <Suspense fallback={null}><LayerEditor key={editor.id} open input={editor.input} preview={editor.preview} loading={!editor.input && !editor.error} error={editor.error}
         onImport={images => { const record = current.current; if (!record || record.id !== editor.id) throw new Error("图层编辑器已关闭"); return importLayers(record, images); }}
+        onSplit={(image, prompt, signal) => { const record = current.current; if (!record || record.id !== editor.id) throw new Error("图层编辑器已关闭"); return splitLayer(record, image, prompt, signal); }}
         onClose={() => { if (current.current?.id === editor.id) close(current.current); }}
         onRetry={() => { const record = current.current; if (!record) return; const node = session.getSnapshot().nodes.find(item => item.id === record.nodeId); if (!node) { close(record); return; } record.error = undefined; update(record); if (getImagePack(node, record.slotId)) void load(record); else if (node.metadata?.layerSplitSource) void generate(record); else { close(record); void hostActions.nodeOpenLayersEditor({ nodeId: node.id, slotId: record.slotId }); } }}
         onSave={result => { const record = current.current; if (!record || record.id !== editor.id) throw new Error("图层编辑器已关闭"); return save(record, result); }} /></Suspense>;

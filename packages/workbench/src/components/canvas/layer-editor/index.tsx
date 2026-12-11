@@ -3,12 +3,13 @@ import { ContextMenu, Dialog, Popover } from "radix-ui";
 import { nanoid } from "nanoid";
 import { Copy, Import, Scissors, Trash2 } from "lucide-react";
 import { CanvasNodeCropDialog } from "../canvas-node-crop-dialog";
+import { CanvasDialog } from "../canvas-dialog";
 import { AlignCenterHorizontal, AlignCenterVertical, AlignLeft, AlignCenter, AlignRight, ArrowDown, ArrowUp, Download, Eye, EyeOff, FolderArchive, GripVertical, Hand, Info, Italic, Keyboard, Layers, LoaderCircle, LockKeyhole, Minus, MousePointer2, Plus, Redo2, RotateCcw, Save, Undo2, X } from "lucide-react";
 import { Switch } from "@infinite-canvas/plugin-sdk/ui/switch";
 import { saveAs } from "file-saver";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
-import { changeLayerText, clamp, exportLayerDocument, exportLayerImage, exportLayersZip, hitLayer, layerKey, paintLayers, prepareLayerDocument, type Layer, type LayerAssets, type LayerDocument, type LayerEditorInput, type LayerEditorSave, type LayerEditorImage, type LayerText } from "./document";
+import { changeLayerText, clamp, exportLayerDocument, exportLayerImage, exportLayersZip, hitLayer, layerKey, paintLayers, prepareLayerDocument, type Layer, type LayerAssets, type LayerDocument, type LayerEditorInput, type LayerEditorSave, type LayerEditorImage, type LayerFile, type LayerText } from "./document";
 import styles from "./layer-editor.module.css";
 
 export type { LayerDocument, LayerEditorInput, LayerEditorSave, LayerEditorImage } from "./document";
@@ -39,6 +40,8 @@ function LayerEditor({ input, preview, loading, error, onRetry, onClose, onSave,
     const [inlineText, setInlineText] = useState<{ layerId: string; index: number; value: string } | null>(null);
     const [activeText, setActiveText] = useState(0);
     const [cropping, setCropping] = useState<{ layer: Layer; url: string } | null>(null);
+    const [splitting, setSplitting] = useState<string | null>(null), [splitPrompt, setSplitPrompt] = useState("");
+    const splitController = useRef<AbortController | null>(null), running = useRef(false), extraFiles = useRef(new Map<string, LayerFile>());
     const content = useRef<HTMLDivElement>(null), stage = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null);
     const opener = useRef<HTMLElement | null>(null), assets = useRef<LayerAssets>(new Map());
     const initial = useRef(emptyDocument), saved = useRef(emptyDocument), gesture = useRef<Gesture | null>(null);
@@ -73,10 +76,11 @@ function LayerEditor({ input, preview, loading, error, onRetry, onClose, onSave,
         setReady(false); setMessage("");
         if (input) void prepareLayerDocument(input, controller.signal).then(result => {
             if (controller.signal.aborted) return;
+            extraFiles.current = new Map(input.editorFiles?.map(file => [file.id, file]));
             assets.current = result.assets; initial.current = copy(result.original); saved.current = copy(result.document);
             changeHistory({ document: result.document, past: [], future: [] }); setReady(true);
         }).catch(reason => { if (!controller.signal.aborted) setMessage(reason instanceof Error ? reason.message : "图层无法加载"); });
-        return () => { controller.abort(); textOperation.current++; assets.current.clear(); };
+        return () => { controller.abort(); splitController.current?.abort(); textOperation.current++; assets.current.clear(); };
     }, [input, changeHistory]);
 
     useLayoutEffect(() => {
@@ -122,14 +126,16 @@ function LayerEditor({ input, preview, loading, error, onRetry, onClose, onSave,
     });
     const requestClose = () => { if (busy) return; if (dirty || inlineText || pendingText.current) setConfirmClose(true); else onClose(); };
     const run = async (label: string, action: () => Promise<void>) => {
-        if (busy || !ready) return;
-        finishGesture(); setBusy(label); setMessage("");
+        if (running.current || !ready) return;
+        running.current = true; finishGesture(); setBusy(label); setMessage("");
         try { if (pendingText.current && !await pendingText.current) throw new Error("文字修改未成功，请先检查输入内容"); await action(); }
         catch (reason) { if (!lifetime.current?.signal.aborted) setMessage(reason instanceof Error ? reason.message : "操作失败，请重试"); }
-        finally { if (!lifetime.current?.signal.aborted) setBusy(""); }
+        finally { running.current = false; if (!lifetime.current?.signal.aborted) setBusy(""); }
     };
     const save = (close = false) => void run("正在保存", async () => {
         const current = copy(historyRef.current.document), result = await exportLayerDocument(current, assets.current);
+        const used = new Set(current.layers.filter(item => !item.svg).map(item => item.sourceId));
+        result.files = [...extraFiles.current.values()].filter(file => used.has(file.id));
         if (lifetime.current?.signal.aborted) return;
         await onSave(result); if (lifetime.current?.signal.aborted) return;
         saved.current = current; setConfirmClose(false); if (close) onClose();
@@ -149,11 +155,38 @@ function LayerEditor({ input, preview, loading, error, onRetry, onClose, onSave,
         const image = await exportLayerImage(item, assets.current, 1);
         setCropping({ layer: copy(item), url: URL.createObjectURL(image.blob) });
     });
+    const cancelSplit = () => { splitController.current?.abort(); setSplitting(null); setMessage(""); };
+    const confirmSplit = () => void run("正在拆分图层", async () => {
+        const item = historyRef.current.document.layers.find(value => value.id === splitting);
+        if (!item || !onSplit || !lifetime.current) return;
+        const controller = new AbortController(); splitController.current = controller;
+        const signal = AbortSignal.any([controller.signal, lifetime.current.signal]);
+        try {
+            const image = await exportLayerImage(item, assets.current, 1);
+            signal.throwIfAborted();
+            const response = await onSplit(image, splitPrompt, signal);
+            signal.throwIfAborted();
+            const prepared = await prepareLayerDocument(response, signal);
+            signal.throwIfAborted();
+            if (prepared.document.layers.length < 2) throw new Error("模型未返回多个图层");
+            const sx = item.width * item.scale / response.width, sy = item.height * item.scale / response.height;
+            const layers = prepared.document.layers.map((child, index): Layer => ({ ...child, id: nanoid(), x: item.x + child.x * sx, y: item.y + child.y * sy, width: child.width * sx, height: child.height * sy,
+                visible: item.visible, opacity: child.opacity * item.opacity, locked: item.kind === "background" && index === 0,
+                kind: item.kind === "background" && index === 0 ? "background" : child.kind === "background" ? "image" : child.kind }));
+            for (const [key, bitmap] of prepared.assets) assets.current.set(key, bitmap);
+            for (const file of response.files ?? []) extraFiles.current.set(file.id, file);
+            const current = historyRef.current.document, index = current.layers.findIndex(value => value.id === item.id);
+            if (index < 0) throw new Error("待拆分图层已不存在");
+            const next = [...current.layers]; next.splice(index, 1, ...layers);
+            change({ ...current, layers: next }); select(layers.at(-1)!.id); setSplitting(null);
+        } catch (error) { if (!signal.aborted) throw error; }
+        finally { if (splitController.current === controller) splitController.current = null; }
+    });
     const layerMenu = (item: Layer | undefined, children: ReactNode) => <ContextMenu.Root><ContextMenu.Trigger asChild disabled={!canEdit || Boolean(inlineText)}>{children}</ContextMenu.Trigger><ContextMenu.Portal container={content.current}>
         {item && <ContextMenu.Content className="le-context-menu" onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}>
             <ContextMenu.Item onSelect={() => duplicateLayer(item)}><Copy />复制图层</ContextMenu.Item>
             <ContextMenu.Item disabled={!onImport} onSelect={() => importLayers([item.id])}><Import />导入画布</ContextMenu.Item>
-            <ContextMenu.Item disabled={!onSplit}><Layers />拆分图层</ContextMenu.Item>
+            <ContextMenu.Item disabled={!onSplit} onSelect={() => { setMessage(""); setSplitPrompt(""); setSplitting(item.id); }}><Layers />拆分图层</ContextMenu.Item>
             <ContextMenu.Item onSelect={() => cropLayer(item)}><Scissors />裁剪图层</ContextMenu.Item>
             <ContextMenu.Item className="le-context-danger" onSelect={() => { finishGesture(); change({ ...historyRef.current.document, layers: historyRef.current.document.layers.filter(value => value.id !== item.id) }); select(null); }}><Trash2 />删除图层</ContextMenu.Item>
         </ContextMenu.Content>}
@@ -343,6 +376,12 @@ function LayerEditor({ input, preview, loading, error, onRetry, onClose, onSave,
                     {doc.layers.some(item => item.svg) && <button disabled={!canEdit || Boolean(inlineText)} onClick={() => void run("正在导出", async () => { const result = await exportLayerDocument(copy(historyRef.current.document), assets.current); if (result.svg) saveAs(new Blob([result.svg], { type: "image/svg+xml" }), `${baseName}.svg`); })}><Download />导出 SVG</button>}
                     <button className="le-primary" disabled={!canEdit || Boolean(inlineText)} onClick={() => save()}>{busy ? <LoaderCircle className="le-spin" /> : <Save />}{busy || "保存"}</button>
                 </div></footer>
+                <CanvasDialog title="拆分图层" open={Boolean(splitting)} onClose={cancelSplit} width={460} zIndex={1200}>
+                    <p className="mb-4 text-sm opacity-60">将当前图层交给拆分模型处理，完成后替换此图层。附加提示词可留空。</p>
+                    <label className="block text-sm">附加提示词<textarea autoFocus aria-label="附加提示词" className="mt-2 min-h-28 w-full resize-y rounded-md border border-border bg-transparent p-3" placeholder="可选，例如：把人物和手中的物品分开" value={splitPrompt} disabled={Boolean(busy)} onChange={event => setSplitPrompt(event.target.value)} onKeyDown={event => { if ((event.ctrlKey || event.metaKey) && event.key === "Enter") { event.preventDefault(); confirmSplit(); } }} /></label>
+                    {message && <p className="mt-3 text-sm" role="alert">{message}</p>}
+                    <div className="mt-5 flex items-center justify-end gap-3">{busy && <span className="mr-auto text-xs opacity-60" role="status">{busy}</span>}<button type="button" className="rounded px-3 py-2 hover:bg-accent" onClick={cancelSplit}>取消</button><button type="button" className="rounded bg-primary px-3 py-2 text-primary-foreground disabled:opacity-40" disabled={Boolean(busy)} onClick={confirmSplit}>确定</button></div>
+                </CanvasDialog>
                 {cropping && lifetime.current && <CanvasNodeCropDialog open zIndex={1200} dataUrl={cropping.url} image={{ width: Math.max(1, Math.round(cropping.layer.width * cropping.layer.scale)), height: Math.max(1, Math.round(cropping.layer.height * cropping.layer.scale)) }} signal={lifetime.current.signal} onClose={() => setCropping(null)} onConfirm={crop => {
                     const item = cropping.layer;
                     patchLayer(item.id, { crop: { x: item.crop.x + item.crop.width * crop.x, y: item.crop.y + item.crop.height * crop.y, width: item.crop.width * crop.width, height: item.crop.height * crop.height }, x: item.x + item.width * item.scale * crop.x, y: item.y + item.height * item.scale * crop.y, width: item.width * crop.width, height: item.height * crop.height });
