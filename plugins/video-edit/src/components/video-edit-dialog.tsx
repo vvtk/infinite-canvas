@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import type { CanvasNodePanelProps } from "@infinite-canvas/plugin-sdk";
 import { EditorProvider, useEditor, useTransport } from "./editor-context";
