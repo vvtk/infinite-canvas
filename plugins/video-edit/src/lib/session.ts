@@ -40,6 +40,10 @@ export class TimelineSession {
         this.listeners.forEach(listener => listener());
     }
 
+    reportError(error: unknown) {
+        if (!this.signal.aborted) this.publish({ error: error instanceof Error ? error.message : String(error) });
+    }
+
     commit(timeline: Timeline) {
         this.signal.throwIfAborted();
         if (timeline === this.snapshot.timeline) return;
@@ -85,7 +89,10 @@ export class TimelineSession {
             if (revision <= this.persisted) return;
             this.publish({ saving: true, error: "" });
             try {
-                await this.save(timeline, this.files);
+                await this.save(timeline, new Map(timeline.assets.flatMap(({ slot }) => {
+                    const file = this.files.get(slot);
+                    return file ? [[slot, file] as const] : [];
+                })));
                 this.signal.throwIfAborted();
                 this.persisted = revision;
                 this.publish({ dirty: this.revision !== revision });

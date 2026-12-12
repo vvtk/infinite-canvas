@@ -2,12 +2,14 @@ import { useEffect, useSyncExternalStore } from "react";
 import type { CanvasNodeContext } from "@infinite-canvas/plugin-sdk";
 import type { TimelineAsset } from "@infinite-canvas/video-runtime/timeline";
 import { TimelineSession } from "./session.ts";
+import { watchConnections } from "./connections.ts";
+import { readCanvasAsset } from "./media.ts";
 import { readTimeline } from "./timeline.ts";
 
 type Entry = {
     session: TimelineSession;
     contexts: Map<AbortSignal, CanvasNodeContext>;
-    context(): CanvasNodeContext;
+    sync(): void;
     read(asset: TimelineAsset, signal: AbortSignal): Promise<Blob>;
 };
 const sessions = new Map<string, Entry>();
@@ -33,8 +35,12 @@ export function useTimeline(ctx: CanvasNodeContext) {
             if (error) throw new Error(error);
             await context().updateMetadata({ videoEditTimeline: value }, { signal, keys: value.assets.map(asset => asset.slot), files: [...files].map(([key, file]) => ({ key, file })) });
         }, signal, error);
+        const observe = watchConnections(session, ctx.node.id, (source, signal) => readCanvasAsset(context(), source, signal));
+        const sync = () => {
+            if (!signal.aborted && !error && contexts.size) void observe(canvas.getSnapshot());
+        };
         entry = {
-            session, contexts, context,
+            session, contexts, sync,
             async read(asset, readSignal) {
                 readSignal.throwIfAborted();
                 const file = session.files.get(asset.slot);
@@ -48,6 +54,7 @@ export function useTimeline(ctx: CanvasNodeContext) {
         const unsubscribe = canvas.subscribe(() => {
             const node = canvas.getNodes().find(node => node.id === ctx.node.id);
             if (!node) { controller.abort(); return; }
+            sync();
             if (!session.getSnapshot().dirty) {
                 try { session.restore(readTimeline(node.metadata?.videoEditTimeline)); } catch { /* Keep the last readable draft. */ }
             }
@@ -59,6 +66,7 @@ export function useTimeline(ctx: CanvasNodeContext) {
     const current = entry;
     useEffect(() => {
         current.contexts.set(ctx.scope.signal, ctx);
+        current.sync();
         return () => { if (current.contexts.get(ctx.scope.signal) === ctx) current.contexts.delete(ctx.scope.signal); };
     }, [current, ctx]);
     const snapshot = useSyncExternalStore(current.session.subscribe, current.session.getSnapshot);

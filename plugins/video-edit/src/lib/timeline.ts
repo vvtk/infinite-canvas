@@ -6,7 +6,7 @@ const nonnegative = z.number().finite().nonnegative();
 const mediaClip = z.object({ id: z.string().min(1), assetId: z.string().min(1), in: nonnegative, out: z.number().finite().positive(), volume: nonnegative.max(1), muted: z.boolean() });
 const textStyle = z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1), fontSize: z.number().finite().positive(), color: z.string().regex(/^#[a-f\d]{6}$/i), stroke: z.string().regex(/^#[a-f\d]{6}$/i), strokeWidth: nonnegative, align: z.enum(["left", "center", "right"]) });
 const schema = z.object({
-    assets: z.array(z.object({ id: z.string().min(1), slot: z.string().min(1), name: z.string(), kind: z.enum(["image", "video", "audio"]), duration: z.number().finite().positive(), width: nonnegative, height: nonnegative, mimeType: z.string(), sourceId: z.string().optional() })),
+    assets: z.array(z.object({ id: z.string().min(1), slot: z.string().min(1), name: z.string(), kind: z.enum(["image", "video", "audio"]), duration: z.number().finite().positive(), width: nonnegative, height: nonnegative, mimeType: z.string(), sourceId: z.string().optional(), connectionId: z.string().optional() })),
     visual: z.array(mediaClip),
     audio: z.array(mediaClip.extend({ start: nonnegative })),
     text: z.array(z.object({ id: z.string().min(1), start: nonnegative, duration: z.number().finite().positive(), text: z.string(), subtitle: z.boolean(), style: textStyle })),

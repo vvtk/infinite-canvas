@@ -5,7 +5,7 @@ import { newId } from "./timeline.ts";
 export type CanvasAsset = { id: string; name: string; kind: TimelineAsset["kind"]; storageKey?: string; url?: string; duration?: number };
 
 export function canvasAssets(nodes: readonly ReadonlyCanvasNode[]): CanvasAsset[] {
-    return nodes.flatMap(node => {
+    const sources = nodes.flatMap<CanvasAsset>(node => {
         if (node.type !== "image" && node.type !== "video" && node.type !== "audio") return [];
         const metadata = node.metadata;
         const kind = node.type;
@@ -13,6 +13,7 @@ export function canvasAssets(nodes: readonly ReadonlyCanvasNode[]): CanvasAsset[
         if (results?.length) return results.filter(item => item.storageKey || item.content).map((item, index) => ({ id: `${node.id}:${item.id}`, name: `${node.title || "素材"}${results.length > 1 ? ` ${index + 1}` : ""}`, kind, storageKey: item.storageKey, url: item.content, duration: "durationMs" in item && typeof item.durationMs === "number" ? item.durationMs / 1000 : undefined }));
         return metadata?.storageKey || metadata?.content ? [{ id: node.id, name: node.title || "素材", kind, storageKey: metadata.storageKey, url: metadata.content, duration: metadata.durationMs === undefined ? undefined : metadata.durationMs / 1000 }] : [];
     });
+    return [...new Map(sources.map(source => [source.id, source])).values()];
 }
 
 export async function inspectMedia(file: Blob, name: string, signal: AbortSignal): Promise<TimelineAsset> {

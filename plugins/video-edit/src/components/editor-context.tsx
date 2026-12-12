@@ -40,8 +40,9 @@ export function EditorProvider({ ctx, compact = false, children }: { ctx: Canvas
         if (existing) { append(existing); return; }
         const { asset, file } = await readCanvasAsset(ctx, source, ctx.scope.signal);
         ctx.scope.signal.throwIfAborted();
-        entry.session.files.set(asset.slot, file);
-        append(asset);
+        const current = entry.session.getSnapshot().timeline.assets.find(item => item.sourceId === source.id);
+        if (!current) entry.session.files.set(asset.slot, file);
+        append(current ?? asset);
         await entry.session.flush();
     }
     useEffect(() => {
@@ -54,7 +55,7 @@ export function EditorProvider({ ctx, compact = false, children }: { ctx: Canvas
         "--ve-text": theme.node.text, "--ve-muted": theme.node.muted, "--ve-line": theme.node.stroke,
         "--ve-hover": theme.toolbar.itemHover, "--ve-accent": theme.node.activeStroke,
     } as CSSProperties;
-    return <EditorContext.Provider value={{ ...entry, ctx, compact, error: error || entry.error, report, clearError: () => setError(""), addFile, addSource, append }}>
+    return <EditorContext.Provider value={{ ...entry, ctx, compact, error: error || entry.error, report, clearError: () => { setError(""); if (!entry.dirty) entry.session.reportError(""); }, addFile, addSource, append }}>
         <div className={`ve-editor ${compact ? "ve-compact" : "ve-full"}`} style={style} data-canvas-shortcuts-ignore data-canvas-no-zoom
             onPointerDown={event => { if (!compact || (event.target as HTMLElement).closest("button,input,select,textarea,[role=slider],.ve-scroll,[role=separator],.ve-preview")) event.stopPropagation(); }}
             onMouseDown={event => { if (!compact || (event.target as HTMLElement).closest("button,input,select,textarea,[role=slider],.ve-scroll,[role=separator],.ve-preview")) event.stopPropagation(); }}
@@ -82,6 +83,7 @@ export function EditorProvider({ ctx, compact = false, children }: { ctx: Canvas
                     else entry.session.setTransport({ time: Math.max(0, Math.min(timelineDuration(timeline), state.time + direction * (event.shiftKey ? 1 : 1 / 30))), playing: false });
                 }
             }}>
+            {compact && (entry.error || error) && <button className="ve-button ve-node-error" onClick={ctx.openPanel}>{error || entry.error}</button>}
             {children}
         </div>
     </EditorContext.Provider>;

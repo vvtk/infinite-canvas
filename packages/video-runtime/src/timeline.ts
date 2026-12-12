@@ -8,6 +8,7 @@ export type TimelineAsset = {
     height: number;
     mimeType: string;
     sourceId?: string;
+    connectionId?: string;
 };
 
 export type MediaClip = { id: string; assetId: string; in: number; out: number; volume: number; muted: boolean };

@@ -13,14 +13,14 @@
 .ve-export { background:var(--ve-surface); }
 .ve-workspace { flex:1; min-height:0; display:flex; gap:8px; padding:0 12px 8px; }
 .ve-library { position:relative; flex:none; display:flex; flex-direction:column; border-radius:13px; background:var(--ve-panel); min-width:0; padding:16px; }
-.ve-library-tabs { display:flex; gap:8px; margin-bottom:10px; }
-.ve-filter { display:flex; align-items:center; gap:16px; margin-bottom:12px; }
+.ve-library-tabs { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px; }
+.ve-filter { display:flex; flex-wrap:wrap; align-items:center; gap:16px; margin-bottom:12px; }
 .ve-filter button { padding:4px 0; border-radius:0; }
 .ve-filter button[aria-selected=true] { background:transparent; box-shadow:0 2px var(--ve-text); }
 .ve-filter .ve-import { margin-left:auto; padding:6px; font-size:12px; }
-.ve-assets { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; overflow:auto; align-content:start; flex:1; }
-.ve-asset { position:relative; aspect-ratio:16/9; overflow:hidden; border:0; border-radius:8px; background:var(--ve-surface); color:inherit; cursor:pointer; padding:0; }
-.ve-asset img,.ve-asset video { width:100%; height:100%; object-fit:cover; }
+.ve-assets { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; grid-auto-rows:max-content; align-items:start; overflow:auto; align-content:start; min-height:0; flex:1; scrollbar-width:thin; }
+.ve-asset { position:relative; display:block; width:100%; min-width:0; height:auto; aspect-ratio:16/9; overflow:hidden; border:0; border-radius:8px; background:var(--ve-surface); color:inherit; cursor:pointer; padding:0; }
+.ve-asset img,.ve-asset video { position:absolute; inset:0; display:block; width:100%; height:100%; object-fit:cover; }
 .ve-asset .ve-kind { position:absolute; inset:0; display:grid; place-items:center; color:var(--ve-muted); }
 .ve-badge { position:absolute; left:4px; top:4px; font-size:11px; border-radius:3px; padding:1px 4px; background:var(--ve-surface); }
 .ve-duration { position:absolute; left:8px; bottom:5px; font-size:12px; padding:0 3px; border-radius:3px; background:var(--ve-surface); }
@@ -82,3 +82,4 @@
 .ve-export-dialog h3 { margin:0 0 16px; font-size:15px; }
 .ve-export-dialog label { display:grid; gap:5px; margin-bottom:12px; font-size:12px; }
 @media(max-width:700px) { .ve-library { padding:10px; } .ve-filter { gap:8px; } .ve-tools { gap:0; padding:0 5px; } .ve-zoom { gap:2px; } .ve-zoom input { width:50px!important; } .ve-preview-options { gap:0; right:4px; } .ve-preview-controls { justify-content:flex-start; padding-left:12px; } }
+.ve-node-error { position:absolute; top:100%; max-width:100%; overflow:hidden; background:var(--ve-panel); }
