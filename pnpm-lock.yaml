@@ -981,6 +981,12 @@ importers:
       '@infinite-canvas/video-runtime':
         specifier: workspace:*
         version: link:../../packages/video-runtime
+      srt-parser-2:
+        specifier: 1.2.3
+        version: 1.2.3
+      zod:
+        specifier: 3.25.76
+        version: 3.25.76
     devDependencies:
       '@infinite-canvas/plugin-sdk':
         specifier: workspace:*
@@ -6495,6 +6501,10 @@ packages:
   splaytree@3.2.4:
     resolution: {integrity: sha512-8Fy9uIWy1HeLj+z3P9miHqxFjKGP5UFWgoaS9SsXv3Eto6MQWU7iReJX4asWCITAUMe0RQMh9irmksob+nTskw==}
     engines: {node: '>=18.20 || >=20'}
+
+  srt-parser-2@1.2.3:
+    resolution: {integrity: sha512-dANP1AyJTI503H0/kXwRza+7QxDB3BqeFvEKTF4MI9lQcBe8JbRUQTKVIGzGABJCwBovEYavZ2Qsdm/s8XKz8A==}
+    hasBin: true
 
   stack-trace@0.0.10:
     resolution: {integrity: sha512-KGzahc7puUKkzyMt+IqAep+TVNbKP+k2Lmwhub39m1AsTSkaDutx56aDCo+HLDzf/D26BIHTJWNiTG1KAJiQCg==}
@@ -14319,6 +14329,8 @@ snapshots:
   space-separated-tokens@2.0.2: {}
 
   splaytree@3.2.4: {}
+
+  srt-parser-2@1.2.3: {}
 
   stack-trace@0.0.10: {}
 
