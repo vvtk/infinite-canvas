@@ -119,6 +119,7 @@
 - 内置聊天使用渠道文本模型和 AI SDK Agent Loop 执行网页画布工具；纯 Web 直连模型，本地模式通过服务传输模型请求，工具函数不发送给服务；外部 Agent 通过 MCP 复用同一套工具定义与操作逻辑，不启动或转发本地 Agent 会话，不保留旧 CLI 兼容层。外部连接统一放在顶部设置的「Agent配置」页，不另设连接弹窗。
 - 画布聊天记录按项目和会话通过 StorageAdapter 保存，Web 使用浏览器 localforage，本地模式使用工作区目录；工具调用固定绑定发起网页与项目，切换项目或手动停止时中断当前对话，不能改投其他画布。外部 MCP 断开不影响内置聊天。
 - 开发插件每次构建与重新加载都要使用最新构建产物，客户端代码、名称说明、介绍和图标同步更新，禁止混用新代码与旧文件。
+- 用户说“启动项目”时，默认启动或复用本项目的 Web 前端（`http://localhost:3000`）和后端（`http://127.0.0.1:3001`），确保前端将 `/api` 转发到该后端。确认首页可访问、3001 和 3000 的 `/api/health` 均返回 `{"ok":true}`、3000 的 `/api/auth/session` 返回含 `user` 字段的 JSON 后，再报告启动成功。
 - 本地启动或浏览器验收时不要关闭用户已经打开的浏览器窗口或标签页；需要自动化验证时使用独立测试页面，避免打断用户当前页面和对话状态。
 - 本仓库 Docker 镜像发布目标为 Docker Hub 的 `llmroam/infinite-canvas`，部署示例使用 `llmroam/infinite-canvas:latest`；源码仓库仍为 `vvtk/infinite-canvas`，不要把运行镜像发布到 `basketikun/infinite-canvas` 或其他 GHCR 地址。
 - Docker 镜像必须在本地构建并发布到 Docker Hub；服务器只允许拉取已发布镜像并执行部署，禁止在服务器执行 docker build、docker compose ... --build 或其他镜像构建命令。
