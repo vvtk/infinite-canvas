@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useState, useSyncExternalStore, t
 import type { CanvasNodeContext } from "@infinite-canvas/plugin-sdk";
 import { timelineDuration, visualSegments, type TimelineAsset } from "@infinite-canvas/video-runtime/timeline";
 import { useTimeline } from "../lib/use-timeline";
-import { appendAsset, moveClip, removeClip, splitClip } from "../lib/timeline";
+import { appendAsset, ignoreEditShortcut, moveClip, removeClip, splitClip } from "../lib/timeline";
 import { inspectMedia, readCanvasAsset, type CanvasAsset } from "../lib/media";
 import "./editor.css";
 import type { Transport } from "../lib/session";
@@ -61,7 +61,7 @@ export function EditorProvider({ ctx, compact = false, children }: { ctx: Canvas
             onMouseDown={event => { if (!compact || (event.target as HTMLElement).closest("button,input,select,textarea,[role=slider],.ve-scroll,[role=separator],.ve-preview")) event.stopPropagation(); }}
             onDoubleClick={event => { event.stopPropagation(); if (compact && !(event.target as HTMLElement).closest("button,input,select,textarea")) ctx.openPanel(); }} onWheel={event => event.stopPropagation()}
             onKeyDown={event => {
-                if (event.defaultPrevented || (event.target as HTMLElement).closest("input,select,textarea,button,[contenteditable=true],[role=slider],[role=separator]")) return;
+                if (event.defaultPrevented || ignoreEditShortcut(event.target as HTMLElement, event.nativeEvent.isComposing)) return;
                 const state = entry.session.getTransport();
                 if (state.busy) return;
                 const timeline = entry.session.getSnapshot().timeline;

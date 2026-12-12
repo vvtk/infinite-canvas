@@ -1,10 +1,13 @@
 import { z } from "zod";
 import SrtParser from "srt-parser-2";
-import { aspectRatios, clipDuration, defaultTextStyle, visualSegments, type Timeline, type TimelineAsset, type TextClip } from "@infinite-canvas/video-runtime/timeline";
+import { aspectRatios, clipDuration, defaultTextStyle, fontFamilies, visualSegments, type Timeline, type TimelineAsset, type TextClip } from "@infinite-canvas/video-runtime/timeline";
 
 const nonnegative = z.number().finite().nonnegative();
 const mediaClip = z.object({ id: z.string().min(1), assetId: z.string().min(1), in: nonnegative, out: z.number().finite().positive(), volume: nonnegative.max(1), muted: z.boolean() });
-const textStyle = z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1), fontSize: z.number().finite().positive(), color: z.string().regex(/^#[a-f\d]{6}$/i), stroke: z.string().regex(/^#[a-f\d]{6}$/i), strokeWidth: nonnegative, align: z.enum(["left", "center", "right"]) });
+const textStyle = z.object({
+    fontFamily: z.enum(fontFamilies).default(defaultTextStyle.fontFamily),
+    bold: z.boolean().default(false), italic: z.boolean().default(false), underline: z.boolean().default(false),
+    x: z.number().min(0).max(1), y: z.number().min(0).max(1), fontSize: z.number().finite().positive(), color: z.string().regex(/^#[a-f\d]{6}$/i), stroke: z.string().regex(/^#[a-f\d]{6}$/i), strokeWidth: nonnegative, align: z.enum(["left", "center", "right"]) });
 const schema = z.object({
     assets: z.array(z.object({ id: z.string().min(1), slot: z.string().min(1), name: z.string(), kind: z.enum(["image", "video", "audio"]), duration: z.number().finite().positive(), width: nonnegative, height: nonnegative, mimeType: z.string(), sourceId: z.string().optional(), connectionId: z.string().optional() })),
     visual: z.array(mediaClip),
@@ -13,6 +16,10 @@ const schema = z.object({
     aspectRatio: z.string().refine(value => aspectRatios.includes(value)),
     resolution: z.enum(["source", "720", "1080"]), destination: z.enum(["canvas", "download"]), filename: z.string(),
 });
+
+export function ignoreEditShortcut(target: Pick<Element, "closest">, composing: boolean) {
+    return composing || !!target.closest("input,select,textarea,button,[contenteditable=true],[role=slider],[role=separator],[role=menuitem]");
+}
 
 export const newId = () => crypto.randomUUID();
 export function emptyTimeline(): Timeline {
@@ -43,7 +50,18 @@ export function appendAsset(timeline: Timeline, asset: TimelineAsset, start: num
 }
 
 export function addText(timeline: Timeline, start: number): Timeline {
-    return { ...timeline, text: [...timeline.text, { id: newId(), start, duration: 3, text: "添加文本", subtitle: false, style: { ...defaultTextStyle } }] };
+    return { ...timeline, text: [...timeline.text, { id: newId(), start, duration: 3, text: "默认文本", subtitle: false, style: { ...defaultTextStyle } }] };
+}
+
+export function editText(timeline: Timeline, id: string, patch: Partial<Pick<TextClip, "text" | "subtitle">> & { style?: Partial<TextClip["style"]> }): Timeline {
+    const text = timeline.text.map(clip => clip.id === id ? { ...clip, ...patch, style: { ...clip.style, ...patch.style } } : clip);
+    return { ...timeline, text };
+}
+
+export function applyTextStyle(timeline: Timeline, id: string): Timeline {
+    const source = timeline.text.find(clip => clip.id === id);
+    if (!source) return timeline;
+    return { ...timeline, text: timeline.text.map(clip => ({ ...clip, style: { ...source.style, x: clip.style.x, y: clip.style.y } })) };
 }
 
 export function removeClip(timeline: Timeline, id: string): Timeline {

@@ -13,7 +13,11 @@ export type TimelineAsset = {
 
 export type MediaClip = { id: string; assetId: string; in: number; out: number; volume: number; muted: boolean };
 export type AudioClip = MediaClip & { start: number };
-export type TextStyle = { x: number; y: number; fontSize: number; color: string; stroke: string; strokeWidth: number; align: "left" | "center" | "right" };
+export const fontFamilies = ["默认字体", "思源黑体", "思源宋体", "HarmonyOS Sans", "MiSans"] as const;
+export type TextStyle = {
+    fontFamily: typeof fontFamilies[number]; bold: boolean; italic: boolean; underline: boolean;
+    x: number; y: number; fontSize: number; color: string; stroke: string; strokeWidth: number; align: "left" | "center" | "right";
+};
 export type TextClip = { id: string; start: number; duration: number; text: string; subtitle: boolean; style: TextStyle };
 export type Timeline = {
     assets: TimelineAsset[];
@@ -27,7 +31,7 @@ export type Timeline = {
 };
 
 export const aspectRatios = ["auto", "2.35:1", "21:9", "1.85:1", "16:9", "3:2", "4:3", "1:1", "3:4", "2:3", "9:16"];
-export const defaultTextStyle: TextStyle = { x: 0.5, y: 0.85, fontSize: 48, color: "#ffffff", stroke: "#000000", strokeWidth: 3, align: "center" };
+export const defaultTextStyle: TextStyle = { fontFamily: "默认字体", bold: false, italic: false, underline: false, x: 0.5, y: 0.85, fontSize: 48, color: "#ffffff", stroke: "#000000", strokeWidth: 3, align: "center" };
 export const clipDuration = (clip: MediaClip) => clip.out - clip.in;
 
 export function visualSegments(timeline: Timeline) {

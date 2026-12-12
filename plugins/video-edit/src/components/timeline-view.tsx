@@ -3,11 +3,10 @@ import { Download, Maximize2, Pause, Play, Plus, Redo2, Scissors, Trash2, Type, 
 import { clipDuration, formatTime, timelineDuration, visualSegments, type MediaClip, type TextClip } from "@infinite-canvas/video-runtime/timeline";
 import { addText, importSrt, moveClip, removeClip, resizeClip, snapTime, splitClip, trimAtPlayhead } from "../lib/timeline";
 import { canvasAssets } from "../lib/media";
-import { DropdownMenu } from "radix-ui";
+import { DropdownMenu, Popover } from "radix-ui";
 import { togglePlayback, useEditor, useTransport } from "./editor-context";
 import { ToolButton } from "./tool-button";
 import { MediaStrip } from "./media-strip";
-import { ClipInspector } from "./clip-inspector";
 
 function AddMedia({ left }: { left: number }) {
     const editor = useEditor();
@@ -22,6 +21,24 @@ function AddMedia({ left }: { left: number }) {
     </DropdownMenu.Root>;
 }
 
+function ClipVolume({ clip }: { clip: MediaClip }) {
+    const { session } = useEditor();
+    const [volume, setVolume] = useState(clip.volume);
+    const update = (patch: Partial<MediaClip>) => {
+        const current = session.getSnapshot().timeline;
+        const replace = <T extends MediaClip>(item: T) => item.id === clip.id ? { ...item, ...patch } : item;
+        if (!session.getTransport().busy) session.commit({ ...current, audio: current.audio.map(replace), visual: current.visual.map(replace) });
+    };
+    return <Popover.Root onOpenChange={open => { if (open) setVolume(clip.volume); }}>
+        <Popover.Trigger className="ve-button ve-icon" aria-label="片段音量" title="片段音量">{clip.muted ? <VolumeX size={15} /> : <Volume2 size={15} />}</Popover.Trigger>
+        <Popover.Content side="top" className="ve-actions ve-volume" onEscapeKeyDown={event => event.stopPropagation()}>
+            <ToolButton label={clip.muted ? "取消片段静音" : "静音片段"} onClick={() => update({ muted: !clip.muted })}>{clip.muted ? <VolumeX size={15} /> : <Volume2 size={15} />}</ToolButton>
+            <input type="range" aria-label="调整片段音量" min={0} max={1} step={0.01} value={volume} onChange={event => setVolume(event.target.valueAsNumber)} onPointerUp={() => { if (volume !== clip.volume) update({ volume }); }} onBlur={() => { if (volume !== clip.volume) update({ volume }); }} />
+            {Math.round(volume * 100)}%
+        </Popover.Content>
+    </Popover.Root>;
+}
+
 function Playhead({ zoom }: { zoom: number }) {
     const time = useTransport(value => value.time);
     return <div className="ve-playhead" style={{ left: 52 + time * zoom }} />;
@@ -32,6 +49,7 @@ export function TimelineTools({ onExport, onLibrary }: { onExport?: () => void; 
     const { session, timeline, compact } = editor;
     const transport = useTransport();
     const srtInput = useRef<HTMLInputElement>(null);
+    const media = [...timeline.visual, ...timeline.audio].find(item => item.id === transport.selected);
     const disabled = !transport.selected || transport.busy;
     function act(action: "split" | "left" | "right" | "delete") {
         if (!transport.selected || transport.busy) return;
@@ -49,6 +67,7 @@ export function TimelineTools({ onExport, onLibrary }: { onExport?: () => void; 
             <ToolButton label="向右剪裁" disabled={disabled} onClick={() => act("right")}><span style={{ display: "inline-flex", transform: "rotate(-90deg)" }}><Scissors size={15} /></span></ToolButton>
         </>}
         <ToolButton label="删除片段" disabled={disabled} onClick={() => act("delete")}><Trash2 size={15} /></ToolButton>
+        {!compact && !transport.busy && media && timeline.assets.some(asset => asset.id === media.assetId && asset.kind !== "image") && <ClipVolume key={media.id} clip={media} />}
         {!compact && <div className="ve-divider" />}
         <button className="ve-button" disabled={transport.busy} onClick={() => { const next = addText(session.getSnapshot().timeline, transport.time); session.commit(next); session.setTransport({ selected: next.text.at(-1)!.id }); }} aria-label="添加文本"><Type size={16} />{!compact && "添加文本"}</button>
         {!compact && <button className="ve-button" disabled={transport.busy} onClick={() => srtInput.current?.click()}>导入字幕</button>}
@@ -85,10 +104,10 @@ function ClipView({ clip, start, zoom, view, text }: { clip: MediaClip | TextCli
         event.stopPropagation();
         const element = event.currentTarget as HTMLElement;
         const edge = (event.target as HTMLElement).dataset.edge as "left" | "right" | undefined;
+        ref.current?.focus();
         const base = session.getSnapshot().timeline;
         const state = session.getTransport();
         session.setTransport({ selected: clip.id, playing: false });
-        ref.current?.focus();
         element.setPointerCapture(event.pointerId);
         const scale = compact ? ctx.scale : 1;
         const origin = event.clientX;
@@ -118,7 +137,10 @@ function ClipView({ clip, start, zoom, view, text }: { clip: MediaClip | TextCli
         element.onpointerup = () => finish(false);
         element.onpointercancel = () => finish(true);
     }
-    return <div ref={ref} tabIndex={0} className="ve-clip" role="option" aria-selected={selected} aria-label={`${text ? "文本" : asset?.name ?? "素材"}，${duration.toFixed(2)} 秒`} style={{ left: drag?.left ?? 52 + start * zoom, width: drag?.width ?? duration * zoom, zIndex: drag ? 6 : undefined }} onPointerDown={begin} onFocus={() => session.setTransport({ selected: clip.id })}>
+    return <div ref={ref} tabIndex={0} className="ve-clip" role="option" aria-selected={selected} aria-label={`${text ? "文本" : asset?.name ?? "素材"}，${duration.toFixed(2)} 秒`} style={{ left: drag?.left ?? 52 + start * zoom, width: drag?.width ?? duration * zoom, zIndex: drag ? 6 : undefined }} onPointerDown={begin} onFocus={() => {
+        const time = session.getTransport().time;
+        session.setTransport({ selected: clip.id, ...(text && (time < start || time >= start + duration) ? { time: start, playing: false } : {}) });
+    }}>
         {asset && "assetId" in clip && <MediaStrip asset={asset} clip={clip} zoom={zoom} visibleLeft={Math.max(0, view.left - 52 - start * zoom)} visibleWidth={view.width} />}
         {text || asset?.kind === "audio" ? <span className="ve-clip-name">{"text" in clip ? clip.text : asset?.name}</span> : null}
         <span className="ve-clip-time">{formatTime(duration)}</span>
@@ -179,6 +201,5 @@ export function TimelineView({ height, onResize, onExport, onLibrary }: { height
                 <Playhead zoom={zoom} />
             </div>
         </div>
-        {!compact && <ClipInspector />}
     </section>;
 }

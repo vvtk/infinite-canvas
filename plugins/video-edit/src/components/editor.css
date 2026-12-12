@@ -29,8 +29,8 @@
 .ve-resize-x { position:absolute; top:0; right:-5px; width:8px; bottom:0; cursor:col-resize; touch-action:none; z-index:3; }
 .ve-preview { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; align-items:center; border-radius:13px; background:var(--ve-panel); position:relative; overflow:hidden; }
 .ve-preview-stage { flex:1; min-height:0; width:100%; display:flex; align-items:center; justify-content:center; padding:4px 12px 0; }
-.ve-preview-frame { position:relative; overflow:hidden; border-radius:8px; flex:none; background:#000; }
-.ve-preview-frame>video,.ve-preview-frame>img,.ve-preview-frame>canvas { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
+.ve-preview-frame { position:relative; border-radius:8px; flex:none; background:#000; }
+.ve-preview-frame>video,.ve-preview-frame>img { border-radius:inherit; position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
 .ve-preview-controls { position:relative; width:100%; height:42px; display:flex; align-items:center; justify-content:center; gap:8px; font-size:12px; flex:none; font-variant-numeric:tabular-nums; }
 .ve-preview-options { position:absolute; right:12px; display:flex; align-items:center; gap:8px; }
 .ve-muted { color:var(--ve-muted); }
@@ -68,12 +68,24 @@
 .ve-compact .ve-track-content { padding-top:25px; }
 .ve-compact .ve-track-label { width:52px; }
 .ve-compact .ve-clip-time,.ve-compact .ve-tick { font-size:10px; }
+.ve-text-box { position:absolute; cursor:move; touch-action:none; user-select:none; outline:none; }
+.ve-text-box[data-active=true],.ve-text-box:focus-visible { outline:1px solid var(--ve-accent); outline-offset:3px; z-index:1; }
+.ve-text-box>div { pointer-events:none; }
+.ve-text-box textarea { display:block; pointer-events:auto; width:100%; height:100%; resize:none; outline:none; overflow:hidden; word-break:break-all; white-space:pre-wrap; }
+.ve-text-tools,.ve-volume { z-index:8; padding:5px 8px; color:var(--ve-text); background:var(--ve-surface); border:1px solid var(--ve-line); border-radius:10px; box-shadow:0 4px 18px color-mix(in srgb,var(--ve-text) 12%,transparent); font-size:12px; }
+.ve-text-tools { position:absolute; display:flex; align-items:center; justify-content:safe center; gap:2px; overflow-x:auto; scrollbar-width:thin; }
+.ve-text-tools .ve-divider { margin:0 4px; flex:none; }
+.ve-text-tools .ve-button { padding:5px; }
+.ve-text-tools .ve-family { min-width:88px; justify-content:space-between; }
+.ve-text-tools input,.ve-text-menu input[type=number] { width:60px; flex:none; }
+.ve-text-tools input::-webkit-inner-spin-button { display:none; }
+.ve-text-menu { z-index:110; display:grid; gap:4px; padding:8px; width:196px; background:var(--popover); color:var(--popover-foreground); border:1px solid var(--border); border-radius:10px; font-size:13px; box-shadow:0 4px 18px color-mix(in srgb,var(--foreground) 12%,transparent); }
+.ve-text-menu label { display:flex; align-items:center; justify-content:space-between; padding:4px; }
+.ve-text-menu input:not([type=checkbox]) { min-width:0; padding:4px; border:1px solid var(--border); border-radius:5px; }
+.ve-text-menu button { text-align:left; padding:6px; border-radius:5px; cursor:pointer; }
+.ve-text-menu button:hover,.ve-text-menu button[aria-pressed=true] { background:var(--accent); }
 .ve-status { padding:6px 16px; display:flex; align-items:center; gap:8px; color:var(--ve-muted); font-size:12px; }
 .ve-status[role=alert] { color:var(--ve-text); }
-.ve-inspector { display:flex; flex:none; flex-wrap:wrap; align-items:center; gap:10px; min-width:0; max-height:90px; overflow:auto; padding:8px 12px; border-top:1px solid var(--ve-line); font-size:12px; }
-.ve-inspector label { display:flex; align-items:center; gap:5px; }
-.ve-inspector input[type=number] { width:75px; }
-.ve-inspector textarea { width:180px; resize:vertical; }
 .ve-trim-handle { position:absolute; top:0; bottom:0; width:8px; cursor:ew-resize; z-index:2; touch-action:none; }
 .ve-trim-handle:first-of-type { left:0; }
 .ve-trim-handle:last-of-type { right:0; }
