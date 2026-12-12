@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Download } from "lucide-react";
 import { DropdownMenu, Popover } from "radix-ui";
-import { canvasImportMedia } from "@infinite-canvas/plugin-sdk/builtin";
+import { canvasDeleteNodes, canvasImportMedia, nodeCreate } from "@infinite-canvas/plugin-sdk/builtin";
 import { outputSize, timelineDuration } from "@infinite-canvas/video-runtime/timeline";
 import { downloadFile, imageForEncoding, renderExportText, runTimelineExport } from "../lib/export";
 import { exportSrt, readTimeline } from "../lib/timeline";
@@ -16,6 +16,28 @@ export function ExportControl() {
     useEffect(() => setFilename(timeline.filename), [timeline.filename]);
     useEffect(() => () => session.exportJob?.abort(), [session]);
     const name = () => filename.replace(/[\\/:*?"<>|]/g, "_").trim().replace(/\.mp4$/i, "") || "时间线";
+    async function createExportNode(signal: AbortSignal) {
+        signal.throwIfAborted();
+        const priorIds = new Set(ctx.getSnapshot().nodes.map(node => node.id));
+        const snapshot = await ctx.commands.execute(nodeCreate, {
+            type: "video",
+            position: { x: ctx.node.position.x + ctx.node.width + 32, y: ctx.node.position.y },
+            connection: { nodeId: ctx.node.id, handleType: "source" },
+        }, { scope: ctx.scope, signal });
+        const output = snapshot.nodes.find(node => !priorIds.has(node.id) && node.type === "video");
+        if (!output) throw new Error("无法创建导出视频节点");
+        try {
+            await ctx.transact([{ type: "update_node", id: output.id, metadata: { status: "loading", errorDetails: undefined } }], { signal });
+        } catch (reason) {
+            await removeExportNode(output.id);
+            throw reason;
+        }
+        return output.id;
+    }
+    async function removeExportNode(nodeId: string) {
+        if (!ctx.getNode(nodeId)) return;
+        try { await ctx.commands.execute(canvasDeleteNodes, { nodeIds: [nodeId] }, { scope: ctx.scope }); } catch { /* 项目已关闭时节点无需再清理 */ }
+    }
     async function submit() {
         if (session.exportJob || !timelineDuration(session.getSnapshot().timeline)) return;
         const controller = new AbortController();
@@ -23,6 +45,7 @@ export function ExportControl() {
         session.exportJob = controller;
         editor.clearError();
         session.setTransport({ busy: true, playing: false, phase: "保存时间线" });
+        let outputNodeId: string | undefined;
         try {
             const current = session.getSnapshot().timeline;
             if (current.filename !== filename) session.commit({ ...current, filename });
@@ -31,16 +54,23 @@ export function ExportControl() {
             const snapshot = readTimeline(session.getSnapshot().timeline);
             const { renderTimelineVideo } = await import("../lib/engine");
             signal.throwIfAborted();
+            if (snapshot.destination === "canvas") {
+                session.setTransport({ phase: "创建导出节点" });
+                outputNodeId = await createExportNode(signal);
+            }
             await runTimelineExport(snapshot, signal, phase => session.setTransport({ phase }), {
                 read: editor.read, image: imageForEncoding, text: renderExportText, encode: renderTimelineVideo,
                 deliver: async (file, signal) => {
                     signal.throwIfAborted();
                     if (snapshot.destination === "download") downloadFile(file, `${name()}.mp4`);
-                    else await ctx.commands.execute(canvasImportMedia, { sourceNodeId: ctx.node.id, files: [new File([file], `${name()}.mp4`, { type: "video/mp4" })] }, { scope: ctx.scope, signal });
+                    else await ctx.commands.execute(canvasImportMedia, { nodeId: outputNodeId, position: { x: ctx.node.position.x + ctx.node.width + 32, y: ctx.node.position.y }, files: [new File([file], `${name()}.mp4`, { type: "video/mp4" })] }, { scope: ctx.scope, signal });
                 },
             });
             session.setTransport({ exportOpen: false, phase: snapshot.destination === "canvas" ? "已导入画布" : "已下载 MP4" });
         } catch (reason) {
+            if (outputNodeId && !signal.aborted) {
+                try { await ctx.transact([{ type: "update_node", id: outputNodeId, metadata: { status: "error", errorDetails: reason instanceof Error ? reason.message : String(reason) } }]); } catch { /* 项目已关闭时保留已有状态 */ }
+            } else if (outputNodeId && signal.aborted) await removeExportNode(outputNodeId);
             if (!signal.aborted) report(reason);
             session.setTransport({ phase: signal.aborted ? "已取消导出" : "导出失败，可重试" });
         } finally {
