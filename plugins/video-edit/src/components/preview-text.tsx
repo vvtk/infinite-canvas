@@ -22,6 +22,7 @@ function SizePicker({ value, onSave }: { value: number; onSave(value: number): v
     const [open, setOpen] = useState(false);
     const [draft, setDraft] = useState(String(value));
     const [custom, setCustom] = useState<number[]>([]);
+    const content = useRef<HTMLDivElement>(null);
     const options = useMemo(() => fontSizeOptions(value, custom), [custom, value]);
     const commit = (next: number) => {
         if (!Number.isFinite(next) || next <= 0 || next > 600) return;
@@ -33,13 +34,13 @@ function SizePicker({ value, onSave }: { value: number; onSave(value: number): v
     };
     return <Popover.Root open={open} onOpenChange={next => { setOpen(next); if (next) setDraft(String(value)); }}>
         <Popover.Trigger className="ve-button ve-size-trigger" aria-label="字号">{value}<ChevronDown size={12} /></Popover.Trigger>
-        <Popover.Portal><Popover.Content className="ve-text-menu ve-size-menu" sideOffset={8} align="start" onEscapeKeyDown={event => { event.stopPropagation(); setDraft(String(value)); }}>
-            <input className="ve-size-input" aria-label="输入字号" type="number" min={1} max={600} step="any" value={draft} onChange={event => setDraft(event.target.value)} onBlur={event => commit(event.currentTarget.valueAsNumber)} onKeyDown={event => {
+        <Popover.Portal><Popover.Content ref={content} className="ve-text-menu ve-size-menu" sideOffset={8} align="start" onEscapeKeyDown={event => { event.stopPropagation(); setDraft(String(value)); setOpen(false); }}>
+            <input className="ve-size-input" aria-label="输入字号" type="number" min={1} max={600} step="any" value={draft} onChange={event => setDraft(event.target.value)} onBlur={() => setTimeout(() => { if (!content.current?.contains(document.activeElement)) commit(Number(draft)); }, 0)} onKeyDown={event => {
                 if (event.key === "Enter") { event.preventDefault(); commit(event.currentTarget.valueAsNumber); }
                 if (event.key === "Escape") { event.preventDefault(); setDraft(String(value)); setOpen(false); }
             }} />
             <div className="ve-size-options" role="listbox" aria-label="字号选项">
-                {options.map(size => <Popover.Close key={size} asChild><button type="button" role="option" aria-selected={size === value} onClick={() => commit(size)}>{size}</button></Popover.Close>)}
+                {options.map(size => <button key={size} type="button" role="option" aria-selected={size === value} onClick={() => commit(size)}>{size}</button>)}
             </div>
         </Popover.Content></Popover.Portal>
     </Popover.Root>;
@@ -54,9 +55,9 @@ function TextTools({ clip, position }: { clip: TextClip; position: CSSProperties
     return <div className="ve-text-tools" role="toolbar" aria-label="文字样式" style={position} onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}>
         <Popover.Root onOpenChange={() => setQuery("")}>
             <Popover.Trigger className="ve-button ve-family" aria-label="字体">{style.fontFamily}<ChevronDown size={12} /></Popover.Trigger>
-            <Popover.Portal><Popover.Content className="ve-text-menu" sideOffset={8} align="start" onEscapeKeyDown={event => event.stopPropagation()}>
+            <Popover.Portal><Popover.Content className="ve-text-menu ve-font-menu" sideOffset={8} align="start" onEscapeKeyDown={event => event.stopPropagation()}>
                 <input placeholder="搜索字体" aria-label="搜索字体" value={query} onChange={event => setQuery(event.target.value)} />
-                {fontFamilies.filter(name => name.toLowerCase().includes(query.toLowerCase())).map(name => <Popover.Close key={name} style={{ fontFamily: fontStack(name) }} aria-pressed={name === style.fontFamily} onClick={() => change({ fontFamily: name })}>{name}</Popover.Close>)}
+                <div className="ve-font-options" role="listbox" aria-label="字体选项">{fontFamilies.filter(name => name.toLowerCase().includes(query.toLowerCase())).map(name => <Popover.Close key={name} style={{ fontFamily: fontStack(name) }} aria-pressed={name === style.fontFamily} onClick={() => change({ fontFamily: name })}>{name}</Popover.Close>)}</div>
             </Popover.Content></Popover.Portal>
         </Popover.Root>
         <SizePicker value={style.fontSize} onSave={fontSize => change({ fontSize })} />
