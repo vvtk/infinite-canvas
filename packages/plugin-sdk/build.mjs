@@ -50,7 +50,17 @@ export async function buildPlugin(metaUrl, overrides = {}) {
             builder.onResolve({ filter: /^client-file:/ }, args => ({ path: args.path.slice(12), namespace: "file" }));
             builder.onEnd(async (result) => {
                 if (result.errors.length) return;
-                const files = Object.keys(result.metafile.outputs).map(file => relative(root, resolve(root, file)).split(sep).join("/")).filter(file => !file.endsWith(".map")).sort();
+                const outputDir = dirname(join(root, manifest.client));
+                const collectFiles = async (dir) => {
+                    const entries = await readdir(dir, { withFileTypes: true });
+                    return (await Promise.all(entries.map(async (entry) => {
+                        const file = join(dir, entry.name);
+                        if (entry.isDirectory()) return collectFiles(file);
+                        const relativeFile = relative(root, file).split(sep).join("/");
+                        return relativeFile.endsWith(".map") || relativeFile.endsWith(".files.json") ? [] : [relativeFile];
+                    }))).flat(2);
+                };
+                const files = (await collectFiles(outputDir)).sort();
                 const styles = files.filter(file => file.endsWith(".css"));
                 const index = { files, styles };
                 await writeFile(join(root, manifest.client + ".files.json"), JSON.stringify(index));
