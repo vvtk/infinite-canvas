@@ -177,6 +177,7 @@ export function cancelVideoTrimJob(session: CanvasSession, nodeId: string, messa
 
 export async function retryVideoTrimJob(session: CanvasSession, node: CanvasNodeData, signal?: AbortSignal) {
     const existing = useVideoTrimJobStore.getState().jobs[node.id];
+    if (existing?.sessionId === session.id && ["创建中", "编码视频", "保存中"].includes(existing.phase)) return;
     if (existing?.output) {
         existing.controller = new AbortController();
         useVideoTrimJobStore.getState().patchJob(node.id, { controller: existing.controller, phase: "保存中", error: undefined });
@@ -206,6 +207,7 @@ export async function retryVideoTrimJob(session: CanvasSession, node: CanvasNode
 
 export function reconcileVideoTrimJobs(session: CanvasSession) {
     for (const node of session.getSnapshot().nodes) {
-        if (node.type === CanvasNodeType.Video && node.metadata?.videoTrim && node.metadata.status === "loading" && !useVideoTrimJobStore.getState().jobs[node.id]) updateNode(session, node.id, { status: "error", errorDetails: "剪辑任务已中断，可重试" });
+        const job = useVideoTrimJobStore.getState().jobs[node.id];
+        if (node.type === CanvasNodeType.Video && node.metadata?.videoTrim && node.metadata.status === "loading" && (!job || job.sessionId !== session.id)) updateNode(session, node.id, { status: "error", errorDetails: "剪辑任务已中断，可重试" });
     }
 }

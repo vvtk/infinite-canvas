@@ -258,7 +258,6 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
     const imageLayerEditor = useImageLayerEditor(session);
     useLayoutEffect(() => {
         reconcileVideoTrimJobs(session);
-        return session.subscribe(() => reconcileVideoTrimJobs(session));
     }, [session]);
     useImageNodeActions(session);
     useLayoutEffect(() => registerCanvasMediaImport(session, generationRequestsRef.current), [session, generationRequestsRef]);
