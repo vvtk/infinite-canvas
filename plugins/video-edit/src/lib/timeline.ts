@@ -3,7 +3,7 @@ import SrtParser from "srt-parser-2";
 import { aspectRatios, clipDuration, defaultTextStyle, visualSegments, type Timeline, type TimelineAsset, type TextClip } from "@infinite-canvas/video-runtime/timeline";
 
 const nonnegative = z.number().finite().nonnegative();
-const mediaClip = z.object({ id: z.string().min(1), assetId: z.string().min(1), in: nonnegative, out: z.number().finite().positive(), volume: nonnegative, muted: z.boolean() });
+const mediaClip = z.object({ id: z.string().min(1), assetId: z.string().min(1), in: nonnegative, out: z.number().finite().positive(), volume: nonnegative.max(1), muted: z.boolean() });
 const textStyle = z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1), fontSize: z.number().finite().positive(), color: z.string().regex(/^#[a-f\d]{6}$/i), stroke: z.string().regex(/^#[a-f\d]{6}$/i), strokeWidth: nonnegative, align: z.enum(["left", "center", "right"]) });
 const schema = z.object({
     assets: z.array(z.object({ id: z.string().min(1), slot: z.string().min(1), name: z.string(), kind: z.enum(["image", "video", "audio"]), duration: z.number().finite().positive(), width: nonnegative, height: nonnegative, mimeType: z.string(), sourceId: z.string().optional() })),
@@ -47,6 +47,7 @@ export function addText(timeline: Timeline, start: number): Timeline {
 }
 
 export function removeClip(timeline: Timeline, id: string): Timeline {
+    if (![...timeline.visual, ...timeline.audio, ...timeline.text].some(clip => clip.id === id)) return timeline;
     return { ...timeline, visual: timeline.visual.filter(clip => clip.id !== id), audio: timeline.audio.filter(clip => clip.id !== id), text: timeline.text.filter(clip => clip.id !== id) };
 }
 
@@ -80,6 +81,54 @@ export function trimAtPlayhead(timeline: Timeline, id: string, time: number, sid
     const before = [...timeline.visual, ...timeline.audio, ...timeline.text];
     const tail = [...next.visual, ...next.audio, ...next.text].find(clip => !before.some(item => item.id === clip.id))!;
     return removeClip(next, side === "left" ? id : tail.id);
+}
+
+export function moveClip(timeline: Timeline, id: string, time: number): Timeline {
+    const visual = timeline.visual.find(clip => clip.id === id);
+    if (visual) {
+        const next = timeline.visual.filter(clip => clip.id !== id);
+        let start = 0;
+        let index = 0;
+        for (const clip of next) {
+            if (time < start + clipDuration(clip) / 2) break;
+            start += clipDuration(clip);
+            index++;
+        }
+        next.splice(index, 0, visual);
+        return next.every((clip, i) => clip === timeline.visual[i]) ? timeline : { ...timeline, visual: next };
+    }
+    const start = Math.max(0, time);
+    return { ...timeline, audio: timeline.audio.map(clip => clip.id === id ? { ...clip, start } : clip), text: timeline.text.map(clip => clip.id === id ? { ...clip, start } : clip) };
+}
+
+export function resizeClip(timeline: Timeline, id: string, edge: "left" | "right", delta: number): Timeline {
+    const next = structuredClone(timeline);
+    const text = next.text.find(clip => clip.id === id);
+    if (text) {
+        const offset = edge === "left" ? Math.max(-text.start, Math.min(text.duration - 1 / 30, delta)) : Math.max(1 / 30 - text.duration, delta);
+        if (edge === "left") { text.start += offset; text.duration -= offset; }
+        else text.duration += offset;
+        return next;
+    }
+    const clip = next.visual.find(clip => clip.id === id) ?? next.audio.find(clip => clip.id === id);
+    if (!clip) return timeline;
+    const audio = next.audio.find(item => item.id === id);
+    const asset = next.assets.find(item => item.id === clip.assetId)!;
+    if (edge === "left") {
+        const offset = Math.max(-clip.in, audio ? -audio.start : -clip.in, Math.min(clipDuration(clip) - 1 / 30, delta));
+        clip.in += offset;
+        if (audio) audio.start += offset;
+    } else clip.out = Math.max(clip.in + 1 / 30, Math.min(asset.kind === "image" ? Infinity : asset.duration, clip.out + delta));
+    return next;
+}
+
+export function snapTime(timeline: Timeline, value: number, zoom: number, excluded: string | null, playhead: number) {
+    const points = [0, playhead];
+    for (const item of visualSegments(timeline)) if (item.clip.id !== excluded) points.push(item.start, item.end);
+    for (const clip of timeline.audio) if (clip.id !== excluded) points.push(clip.start, clip.start + clipDuration(clip));
+    for (const clip of timeline.text) if (clip.id !== excluded) points.push(clip.start, clip.start + clip.duration);
+    const closest = points.reduce((best, point) => Math.abs(point - value) < Math.abs(best - value) ? point : best, points[0]);
+    return Math.max(0, Math.abs(closest - value) * zoom <= 8 ? closest : Math.round(value * 30) / 30);
 }
 
 export function importSrt(source: string, start = 0): TextClip[] {

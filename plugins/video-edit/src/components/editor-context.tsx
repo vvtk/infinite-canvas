@@ -1,8 +1,8 @@
 import { createContext, useContext, useEffect, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import type { CanvasNodeContext } from "@infinite-canvas/plugin-sdk";
-import { timelineDuration, type TimelineAsset } from "@infinite-canvas/video-runtime/timeline";
+import { timelineDuration, visualSegments, type TimelineAsset } from "@infinite-canvas/video-runtime/timeline";
 import { useTimeline } from "../lib/use-timeline";
-import { appendAsset } from "../lib/timeline";
+import { appendAsset, moveClip, removeClip, splitClip } from "../lib/timeline";
 import { inspectMedia, readCanvasAsset, type CanvasAsset } from "../lib/media";
 import "./editor.css";
 import type { Transport } from "../lib/session";
@@ -45,7 +45,7 @@ export function EditorProvider({ ctx, compact = false, children }: { ctx: Canvas
     }
     useEffect(() => {
         if (!compact) entry.session.setTransport({ playing: false, owner: ctx.scope.viewId ?? "editor" });
-        return () => { if (entry.session.getTransport().owner === (ctx.scope.viewId ?? "editor")) entry.session.setTransport({ playing: false }); };
+        return () => { if (entry.session.getTransport().owner === (ctx.scope.viewId ?? "editor")) entry.session.setTransport({ playing: false, owner: "" }); };
     }, [entry.session, compact, ctx.scope.viewId]);
     const theme = ctx.theme;
     const style = {
@@ -57,7 +57,30 @@ export function EditorProvider({ ctx, compact = false, children }: { ctx: Canvas
         <div className={`ve-editor ${compact ? "ve-compact" : "ve-full"}`} style={style} data-canvas-shortcuts-ignore data-canvas-no-zoom
             onPointerDown={event => { if (!compact || (event.target as HTMLElement).closest("button,input,select,textarea,[role=slider],.ve-scroll,[role=separator],.ve-preview")) event.stopPropagation(); }}
             onMouseDown={event => { if (!compact || (event.target as HTMLElement).closest("button,input,select,textarea,[role=slider],.ve-scroll,[role=separator],.ve-preview")) event.stopPropagation(); }}
-            onDoubleClick={event => { event.stopPropagation(); if (compact && !(event.target as HTMLElement).closest("button,input,select,textarea")) ctx.openPanel(); }} onWheel={event => event.stopPropagation()}>
+            onDoubleClick={event => { event.stopPropagation(); if (compact && !(event.target as HTMLElement).closest("button,input,select,textarea")) ctx.openPanel(); }} onWheel={event => event.stopPropagation()}
+            onKeyDown={event => {
+                if (event.defaultPrevented || (event.target as HTMLElement).closest("input,select,textarea,button,[contenteditable=true],[role=slider],[role=separator]")) return;
+                const state = entry.session.getTransport();
+                if (state.busy) return;
+                const timeline = entry.session.getSnapshot().timeline;
+                if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") { event.preventDefault(); if (event.shiftKey) entry.session.redo(); else entry.session.undo(); }
+                else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "y") { event.preventDefault(); entry.session.redo(); }
+                else if (event.key === " ") { event.preventDefault(); togglePlayback({ ...entry, ctx } as EditorState); }
+                else if ((event.key === "Delete" || event.key === "Backspace") && state.selected) { event.preventDefault(); entry.session.commit(removeClip(timeline, state.selected)); }
+                else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "b" && state.selected) { event.preventDefault(); entry.session.commit(splitClip(timeline, state.selected, state.time)); }
+                else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+                    event.preventDefault();
+                    const direction = event.key === "ArrowRight" ? 1 : -1;
+                    const visual = visualSegments(timeline).find(item => item.clip.id === state.selected);
+                    const floating = [...timeline.audio, ...timeline.text].find(item => item.id === state.selected);
+                    if (visual && event.shiftKey) {
+                        const index = timeline.visual.indexOf(visual.clip);
+                        const nextIndex = index + direction;
+                        if (nextIndex >= 0 && nextIndex < timeline.visual.length) { const clips = [...timeline.visual]; [clips[index], clips[nextIndex]] = [clips[nextIndex], clips[index]]; entry.session.commit({ ...timeline, visual: clips }); }
+                    } else if (floating) entry.session.commit(moveClip(timeline, floating.id, floating.start + direction * (event.shiftKey ? 1 : 1 / 30)));
+                    else entry.session.setTransport({ time: Math.max(0, Math.min(timelineDuration(timeline), state.time + direction * (event.shiftKey ? 1 : 1 / 30))), playing: false });
+                }
+            }}>
             {children}
         </div>
     </EditorContext.Provider>;

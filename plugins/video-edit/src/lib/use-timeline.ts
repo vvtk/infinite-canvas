@@ -45,13 +45,22 @@ export function useTimeline(ctx: CanvasNodeContext) {
                 return current.media.read(attachment.storageKey, undefined, readSignal);
             },
         };
-        const unsubscribe = canvas.subscribe(() => { if (!canvas.getNodes().some(node => node.id === ctx.node.id)) controller.abort(); });
+        const unsubscribe = canvas.subscribe(() => {
+            const node = canvas.getNodes().find(node => node.id === ctx.node.id);
+            if (!node) { controller.abort(); return; }
+            if (!session.getSnapshot().dirty) {
+                try { session.restore(readTimeline(node.metadata?.videoEditTimeline)); } catch { /* Keep the last readable draft. */ }
+            }
+        });
         signal.addEventListener("abort", () => { unsubscribe(); sessions.delete(key); }, { once: true });
         sessions.set(key, entry);
     }
     entry.contexts.set(ctx.scope.signal, ctx);
     const current = entry;
-    useEffect(() => () => { current.contexts.delete(ctx.scope.signal); }, [current, ctx.scope.signal]);
+    useEffect(() => {
+        current.contexts.set(ctx.scope.signal, ctx);
+        return () => { if (current.contexts.get(ctx.scope.signal) === ctx) current.contexts.delete(ctx.scope.signal); };
+    }, [current, ctx]);
     const snapshot = useSyncExternalStore(current.session.subscribe, current.session.getSnapshot);
     return { ...current, ...snapshot };
 }

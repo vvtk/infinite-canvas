@@ -1,4 +1,4 @@
-import type { Timeline } from "@infinite-canvas/video-runtime/timeline";
+import { timelineDuration, type Timeline } from "@infinite-canvas/video-runtime/timeline";
 
 type Save = (timeline: Timeline, files: ReadonlyMap<string, Blob>) => Promise<void>;
 export type SessionSnapshot = { timeline: Timeline; saving: boolean; dirty: boolean; error: string; canUndo: boolean; canRedo: boolean };
@@ -49,8 +49,17 @@ export class TimelineSession {
 
     private replace(timeline: Timeline) {
         this.revision++;
+        this.setTransport({ playing: false, time: Math.min(this.transport.time, timelineDuration(timeline)) });
         this.publish({ timeline, dirty: true, error: "" });
         void this.flush().catch(() => {});
+    }
+
+    restore(timeline: Timeline) {
+        if (this.snapshot.dirty || JSON.stringify(timeline) === JSON.stringify(this.snapshot.timeline)) return;
+        this.past = [];
+        this.future = [];
+        this.setTransport({ playing: false, selected: null, time: Math.min(this.transport.time, timelineDuration(timeline)) });
+        this.publish({ timeline });
     }
 
     undo() {

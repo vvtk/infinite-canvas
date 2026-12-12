@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { FileAudio, Film, ImageIcon, PanelLeftClose, Plus } from "lucide-react";
 import { formatTime, type TimelineAsset } from "@infinite-canvas/video-runtime/timeline";
 import { canvasAssets, type CanvasAsset } from "../lib/media";
@@ -40,6 +40,7 @@ function AssetCard({ asset, source }: { asset?: TimelineAsset; source?: CanvasAs
 
 export function AssetLibrary({ width, onResize, onHide }: { width: number; onResize(event: React.PointerEvent): void; onHide(): void }) {
     const { ctx, timeline, addFile, report } = useEditor();
+    useSyncExternalStore(ctx.subscribe, ctx.getSnapshot);
     const [tab, setTab] = useState("imported");
     const [filter, setFilter] = useState("all");
     const [importing, setImporting] = useState(false);

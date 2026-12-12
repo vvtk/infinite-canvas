@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { outputSize, timelineDuration, visualSegments, type TimelineAsset } from "@infinite-canvas/video-runtime/timeline";
-import { addText, appendAsset, emptyTimeline, exportSrt, importSrt, readTimeline, removeClip, splitClip, trimAtPlayhead } from "./timeline.ts";
+import { addText, appendAsset, emptyTimeline, exportSrt, importSrt, moveClip, readTimeline, removeClip, resizeClip, snapTime, splitClip, trimAtPlayhead } from "./timeline.ts";
+import { canvasAssets } from "./media.ts";
 import { TimelineSession } from "./session.ts";
 
 const asset: TimelineAsset = { id: "source", slot: "file", name: "片段", kind: "video", duration: 4, width: 641, height: 359, mimeType: "video/mp4" };
@@ -80,4 +81,51 @@ test("取消后的保存队列不再写入", async () => {
     controller.abort();
     await assert.rejects(session.flush());
     assert.equal(writes, 0);
+});
+test("拖动主轨排序与移动音频、字幕分别处理", () => {
+    const timeline = appendAsset(appendAsset(emptyTimeline(), asset, 0), asset, 0);
+    const [first, second] = timeline.visual;
+    assert.deepEqual(moveClip(timeline, first.id, 4).visual.map(clip => clip.id), [second.id, first.id]);
+    const withText = addText(timeline, 2);
+    const moved = moveClip(withText, withText.text[0].id, -1);
+    assert.equal(moved.text[0].start, 0);
+    assert.deepEqual(moved.visual, timeline.visual);
+});
+test("裁剪手柄限制在有效素材范围，图片时长可以延长", () => {
+    const timeline = appendAsset(emptyTimeline(), asset, 0);
+    const id = timeline.visual[0].id;
+    assert.equal(resizeClip(timeline, id, "right", 100).visual[0].out, 4);
+    assert.equal(resizeClip(timeline, id, "left", -100).visual[0].in, 0);
+    assert.ok(clipDurationForTest(resizeClip(timeline, id, "left", 100).visual[0]) > 0);
+    const picture = appendAsset(emptyTimeline(), { ...asset, kind: "image" }, 0);
+    assert.equal(resizeClip(picture, picture.visual[0].id, "right", 7).visual[0].out, 10);
+    const audio = appendAsset(emptyTimeline(), { ...asset, kind: "audio" }, 2);
+    const cut = resizeClip(audio, audio.audio[0].id, "left", 1).audio[0];
+    assert.deepEqual([cut.start, cut.in, cut.out], [3, 1, 4]);
+});
+const clipDurationForTest = (clip: { in: number; out: number }) => clip.out - clip.in;
+test("吸附按屏幕距离选择播放头或其他片段边界", () => {
+    const timeline = appendAsset(emptyTimeline(), asset, 0);
+    assert.equal(snapTime(timeline, 3.95, 100, null, 1), 4);
+    assert.equal(snapTime(timeline, 1.04, 100, null, 1), 1);
+    assert.equal(snapTime(timeline, 2.52, 100, null, 1), Math.round(2.52 * 30) / 30);
+});
+test("画布素材包括组内节点、多图及多视频结果，忽略空节点", () => {
+    const nodes = [
+        { id: "g", type: "group", title: "组", position: { x: 0, y: 0 }, width: 400, height: 282 },
+        { id: "v", type: "video", title: "视频", position: { x: 0, y: 0 }, width: 400, height: 282, metadata: { groupId: "g", mediaResults: [{ id: "one", storageKey: "one" }, { id: "two", content: "https://example.com/video.mp4" }] } },
+        { id: "empty", type: "image", title: "空图", position: { x: 0, y: 0 }, width: 400, height: 282 },
+    ];
+    assert.deepEqual(canvasAssets(nodes).map(source => source.id), ["v:one", "v:two"]);
+});
+test("外部画布撤销能刷新已保存会话，未保存的草稿不会被覆盖", async () => {
+    const session = new TimelineSession(emptyTimeline(), async () => {}, new AbortController().signal);
+    const edited = appendAsset(emptyTimeline(), asset, 0);
+    session.commit(edited);
+    session.restore(emptyTimeline());
+    assert.equal(session.getSnapshot().timeline.visual.length, 1);
+    await session.flush();
+    session.restore(emptyTimeline());
+    assert.equal(session.getSnapshot().timeline.visual.length, 0);
+    assert.equal(session.getSnapshot().canUndo, false);
 });

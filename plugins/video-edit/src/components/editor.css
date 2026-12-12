@@ -70,7 +70,7 @@
 .ve-compact .ve-clip-time,.ve-compact .ve-tick { font-size:10px; }
 .ve-status { padding:6px 16px; display:flex; align-items:center; gap:8px; color:var(--ve-muted); font-size:12px; }
 .ve-status[role=alert] { color:var(--ve-text); }
-.ve-inspector { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:8px 12px; border-top:1px solid var(--ve-line); font-size:12px; }
+.ve-inspector { display:flex; flex:none; flex-wrap:wrap; align-items:center; gap:10px; min-width:0; max-height:90px; overflow:auto; padding:8px 12px; border-top:1px solid var(--ve-line); font-size:12px; }
 .ve-inspector label { display:flex; align-items:center; gap:5px; }
 .ve-inspector input[type=number] { width:75px; }
 .ve-inspector textarea { width:180px; resize:vertical; }

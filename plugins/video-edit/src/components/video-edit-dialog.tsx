@@ -34,7 +34,16 @@ function Workspace({ onClose }: { onClose(): void }) {
         element.onpointermove = event => direction === "x" ? setLibraryWidth(Math.max(200, Math.min(bounds.width * 0.6, initial + event.clientX - start))) : setTimelineHeight(Math.max(120, Math.min(bounds.height - 180, initial + start - event.clientY)));
         element.onpointerup = element.onpointercancel = () => { element.onpointermove = null; element.onpointerup = null; element.onpointercancel = null; };
     };
-    return <div ref={root} className="flex h-full min-h-0 flex-col" tabIndex={-1} onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); void close(); } }}>
+    return <div ref={root} className="flex h-full min-h-0 flex-col" tabIndex={-1} onKeyDown={event => {
+        if (event.defaultPrevented) return;
+        const separator = event.target as HTMLElement;
+        if (separator.getAttribute("role") === "separator" && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
+            event.preventDefault();
+            if (separator.getAttribute("aria-orientation") === "vertical") setLibraryWidth(value => Math.max(200, Math.min(bounds.width * 0.6, value + (event.key === "ArrowRight" ? 10 : -10))));
+            else setTimelineHeight(value => Math.max(120, Math.min(bounds.height - 180, value + (event.key === "ArrowUp" ? 10 : -10))));
+        }
+        if (event.key === "Escape") { event.preventDefault(); void close(); }
+    }}>
         <header className="ve-header"><h2>时间线</h2><div className="ve-actions"><button className="ve-button ve-export" disabled><Download size={16} />导出</button><ToolButton label="关闭时间线编辑器" disabled={busy} onClick={() => void close()}><X size={18} /></ToolButton></div></header>
         <div className="ve-workspace">
             {library && <AssetLibrary width={Math.min(libraryWidth, bounds.width * 0.6)} onResize={event => resize(event, "x")} onHide={() => setLibrary(false)} />}

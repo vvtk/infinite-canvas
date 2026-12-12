@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Maximize, Pause, Play, Volume2, VolumeX } from "lucide-react";
 import { aspectRatios, clipDuration, formatTime, outputSize, timelineDuration, visualSegments, type AudioClip } from "@infinite-canvas/video-runtime/timeline";
 import { drawText } from "../lib/render-text";
@@ -34,11 +34,13 @@ export function VideoPreview() {
     const editor = useEditor();
     const { timeline, session, ctx, compact, report } = editor;
     const transport = useTransport();
-    const segment = visualSegments(timeline).find(item => transport.time >= item.start && transport.time < item.end);
+    const duration = timelineDuration(timeline);
+    const displayTime = duration && transport.time >= duration ? Math.max(0, duration - 1 / 30) : transport.time;
+    const segment = visualSegments(timeline).find(item => displayTime >= item.start && displayTime < item.end);
     const asset = timeline.assets.find(item => item.id === segment?.clip.assetId);
     const url = useAssetUrl(asset);
     const size = outputSize(timeline);
-    const duration = timelineDuration(timeline);
+    const activeText = timeline.text.filter(clip => displayTime >= clip.start && displayTime < clip.start + clip.duration).map(clip => clip.id).join(":");
     const stage = useRef<HTMLDivElement>(null);
     const frame = useRef<HTMLDivElement>(null);
     const video = useRef<HTMLVideoElement>(null);
@@ -53,7 +55,7 @@ export function VideoPreview() {
     const ratio = size.width / size.height;
     const width = Math.max(0, Math.min(bounds.width, bounds.height * ratio));
 
-    useEffect(() => { ready.current = asset?.kind !== "video"; }, [url, asset?.id]);
+    useLayoutEffect(() => { ready.current = !asset; }, [url, asset?.id]);
     useEffect(() => {
         if (!transport.playing || transport.owner !== (ctx.scope.viewId ?? "editor")) return;
         let raf = 0;
@@ -75,7 +77,7 @@ export function VideoPreview() {
     useEffect(() => {
         const player = video.current;
         if (!player || !segment || !url) return;
-        const desired = segment.clip.in + transport.time - segment.start;
+        const desired = segment.clip.in + displayTime - segment.start;
         player.volume = Math.min(1, segment.clip.volume * transport.volume);
         player.muted = segment.clip.muted || transport.muted;
         if (Math.abs(player.currentTime - desired) > 1 / 30) player.currentTime = desired;
@@ -90,13 +92,13 @@ export function VideoPreview() {
         canvas.width = size.width;
         canvas.height = size.height;
         const context = canvas.getContext("2d")!;
-        for (const clip of timeline.text) if (transport.time >= clip.start && transport.time < clip.start + clip.duration) drawText(context, clip, size.width, size.height);
-    }, [timeline.text, transport.time, size.width, size.height]);
+        for (const clip of timeline.text) if (displayTime >= clip.start && displayTime < clip.start + clip.duration) drawText(context, clip, size.width, size.height);
+    }, [timeline.text, activeText, size.width, size.height]);
 
     return <section className="ve-preview" aria-label="时间线预览">
         <div ref={stage} className="ve-preview-stage">
             <div ref={frame} className="ve-preview-frame" style={{ width, height: width / ratio }}>
-                {url && asset?.kind === "video" ? <video key={url} ref={video} src={url} playsInline preload="auto" onLoadedMetadata={event => { if (segment) event.currentTarget.currentTime = segment.clip.in + session.getTransport().time - segment.start; }} onCanPlay={() => { ready.current = true; session.setTransport({}); }} onWaiting={() => { ready.current = false; }} onError={() => { session.setTransport({ playing: false }); report(new Error("浏览器无法预览此视频")); }} /> : url && asset?.kind === "image" ? <img src={url} alt={asset.name} onLoad={() => { ready.current = true; }} /> : null}
+                {url && asset?.kind === "video" ? <video key={url} ref={video} src={url} playsInline preload="auto" onLoadedMetadata={event => { if (segment) event.currentTarget.currentTime = segment.clip.in + displayTime - segment.start; }} onCanPlay={() => { ready.current = true; session.setTransport({}); }} onWaiting={() => { ready.current = false; }} onError={() => { session.setTransport({ playing: false }); report(new Error("浏览器无法预览此视频")); }} /> : url && asset?.kind === "image" ? <img src={url} alt={asset.name} onLoad={() => { ready.current = true; }} onError={() => { session.setTransport({ playing: false }); report(new Error("无法预览此图片")); }} /> : null}
                 <canvas ref={overlay} aria-hidden />
                 {!timeline.assets.length && !timeline.text.length && <div className="ve-kind ve-empty" style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: ctx.theme.node.muted }}>添加素材开始剪辑</div>}
             </div>
@@ -113,4 +115,10 @@ export function VideoPreview() {
         </div>
         {timeline.audio.map(clip => <AudioPreview key={clip.id} clip={clip} />)}
     </section>;
+}
+
+export function CanvasPreview() {
+    const { ctx } = useEditor();
+    const owner = useTransport(value => value.owner);
+    return owner && owner !== (ctx.scope.viewId ?? "editor") ? null : <VideoPreview />;
 }

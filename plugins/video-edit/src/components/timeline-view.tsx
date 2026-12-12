@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { Download, Maximize2, Pause, Play, Plus, Redo2, Scissors, Trash2, Type, Undo2, Volume2, VolumeX, ZoomIn, ZoomOut, PanelLeft, Magnet } from "lucide-react";
 import { clipDuration, formatTime, timelineDuration, visualSegments, type MediaClip, type TextClip } from "@infinite-canvas/video-runtime/timeline";
-import { addText, importSrt, removeClip, splitClip, trimAtPlayhead } from "../lib/timeline";
+import { addText, importSrt, moveClip, removeClip, resizeClip, snapTime, splitClip, trimAtPlayhead } from "../lib/timeline";
 import { canvasAssets } from "../lib/media";
 import { DropdownMenu } from "radix-ui";
-import { togglePlayback, useAssetUrl, useEditor, useTransport } from "./editor-context";
+import { togglePlayback, useEditor, useTransport } from "./editor-context";
 import { ToolButton } from "./tool-button";
+import { MediaStrip } from "./media-strip";
+import { ClipInspector } from "./clip-inspector";
 
 function AddMedia({ left }: { left: number }) {
     const editor = useEditor();
@@ -70,17 +72,62 @@ export function TimelineTools({ onExport, onLibrary }: { onExport?: () => void; 
     </div>;
 }
 
-function ClipView({ clip, start, zoom, text }: { clip: MediaClip | TextClip; start: number; zoom: number; text?: boolean }) {
-    const { timeline, session } = useEditor();
+function ClipView({ clip, start, zoom, view, text }: { clip: MediaClip | TextClip; start: number; zoom: number; view: { left: number; width: number }; text?: boolean }) {
+    const { timeline, session, compact, ctx } = useEditor();
     const selected = useTransport(value => value.selected === clip.id);
     const asset = timeline.assets.find(item => item.id === ("assetId" in clip ? clip.assetId : ""));
-    const url = useAssetUrl(asset);
     const duration = "duration" in clip ? clip.duration : clipDuration(clip);
-    return <button className="ve-clip" role="option" aria-selected={selected} aria-label={`${text ? "文本" : asset?.name ?? "素材"}，${duration.toFixed(2)} 秒`} style={{ left: 52 + start * zoom, width: duration * zoom }} onClick={() => session.setTransport({ selected: clip.id, playing: false })}>
-        {asset?.kind === "image" && url ? <div className="ve-strip" style={{ backgroundImage: `url(${JSON.stringify(url)})`, backgroundRepeat: "repeat-x", backgroundSize: "auto 100%" }} /> : asset?.kind === "video" && url ? <div className="ve-strip"><video src={url} muted preload="metadata" style={{ height: "100%", minWidth: "100%", objectFit: "cover" }} /></div> : null}
+    const ref = useRef<HTMLDivElement>(null);
+    const [drag, setDrag] = useState<{ left: number; width: number } | null>(null);
+    function begin(event: React.PointerEvent) {
+        if (session.getTransport().busy || event.button !== 0) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const element = event.currentTarget as HTMLElement;
+        const edge = (event.target as HTMLElement).dataset.edge as "left" | "right" | undefined;
+        const base = session.getSnapshot().timeline;
+        const state = session.getTransport();
+        session.setTransport({ selected: clip.id, playing: false });
+        ref.current?.focus();
+        element.setPointerCapture(event.pointerId);
+        const scale = compact ? ctx.scale : 1;
+        const origin = event.clientX;
+        let changed = false;
+        let next = base;
+        const move = (x: number) => {
+            const delta = (x - origin) / scale / zoom;
+            changed = changed || Math.abs(x - origin) > 1;
+            const target = start + (edge === "right" ? duration : 0) + delta;
+            const snapped = state.snap ? snapTime(base, target, zoom * scale, clip.id, state.time) : Math.max(0, Math.round(target * 30) / 30);
+            const offset = snapped - start - (edge === "right" ? duration : 0);
+            next = edge ? resizeClip(base, clip.id, edge, offset) : moveClip(base, clip.id, snapped);
+            const item = [...next.visual, ...next.audio, ...next.text].find(item => item.id === clip.id)!;
+            const length = "duration" in item ? item.duration : clipDuration(item);
+            const visual = next.visual.some(item => item.id === clip.id);
+            const position = edge ? visualSegments(next).find(item => item.clip.id === clip.id)?.start ?? (item as TextClip).start : visual ? snapped : (item as TextClip).start;
+            setDrag({ left: 52 + position * zoom, width: length * zoom });
+        };
+        const finish = (cancelled: boolean) => {
+            element.onpointermove = null;
+            element.onpointerup = null;
+            element.onpointercancel = null;
+            setDrag(null);
+            if (changed && !cancelled && !ctx.scope.signal.aborted) session.commit(next);
+        };
+        element.onpointermove = event => move(event.clientX);
+        element.onpointerup = () => finish(false);
+        element.onpointercancel = () => finish(true);
+    }
+    return <div ref={ref} tabIndex={0} className="ve-clip" role="option" aria-selected={selected} aria-label={`${text ? "文本" : asset?.name ?? "素材"}，${duration.toFixed(2)} 秒`} style={{ left: drag?.left ?? 52 + start * zoom, width: drag?.width ?? duration * zoom, zIndex: drag ? 6 : undefined }} onPointerDown={begin} onFocus={() => session.setTransport({ selected: clip.id })}>
+        {asset && "assetId" in clip && <MediaStrip asset={asset} clip={clip} zoom={zoom} visibleLeft={Math.max(0, view.left - 52 - start * zoom)} visibleWidth={view.width} />}
         {text || asset?.kind === "audio" ? <span className="ve-clip-name">{"text" in clip ? clip.text : asset?.name}</span> : null}
         <span className="ve-clip-time">{formatTime(duration)}</span>
-    </button>;
+        {(["left", "right"] as const).map(edge => <span key={edge} className="ve-trim-handle" style={{ [edge]: 0 }} data-edge={edge} role="slider" aria-label={edge === "left" ? "片段起点" : "片段终点"} aria-valuenow={edge === "left" ? start : start + duration} tabIndex={selected ? 0 : -1} onKeyDown={event => {
+            if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+            event.preventDefault(); event.stopPropagation();
+            if (!session.getTransport().busy) session.commit(resizeClip(session.getSnapshot().timeline, clip.id, edge, (event.key === "ArrowRight" ? 1 : -1) * (event.shiftKey ? 1 : 1 / 30)));
+        }} />)}
+    </div>;
 }
 
 export function TimelineView({ height, onResize, onExport, onLibrary }: { height?: number; onResize?(event: React.PointerEvent): void; onExport?: () => void; onLibrary?: () => void }) {
@@ -117,19 +164,20 @@ export function TimelineView({ height, onResize, onExport, onLibrary }: { height
                 </div>
                 <div className="ve-track" role="listbox" aria-label="视频轨道">
                     <div className="ve-track-label"><ToolButton label={timeline.visual.length && timeline.visual.every(clip => clip.muted) ? "开启主轨声音" : "静音主轨"} onClick={() => session.commit({ ...timeline, visual: timeline.visual.map(clip => ({ ...clip, muted: !timeline.visual.every(item => item.muted) })) })}>{timeline.visual.length && timeline.visual.every(clip => clip.muted) ? <VolumeX size={16} /> : <Volume2 size={16} />}</ToolButton></div>
-                    {visuals.filter(item => visible(item.start, item.end - item.start)).map(item => <ClipView key={item.clip.id} clip={item.clip} start={item.start} zoom={zoom} />)}
+                    {visuals.filter(item => visible(item.start, item.end - item.start)).map(item => <ClipView key={item.clip.id} clip={item.clip} start={item.start} zoom={zoom} view={view} />)}
                     <AddMedia left={52 + (visuals.at(-1)?.end ?? 0) * zoom} />
                 </div>
                 {timeline.audio.map(clip => <div className="ve-track" key={clip.id} role="listbox" aria-label="音频轨道">
                     <div className="ve-track-label"><ToolButton label={clip.muted ? "开启音轨声音" : "静音音轨"} onClick={() => session.commit({ ...timeline, audio: timeline.audio.map(item => item.id === clip.id ? { ...item, muted: !item.muted } : item) })}>{clip.muted ? <VolumeX size={16} /> : <Volume2 size={16} />}</ToolButton></div>
-                    {visible(clip.start, clipDuration(clip)) && <ClipView clip={clip} start={clip.start} zoom={zoom} />}
+                    {visible(clip.start, clipDuration(clip)) && <ClipView clip={clip} start={clip.start} zoom={zoom} view={view} />}
                 </div>)}
                 {timeline.text.map(clip => <div className="ve-track" key={clip.id} role="listbox" aria-label={clip.subtitle ? "字幕轨道" : "文本轨道"} style={{ height: compact ? 36 : 32 }}>
                     <div className="ve-track-label"><Type size={15} /></div>
-                    {visible(clip.start, clip.duration) && <ClipView clip={clip} start={clip.start} zoom={zoom} text />}
+                    {visible(clip.start, clip.duration) && <ClipView clip={clip} start={clip.start} zoom={zoom} view={view} text />}
                 </div>)}
                 <Playhead zoom={zoom} />
             </div>
         </div>
+        {!compact && <ClipInspector />}
     </section>;
 }

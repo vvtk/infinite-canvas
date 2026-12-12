@@ -3,10 +3,10 @@ import type { CanvasNodeContext, CanvasNodeDefinition } from "@infinite-canvas/p
 import { VideoEditDialog } from "../components/video-edit-dialog";
 import { EditorProvider } from "../components/editor-context";
 import { TimelineView } from "../components/timeline-view";
-import { VideoPreview } from "../components/video-preview";
+import { CanvasPreview } from "../components/video-preview";
 
 function Editor({ ctx }: { ctx: CanvasNodeContext }) {
-    return <EditorProvider ctx={ctx} compact><VideoPreview /><TimelineView /></EditorProvider>;
+    return <EditorProvider ctx={ctx} compact><CanvasPreview /><TimelineView /></EditorProvider>;
 }
 
 export const editor: CanvasNodeDefinition = {
