@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Upload, FolderOpen, Download, Maximize2, Pause, Play, Plus, Redo2, Scissors, Trash2, Type, Undo2, Volume2, VolumeX, ZoomIn, ZoomOut, PanelLeft, Magnet } from "lucide-react";
 import { clipDuration, formatTime, timelineDuration, visualSegments, type MediaClip, type TextClip } from "@infinite-canvas/video-runtime/timeline";
 import { addText, importSrt, moveClip, removeClip, resizeClip, snapTime, splitClip, textRows, trimAtPlayhead, zoomTimeline } from "../lib/timeline";
@@ -164,11 +164,24 @@ export function TimelineView({ height, onResize, onExport, onLibrary }: { height
     const duration = timelineDuration(timeline);
     const viewport = useRef<HTMLDivElement>(null);
     const [view, setView] = useState({ left: 0, width: 1200 });
+    const trackWidth = Math.max(view.width, 52 + duration * zoom + 180);
+    const [scrollable, setScrollable] = useState(trackWidth > view.width + 1);
     useEffect(() => {
         const observer = new ResizeObserver(entries => setView(value => ({ ...value, width: entries[0].contentRect.width })));
         if (viewport.current) observer.observe(viewport.current);
         return () => observer.disconnect();
     }, []);
+    useLayoutEffect(() => {
+        const element = viewport.current;
+        if (!element) return;
+        const update = () => setScrollable(element.scrollWidth > element.clientWidth + 1);
+        update();
+        const frame = requestAnimationFrame(update);
+        const observer = new ResizeObserver(update);
+        observer.observe(element);
+        if (element.firstElementChild) observer.observe(element.firstElementChild);
+        return () => { cancelAnimationFrame(frame); observer.disconnect(); };
+    }, [trackWidth, timeline.text.length, timeline.audio.length, timeline.visual.length]);
     const step = [1, 2, 5].map(value => value * 10 ** Math.floor(Math.log10(80 / zoom))).find(value => value * zoom >= 60) ?? 10 ** Math.ceil(Math.log10(80 / zoom));
     const ticks: number[] = [];
     for (let time = Math.max(0, Math.floor(view.left / zoom / step) * step); time * zoom < view.left + view.width; time += step) ticks.push(time);
@@ -177,7 +190,7 @@ export function TimelineView({ height, onResize, onExport, onLibrary }: { height
     return <section className="ve-timeline" style={height ? { height } : undefined} aria-label="时间线编辑区">
         {onResize && <div className="ve-resize-y" role="separator" aria-label="调整时间线编辑区高度" aria-orientation="horizontal" tabIndex={0} onPointerDown={onResize} />}
         <TimelineTools onExport={onExport} onLibrary={onLibrary} />
-        <div ref={viewport} className="ve-scroll" onScroll={event => setView({ left: event.currentTarget.scrollLeft, width: event.currentTarget.clientWidth })} onWheel={event => {
+        <div ref={viewport} className={`ve-scroll${scrollable ? " ve-scroll-x" : ""}`} onScroll={event => setView({ left: event.currentTarget.scrollLeft, width: event.currentTarget.clientWidth })} onWheel={event => {
             if (!(event.ctrlKey || event.metaKey)) return;
             event.preventDefault();
             event.stopPropagation();
@@ -188,7 +201,7 @@ export function TimelineView({ height, onResize, onExport, onLibrary }: { height
             session.setTransport({ zoom: next.zoom });
             requestAnimationFrame(() => { if (viewport.current) viewport.current.scrollLeft = next.scrollLeft; });
         }}>
-            <div className="ve-track-content" style={{ width: Math.max(view.width, 52 + duration * zoom + 180) }}>
+            <div className="ve-track-content" style={{ width: trackWidth }}>
                 <div className="ve-ruler" role="slider" aria-label="时间线播放头" aria-valuemin={0} aria-valuemax={duration} tabIndex={0} onPointerDown={event => {
                     const element = event.currentTarget;
                     element.setPointerCapture(event.pointerId);

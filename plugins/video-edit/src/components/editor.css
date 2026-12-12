@@ -42,7 +42,8 @@
 .ve-tools { height:42px; display:flex; align-items:center; padding:0 10px; gap:4px; flex:none; }
 .ve-divider { height:18px; width:1px; margin:0 8px; background:var(--ve-line); }
 .ve-zoom { margin-left:auto; display:flex; align-items:center; gap:8px; }
-.ve-scroll { flex:1; min-height:0; overflow:auto; position:relative; scrollbar-width:thin; }
+.ve-scroll { flex:1; min-height:0; overflow-y:auto; overflow-x:hidden; position:relative; scrollbar-width:thin; }
+.ve-scroll.ve-scroll-x { overflow-x:auto; }
 .ve-track-content { position:relative; min-height:100%; padding-top:25px; padding-bottom:16px; }
 .ve-ruler { height:25px; position:absolute; top:0; left:52px; right:0; cursor:crosshair; }
 .ve-tick { position:absolute; top:3px; height:7px; border-left:1px solid var(--ve-line); font-size:10px; color:var(--ve-muted); padding-left:3px; white-space:nowrap; }
@@ -73,7 +74,7 @@
 .ve-compact .ve-preview-controls { display:none; }
 .ve-compact .ve-timeline { flex:1; margin:0; border-radius:8px; }
 .ve-compact .ve-tools { height:42px; }
-.ve-compact .ve-track { height:76px; }
+.ve-compact .ve-track { height:36px; }
 .ve-compact .ve-ruler { height:24px; }
 .ve-compact .ve-track-content { padding-top:25px; }
 .ve-compact .ve-track-label { width:52px; }
