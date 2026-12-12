@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { AlignCenter, AlignLeft, AlignRight, Bold, ChevronDown, Italic, Palette, Underline } from "lucide-react";
 import { Popover } from "radix-ui";
-import { fontFamilies, type TextClip, type TextStyle } from "@infinite-canvas/video-runtime/timeline";
+import { fontFamilies, fontSizeOptions, textFontSizes, type TextClip, type TextStyle } from "@infinite-canvas/video-runtime/timeline";
 import { fontStack, layoutText } from "../lib/render-text";
 import { applyTextStyle, editText } from "../lib/timeline";
 import { useEditor, useTransport } from "./editor-context";
@@ -18,17 +18,15 @@ function NumberField({ value, label, list, onSave }: { value: number; label: str
         }} />;
 }
 
-const presetFontSizes = [12, 16, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72, 80, 96, 120];
-
 function SizePicker({ value, onSave }: { value: number; onSave(value: number): void }) {
     const [open, setOpen] = useState(false);
     const [draft, setDraft] = useState(String(value));
     const [custom, setCustom] = useState<number[]>([]);
-    const options = useMemo(() => [...new Set([...presetFontSizes, ...custom, value])].sort((a, b) => a - b), [custom, value]);
+    const options = useMemo(() => fontSizeOptions(value, custom), [custom, value]);
     const commit = (next: number) => {
         if (!Number.isFinite(next) || next <= 0 || next > 600) return;
         const normalized = Math.round(next * 100) / 100;
-        if (!presetFontSizes.includes(normalized)) setCustom(current => current.includes(normalized) ? current : [...current, normalized]);
+        if (!textFontSizes.includes(normalized)) setCustom(current => current.includes(normalized) ? current : [...current, normalized]);
         setDraft(String(normalized));
         setOpen(false);
         if (normalized !== value) onSave(normalized);
@@ -36,7 +34,7 @@ function SizePicker({ value, onSave }: { value: number; onSave(value: number): v
     return <Popover.Root open={open} onOpenChange={next => { setOpen(next); if (next) setDraft(String(value)); }}>
         <Popover.Trigger className="ve-button ve-size-trigger" aria-label="字号">{value}<ChevronDown size={12} /></Popover.Trigger>
         <Popover.Portal><Popover.Content className="ve-text-menu ve-size-menu" sideOffset={8} align="start" onEscapeKeyDown={event => { event.stopPropagation(); setDraft(String(value)); }}>
-            <input className="ve-size-input" aria-label="输入字号" type="number" min={1} max={600} step="any" value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={event => {
+            <input className="ve-size-input" aria-label="输入字号" type="number" min={1} max={600} step="any" value={draft} onChange={event => setDraft(event.target.value)} onBlur={event => commit(event.currentTarget.valueAsNumber)} onKeyDown={event => {
                 if (event.key === "Enter") { event.preventDefault(); commit(event.currentTarget.valueAsNumber); }
                 if (event.key === "Escape") { event.preventDefault(); setDraft(String(value)); setOpen(false); }
             }} />

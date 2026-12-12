@@ -33,6 +33,11 @@ export type Timeline = {
     filename: string;
 };
 
+export const textFontSizes = [12, 16, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72, 80, 96, 120];
+export function fontSizeOptions(value: number, custom: number[] = []) {
+    return [...new Set([...textFontSizes, ...custom, value].filter(size => Number.isFinite(size) && size > 0))].sort((a, b) => a - b);
+}
+
 export const aspectRatios = ["auto", "2.35:1", "21:9", "1.85:1", "16:9", "3:2", "4:3", "1:1", "3:4", "2:3", "9:16"];
 export const defaultTextStyle: TextStyle = { fontFamily: "默认字体", bold: false, italic: false, underline: false, x: 0.5, y: 0.85, fontSize: 48, color: "#ffffff", stroke: "#000000", strokeWidth: 3, align: "center" };
 export const clipDuration = (clip: MediaClip) => clip.out - clip.in;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { outputSize, timelineDuration, visualSegments, type TimelineAsset } from "@infinite-canvas/video-runtime/timeline";
+import { fontSizeOptions, outputSize, textFontSizes, timelineDuration, visualSegments, type TimelineAsset } from "@infinite-canvas/video-runtime/timeline";
 import { addText, appendAsset, emptyTimeline, exportSrt, importSrt, moveClip, readTimeline, removeClip, resizeClip, snapTime, splitClip, trimAtPlayhead, zoomTimeline } from "./timeline.ts";
 import { canvasAssets } from "./media.ts";
 import { TimelineSession } from "./session.ts";
@@ -137,4 +137,9 @@ test("Ctrl/Cmd 滚轮缩放以指针时间为锚点并限制范围", () => {
     assert.equal(after, before);
     assert.equal(zoomTimeline(1, 0, 100, 100).zoom, 1);
     assert.equal(zoomTimeline(2160, 0, 100, -100).zoom, 2160);
+});
+
+test("字号自定义值按数值顺序插入预设列表", () => {
+    assert.deepEqual(fontSizeOptions(13), [...textFontSizes.slice(0, 1), 13, ...textFontSizes.slice(1)]);
+    assert.deepEqual(fontSizeOptions(15, [13]), [...textFontSizes.slice(0, 1), 13, 15, ...textFontSizes.slice(1)]);
 });
