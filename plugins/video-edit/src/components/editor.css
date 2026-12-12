@@ -77,7 +77,7 @@
 .ve-compact .ve-preview-controls { display:none; }
 .ve-compact .ve-timeline { flex:1; margin:0; border-radius:8px; }
 .ve-compact .ve-tools { height:42px; }
-.ve-compact .ve-track { height:36px; }
+.ve-compact .ve-text-track { height:36px; }
 .ve-compact .ve-ruler { height:24px; }
 .ve-compact .ve-track-content { padding-top:25px; }
 .ve-compact .ve-track-label { width:52px; }
