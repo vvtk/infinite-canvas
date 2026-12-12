@@ -23,6 +23,7 @@ function SizePicker({ value, onSave }: { value: number; onSave(value: number): v
     const [draft, setDraft] = useState(String(value));
     const [custom, setCustom] = useState<number[]>([]);
     const content = useRef<HTMLDivElement>(null);
+    const selecting = useRef(false);
     const options = useMemo(() => fontSizeOptions(value, custom), [custom, value]);
     const commit = (next: number) => {
         if (!Number.isFinite(next) || next <= 0 || next > 600) return;
@@ -32,15 +33,15 @@ function SizePicker({ value, onSave }: { value: number; onSave(value: number): v
         setOpen(false);
         if (normalized !== value) onSave(normalized);
     };
-    return <Popover.Root open={open} onOpenChange={next => { setOpen(next); if (next) setDraft(String(value)); }}>
+    return <Popover.Root open={open} onOpenChange={next => { setOpen(next); selecting.current = false; if (next) setDraft(String(value)); }}>
         <Popover.Trigger className="ve-button ve-size-trigger" aria-label="字号">{value}<ChevronDown size={12} /></Popover.Trigger>
         <Popover.Portal><Popover.Content ref={content} className="ve-text-menu ve-size-menu" sideOffset={8} align="start" onEscapeKeyDown={event => { event.stopPropagation(); setDraft(String(value)); setOpen(false); }}>
-            <input className="ve-size-input" aria-label="输入字号" type="number" min={1} max={600} step="any" value={draft} onChange={event => setDraft(event.target.value)} onBlur={() => setTimeout(() => { if (!content.current?.contains(document.activeElement)) commit(Number(draft)); }, 0)} onKeyDown={event => {
+            <input className="ve-size-input" aria-label="输入字号" type="number" min={1} max={600} step="any" value={draft} onChange={event => setDraft(event.target.value)} onBlur={() => { if (!selecting.current) commit(Number(draft)); }} onKeyDown={event => {
                 if (event.key === "Enter") { event.preventDefault(); commit(event.currentTarget.valueAsNumber); }
                 if (event.key === "Escape") { event.preventDefault(); setDraft(String(value)); setOpen(false); }
             }} />
             <div className="ve-size-options" role="listbox" aria-label="字号选项">
-                {options.map(size => <button key={size} type="button" role="option" aria-selected={size === value} onClick={() => commit(size)}>{size}</button>)}
+                {options.map(size => <button key={size} type="button" role="option" aria-selected={size === value} onPointerDown={() => { selecting.current = true; }} onClick={() => { selecting.current = false; commit(size); }}>{size}</button>)}
             </div>
         </Popover.Content></Popover.Portal>
     </Popover.Root>;
