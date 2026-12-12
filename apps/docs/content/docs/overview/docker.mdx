@@ -43,7 +43,7 @@ docker compose -p canvas-v1-cloud -f docker-compose.cloud.yml up -d --build
 
 Web 和对象存储仅映射到回环地址。用 `CANVAS_WEB_PORT` 或 `CANVAS_S3_PORT` 调整宿主机端口。对外访问由反向代理提供 HTTPS，把 `S3_PUBLIC_ENDPOINT` 设为浏览器可访问的对象存储地址。首次部署需要创建 `S3_BUCKET`，并为 `PUBLIC_URL` 对应的站点源配置 `GET`、`POST` 和 `HEAD` 的跨域访问。升级前先备份 PostgreSQL、媒体和旧浏览器数据，并为演练使用独立卷。
 
-本地前端开发默认开启云端模式，可通过 `CANVAS_CLOUD_DEV_API` 指向本机云 API。`PUBLIC_URL` 应与 Vite 页面的访问地址相同。需要使用纯 Web 模式时，设置 `VITE_CANVAS_CLOUD_ENABLED=0`。
+本地前端开发默认开启云端模式。启动本机云 API 后，`pnpm dev:web` 默认将 `/api` 转发至 `http://127.0.0.1:3001`，可通过 `CANVAS_CLOUD_DEV_API` 覆盖目标地址。`PUBLIC_URL` 应与 Vite 页面的访问地址相同。需要使用纯 Web 模式时，设置 `VITE_CANVAS_CLOUD_ENABLED=0`。
 
 ## 文档站镜像
 
