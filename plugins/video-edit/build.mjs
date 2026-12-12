@@ -16,6 +16,9 @@ await buildPlugin(import.meta.url, {
     clientPlugins: [{
         name: "video-edit-assets",
         setup(builder) {
+            builder.onResolve({ filter: /^@ffmpeg\/ffmpeg\/worker\?worker&url$/ }, () => ({ path: "worker", namespace: "video-edit-url" }));
+            builder.onResolve({ filter: /^@ffmpeg\/core\?url$/ }, () => ({ path: "core", namespace: "video-edit-url" }));
+            builder.onResolve({ filter: /^@ffmpeg\/core\/wasm\?url$/ }, () => ({ path: "wasm", namespace: "video-edit-url" }));
             builder.onResolve({ filter: /^video-edit:/ }, ({ path }) => ({ path: path.slice(11), namespace: "video-edit-url" }));
             builder.onLoad({ filter: /.*/, namespace: "video-edit-url" }, ({ path }) => ({
                 contents: `import path from ${JSON.stringify("video-edit-file:" + path)}; export default new URL(path, import.meta.url).href;`,
