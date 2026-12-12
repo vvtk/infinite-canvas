@@ -29,4 +29,5 @@ await buildPlugin(import.meta.url, {
             });
         },
     }],
+    esbuild: { loader: { ".wasm": "file" } },
 });
