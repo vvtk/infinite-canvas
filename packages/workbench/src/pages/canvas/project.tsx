@@ -256,7 +256,10 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
     const { stopConfirmation, setRunningNodeId, isGenerating, generationRequestsRef } = useNodeGeneration(session, { containerRef, setDialogNodeId, capturePanel, setReferencePickerNodeId, setExpandedBatchNodeIds });
     const imageEditors = useImageNodeEdits(session, setDialogNodeId);
     const imageLayerEditor = useImageLayerEditor(session);
-    useLayoutEffect(() => { reconcileVideoTrimJobs(session); }, [session]);
+    useLayoutEffect(() => {
+        reconcileVideoTrimJobs(session);
+        return session.subscribe(() => reconcileVideoTrimJobs(session));
+    }, [session]);
     useImageNodeActions(session);
     useLayoutEffect(() => registerCanvasMediaImport(session, generationRequestsRef.current), [session, generationRequestsRef]);
     useLayoutEffect(() => registerCanvasAssetInsert(session), [session]);

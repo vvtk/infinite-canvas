@@ -1,11 +1,22 @@
-import { FFmpeg, FFFSType } from "@ffmpeg/ffmpeg";
-import { canCopyTrim, copyEncoder, encoder, mergeArgs, probe, trimArgs, trimCopyArgs, type VideoEdit } from "./plan.ts";
-import { createVideoEncoderAssets, type EncoderAssets } from "./encoder-assets.ts";
+import type { VideoEdit } from "./plan.ts";
+import type { EncoderAssets } from "./encoder-assets.ts";
+import type { FFmpeg } from "@ffmpeg/ffmpeg";
 
-export async function editCanvasVideo(edit: VideoEdit, signal: AbortSignal, onPhase: (phase: "loading" | "encoding") => void, sourcesConfig: EncoderAssets): Promise<Blob> {
+export type VideoEditResult = { blob: Blob; dispose: () => Promise<void> };
+
+export async function editCanvasVideoWithCleanup(edit: VideoEdit, signal: AbortSignal, onPhase: (phase: "loading" | "encoding", progress?: number) => void, sourcesConfig?: EncoderAssets): Promise<VideoEditResult> {
+    if (edit.kind === "trim") {
+        try {
+            const { editCanvasVideoNative } = await import("./native-trim.ts");
+            return await editCanvasVideoNative(edit.source, edit.start, edit.end, signal, value => onPhase("encoding", value));
+        } catch (error) {
+            if (signal.aborted) throw error;
+        }
+    }
+    const [{ canCopyTrim, copyEncoder, mergeArgs, probe, trimArgs, trimCopyArgs }] = await Promise.all([import("./plan.ts")]);
     const sources = edit.kind === "trim" ? [edit.source] : edit.sources;
     if (!sources.length || sources.some((source) => !source.size) || (edit.kind === "merge" && sources.length < 2)) throw new Error("Video inputs are missing");
-    return encodeCanvasVideo(sources, signal, onPhase, sourcesConfig, async (ffmpeg, paths) => {
+    const blob = await encodeCanvasVideo(sources, signal, onPhase, sourcesConfig, async (ffmpeg, paths) => {
         const clips: Awaited<ReturnType<typeof probe>>[] = [];
         for (const path of paths) clips.push(await probe(ffmpeg, path));
         if (edit.kind === "trim") {
@@ -16,14 +27,27 @@ export async function editCanvasVideo(edit: VideoEdit, signal: AbortSignal, onPh
         }
         return mergeArgs(clips);
     });
+    return { blob, dispose: async () => {} };
+}
+
+export async function editCanvasVideo(edit: VideoEdit, signal: AbortSignal, onPhase: (phase: "loading" | "encoding", progress?: number) => void, sourcesConfig?: EncoderAssets): Promise<Blob> {
+    const result = await editCanvasVideoWithCleanup(edit, signal, onPhase, sourcesConfig);
+    await result.dispose();
+    return result.blob;
 }
 
 // One worker per export; both simple edits and timelines share its lifetime and asset cleanup.
 type EncodePlan = string[] | { args: string[]; encoder?: readonly string[] };
 
-export async function encodeCanvasVideo(sources: Blob[], signal: AbortSignal, onPhase: (phase: "loading" | "encoding") => void, sourcesConfig: Parameters<typeof createVideoEncoderAssets>[0], plan: (ffmpeg: FFmpeg, paths: string[]) => Promise<EncodePlan>): Promise<Blob> {
+export async function encodeCanvasVideo(sources: Blob[], signal: AbortSignal, onPhase: (phase: "loading" | "encoding", progress?: number) => void, sourcesConfig: EncoderAssets | undefined, plan: (ffmpeg: FFmpeg, paths: string[]) => Promise<EncodePlan>): Promise<Blob> {
     if (!sources.length || sources.some(source => !source.size)) throw new Error("Video inputs are missing");
     signal.throwIfAborted();
+    const [{ FFmpeg, FFFSType }, { createVideoEncoderAssets }, { encoder }] = await Promise.all([
+        import("@ffmpeg/ffmpeg"),
+        import("./encoder-assets.ts"),
+        import("./plan.ts"),
+    ]);
+    const fallbackAssets = sourcesConfig ?? (await import("./assets.ts")).videoEncoderAssets;
     const ffmpeg = new FFmpeg();
     let assets: Awaited<ReturnType<typeof createVideoEncoderAssets>> | undefined;
     let lastLog = "";
@@ -32,7 +56,7 @@ export async function encodeCanvasVideo(sources: Blob[], signal: AbortSignal, on
     signal.addEventListener("abort", cancel, { once: true });
     try {
         onPhase("loading");
-        assets = await createVideoEncoderAssets(sourcesConfig, signal);
+        assets = await createVideoEncoderAssets(fallbackAssets, signal);
         signal.throwIfAborted();
         await ffmpeg.load(assets.config, { signal });
         signal.throwIfAborted();

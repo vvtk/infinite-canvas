@@ -20,6 +20,7 @@ export type VideoTrimJob = {
     progress: number;
     controller: AbortController;
     output?: Blob;
+    disposeOutput?: () => Promise<void>;
     error?: string;
 };
 
@@ -84,19 +85,18 @@ function errorText(error: unknown) {
 
 async function runJob(session: CanvasSession, job: VideoTrimJob, sourceBlob: Blob) {
     try {
-        const [{ editCanvasVideo }, { videoEncoderAssets }] = await Promise.all([
-            import("@infinite-canvas/video-runtime/engine"),
-            import("@infinite-canvas/video-runtime/assets"),
-        ]);
+        const { editCanvasVideoWithCleanup } = await import("@infinite-canvas/video-runtime/engine");
         job.controller.signal.throwIfAborted();
         useVideoTrimJobStore.getState().patchJob(job.nodeId, { phase: "编码视频", progress: 0 });
-        const output = await editCanvasVideo({ kind: "trim", source: sourceBlob, start: job.start, end: job.end }, job.controller.signal, (phase) => {
-            if (phase === "loading") useVideoTrimJobStore.getState().patchJob(job.nodeId, { phase: "编码视频", progress: 0.05 });
-            else useVideoTrimJobStore.getState().patchJob(job.nodeId, { phase: "编码视频", progress: 0.5 });
-        }, videoEncoderAssets);
-        job.output = output;
-        useVideoTrimJobStore.getState().patchJob(job.nodeId, { phase: "保存中", progress: 0.9, output });
-        await saveOutput(session, job, output);
+        const result = await editCanvasVideoWithCleanup({ kind: "trim", source: sourceBlob, start: job.start, end: job.end }, job.controller.signal, (phase, progress) => {
+            if (phase === "loading") useVideoTrimJobStore.getState().patchJob(job.nodeId, { phase: "编码视频", progress: progress ?? 0.05 });
+            else useVideoTrimJobStore.getState().patchJob(job.nodeId, { phase: "编码视频", progress: progress ?? 0.5 });
+        });
+        job.output = result.blob;
+        job.disposeOutput = result.dispose;
+        useVideoTrimJobStore.getState().patchJob(job.nodeId, { phase: "保存中", progress: 0.9, output: result.blob, disposeOutput: result.dispose });
+        await saveOutput(session, job, result.blob);
+        await result.dispose();
         useVideoTrimJobStore.getState().removeJob(job.nodeId);
     } catch (error) {
         const current = useVideoTrimJobStore.getState().jobs[job.nodeId];
@@ -132,11 +132,14 @@ export function startVideoTrimJob(input: { session: CanvasSession; sourceNode: C
     const check = () => {
         if (session.signal.aborted || controller.signal.aborted) return;
         const current = session.getSnapshot();
-        if (!current.nodes.some((item) => item.id === nodeId) || !current.nodes.some((item) => item.id === sourceNode.id)) cancelVideoTrimJob(session, nodeId, "剪辑任务已中止");
+        const currentSource = current.nodes.find((item) => item.id === sourceNode.id);
+        const sourceChanged = !currentSource || source.storageKey && currentSource.metadata?.storageKey !== source.storageKey || source.url && currentSource.metadata?.content !== source.url;
+        if (!current.nodes.some((item) => item.id === nodeId) || sourceChanged) cancelVideoTrimJob(session, nodeId, sourceChanged ? "源视频已失效" : "剪辑任务已中止");
         else if (source.signal?.aborted) cancelVideoTrimJob(session, nodeId, "源视频已失效");
     };
     const unsubscribe = session.subscribe(check);
     controller.signal.addEventListener("abort", () => { unsubscribe(); }, { once: true });
+    session.signal.addEventListener("abort", () => cancelVideoTrimJob(session, nodeId, "画布已切换，剪辑任务已中止"), { once: true });
     void runJob(session, job, sourceBlob);
     return nodeId;
 }
@@ -144,10 +147,15 @@ export function startVideoTrimJob(input: { session: CanvasSession; sourceNode: C
 export function cancelVideoTrimJob(session: CanvasSession, nodeId: string, message = "已取消，可重试") {
     const job = useVideoTrimJobStore.getState().jobs[nodeId];
     if (!job || job.sessionId !== session.id) return false;
+    let exists = true;
+    try { exists = session.getSnapshot().nodes.some((node) => node.id === nodeId); } catch { exists = false; }
     job.error = message;
+    void job.disposeOutput?.();
+    job.output = undefined;
     job.controller.abort(new PluginError("PLUGIN_OPERATION_FAILED"));
     try { updateNode(session, nodeId, { status: "error", errorDetails: message }); } catch { /* session closed */ }
-    useVideoTrimJobStore.getState().patchJob(nodeId, { phase: "已取消", error: message });
+    if (exists) useVideoTrimJobStore.getState().patchJob(nodeId, { phase: "已取消", error: message });
+    else useVideoTrimJobStore.getState().removeJob(nodeId);
     return true;
 }
 
@@ -156,8 +164,16 @@ export async function retryVideoTrimJob(session: CanvasSession, node: CanvasNode
     if (existing?.output) {
         existing.controller = new AbortController();
         useVideoTrimJobStore.getState().patchJob(node.id, { controller: existing.controller, phase: "保存中", error: undefined });
-        await saveOutput(session, existing, existing.output);
-        useVideoTrimJobStore.getState().removeJob(node.id);
+        try {
+            await saveOutput(session, existing, existing.output);
+            await existing.disposeOutput?.();
+            useVideoTrimJobStore.getState().removeJob(node.id);
+        } catch (error) {
+            const message = errorText(error);
+            try { updateNode(session, node.id, { status: "error", errorDetails: message }); } catch { /* session closed */ }
+            useVideoTrimJobStore.getState().patchJob(node.id, { phase: "失败", error: message });
+            throw error;
+        }
         return;
     }
     const trim = node.metadata?.videoTrim;
