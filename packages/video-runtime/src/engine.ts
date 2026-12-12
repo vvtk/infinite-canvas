@@ -1,5 +1,5 @@
 import { FFmpeg, FFFSType } from "@ffmpeg/ffmpeg";
-import { encoder, mergeArgs, probe, trimArgs, type VideoEdit } from "./plan.ts";
+import { canCopyTrim, copyEncoder, encoder, mergeArgs, probe, trimArgs, trimCopyArgs, type VideoEdit } from "./plan.ts";
 import { createVideoEncoderAssets, type EncoderAssets } from "./encoder-assets.ts";
 
 export async function editCanvasVideo(edit: VideoEdit, signal: AbortSignal, onPhase: (phase: "loading" | "encoding") => void, sourcesConfig: EncoderAssets): Promise<Blob> {
@@ -8,12 +8,20 @@ export async function editCanvasVideo(edit: VideoEdit, signal: AbortSignal, onPh
     return encodeCanvasVideo(sources, signal, onPhase, sourcesConfig, async (ffmpeg, paths) => {
         const clips: Awaited<ReturnType<typeof probe>>[] = [];
         for (const path of paths) clips.push(await probe(ffmpeg, path));
-        return edit.kind === "trim" ? trimArgs(clips[0], edit.start, edit.end) : mergeArgs(clips);
+        if (edit.kind === "trim") {
+            const clip = clips[0];
+            return canCopyTrim(clip, edit.start)
+                ? { args: trimCopyArgs(clip, edit.start, edit.end), encoder: copyEncoder }
+                : { args: trimArgs(clip, edit.start, edit.end) };
+        }
+        return mergeArgs(clips);
     });
 }
 
 // One worker per export; both simple edits and timelines share its lifetime and asset cleanup.
-export async function encodeCanvasVideo(sources: Blob[], signal: AbortSignal, onPhase: (phase: "loading" | "encoding") => void, sourcesConfig: Parameters<typeof createVideoEncoderAssets>[0], plan: (ffmpeg: FFmpeg, paths: string[]) => Promise<string[]>): Promise<Blob> {
+type EncodePlan = string[] | { args: string[]; encoder?: readonly string[] };
+
+export async function encodeCanvasVideo(sources: Blob[], signal: AbortSignal, onPhase: (phase: "loading" | "encoding") => void, sourcesConfig: Parameters<typeof createVideoEncoderAssets>[0], plan: (ffmpeg: FFmpeg, paths: string[]) => Promise<EncodePlan>): Promise<Blob> {
     if (!sources.length || sources.some(source => !source.size)) throw new Error("Video inputs are missing");
     signal.throwIfAborted();
     const ffmpeg = new FFmpeg();
@@ -31,10 +39,12 @@ export async function encodeCanvasVideo(sources: Blob[], signal: AbortSignal, on
         const blobs = sources.map((data, i) => ({ name: `clip-${i}${data.type === "image/png" ? ".png" : ""}`, data }));
         await ffmpeg.createDir("/inputs");
         if (!await ffmpeg.mount(FFFSType.WORKERFS, { blobs }, "/inputs")) throw new Error("Cannot mount the video files");
-        const args = await plan(ffmpeg, blobs.map(({ name }) => `/inputs/${name}`));
+        const planned = await plan(ffmpeg, blobs.map(({ name }) => `/inputs/${name}`));
+        const args = Array.isArray(planned) ? planned : planned.args;
+        const codecArgs = Array.isArray(planned) ? encoder : planned.encoder ?? encoder;
         signal.throwIfAborted();
         onPhase("encoding");
-        const result = await ffmpeg.exec([...args, ...encoder, "output.mp4"]);
+        const result = await ffmpeg.exec([...args, ...codecArgs, "output.mp4"]);
         signal.throwIfAborted();
         if (result !== 0) throw new Error("Video encoding failed");
         const output = await ffmpeg.readFile("output.mp4");

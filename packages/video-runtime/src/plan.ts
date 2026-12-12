@@ -3,6 +3,7 @@ import type { FFmpeg } from "@ffmpeg/ffmpeg";
 type Stream = {
     index: number;
     codec_type: string;
+    codec_name?: string;
     disposition?: { attached_pic?: number };
     width?: number;
     height?: number;
@@ -17,13 +18,17 @@ type Clip = {
     height: number;
     duration: number;
     video: number;
+    videoCodec?: string;
     audio?: number;
+    audioCodec?: string;
+    requiresTransform?: boolean;
 };
 
 export type VideoEdit = { kind: "trim"; source: Blob; start: number; end: number } | { kind: "merge"; sources: Blob[] };
 
 const seconds = (value: number) => value.toFixed(6);
 export const encoder = ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"];
+export const copyEncoder = ["-c", "copy", "-avoid_negative_ts", "make_zero", "-movflags", "+faststart"];
 
 export async function probe(ffmpeg: FFmpeg, path: string): Promise<Clip> {
     // This WASM build may leave ret unset on success. Read and validate the probe output instead.
@@ -39,7 +44,22 @@ export async function probe(ffmpeg: FFmpeg, path: string): Promise<Clip> {
     const displayWidth = sarWidth > 0 && sarHeight > 0 ? video.width * sarWidth / sarHeight : video.width;
     const rotation = video.side_data_list?.find((item) => item.rotation !== undefined)?.rotation ?? 0;
     const swapped = Math.abs(rotation % 180) === 90;
-    return { path, width: swapped ? video.height : displayWidth, height: swapped ? displayWidth : video.height, duration, video: video.index, audio: audio?.index };
+    const requiresTransform = rotation % 360 !== 0 || sarWidth !== sarHeight || video.width % 2 !== 0 || video.height % 2 !== 0;
+    return { path, width: swapped ? video.height : displayWidth, height: swapped ? displayWidth : video.height, duration, video: video.index, videoCodec: video.codec_name, audio: audio?.index, audioCodec: audio?.codec_name, requiresTransform };
+}
+
+export function canCopyTrim(clip: Clip, start: number) {
+    // shortcut: only zero-based compatible clips, extend after keyframe-accurate seeking is validated.
+    return start === 0 && clip.videoCodec === "h264" && (clip.audio === undefined || clip.audioCodec === "aac") && !clip.requiresTransform;
+}
+
+export function trimCopyArgs(clip: Clip, start: number, end: number): string[] {
+    const duration = Math.min(clip.duration, end) - start;
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || duration <= 0) throw new Error("Invalid trim range");
+    return [
+        "-ss", seconds(start), "-i", clip.path, "-t", seconds(duration),
+        "-map", `0:${clip.video}`, ...(clip.audio === undefined ? [] : ["-map", `0:${clip.audio}`]),
+    ];
 }
 
 export function trimArgs(clip: Clip, start: number, end: number): string[] {
