@@ -22,7 +22,6 @@ function SizePicker({ value, onSave }: { value: number; onSave(value: number): v
     const [open, setOpen] = useState(false);
     const [draft, setDraft] = useState(String(value));
     const [custom, setCustom] = useState<number[]>([]);
-    const content = useRef<HTMLDivElement>(null);
     const selecting = useRef(false);
     const options = useMemo(() => fontSizeOptions(value, custom), [custom, value]);
     const commit = (next: number) => {
@@ -35,7 +34,7 @@ function SizePicker({ value, onSave }: { value: number; onSave(value: number): v
     };
     return <Popover.Root open={open} onOpenChange={next => { setOpen(next); selecting.current = false; if (next) setDraft(String(value)); }}>
         <Popover.Trigger className="ve-button ve-size-trigger" aria-label="字号">{value}<ChevronDown size={12} /></Popover.Trigger>
-        <Popover.Portal><Popover.Content ref={content} className="ve-text-menu ve-size-menu" sideOffset={8} align="start" onEscapeKeyDown={event => { event.stopPropagation(); setDraft(String(value)); setOpen(false); }}>
+        <Popover.Portal><Popover.Content className="ve-text-menu ve-size-menu" sideOffset={8} align="start" onEscapeKeyDown={event => { event.stopPropagation(); setDraft(String(value)); setOpen(false); }}>
             <input className="ve-size-input" aria-label="输入字号" type="number" min={1} max={600} step="any" value={draft} onChange={event => setDraft(event.target.value)} onBlur={() => { if (!selecting.current) commit(Number(draft)); }} onKeyDown={event => {
                 if (event.key === "Enter") { event.preventDefault(); commit(event.currentTarget.valueAsNumber); }
                 if (event.key === "Escape") { event.preventDefault(); setDraft(String(value)); setOpen(false); }
