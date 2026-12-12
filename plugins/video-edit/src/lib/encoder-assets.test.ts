@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createVideoEncoderAssets } from "./encoder-assets.ts";
+import { createVideoEncoderAssets } from "@infinite-canvas/video-runtime/encoder-assets";
 
 const sources = { classWorkerURL: "https://canvas.example/__plugin_modules__/worker.js", coreURL: "https://canvas.example/__plugin_modules__/core.js", wasmURL: "https://canvas.example/__plugin_modules__/core.wasm" };
 

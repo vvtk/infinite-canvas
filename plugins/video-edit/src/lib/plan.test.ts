@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mergeArgs, probe, trimArgs } from "./plan.ts";
+import { mergeArgs, probe, trimArgs } from "@infinite-canvas/video-runtime/plan";
 import { readRecipe, videoSources } from "./recipe.ts";
 
 const clip = { path: "/inputs/a", width: 641, height: 359, duration: 5, video: 2, audio: 3 };
