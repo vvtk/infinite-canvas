@@ -53,8 +53,8 @@
 .ve-tick:after { content:""; display:block; position:absolute; left:0; right:0; top:14px; height:3px; background:repeating-linear-gradient(to right,var(--ve-line) 0 1px,transparent 1px 10%); }
 .ve-track { position:relative; height:56px; margin-bottom:5px; }
 .ve-timeline .ve-text-track { height:24px; }
-.ve-full .ve-timeline .ve-text-track { height:20px; margin-bottom:3px; }
-.ve-full .ve-timeline .ve-text-track .ve-track-label,.ve-full .ve-timeline .ve-text-track .ve-clip { height:20px; }
+.ve-full .ve-timeline .ve-text-track { height:36px; margin-bottom:3px; }
+.ve-full .ve-timeline .ve-text-track .ve-track-label,.ve-full .ve-timeline .ve-text-track .ve-clip { height:36px; }
 .ve-full .ve-timeline .ve-text-track .ve-clip-name { font-size:10px; }
 .ve-text-track .ve-clip { background:color-mix(in srgb, var(--ve-panel) 58%, #d37630); }
 .ve-text-track .ve-clip-name { display:flex; align-items:center; gap:4px; top:50%; transform:translateY(-50%); left:10px; max-width:calc(100% - 20px); }

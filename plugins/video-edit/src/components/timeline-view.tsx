@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Upload, FolderOpen, Download, Maximize2, Pause, Play, Plus, Redo2, Scissors, Trash2, Type, Undo2, Volume2, VolumeX, ZoomIn, ZoomOut, PanelLeft, Magnet } from "lucide-react";
+import { Upload, FolderOpen, Maximize2, Pause, Play, Plus, Redo2, Scissors, Trash2, Type, Undo2, Volume2, VolumeX, ZoomIn, ZoomOut, PanelLeft, Magnet } from "lucide-react";
 import { clipDuration, formatTime, timelineDuration, visualSegments, type MediaClip, type TextClip } from "@infinite-canvas/video-runtime/timeline";
 import { addText, importSrt, moveClip, removeClip, resizeClip, snapTime, splitClip, textRows, trimAtPlayhead, zoomTimeline } from "../lib/timeline";
 import { DropdownMenu, Popover } from "radix-ui";
 import { togglePlayback, useEditor, useTransport } from "./editor-context";
 import { ToolButton } from "./tool-button";
 import { MediaStrip } from "./media-strip";
+import { ExportControl } from "./export-control";
 
 function AddMedia({ left }: { left: number }) {
     const editor = useEditor();
@@ -82,7 +83,7 @@ export function TimelineTools({ onExport, onLibrary }: { onExport?: () => void; 
                 {formatTime(transport.time)} / {formatTime(timelineDuration(timeline))}
             </div>
             <div className="ve-actions" style={{ marginLeft: "auto" }}>
-                <ToolButton label="导出时间线" disabled={transport.busy || !timelineDuration(timeline)} onClick={() => { if (onExport) onExport(); else { session.setTransport({ playing: false, exportOpen: true }); editor.ctx.openPanel(); } }}><Download size={16} /></ToolButton>
+                <ExportControl />
                 <button className="ve-button" onClick={() => { session.setTransport({ playing: false }); editor.ctx.openPanel(); }}><Maximize2 size={15} />全屏编辑</button>
             </div>
         </> : <div className="ve-zoom">
