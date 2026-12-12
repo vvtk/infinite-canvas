@@ -61,6 +61,7 @@ import { useCanvasView } from "@workbench/pages/canvas/hooks/use-canvas-view";
 import { CanvasVideoTools } from "@workbench/components/canvas/canvas-video-tools";
 import { useVideoTools } from "@workbench/pages/canvas/hooks/use-video-tools";
 import { useCanvasVideoToolStore } from "@workbench/stores/canvas/use-canvas-video-tool-store";
+import { reconcileVideoTrimJobs } from "@workbench/stores/canvas/use-video-trim-job-store";
 import { useVideoFrameCapture } from "@workbench/pages/canvas/hooks/use-video-frame-capture";
 import { useNodeInfo } from "@workbench/pages/canvas/hooks/use-node-info";
 import { useCanvasClearConfirmation } from "@workbench/pages/canvas/hooks/use-canvas-clear-confirmation";
@@ -255,6 +256,7 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
     const { stopConfirmation, setRunningNodeId, isGenerating, generationRequestsRef } = useNodeGeneration(session, { containerRef, setDialogNodeId, capturePanel, setReferencePickerNodeId, setExpandedBatchNodeIds });
     const imageEditors = useImageNodeEdits(session, setDialogNodeId);
     const imageLayerEditor = useImageLayerEditor(session);
+    useLayoutEffect(() => { reconcileVideoTrimJobs(session); }, [session]);
     useImageNodeActions(session);
     useLayoutEffect(() => registerCanvasMediaImport(session, generationRequestsRef.current), [session, generationRequestsRef]);
     useLayoutEffect(() => registerCanvasAssetInsert(session), [session]);

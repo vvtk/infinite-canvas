@@ -4,16 +4,18 @@ import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { Music2, RefreshCw, Video } from "lucide-react";
 import type { CanvasNodeContentProps } from "@infinite-canvas/plugin-sdk";
-import { canvasApply, nodeRetry } from "@infinite-canvas/plugin-sdk/builtin";
+import { canvasApply, nodeRetry, nodeStop } from "@infinite-canvas/plugin-sdk/builtin";
 import { CanvasNodeType } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { getPluginErrorMessage } from "@infinite-canvas/shared/plugins";
 import { MediaPlayer } from "@workbench/components/media-player";
 import { readNodeResource } from "@workbench/lib/canvas/node-registry";
 import { mediaResultFields } from "@workbench/lib/canvas/node-media-results";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@infinite-canvas/plugin-sdk/ui/select";
+import { useVideoTrimJobStore } from "@workbench/stores/canvas/use-video-trim-job-store";
 
 export function MediaContent({ ctx }: CanvasNodeContentProps) {
     const { node, theme } = ctx;
+    const trimJob = useVideoTrimJobStore(state => state.jobs[node.id]);
     const metadata = node.metadata;
     const resource = readNodeResource(node, "render", ctx.scope);
     const playable = resource && (resource.kind === "video" || resource.kind === "audio") && (resource.storageKey || resource.url) ? resource : undefined;
@@ -28,7 +30,8 @@ export function MediaContent({ ctx }: CanvasNodeContentProps) {
     if (!playable && loading) return (
         <div className="flex h-full w-full flex-col items-center justify-center gap-3" style={{ color: theme.node.activeStroke }}>
             <div className="size-10 animate-spin rounded-full border-2" style={{ borderColor: theme.node.stroke, borderTopColor: theme.node.activeStroke }} />
-            <span className="text-[10px] tracking-[0.2em]">生成中</span>
+            <span className="text-[10px] tracking-[0.2em]">{trimJob ? `${trimJob.phase} ${Math.round(trimJob.progress * 100)}%` : "生成中"}</span>
+            {trimJob && <button type="button" className="rounded px-2 py-1 text-xs hover:bg-accent" onClick={(event) => { event.stopPropagation(); void executeNodeGeneration(ctx, nodeStop, { nodeId: node.id, confirm: false }); }} onMouseDown={(event) => event.stopPropagation()}>取消</button>}
         </div>
     );
     if (!playable && failed) return (

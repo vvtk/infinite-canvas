@@ -43,6 +43,7 @@ import { resolveNodeRetryTarget, setTextNodeContent, startNodeGenerationRequest,
 import { confirmNodeStop, type NodeStopConfirmation } from "@workbench/lib/canvas/confirm-node-stop";
 import { readWebVideoTaskResult, sameWebVideoTask, saveWebVideoTask } from "./web-video-task";
 import { createImageEditCommands, type ApplyCanvasImageResult, type ApplyCanvasImageResults } from "./image-edit-generation";
+import { cancelVideoTrimJob, retryVideoTrimJob, useVideoTrimJobStore } from "@workbench/stores/canvas/use-video-trim-job-store";
 import type { OpenNodePanel } from "./use-plugin-host";
 
 const VIDEO_NODE_MAX_WIDTH = 420;
@@ -788,6 +789,10 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
     const handleRetryNode = useCallback(
         async (node: CanvasNodeData, commandContext: CommandContext, imageId?: string) => {
             const commitCanvas = (ops: CanvasDocumentOp[]) => commitHostTransaction(commandContext.canvas!, ops);
+            if (node.type === CanvasNodeType.Video && node.metadata?.videoTrim) {
+                await retryVideoTrimJob(session, node, commandContext.signal);
+                return;
+            }
             if (node.type === CanvasNodeType.Config) {
                 await handleGenerateNode(node.id, node.metadata?.generationMode ?? "image", node.metadata?.composerContent ?? node.metadata?.prompt ?? "", commandContext);
                 return;
@@ -1049,13 +1054,17 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
             } },
             { command: nodeRetry, title: "重试节点生成", enabled: ({ nodeId, slotId }, context) => {
                 const node = getNode(nodeId, context);
-                return node.type !== CanvasNodeType.Group && !generationRequestsRef.current.has(nodeId) && (slotId === undefined || Boolean(node.metadata?.images?.some((image) => image.id === slotId)));
+                return node.type !== CanvasNodeType.Group && !generationRequestsRef.current.has(nodeId) && (node.metadata?.videoTrim ? true : slotId === undefined || Boolean(node.metadata?.images?.some((image) => image.id === slotId)));
             }, run: async ({ nodeId, slotId }, context) => {
                 await handlers.current.handleRetryNode(getNode(nodeId, context), context, slotId);
                 return context.canvas!.getSnapshot();
             } },
-            { command: nodeStop, title: "停止节点生成", enabled: ({ nodeId }) => [...generationRequestsRef.current.values()].some((request) => !request.controller.signal.aborted && [request.targetNodeId, request.originNodeId, request.runningNodeId].includes(nodeId)), run: async ({ nodeId, confirm }, context) => {
+            { command: nodeStop, title: "停止节点生成", enabled: ({ nodeId }) => Boolean(useVideoTrimJobStore.getState().jobs[nodeId]) || [...generationRequestsRef.current.values()].some((request) => !request.controller.signal.aborted && [request.targetNodeId, request.originNodeId, request.runningNodeId].includes(nodeId)), run: async ({ nodeId, confirm }, context) => {
                 getNode(nodeId, context);
+                if (useVideoTrimJobStore.getState().jobs[nodeId]) {
+                    cancelVideoTrimJob(session, nodeId);
+                    return;
+                }
                 if (confirm) await confirmNodeStop(presentStop, context.signal, generationRequestsRef.current, nodeId, (original) => handlers.current.stopGenerationByRunningId(nodeId, original));
                 else await handlers.current.stopGenerationByRunningId(nodeId);
             } },
@@ -1083,6 +1092,6 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
         return () => { for (const dispose of disposers) dispose(); };
     }, [session, placeNodes, setDialogNodeId, setReferencePickerNodeId, presentStop]);
 
-    const isGenerating = useCallback((nodeId: string) => runningNodeId === nodeId || Boolean(generationRequestsRef.current.get(nodeId) && !generationRequestsRef.current.get(nodeId)!.controller.signal.aborted), [runningNodeId]);
+    const isGenerating = useCallback((nodeId: string) => runningNodeId === nodeId || Boolean(useVideoTrimJobStore.getState().jobs[nodeId]) || Boolean(generationRequestsRef.current.get(nodeId) && !generationRequestsRef.current.get(nodeId)!.controller.signal.aborted), [runningNodeId]);
     return { stopConfirmation: stopConfirmations[0], runningNodeId, setRunningNodeId, isGenerating, startGenerationRequest, finishGenerationRequest, generationRequestsRef, setGenerationNodes, applyImageResult, task };
 }

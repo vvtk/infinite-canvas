@@ -5,6 +5,7 @@ import type { CanvasNodeData } from "@infinite-canvas/shared/canvas/schema/canva
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
 import { captureDecodedVideoFrame, seekVideoFrame } from "@workbench/lib/canvas/canvas-video-frame";
 import { saveVideoToolFiles } from "@workbench/lib/canvas/video-tool-results";
+import { startVideoTrimJob } from "@workbench/stores/canvas/use-video-trim-job-store";
 import { readMediaBlob } from "@workbench/services/file-storage";
 import { useCanvasVideoToolStore, type CanvasVideoTool } from "@workbench/stores/canvas/use-canvas-video-tool-store";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
@@ -213,17 +214,12 @@ function VideoToolEditor({ session, viewport, viewportSize, tool, node }: Props 
             else {
                 let files: File[];
                 if (trim) {
-                    setPhase("加载编码器");
-                    const [{ editCanvasVideo }, { videoEncoderAssets }] = await Promise.all([
-                        import("@infinite-canvas/video-runtime/engine"),
-                        import("@infinite-canvas/video-runtime/assets"),
-                    ]);
                     signal.throwIfAborted();
                     const source = sourceBlob.current;
                     if (!source) throw new Error("视频素材不可用");
-                    const result = await editCanvasVideo({ kind: "trim", source, start, end }, signal, value => setPhase(value === "loading" ? "加载编码器" : "编码视频"), videoEncoderAssets);
-                    signal.throwIfAborted();
-                    files = [new File([result], `${node.title || "视频"}_裁剪.mp4`, { type: "video/mp4" })];
+                    startVideoTrimJob({ session, sourceNode: node, source: tool.source, sourceBlob: source, start, end });
+                    close();
+                    return;
                 } else files = frames.map(frame => new File([frame.blob], `${node.title || "视频"} ${frame.time.toFixed(3)}秒.png`, { type: "image/png" }));
                 setPhase("保存中");
                 await saveVideoToolFiles(session, node.id, tool.source, files, signal, ids => { savedIds.current = ids; });

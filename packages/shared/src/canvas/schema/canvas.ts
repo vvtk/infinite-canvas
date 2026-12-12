@@ -26,6 +26,8 @@ export const canvasMediaReferenceSchema = z.union([
     z.object({ kind: mediaKindSchema, url: z.string().min(1) }).strict(),
 ]);
 export type CanvasMediaReference = z.infer<typeof canvasMediaReferenceSchema>;
+export const videoTrimSchema = z.object({ start: z.number().finite().nonnegative(), end: z.number().finite().positive() }).strict();
+export type CanvasVideoTrim = z.infer<typeof videoTrimSchema>;
 export const imageGenerationSnapshotSchema = z.object({
     generationType: z.enum(["generation", "edit"]), prompt: z.string(), model: z.string(),
     size: z.string(), quality: z.string(), background: z.string(), systemPrompt: z.string().optional(),
@@ -119,6 +121,7 @@ export const nodeMetadataSchema = z.object({
     mimeType: z.string().optional(),
     bytes: z.number().optional(),
     durationMs: z.number().optional(),
+    videoTrim: videoTrimSchema.optional(),
     tasks: z.array(z.object({ taskId: z.string(), projectId: z.string(), nodeId: z.string(), slotId: z.string().optional(), sourceId: z.string() })).optional(),
     webImageWrites: z.array(z.object({
         projectId: z.string(), nodeId: z.string(), storageKey: z.string().startsWith("image:"),
