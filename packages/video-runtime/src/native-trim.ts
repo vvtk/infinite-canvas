@@ -4,6 +4,7 @@ export type NativeTrimResult = { blob: Blob; dispose: () => Promise<void> };
 type WorkerMessage =
     | { type: "progress"; id: string; value: number }
     | { type: "result"; id: string; buffer: ArrayBuffer }
+    | { type: "disposed"; id: string }
     | { type: "error"; id: string; message: string };
 
 function isAbort(error: unknown, signal: AbortSignal) {
@@ -46,10 +47,8 @@ export async function editCanvasVideoNative(source: Blob, start: number, end: nu
             }
             finished = true;
             signal.removeEventListener("abort", abort);
-            worker.onmessage = null;
-            if (message.type === "error") { worker.terminate(); reject(new Error(message.message)); return; }
+            if (message.type === "error") { worker.onmessage = null; worker.terminate(); reject(new Error(message.message)); return; }
             const blob = new Blob([message.buffer], { type: "video/mp4" });
-            worker.terminate();
             resolve({ blob, dispose });
         };
         worker.onerror = (event) => {

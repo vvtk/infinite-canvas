@@ -83,21 +83,32 @@ function errorText(error: unknown) {
     return error instanceof Error && error.message ? error.message : "视频裁剪失败，请重试";
 }
 
+function isCurrentJob(job: VideoTrimJob) {
+    return useVideoTrimJobStore.getState().jobs[job.nodeId]?.controller === job.controller;
+}
+
+function patchCurrentJob(job: VideoTrimJob, patch: Partial<VideoTrimJob>) {
+    if (!isCurrentJob(job)) return false;
+    useVideoTrimJobStore.getState().patchJob(job.nodeId, patch);
+    return true;
+}
+
 async function runJob(session: CanvasSession, job: VideoTrimJob, sourceBlob: Blob) {
     try {
         const { editCanvasVideoWithCleanup } = await import("@infinite-canvas/video-runtime/engine");
         job.controller.signal.throwIfAborted();
-        useVideoTrimJobStore.getState().patchJob(job.nodeId, { phase: "编码视频", progress: 0 });
+        if (!patchCurrentJob(job, { phase: "编码视频", progress: 0 })) return;
         const result = await editCanvasVideoWithCleanup({ kind: "trim", source: sourceBlob, start: job.start, end: job.end }, job.controller.signal, (phase, progress) => {
-            if (phase === "loading") useVideoTrimJobStore.getState().patchJob(job.nodeId, { phase: "编码视频", progress: progress ?? 0.05 });
-            else useVideoTrimJobStore.getState().patchJob(job.nodeId, { phase: "编码视频", progress: progress ?? 0.5 });
+            if (phase === "loading") patchCurrentJob(job, { phase: "编码视频", progress: progress ?? 0.05 });
+            else patchCurrentJob(job, { phase: "编码视频", progress: progress ?? 0.5 });
         });
+        if (!isCurrentJob(job)) { await result.dispose(); return; }
         job.output = result.blob;
         job.disposeOutput = result.dispose;
-        useVideoTrimJobStore.getState().patchJob(job.nodeId, { phase: "保存中", progress: 0.9, output: result.blob, disposeOutput: result.dispose });
+        patchCurrentJob(job, { phase: "保存中", progress: 0.9, output: result.blob, disposeOutput: result.dispose });
         await saveOutput(session, job, result.blob);
         await result.dispose();
-        useVideoTrimJobStore.getState().removeJob(job.nodeId);
+        if (isCurrentJob(job)) useVideoTrimJobStore.getState().removeJob(job.nodeId);
     } catch (error) {
         const current = useVideoTrimJobStore.getState().jobs[job.nodeId];
         if (current?.controller !== job.controller) return;
@@ -122,13 +133,18 @@ export function startVideoTrimJob(input: { session: CanvasSession; sourceNode: C
         ...STANDARD_NODE_SIZE,
         metadata: { status: "loading", keepMediaFrame: true, references: [reference], videoTrim: { start, end }, errorDetails: undefined },
     };
-    session.transact([
-        { type: "add_node", node },
-        { type: "connect_nodes", connection: { id: nanoid(), fromNodeId: sourceNode.id, toNodeId: nodeId } },
-    ], { source: { kind: "ui" }, selection: { nodeIds: [nodeId], connectionId: null } });
     const controller = new AbortController();
     const job: VideoTrimJob = { sessionId: session.id, nodeId, sourceNodeId: sourceNode.id, start, end, phase: "创建中", progress: 0, controller };
     useVideoTrimJobStore.getState().setJob(job);
+    try {
+        session.transact([
+            { type: "add_node", node },
+            { type: "connect_nodes", connection: { id: nanoid(), fromNodeId: sourceNode.id, toNodeId: nodeId } },
+        ], { source: { kind: "ui" }, selection: { nodeIds: [nodeId], connectionId: null } });
+    } catch (error) {
+        useVideoTrimJobStore.getState().removeJob(nodeId);
+        throw error;
+    }
     const check = () => {
         if (session.signal.aborted || controller.signal.aborted) return;
         const current = session.getSnapshot();
@@ -182,9 +198,9 @@ export async function retryVideoTrimJob(session: CanvasSession, node: CanvasNode
     const controller = new AbortController();
     const lifetime = signal ? AbortSignal.any([signal, session.signal, controller.signal]) : AbortSignal.any([session.signal, controller.signal]);
     const sourceBlob = await readMediaBlob("storageKey" in reference ? reference.storageKey : undefined, "url" in reference ? reference.url : undefined, { signal: lifetime });
-    updateNode(session, node.id, { status: "loading", errorDetails: undefined });
     const job: VideoTrimJob = { sessionId: session.id, nodeId: node.id, start: trim.start, end: trim.end, phase: "创建中", progress: 0, controller };
     useVideoTrimJobStore.getState().setJob(job);
+    updateNode(session, node.id, { status: "loading", errorDetails: undefined });
     void runJob(session, job, sourceBlob);
 }
 
