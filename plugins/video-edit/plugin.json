@@ -1,5 +1,5 @@
 {
-  "name": "视频剪辑",
-  "description": "浏览器本地裁剪、顺序合并视频，保留剪辑配方并将 MP4 导入画布。",
+  "name": "视频编辑",
+  "description": "本地时间线编辑图片、视频、音频、文字和 SRT 字幕，预览并导出 MP4 到画布或本地。",
   "author": "Infinite Canvas"
 }

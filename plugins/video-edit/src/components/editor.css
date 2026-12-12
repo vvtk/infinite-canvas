@@ -1,0 +1,84 @@
+.ve-editor { color:var(--ve-text); font-size:14px; line-height:1.4; font-family:inherit; }
+.ve-editor * { box-sizing:border-box; }
+.ve-full { height:100%; width:100%; display:flex; flex-direction:column; background:var(--ve-bg); }
+.ve-header { height:60px; flex:none; display:flex; align-items:center; justify-content:space-between; padding:0 16px; }
+.ve-header h2 { font-size:14px; font-weight:500; }
+.ve-actions { display:flex; align-items:center; gap:8px; }
+.ve-button { display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:7px 10px; border:0; border-radius:7px; background:transparent; color:inherit; white-space:nowrap; cursor:pointer; font:inherit; }
+.ve-button:hover:not(:disabled) { background:var(--ve-hover); }
+.ve-button:disabled { opacity:.3; cursor:default; }
+.ve-button:focus-visible,.ve-asset:focus-visible,.ve-clip:focus-visible { outline:2px solid var(--ve-accent); outline-offset:2px; }
+.ve-button[aria-pressed=true],.ve-button[aria-selected=true] { background:var(--ve-hover); }
+.ve-icon { padding:0; width:28px; height:28px; flex:none; }
+.ve-export { background:var(--ve-surface); }
+.ve-workspace { flex:1; min-height:0; display:flex; gap:8px; padding:0 12px 8px; }
+.ve-library { position:relative; flex:none; display:flex; flex-direction:column; border-radius:13px; background:var(--ve-panel); min-width:0; padding:16px; }
+.ve-library-tabs { display:flex; gap:8px; margin-bottom:10px; }
+.ve-filter { display:flex; align-items:center; gap:16px; margin-bottom:12px; }
+.ve-filter button { padding:4px 0; border-radius:0; }
+.ve-filter button[aria-selected=true] { background:transparent; box-shadow:0 2px var(--ve-text); }
+.ve-filter .ve-import { margin-left:auto; padding:6px; font-size:12px; }
+.ve-assets { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; overflow:auto; align-content:start; flex:1; }
+.ve-asset { position:relative; aspect-ratio:16/9; overflow:hidden; border:0; border-radius:8px; background:var(--ve-surface); color:inherit; cursor:pointer; padding:0; }
+.ve-asset img,.ve-asset video { width:100%; height:100%; object-fit:cover; }
+.ve-asset .ve-kind { position:absolute; inset:0; display:grid; place-items:center; color:var(--ve-muted); }
+.ve-badge { position:absolute; left:4px; top:4px; font-size:11px; border-radius:3px; padding:1px 4px; background:var(--ve-surface); }
+.ve-duration { position:absolute; left:8px; bottom:5px; font-size:12px; padding:0 3px; border-radius:3px; background:var(--ve-surface); }
+.ve-empty { color:var(--ve-muted); text-align:center; padding:24px 12px; font-size:12px; }
+.ve-assets>.ve-empty { grid-column:1/-1; }
+.ve-resize-x { position:absolute; top:0; right:-5px; width:8px; bottom:0; cursor:col-resize; touch-action:none; z-index:3; }
+.ve-preview { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; align-items:center; border-radius:13px; background:var(--ve-panel); position:relative; overflow:hidden; }
+.ve-preview-stage { flex:1; min-height:0; width:100%; display:flex; align-items:center; justify-content:center; padding:4px 12px 0; }
+.ve-preview-frame { position:relative; overflow:hidden; border-radius:8px; flex:none; background:#000; }
+.ve-preview-frame>video,.ve-preview-frame>img,.ve-preview-frame>canvas { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
+.ve-preview-controls { position:relative; width:100%; height:42px; display:flex; align-items:center; justify-content:center; gap:8px; font-size:12px; flex:none; font-variant-numeric:tabular-nums; }
+.ve-preview-options { position:absolute; right:12px; display:flex; align-items:center; gap:8px; }
+.ve-muted { color:var(--ve-muted); }
+.ve-editor select,.ve-editor input:not([type=range]):not([type=checkbox]),.ve-editor textarea { color:var(--ve-text); background:var(--ve-surface); border:1px solid var(--ve-line); border-radius:5px; padding:5px 7px; font:inherit; min-width:0; }
+.ve-editor select option { color:var(--ve-text); background:var(--ve-surface); }
+.ve-editor input[type=range] { accent-color:var(--ve-text); min-width:0; }
+.ve-timeline { position:relative; flex:none; min-height:0; margin:0 12px 12px; background:var(--ve-panel); border-radius:13px; display:flex; flex-direction:column; }
+.ve-resize-y { position:absolute; top:-5px; left:0; right:0; height:8px; cursor:row-resize; touch-action:none; z-index:3; }
+.ve-tools { height:42px; display:flex; align-items:center; padding:0 10px; gap:4px; flex:none; }
+.ve-divider { height:18px; width:1px; margin:0 8px; background:var(--ve-line); }
+.ve-zoom { margin-left:auto; display:flex; align-items:center; gap:8px; }
+.ve-scroll { flex:1; min-height:0; overflow:auto; position:relative; scrollbar-width:thin; }
+.ve-track-content { position:relative; min-height:100%; padding-top:25px; padding-bottom:16px; }
+.ve-ruler { height:25px; position:absolute; top:0; left:52px; right:0; cursor:crosshair; }
+.ve-tick { position:absolute; top:3px; height:7px; border-left:1px solid var(--ve-line); font-size:10px; color:var(--ve-muted); padding-left:3px; white-space:nowrap; }
+.ve-track { position:relative; height:58px; margin-bottom:8px; }
+.ve-track-label { position:sticky; left:0; top:0; height:100%; width:52px; display:flex; align-items:center; justify-content:center; z-index:4; background:var(--ve-panel); }
+.ve-clip { position:absolute; top:0; height:100%; border:1px solid transparent; border-radius:4px; overflow:hidden; padding:0; background:var(--ve-surface); color:var(--ve-text); cursor:grab; text-align:left; touch-action:none; }
+.ve-clip[aria-selected=true] { border:2px solid var(--ve-accent); }
+.ve-strip { position:absolute; inset:0; display:flex; overflow:hidden; pointer-events:none; }
+.ve-strip img { height:100%; object-fit:cover; flex:none; }
+.ve-clip-name { position:absolute; left:7px; top:5px; font-size:11px; max-width:calc(100% - 14px); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ve-clip-time { position:absolute; bottom:3px; left:5px; font-size:10px; background:var(--ve-surface); border-radius:3px; padding:0 2px; }
+.ve-add { position:absolute; top:0; height:100%; min-width:58px; background:var(--ve-surface); border-radius:0 4px 4px 0; color:var(--ve-muted); }
+.ve-playhead { position:absolute; top:4px; bottom:0; width:1px; background:var(--ve-text); pointer-events:none; z-index:5; }
+.ve-playhead:before { content:""; position:absolute; top:0; left:-2px; height:16px; width:5px; border-radius:3px; background:var(--ve-text); }
+.ve-compact { position:relative; width:100%; height:100%; background:var(--ve-panel); border-radius:8px; display:flex; flex-direction:column; }
+.ve-compact>.ve-preview { position:absolute; bottom:calc(100% + 12px); left:50%; transform:translateX(-50%); width:min(672px,90%); height:672px; background:transparent; overflow:visible; }
+.ve-compact .ve-preview-stage { padding:0; }
+.ve-compact .ve-preview-controls { display:none; }
+.ve-compact .ve-timeline { flex:1; margin:0; border-radius:8px; }
+.ve-compact .ve-tools { height:42px; }
+.ve-compact .ve-track { height:76px; }
+.ve-compact .ve-ruler { height:24px; }
+.ve-compact .ve-track-content { padding-top:25px; }
+.ve-compact .ve-track-label { width:52px; }
+.ve-compact .ve-clip-time,.ve-compact .ve-tick { font-size:10px; }
+.ve-status { padding:6px 16px; display:flex; align-items:center; gap:8px; color:var(--ve-muted); font-size:12px; }
+.ve-status[role=alert] { color:var(--ve-text); }
+.ve-inspector { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:8px 12px; border-top:1px solid var(--ve-line); font-size:12px; }
+.ve-inspector label { display:flex; align-items:center; gap:5px; }
+.ve-inspector input[type=number] { width:75px; }
+.ve-inspector textarea { width:180px; resize:vertical; }
+.ve-trim-handle { position:absolute; top:0; bottom:0; width:8px; cursor:ew-resize; z-index:2; touch-action:none; }
+.ve-trim-handle:first-of-type { left:0; }
+.ve-trim-handle:last-of-type { right:0; }
+.ve-clip[aria-selected=true] .ve-trim-handle { background:var(--ve-accent); opacity:.5; }
+.ve-dialog { position:absolute; z-index:10; top:54px; right:16px; width:300px; padding:18px; background:var(--ve-surface); border:1px solid var(--ve-line); border-radius:12px; box-shadow:0 8px 32px color-mix(in srgb,var(--ve-bg) 55%,transparent); }
+.ve-dialog h3 { margin:0 0 16px; font-size:15px; }
+.ve-dialog label { display:grid; gap:5px; margin-bottom:12px; font-size:12px; }
+@media(max-width:700px) { .ve-library { padding:10px; } .ve-filter { gap:8px; } .ve-tools { gap:0; padding:0 5px; } .ve-zoom { gap:2px; } .ve-zoom input { width:50px!important; } .ve-preview-options { gap:0; right:4px; } .ve-preview-controls { justify-content:flex-start; padding-left:12px; } }
