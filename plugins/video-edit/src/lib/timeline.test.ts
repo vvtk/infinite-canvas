@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { outputSize, timelineDuration, visualSegments, type TimelineAsset } from "@infinite-canvas/video-runtime/timeline";
-import { addText, appendAsset, emptyTimeline, exportSrt, importSrt, moveClip, readTimeline, removeClip, resizeClip, snapTime, splitClip, trimAtPlayhead } from "./timeline.ts";
+import { addText, appendAsset, emptyTimeline, exportSrt, importSrt, moveClip, readTimeline, removeClip, resizeClip, snapTime, splitClip, trimAtPlayhead, zoomTimeline } from "./timeline.ts";
 import { canvasAssets } from "./media.ts";
 import { TimelineSession } from "./session.ts";
 
@@ -128,4 +128,13 @@ test("外部画布撤销能刷新已保存会话，未保存的草稿不会被�
     session.restore(emptyTimeline());
     assert.equal(session.getSnapshot().timeline.visual.length, 0);
     assert.equal(session.getSnapshot().canUndo, false);
+});
+
+test("Ctrl/Cmd 滚轮缩放以指针时间为锚点并限制范围", () => {
+    const zoomedIn = zoomTimeline(100, 120, 300, -100);
+    const before = (120 + 300 - 52) / 100;
+    const after = (zoomedIn.scrollLeft + 300 - 52) / zoomedIn.zoom;
+    assert.equal(after, before);
+    assert.equal(zoomTimeline(1, 0, 100, 100).zoom, 1);
+    assert.equal(zoomTimeline(2160, 0, 100, -100).zoom, 2160);
 });

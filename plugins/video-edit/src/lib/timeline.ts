@@ -153,6 +153,12 @@ export function resizeClip(timeline: Timeline, id: string, edge: "left" | "right
     return next;
 }
 
+export function zoomTimeline(zoom: number, scrollLeft: number, pointerOffset: number, deltaY: number) {
+    const nextZoom = Math.max(1, Math.min(2160, zoom * (deltaY > 0 ? 0.85 : 1.15)));
+    const time = Math.max(0, (scrollLeft + pointerOffset - 52) / zoom);
+    return { zoom: nextZoom, scrollLeft: Math.max(0, 52 + time * nextZoom - pointerOffset) };
+}
+
 export function snapTime(timeline: Timeline, value: number, zoom: number, excluded: string | null, playhead: number) {
     const points = [0, playhead];
     for (const item of visualSegments(timeline)) if (item.clip.id !== excluded) points.push(item.start, item.end);

@@ -68,11 +68,16 @@ export function EditorProvider({ ctx, compact = false, children }: { ctx: Canvas
                 const state = entry.session.getTransport();
                 if (state.busy) return;
                 const timeline = entry.session.getSnapshot().timeline;
-                if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") { event.preventDefault(); if (event.shiftKey) entry.session.redo(); else entry.session.undo(); }
+                if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") { event.preventDefault(); void entry.session.flush().catch(report); }
+                else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") { event.preventDefault(); if (event.shiftKey) entry.session.redo(); else entry.session.undo(); }
                 else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "y") { event.preventDefault(); entry.session.redo(); }
                 else if (event.key === " ") { event.preventDefault(); togglePlayback({ session: entry.session, ctx }); }
                 else if ((event.key === "Delete" || event.key === "Backspace") && state.selected) { event.preventDefault(); entry.session.commit(removeClip(timeline, state.selected)); }
                 else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "b" && state.selected) { event.preventDefault(); entry.session.commit(splitClip(timeline, state.selected, state.time)); }
+                else if (event.key === "Home" || event.key === "End") {
+                    event.preventDefault();
+                    entry.session.setTransport({ time: event.key === "Home" ? 0 : timelineDuration(timeline), playing: false });
+                }
                 else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
                     event.preventDefault();
                     const direction = event.key === "ArrowRight" ? 1 : -1;

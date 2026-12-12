@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Upload, FolderOpen, Download, Maximize2, Pause, Play, Plus, Redo2, Scissors, Trash2, Type, Undo2, Volume2, VolumeX, ZoomIn, ZoomOut, PanelLeft, Magnet } from "lucide-react";
 import { clipDuration, formatTime, timelineDuration, visualSegments, type MediaClip, type TextClip } from "@infinite-canvas/video-runtime/timeline";
-import { addText, importSrt, moveClip, removeClip, resizeClip, snapTime, splitClip, textRows, trimAtPlayhead } from "../lib/timeline";
+import { addText, importSrt, moveClip, removeClip, resizeClip, snapTime, splitClip, textRows, trimAtPlayhead, zoomTimeline } from "../lib/timeline";
 import { DropdownMenu, Popover } from "radix-ui";
 import { togglePlayback, useEditor, useTransport } from "./editor-context";
 import { ToolButton } from "./tool-button";
@@ -177,7 +177,17 @@ export function TimelineView({ height, onResize, onExport, onLibrary }: { height
     return <section className="ve-timeline" style={height ? { height } : undefined} aria-label="时间线编辑区">
         {onResize && <div className="ve-resize-y" role="separator" aria-label="调整时间线编辑区高度" aria-orientation="horizontal" tabIndex={0} onPointerDown={onResize} />}
         <TimelineTools onExport={onExport} onLibrary={onLibrary} />
-        <div ref={viewport} className="ve-scroll" onScroll={event => setView({ left: event.currentTarget.scrollLeft, width: event.currentTarget.clientWidth })}>
+        <div ref={viewport} className="ve-scroll" onScroll={event => setView({ left: event.currentTarget.scrollLeft, width: event.currentTarget.clientWidth })} onWheel={event => {
+            if (!(event.ctrlKey || event.metaKey)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (busy) return;
+            const rect = event.currentTarget.getBoundingClientRect();
+            const pointerOffset = event.clientX - rect.left;
+            const next = zoomTimeline(transport.zoom, event.currentTarget.scrollLeft, pointerOffset, event.deltaY);
+            session.setTransport({ zoom: next.zoom });
+            requestAnimationFrame(() => { if (viewport.current) viewport.current.scrollLeft = next.scrollLeft; });
+        }}>
             <div className="ve-track-content" style={{ width: Math.max(view.width, 52 + duration * zoom + 180) }}>
                 <div className="ve-ruler" role="slider" aria-label="时间线播放头" aria-valuemin={0} aria-valuemax={duration} tabIndex={0} onPointerDown={event => {
                     const element = event.currentTarget;
