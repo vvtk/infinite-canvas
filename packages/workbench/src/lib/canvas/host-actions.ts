@@ -26,6 +26,7 @@ export type HostActionMap = {
     nodeUpscaleImage: [ImageTarget & { params: ImageUpscaleParams }, CanvasSnapshot];
     nodeGenerateImageAngle: [ImageTarget & { params: ImageAngleParams }, CanvasSnapshot];
     nodeEditImageMask: [ImageTarget & ImageMaskEditParams & { referenceFiles: readonly File[]; editorSignal: AbortSignal; onCommitted: () => void }, CanvasSnapshot];
+    nodeOpenVideoTool: [Nodes & { mode: "capture" | "trim" }, void];
     nodeCaptureVideoFrame: [Nodes & ({ position: "first" | "last" } | { position: "current"; currentTime: number }), CanvasSnapshot];
     nodeOpenInfo: [Nodes, void];
     canvasCopyToClipboard: [{ nodeIds: string[] }, void];

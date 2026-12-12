@@ -58,6 +58,9 @@ import { useImageLayerEditor } from "@workbench/components/canvas/use-image-laye
 import { useImageNodeActions } from "@workbench/pages/canvas/hooks/use-image-node-actions";
 import { useMediaPicker } from "@workbench/pages/canvas/hooks/use-media-picker";
 import { useCanvasView } from "@workbench/pages/canvas/hooks/use-canvas-view";
+import { CanvasVideoTools } from "@workbench/components/canvas/canvas-video-tools";
+import { useVideoTools } from "@workbench/pages/canvas/hooks/use-video-tools";
+import { useCanvasVideoToolStore } from "@workbench/stores/canvas/use-canvas-video-tool-store";
 import { useVideoFrameCapture } from "@workbench/pages/canvas/hooks/use-video-frame-capture";
 import { useNodeInfo } from "@workbench/pages/canvas/hooks/use-node-info";
 import { useCanvasClearConfirmation } from "@workbench/pages/canvas/hooks/use-canvas-clear-confirmation";
@@ -235,6 +238,8 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
     const [assetPickerOpen, setAssetPickerOpen] = useState(false);
     const [imageSettingsOwner, setImageSettingsOwner] = useState<AbortSignal | null>(null);
     const nodeImageSettingsOpen = imageSettingsOwner !== null && !imageSettingsOwner.aborted;
+    const videoTool = useCanvasVideoToolStore(state => state.tool);
+    const videoToolOpen = videoTool?.sessionId === session.id;
     const [dialogPanel, setDialogPanel] = useState<OpenNodePanel | null>(null);
     const dialogNodeId = dialogPanel?.nodeId;
     const { setNodeId: setDialogNodeId, capture: capturePanel } = useMemo(() => createNodePanelSelection(session, setDialogPanel), [session]);
@@ -426,6 +431,7 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
     useCanvasProjectExport(session);
     useMediaPicker(session, getCanvasCenter);
     useLayoutEffect(() => getCanvasCenter ? registerCanvasCreationMenus(session, getCanvasCenter) : undefined, [session, getCanvasCenter]);
+    useVideoTools(session);
     useVideoFrameCapture(session, (nodeId, resource) => {
         session.signal.throwIfAborted();
         const video = containerRef.current && Array.from(containerRef.current.querySelectorAll<HTMLVideoElement>("video[data-canvas-video]")).find((item) => item.dataset.canvasVideo === nodeId);
@@ -1209,7 +1215,7 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
                             isConnectionTarget={connectionTargetNodeId === node.id}
                             isConnecting={Boolean(connectingParams)}
                             referenceSelectionState={!referenceConnectedNodeIds ? undefined : node.id === referencePickerNodeId ? "target" : referenceConnectedNodeIds.has(node.id) || !isCanvasReferenceNode(node, nodes) ? "disabled" : "available"}
-                            showPanel={!fullscreenNode && !isNodeResizing && (dialogNodeId === node.id || (singleSelectedNodeId === node.id && getNodeDefinition(node.type)?.inlinePanel) || isGenerationPanelPinned(node, alwaysShowPanels)) && !referencePickerNodeId && !selectionBox && !getNodeDefinition(node.type)?.hidePanel}
+                            showPanel={!videoToolOpen && !fullscreenNode && !isNodeResizing && (dialogNodeId === node.id || (singleSelectedNodeId === node.id && getNodeDefinition(node.type)?.inlinePanel) || isGenerationPanelPinned(node, alwaysShowPanels)) && !referencePickerNodeId && !selectionBox && !getNodeDefinition(node.type)?.hidePanel}
                             isGroupDropTarget={dropTargetGroupId === node.id}
                             pluginHost={pluginHost}
                             registryVersion={nodeRegistryVersion}
@@ -1253,10 +1259,12 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
 
                 {referencePickerNodeId ? <button type="button" className="absolute left-1/2 top-4 z-[90] -translate-x-1/2 rounded-full border px-4 py-2 text-sm font-medium shadow-lg backdrop-blur" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border }} onClick={exitNodeReferenceSelection}>从画布选择参考 · ESC 返回输入框</button> : null}
 
+                <CanvasVideoTools session={session} viewport={viewport} viewportSize={size} />
+
                 <CanvasHoverPreview node={hoverNodeId ? nodeById.get(hoverNodeId) ?? null : null} size={size} />
 
                 <CanvasNodeHoverToolbar
-                    node={isNodeDragging || isNodeResizing || nodeImageSettingsOpen || Boolean(referencePickerNodeId) || hasSingleImageToolbar || expandedBatchNodeIds.has(toolbarNode?.id || "") ? null : toolbarNode}
+                    node={isNodeDragging || isNodeResizing || nodeImageSettingsOpen || videoToolOpen || Boolean(referencePickerNodeId) || hasSingleImageToolbar || expandedBatchNodeIds.has(toolbarNode?.id || "") ? null : toolbarNode}
                     viewport={viewport}
                     extraTools={toolbarNode ? buildNodeToolbarItems(toolbarNode) : undefined}
                 />

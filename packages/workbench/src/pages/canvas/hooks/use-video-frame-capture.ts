@@ -6,7 +6,8 @@ import { menus } from "@infinite-canvas/plugin-sdk/builtin";
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
 import { readNodeResource } from "@workbench/lib/canvas/node-registry";
 import { hostActions } from "@workbench/lib/canvas/host-actions";
-import { registerVideoFrameCommand, requireVideoFrameSource } from "@workbench/lib/canvas/video-frame-command";
+import { registerVideoFrameCommand } from "@workbench/lib/canvas/video-frame-command";
+import { requireVideoFrameSource } from "@workbench/lib/canvas/canvas-video-frame";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
 import { registerChangedCanvasAssets } from "@workbench/lib/canvas/register-canvas-asset";
 

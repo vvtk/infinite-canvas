@@ -1,13 +1,13 @@
-import { Camera, Film, Scissors, Video } from "lucide-react";
+import { Film, Scissors, Video } from "lucide-react";
 import { nanoid } from "nanoid";
 import type { CanvasNodeContext, NodeToolContribution, ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
-import { canvasApply, nodeOpenPanel, nodeTools } from "@infinite-canvas/plugin-sdk/builtin";
+import { canvasApply, menus, nodeOpenPanel, nodeTools } from "@infinite-canvas/plugin-sdk/builtin";
 import { CanvasNodeType } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
 import { getNodeDefinition, readNodeResource } from "@workbench/lib/canvas/node-registry";
 import { createCanvasNode } from "@workbench/lib/canvas/canvas-node-factory";
-import { hostActions } from "@workbench/lib/canvas/host-actions";
+import { VideoCaptureMenu } from "../video-capture-menu";
 
 const editorType = "video-edit:editor";
 
@@ -30,7 +30,6 @@ async function createTarget(ctx: CanvasNodeContext, type: string, inputs: readon
 export function registerBuiltinVideoShortcuts() {
     const tools: Array<[string, NodeToolContribution["resolve"]]> = [
         ["image-to-video", (ctx) => ctx.node.type === CanvasNodeType.Image && readNodeResource(ctx.node, "render", ctx.scope)?.kind === "image" ? { title: "用这张图片生成视频", label: "图生视频", icon: <Video className="size-4" />, defaultVisible: false, run: () => createTarget(ctx, CanvasNodeType.Video, [ctx.node]) } : null],
-        ...(["first", "last"] as const).map((position): [string, NodeToolContribution["resolve"]] => [`video-${position}-frame`, (ctx) => ctx.node.type === CanvasNodeType.Video && readNodeResource(ctx.node, "render", ctx.scope)?.kind === "video" ? { title: position === "first" ? "提取视频首帧" : "提取视频尾帧", label: position === "first" ? "首帧" : "尾帧", icon: <Camera className="size-4" />, run: () => hostActions.nodeCaptureVideoFrame({ nodeId: ctx.node.id, position }, ctx.scope.signal).then(() => undefined) } : null]),
         ["video-trim", (ctx) => ctx.node.type === CanvasNodeType.Video && getNodeDefinition(editorType) && readNodeResource(ctx.node, "render", ctx.scope)?.kind === "video" ? { title: "创建视频裁剪", label: "裁剪", icon: <Scissors className="size-4" />, run: () => createTarget(ctx, editorType, [ctx.node], "trim") } : null],
         ["video-merge", (ctx) => {
             if (ctx.node.type !== CanvasNodeType.Video || !getNodeDefinition(editorType)) return null;
@@ -40,5 +39,18 @@ export function registerBuiltinVideoShortcuts() {
         }],
     ];
     const dispose = tools.map(([id, resolve]) => builtinPlugin.extensions.contribute(nodeTools, { id: `builtin:${id}`, value: { resolve } }));
+    dispose.push(builtinPlugin.extensions.contribute(menus, {
+        id: "builtin:video-capture-menu",
+        value: {
+            id: "builtin:video-capture-menu",
+            locations: ["canvas.nodeToolbar"],
+            transform: ({ canvas, target, items }) => {
+                if (target.location !== "canvas.nodeToolbar") return items;
+                const node = canvas.getNodes().find(item => item.id === target.nodeId);
+                if (node?.type !== CanvasNodeType.Video || readNodeResource(node, "render")?.kind !== "video") return items;
+                return [{ id: "builtin:video-capture", type: "content", title: "截取帧", Content: VideoCaptureMenu }, ...items];
+            },
+        },
+    }));
     return () => { for (const release of dispose) release(); };
 }
