@@ -53,6 +53,19 @@ export function addText(timeline: Timeline, start: number): Timeline {
     return { ...timeline, text: [...timeline.text, { id: newId(), start, duration: 3, text: "默认文本", subtitle: false, style: { ...defaultTextStyle } }] };
 }
 
+export function textRows(clips: TextClip[]) {
+    const rows: TextClip[][] = [];
+    for (const clip of [...clips].sort((a, b) => a.start - b.start)) {
+        const row = rows.find(items => {
+            const last = items.at(-1)!;
+            return last.start + last.duration <= clip.start;
+        });
+        if (row) row.push(clip);
+        else rows.push([clip]);
+    }
+    return rows;
+}
+
 export function editText(timeline: Timeline, id: string, patch: Partial<Pick<TextClip, "text" | "subtitle">> & { style?: Partial<TextClip["style"]> }): Timeline {
     const text = timeline.text.map(clip => clip.id === id ? { ...clip, ...patch, style: { ...clip.style, ...patch.style } } : clip);
     return { ...timeline, text };

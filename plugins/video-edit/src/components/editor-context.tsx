@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import type { CanvasNodeContext } from "@infinite-canvas/plugin-sdk";
 import { timelineDuration, visualSegments, type TimelineAsset } from "@infinite-canvas/video-runtime/timeline";
 import { useTimeline } from "../lib/use-timeline";
@@ -13,7 +13,8 @@ type EditorState = ReturnType<typeof useTimeline> & {
     error: string;
     report(reason: unknown): void;
     clearError(): void;
-    addFile(file: File): Promise<void>;
+    importing: boolean;
+    openFiles(): void;
     addSource(source: CanvasAsset): Promise<void>;
     append(asset: TimelineAsset): void;
 };
@@ -21,6 +22,8 @@ const EditorContext = createContext<EditorState | null>(null);
 
 export function EditorProvider({ ctx, compact = false, children }: { ctx: CanvasNodeContext; compact?: boolean; children: ReactNode }) {
     const entry = useTimeline(ctx);
+    const [importing, setImporting] = useState(false);
+    const input = useRef<HTMLInputElement>(null);
     const [error, setError] = useState("");
     const report = (reason: unknown) => { if (!ctx.scope.signal.aborted) setError(reason instanceof Error ? reason.message : String(reason)); };
     const append = (asset: TimelineAsset) => {
@@ -55,7 +58,7 @@ export function EditorProvider({ ctx, compact = false, children }: { ctx: Canvas
         "--ve-text": theme.node.text, "--ve-muted": theme.node.muted, "--ve-line": theme.node.stroke,
         "--ve-hover": theme.toolbar.itemHover, "--ve-accent": theme.node.activeStroke,
     } as CSSProperties;
-    return <EditorContext.Provider value={{ ...entry, ctx, compact, error: error || entry.error, report, clearError: () => { setError(""); if (!entry.dirty) entry.session.reportError(""); }, addFile, addSource, append }}>
+    return <EditorContext.Provider value={{ ...entry, ctx, compact, error: error || entry.error, report, clearError: () => { setError(""); if (!entry.dirty) entry.session.reportError(""); }, importing, openFiles: () => input.current?.click(), addSource, append }}>
         <div className={`ve-editor ${compact ? "ve-compact" : "ve-full"}`} style={style} data-canvas-shortcuts-ignore data-canvas-no-zoom
             onPointerDown={event => { if (!compact || (event.target as HTMLElement).closest("button,input,select,textarea,[role=slider],.ve-scroll,[role=separator],.ve-preview")) event.stopPropagation(); }}
             onMouseDown={event => { if (!compact || (event.target as HTMLElement).closest("button,input,select,textarea,[role=slider],.ve-scroll,[role=separator],.ve-preview")) event.stopPropagation(); }}
@@ -84,6 +87,12 @@ export function EditorProvider({ ctx, compact = false, children }: { ctx: Canvas
                 }
             }}>
             {compact && (entry.error || error) && <button className="ve-button ve-node-error" onClick={ctx.openPanel}>{error || entry.error}</button>}
+            <input ref={input} hidden type="file" multiple accept="image/*,video/*,audio/*" onChange={event => {
+                const files = [...event.target.files ?? []];
+                event.target.value = "";
+                setImporting(true);
+                void (async () => { for (const file of files) await addFile(file); })().catch(report).finally(() => setImporting(false));
+            }} />
             {children}
         </div>
     </EditorContext.Provider>;
