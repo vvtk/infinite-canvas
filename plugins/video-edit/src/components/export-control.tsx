@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Download } from "lucide-react";
 import { DropdownMenu, Popover } from "radix-ui";
 import { canvasImportMedia } from "@infinite-canvas/plugin-sdk/builtin";
@@ -12,6 +12,7 @@ export function ExportControl() {
     const { session, ctx, timeline, report } = editor;
     const transport = useTransport();
     const [filename, setFilename] = useState(timeline.filename);
+    const filenameInput = useRef<HTMLInputElement>(null);
     useEffect(() => setFilename(timeline.filename), [timeline.filename]);
     useEffect(() => () => session.exportJob?.abort(), [session]);
     const name = () => filename.replace(/[\\/:*?"<>|]/g, "_").trim().replace(/\.mp4$/i, "") || "时间线";
@@ -49,11 +50,14 @@ export function ExportControl() {
     const dimensions = outputSize(timeline);
     return <div className="ve-actions" style={{ gap: 0 }}>
         <Popover.Root open={transport.exportOpen} onOpenChange={open => { if (!transport.busy) session.setTransport({ exportOpen: open }); }}>
-            <Popover.Trigger asChild><button className="ve-button ve-export" disabled={!timelineDuration(timeline) || transport.busy}><Download size={16} />导出</button></Popover.Trigger>
-            <Popover.Content className="ve-export-dialog" align="end" sideOffset={12} onEscapeKeyDown={event => { event.stopPropagation(); if (transport.busy) session.exportJob?.abort(); }} onInteractOutside={event => { if (transport.busy) event.preventDefault(); }}>
+            <Popover.Trigger asChild><button className="ve-button ve-export" aria-label="导出时间线" disabled={!timelineDuration(timeline) || transport.busy}><Download size={16} />导出</button></Popover.Trigger>
+            <Popover.Content className="ve-export-dialog" align="end" sideOffset={12} onOpenAutoFocus={event => { event.preventDefault(); requestAnimationFrame(() => filenameInput.current?.focus()); }} onEscapeKeyDown={event => { event.stopPropagation(); if (transport.busy) session.exportJob?.abort(); }} onInteractOutside={event => { if (transport.busy) event.preventDefault(); }}>
                 <h3>导出设置</h3>
                 <fieldset disabled={transport.busy}>
-                    <label>文件名<input value={filename} onChange={event => setFilename(event.target.value)} onBlur={() => { if (filename !== timeline.filename) session.commit({ ...session.getSnapshot().timeline, filename }); }} /></label>
+                    <label>文件名<input ref={filenameInput} value={filename} onChange={event => setFilename(event.target.value)} onBlur={() => { if (filename !== timeline.filename) session.commit({ ...session.getSnapshot().timeline, filename }); }} onKeyDown={event => {
+                        if (event.key === "Enter") { event.preventDefault(); void submit(); }
+                        if (event.key === "Escape") { event.preventDefault(); session.setTransport({ exportOpen: false }); }
+                    }} /></label>
                     <label>导出位置<select value={timeline.destination} onChange={event => session.commit({ ...timeline, destination: event.target.value as typeof timeline.destination })}><option value="canvas">导入画布</option><option value="download">下载到本地</option></select></label>
                     <label>分辨率<select value={timeline.resolution} onChange={event => session.commit({ ...timeline, resolution: event.target.value as typeof timeline.resolution })}><option value="source">原始尺寸</option><option value="720">720p</option><option value="1080">1080p</option></select></label>
                     <p className="ve-muted" style={{ fontSize: 12 }}>MP4 · {dimensions.width} × {dimensions.height} · 30fps</p>
