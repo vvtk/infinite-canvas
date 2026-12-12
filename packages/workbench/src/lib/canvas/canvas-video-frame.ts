@@ -14,9 +14,9 @@ export function requireVideoFrameSource(resource: CanvasNodeResource | null, exp
 export async function seekVideoFrame(video: HTMLVideoElement, time: number, signal: AbortSignal) {
     signal.throwIfAborted();
     const target = Math.max(0, Math.min(time, Math.max(0, video.duration - 0.001)));
-    if (video.seeking || Math.abs(video.currentTime - target) > 0.000001) {
-        await waitForVideo(video, "seeked", signal, () => { video.currentTime = target; });
-    } else if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+    // 即使定位到 0，也等待实际解码；仅 loadedmetadata/loadeddata 可能截到黑色首缩略图。
+    await waitForVideo(video, "seeked", signal, () => { video.currentTime = target; });
+    if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
         await waitForVideo(video, "loadeddata", signal);
     }
     signal.throwIfAborted();

@@ -4,6 +4,19 @@ import { createVideoEncoderAssets } from "@infinite-canvas/video-runtime/encoder
 
 const sources = { classWorkerURL: "https://canvas.example/__plugin_modules__/worker.js", coreURL: "https://canvas.example/__plugin_modules__/core.js", wasmURL: "https://canvas.example/__plugin_modules__/core.wasm" };
 
+test("应用 worker 保留原模块 URL，仅将 Core 与 WASM 转成 Blob", async t => {
+    const fetched: string[] = [];
+    const revoked: string[] = [];
+    t.mock.method(globalThis, "fetch", async (url: string) => { fetched.push(url); return new Response("asset"); });
+    t.mock.method(URL, "createObjectURL", () => `blob:asset-${fetched.length}`);
+    t.mock.method(URL, "revokeObjectURL", (url: string) => revoked.push(url));
+    const assets = await createVideoEncoderAssets({ ...sources, fetchWorker: false }, new AbortController().signal);
+    assert.equal(assets.config.classWorkerURL, sources.classWorkerURL);
+    assert.deepEqual(fetched, [sources.coreURL, sources.wasmURL]);
+    assets.dispose();
+    assert.deepEqual(revoked, [assets.config.coreURL, assets.config.wasmURL]);
+});
+
 test("页面顺序读取编码资源并提供正确 MIME 的 Blob URL，释放可重复调用", async t => {
     const controller = new AbortController();
     const fetched: string[] = [];

@@ -1,9 +1,9 @@
 import { FFmpeg, FFFSType } from "@ffmpeg/ffmpeg";
 import { encoder, mergeArgs, probe, trimArgs, type VideoEdit } from "./plan.ts";
-import { createVideoEncoderAssets } from "./encoder-assets.ts";
+import { createVideoEncoderAssets, type EncoderAssets } from "./encoder-assets.ts";
 
 // One worker per export: terminating it also releases the mounted inputs and WASM filesystem.
-export async function editCanvasVideo(edit: VideoEdit, signal: AbortSignal, onPhase: (phase: "loading" | "encoding") => void, sourcesConfig: { classWorkerURL: string; coreURL: string; wasmURL: string }): Promise<Blob> {
+export async function editCanvasVideo(edit: VideoEdit, signal: AbortSignal, onPhase: (phase: "loading" | "encoding") => void, sourcesConfig: EncoderAssets): Promise<Blob> {
     const sources = edit.kind === "trim" ? [edit.source] : edit.sources;
     if (!sources.length || sources.some((source) => !source.size) || (edit.kind === "merge" && sources.length < 2)) throw new Error("Video inputs are missing");
     signal.throwIfAborted();

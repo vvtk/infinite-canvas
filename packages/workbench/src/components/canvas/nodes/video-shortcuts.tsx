@@ -8,6 +8,7 @@ import { builtinPlugin } from "@workbench/lib/plugins/registry";
 import { getNodeDefinition, readNodeResource } from "@workbench/lib/canvas/node-registry";
 import { createCanvasNode } from "@workbench/lib/canvas/canvas-node-factory";
 import { VideoCaptureMenu } from "../video-capture-menu";
+import { hostActions } from "@workbench/lib/canvas/host-actions";
 
 const editorType = "video-edit:editor";
 
@@ -26,11 +27,11 @@ async function createTarget(ctx: CanvasNodeContext, type: string, inputs: readon
     await ctx.commands.execute(nodeOpenPanel, { nodeId: node.id }, { scope: ctx.scope });
 }
 
-/** 快捷入口只贡献稳定 SDK 的 nodeTools，剪辑节点存在时才显示插件操作。 */
+/** 裁剪与截帧内置，顺序合并仍由剪辑插件提供。 */
 export function registerBuiltinVideoShortcuts() {
     const tools: Array<[string, NodeToolContribution["resolve"]]> = [
         ["image-to-video", (ctx) => ctx.node.type === CanvasNodeType.Image && readNodeResource(ctx.node, "render", ctx.scope)?.kind === "image" ? { title: "用这张图片生成视频", label: "图生视频", icon: <Video className="size-4" />, defaultVisible: false, run: () => createTarget(ctx, CanvasNodeType.Video, [ctx.node]) } : null],
-        ["video-trim", (ctx) => ctx.node.type === CanvasNodeType.Video && getNodeDefinition(editorType) && readNodeResource(ctx.node, "render", ctx.scope)?.kind === "video" ? { title: "创建视频裁剪", label: "裁剪", icon: <Scissors className="size-4" />, run: () => createTarget(ctx, editorType, [ctx.node], "trim") } : null],
+        ["video-trim", (ctx) => ctx.node.type === CanvasNodeType.Video && readNodeResource(ctx.node, "render", ctx.scope)?.kind === "video" ? { title: "裁剪视频", label: "裁剪", icon: <Scissors className="size-4" />, run: () => hostActions.nodeOpenVideoTool({ nodeId: ctx.node.id, mode: "trim" }) } : null],
         ["video-merge", (ctx) => {
             if (ctx.node.type !== CanvasNodeType.Video || !getNodeDefinition(editorType)) return null;
             const selected = new Set(ctx.getSnapshot().selection.nodeIds);
