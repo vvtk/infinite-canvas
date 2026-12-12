@@ -48,7 +48,7 @@ export function ExportControl() {
         }
     }
     const dimensions = outputSize(timeline);
-    return <div className="ve-actions" style={{ gap: 0 }}>
+    return <div className="ve-actions" style={{ gap: 0 }}><div className="ve-export-group">
         <Popover.Root open={transport.exportOpen} onOpenChange={open => { if (!transport.busy) session.setTransport({ exportOpen: open }); }}>
             <Popover.Trigger asChild><button className="ve-button ve-export" aria-label="导出时间线" disabled={!timelineDuration(timeline) || transport.busy}><Download size={16} />导出</button></Popover.Trigger>
             <Popover.Content className="ve-export-dialog" align="end" sideOffset={12} onOpenAutoFocus={event => { event.preventDefault(); requestAnimationFrame(() => filenameInput.current?.focus()); }} onEscapeKeyDown={event => { event.stopPropagation(); if (transport.busy) session.exportJob?.abort(); }} onInteractOutside={event => { if (transport.busy) event.preventDefault(); }}>
@@ -74,5 +74,6 @@ export function ExportControl() {
                 <DropdownMenu.Item disabled={!timeline.text.some(clip => clip.subtitle)} className="cursor-pointer rounded px-3 py-2 outline-none focus:bg-accent data-[disabled]:opacity-40" onSelect={() => { try { downloadFile(new Blob([exportSrt(timeline)], { type: "application/x-subrip;charset=utf-8" }), `${name()}.srt`); } catch (reason) { report(reason); } }}>导出字幕 SRT</DropdownMenu.Item>
             </DropdownMenu.Content></DropdownMenu.Portal>
         </DropdownMenu.Root>
+        </div>
     </div>;
 }
