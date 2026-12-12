@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useLayoutEffect, useSyncExternalStore } from "react";
 import type { CanvasNodeContext } from "@infinite-canvas/plugin-sdk";
 import type { TimelineAsset } from "@infinite-canvas/video-runtime/timeline";
 import { TimelineSession } from "./session.ts";
@@ -21,7 +21,7 @@ export function useTimeline(ctx: CanvasNodeContext) {
         const canvas = ctx.plugin.canvas();
         const controller = new AbortController();
         const signal = AbortSignal.any([canvas.signal, controller.signal]);
-        const contexts = new Map([[ctx.scope.signal, ctx]]);
+        const contexts = new Map<AbortSignal, CanvasNodeContext>();
         const context = () => {
             const current = [...contexts.values()].find(value => !value.scope.signal.aborted);
             if (!current) throw new Error("时间线视图已关闭");
@@ -62,9 +62,9 @@ export function useTimeline(ctx: CanvasNodeContext) {
         signal.addEventListener("abort", () => { unsubscribe(); sessions.delete(key); }, { once: true });
         sessions.set(key, entry);
     }
-    entry.contexts.set(ctx.scope.signal, ctx);
     const current = entry;
-    useEffect(() => {
+    // Register before child preview effects read saved attachments, including StrictMode remounts.
+    useLayoutEffect(() => {
         current.contexts.set(ctx.scope.signal, ctx);
         current.sync();
         return () => { if (current.contexts.get(ctx.scope.signal) === ctx) current.contexts.delete(ctx.scope.signal); };
