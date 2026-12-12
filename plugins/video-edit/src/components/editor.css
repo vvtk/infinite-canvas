@@ -75,9 +75,9 @@
 .ve-compact .ve-track-content { padding-top:25px; }
 .ve-compact .ve-track-label { width:52px; }
 .ve-compact .ve-clip-time,.ve-compact .ve-tick { font-size:10px; }
-.ve-text-box { position:absolute; cursor:move; touch-action:none; user-select:none; outline:none; }
+.ve-text-box { position:absolute; cursor:text; touch-action:none; user-select:text; outline:none; }
 .ve-text-box[data-active=true],.ve-text-box:focus-visible { outline:1px solid var(--ve-accent); outline-offset:3px; z-index:1; }
-.ve-text-box>div { pointer-events:none; }
+.ve-text-box>div { pointer-events:auto; }
 .ve-text-box textarea { display:block; pointer-events:auto; width:100%; height:100%; resize:none; outline:none; overflow:hidden; word-break:break-all; white-space:pre-wrap; }
 .ve-text-tools,.ve-volume { z-index:8; padding:5px 8px; color:var(--ve-text); background:var(--ve-surface); border:1px solid var(--ve-line); border-radius:10px; box-shadow:0 4px 18px color-mix(in srgb,var(--ve-text) 12%,transparent); font-size:12px; }
 .ve-text-tools { position:absolute; display:flex; align-items:center; justify-content:safe center; gap:2px; overflow-x:auto; scrollbar-width:thin; }
@@ -85,7 +85,13 @@
 .ve-text-tools .ve-button { padding:5px; }
 .ve-text-tools .ve-family { min-width:88px; justify-content:space-between; }
 .ve-text-tools input,.ve-text-menu input[type=number] { width:60px; flex:none; }
-.ve-text-tools input::-webkit-inner-spin-button { display:none; }
+.ve-text-tools input::-webkit-inner-spin-button,.ve-text-menu input[type=number]::-webkit-inner-spin-button { display:none; }
+.ve-size-trigger { min-width:58px; justify-content:space-between; }
+.ve-size-menu { width:112px; }
+.ve-size-input { width:100%!important; }
+.ve-size-options { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:2px; max-height:180px; overflow:auto; }
+.ve-size-options button { padding:5px 2px; border-radius:5px; cursor:pointer; }
+.ve-size-options button:hover,.ve-size-options button[aria-selected=true] { background:var(--accent); }
 .ve-text-menu { z-index:110; display:grid; gap:4px; padding:8px; width:196px; background:var(--popover); color:var(--popover-foreground); border:1px solid var(--border); border-radius:10px; font-size:13px; box-shadow:0 4px 18px color-mix(in srgb,var(--foreground) 12%,transparent); }
 .ve-text-menu label { display:flex; align-items:center; justify-content:space-between; padding:4px; }
 .ve-text-menu input:not([type=checkbox]) { min-width:0; padding:4px; border:1px solid var(--border); border-radius:5px; }

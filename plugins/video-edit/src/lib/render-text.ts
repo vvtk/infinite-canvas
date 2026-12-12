@@ -2,7 +2,9 @@ import type { TextClip, TextStyle } from "@infinite-canvas/video-runtime/timelin
 
 const families = {
     默认字体: '', 思源黑体: '"思源黑体", "Source Han Sans SC", ', 思源宋体: '"思源宋体", "Source Han Serif SC", "Songti SC", SimSun, ',
-    "HarmonyOS Sans": '"HarmonyOS Sans", "HarmonyOS Sans SC", ', MiSans: 'MiSans, ',
+    "HarmonyOS Sans": '"HarmonyOS Sans", "HarmonyOS Sans SC", ', MiSans: 'MiSans, ', 宋体: 'SimSun, "Songti SC", ', 黑体: 'SimHei, "Heiti SC", ',
+    微软雅黑: '"Microsoft YaHei", ', 苹方: '"PingFang SC", ', "Noto Sans SC": '"Noto Sans SC", ', "Noto Serif SC": '"Noto Serif SC", ',
+    Arial: 'Arial, ', Helvetica: 'Helvetica, ', "Times New Roman": '"Times New Roman", ', "Courier New": '"Courier New", ',
 };
 export const fontStack = (family: TextStyle["fontFamily"]) => `${families[family]}"Microsoft YaHei", "PingFang SC", sans-serif`;
 

@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { useMemo, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { AlignCenter, AlignLeft, AlignRight, Bold, ChevronDown, Italic, Palette, Underline } from "lucide-react";
 import { Popover } from "radix-ui";
 import { fontFamilies, type TextClip, type TextStyle } from "@infinite-canvas/video-runtime/timeline";
@@ -18,10 +18,38 @@ function NumberField({ value, label, list, onSave }: { value: number; label: str
         }} />;
 }
 
+const presetFontSizes = [12, 16, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72, 80, 96, 120];
+
+function SizePicker({ value, onSave }: { value: number; onSave(value: number): void }) {
+    const [open, setOpen] = useState(false);
+    const [draft, setDraft] = useState(String(value));
+    const [custom, setCustom] = useState<number[]>([]);
+    const options = useMemo(() => [...new Set([...presetFontSizes, ...custom, value])].sort((a, b) => a - b), [custom, value]);
+    const commit = (next: number) => {
+        if (!Number.isFinite(next) || next <= 0 || next > 600) return;
+        const normalized = Math.round(next * 100) / 100;
+        if (!presetFontSizes.includes(normalized)) setCustom(current => current.includes(normalized) ? current : [...current, normalized]);
+        setDraft(String(normalized));
+        setOpen(false);
+        if (normalized !== value) onSave(normalized);
+    };
+    return <Popover.Root open={open} onOpenChange={next => { setOpen(next); if (next) setDraft(String(value)); }}>
+        <Popover.Trigger className="ve-button ve-size-trigger" aria-label="字号">{value}<ChevronDown size={12} /></Popover.Trigger>
+        <Popover.Portal><Popover.Content className="ve-text-menu ve-size-menu" sideOffset={8} align="start" onEscapeKeyDown={event => { event.stopPropagation(); setDraft(String(value)); }}>
+            <input className="ve-size-input" aria-label="输入字号" type="number" min={1} max={600} step="any" value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={event => {
+                if (event.key === "Enter") { event.preventDefault(); commit(event.currentTarget.valueAsNumber); }
+                if (event.key === "Escape") { event.preventDefault(); setDraft(String(value)); setOpen(false); }
+            }} />
+            <div className="ve-size-options" role="listbox" aria-label="字号选项">
+                {options.map(size => <Popover.Close key={size} asChild><button type="button" role="option" aria-selected={size === value} onClick={() => commit(size)}>{size}</button></Popover.Close>)}
+            </div>
+        </Popover.Content></Popover.Portal>
+    </Popover.Root>;
+}
+
 function TextTools({ clip, position }: { clip: TextClip; position: CSSProperties }) {
     const { session } = useEditor();
     const { style } = clip;
-    const list = useId();
     const [query, setQuery] = useState("");
     const commit = (patch: Parameters<typeof editText>[2]) => session.commit(editText(session.getSnapshot().timeline, clip.id, patch));
     const change = (style: Partial<TextStyle>) => commit({ style });
@@ -33,8 +61,7 @@ function TextTools({ clip, position }: { clip: TextClip; position: CSSProperties
                 {fontFamilies.filter(name => name.toLowerCase().includes(query.toLowerCase())).map(name => <Popover.Close key={name} style={{ fontFamily: fontStack(name) }} aria-pressed={name === style.fontFamily} onClick={() => change({ fontFamily: name })}>{name}</Popover.Close>)}
             </Popover.Content></Popover.Portal>
         </Popover.Root>
-        <NumberField label="字号" list={list} value={style.fontSize} onSave={fontSize => change({ fontSize })} />
-        <datalist id={list}>{[12, 18, 24, 32, 36, 48, 56, 64, 72, 96, 120].map(size => <option key={size} value={size} />)}</datalist>
+        <SizePicker value={style.fontSize} onSave={fontSize => change({ fontSize })} />
         <div className="ve-divider" />
         {([['bold', '粗体', Bold], ['italic', '斜体', Italic], ['underline', '下划线', Underline]] as const).map(([key, label, Icon]) => <ToolButton key={key} label={label} aria-pressed={style[key]} onClick={() => change({ [key]: !style[key] })}><Icon size={15} /></ToolButton>)}
         <div className="ve-divider" />
@@ -73,13 +100,19 @@ export function PreviewText({ clip, width, height, scale, stageWidth }: { clip: 
         const element = event.currentTarget;
         element.focus({ preventScroll: true });
         select();
-        element.setPointerCapture(event.pointerId);
         const frame = element.parentElement!.getBoundingClientRect();
         let position: typeof drag = null;
+        let dragging = false;
         element.onpointermove = move => {
+            const distance = Math.hypot(move.clientX - event.clientX, move.clientY - event.clientY);
+            if (!dragging && distance < 5) return;
+            if (!dragging) {
+                dragging = true;
+                event.preventDefault();
+                element.setPointerCapture(event.pointerId);
+            }
             const dx = (move.clientX - event.clientX) / frame.width;
             const dy = (move.clientY - event.clientY) / frame.height;
-            if (!dx && !dy && !position) return;
             const x = Math.max(0, Math.min(width - box.boxWidth * box.fit, box.left + dx * width));
             const y = Math.max(0, Math.min(height - box.boxHeight * box.fit, box.top + dy * height));
             position = { x: (x + box.anchor * box.fit) / width, y: (y + box.boxHeight * box.fit / 2) / height };
@@ -88,7 +121,7 @@ export function PreviewText({ clip, width, height, scale, stageWidth }: { clip: 
         element.onpointercancel = element.onpointerup = end => {
             element.onpointermove = element.onpointerup = element.onpointercancel = null;
             setDrag(null);
-            if (position && end.type === "pointerup" && !session.signal.aborted) session.commit(editText(session.getSnapshot().timeline, clip.id, { style: position }));
+            if (dragging && position && end.type === "pointerup" && !session.signal.aborted) session.commit(editText(session.getSnapshot().timeline, clip.id, { style: position }));
         };
     }
     function edit() {

@@ -13,7 +13,10 @@ export type TimelineAsset = {
 
 export type MediaClip = { id: string; assetId: string; in: number; out: number; volume: number; muted: boolean };
 export type AudioClip = MediaClip & { start: number };
-export const fontFamilies = ["默认字体", "思源黑体", "思源宋体", "HarmonyOS Sans", "MiSans"] as const;
+export const fontFamilies = [
+    "默认字体", "思源黑体", "思源宋体", "HarmonyOS Sans", "MiSans", "宋体", "黑体", "微软雅黑", "苹方",
+    "Noto Sans SC", "Noto Serif SC", "Arial", "Helvetica", "Times New Roman", "Courier New",
+] as const;
 export type TextStyle = {
     fontFamily: typeof fontFamilies[number]; bold: boolean; italic: boolean; underline: boolean;
     x: number; y: number; fontSize: number; color: string; stroke: string; strokeWidth: number; align: "left" | "center" | "right";
