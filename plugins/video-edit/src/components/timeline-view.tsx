@@ -59,7 +59,7 @@ export function TimelineTools({ onExport, onLibrary }: { onExport?: () => void; 
                 {formatTime(transport.time)} / {formatTime(timelineDuration(timeline))}
             </div>
             <div className="ve-actions" style={{ marginLeft: "auto" }}>
-                <ToolButton label="导出时间线" disabled={!onExport || transport.busy} onClick={onExport}><Download size={16} /></ToolButton>
+                <ToolButton label="导出时间线" disabled={transport.busy || !timelineDuration(timeline)} onClick={() => { if (onExport) onExport(); else { session.setTransport({ playing: false, exportOpen: true }); editor.ctx.openPanel(); } }}><Download size={16} /></ToolButton>
                 <button className="ve-button" onClick={() => { session.setTransport({ playing: false }); editor.ctx.openPanel(); }}><Maximize2 size={15} />全屏编辑</button>
             </div>
         </> : <div className="ve-zoom">
@@ -133,6 +133,7 @@ function ClipView({ clip, start, zoom, view, text }: { clip: MediaClip | TextCli
 export function TimelineView({ height, onResize, onExport, onLibrary }: { height?: number; onResize?(event: React.PointerEvent): void; onExport?: () => void; onLibrary?: () => void }) {
     const { timeline, session, compact } = useEditor();
     const zoomState = useTransport(value => value.zoom);
+    const busy = useTransport(value => value.busy);
     const zoom = compact ? 32 : zoomState;
     const duration = timelineDuration(timeline);
     const viewport = useRef<HTMLDivElement>(null);
@@ -163,12 +164,12 @@ export function TimelineView({ height, onResize, onExport, onLibrary }: { height
                     {ticks.map(time => <span key={time} className="ve-tick" style={{ left: time * zoom }}>{time < 1 && time > 0 ? time.toFixed(2) : formatTime(time)}</span>)}
                 </div>
                 <div className="ve-track" role="listbox" aria-label="视频轨道">
-                    <div className="ve-track-label"><ToolButton label={timeline.visual.length && timeline.visual.every(clip => clip.muted) ? "开启主轨声音" : "静音主轨"} onClick={() => session.commit({ ...timeline, visual: timeline.visual.map(clip => ({ ...clip, muted: !timeline.visual.every(item => item.muted) })) })}>{timeline.visual.length && timeline.visual.every(clip => clip.muted) ? <VolumeX size={16} /> : <Volume2 size={16} />}</ToolButton></div>
+                    <div className="ve-track-label"><ToolButton disabled={busy} label={timeline.visual.length && timeline.visual.every(clip => clip.muted) ? "开启主轨声音" : "静音主轨"} onClick={() => session.commit({ ...timeline, visual: timeline.visual.map(clip => ({ ...clip, muted: !timeline.visual.every(item => item.muted) })) })}>{timeline.visual.length && timeline.visual.every(clip => clip.muted) ? <VolumeX size={16} /> : <Volume2 size={16} />}</ToolButton></div>
                     {visuals.filter(item => visible(item.start, item.end - item.start)).map(item => <ClipView key={item.clip.id} clip={item.clip} start={item.start} zoom={zoom} view={view} />)}
                     <AddMedia left={52 + (visuals.at(-1)?.end ?? 0) * zoom} />
                 </div>
                 {timeline.audio.map(clip => <div className="ve-track" key={clip.id} role="listbox" aria-label="音频轨道">
-                    <div className="ve-track-label"><ToolButton label={clip.muted ? "开启音轨声音" : "静音音轨"} onClick={() => session.commit({ ...timeline, audio: timeline.audio.map(item => item.id === clip.id ? { ...item, muted: !item.muted } : item) })}>{clip.muted ? <VolumeX size={16} /> : <Volume2 size={16} />}</ToolButton></div>
+                    <div className="ve-track-label"><ToolButton disabled={busy} label={clip.muted ? "开启音轨声音" : "静音音轨"} onClick={() => session.commit({ ...timeline, audio: timeline.audio.map(item => item.id === clip.id ? { ...item, muted: !item.muted } : item) })}>{clip.muted ? <VolumeX size={16} /> : <Volume2 size={16} />}</ToolButton></div>
                     {visible(clip.start, clipDuration(clip)) && <ClipView clip={clip} start={clip.start} zoom={zoom} view={view} />}
                 </div>)}
                 {timeline.text.map(clip => <div className="ve-track" key={clip.id} role="listbox" aria-label={clip.subtitle ? "字幕轨道" : "文本轨道"} style={{ height: compact ? 36 : 32 }}>

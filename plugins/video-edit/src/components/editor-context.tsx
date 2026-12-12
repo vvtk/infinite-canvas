@@ -12,6 +12,7 @@ type EditorState = ReturnType<typeof useTimeline> & {
     compact: boolean;
     error: string;
     report(reason: unknown): void;
+    clearError(): void;
     addFile(file: File): Promise<void>;
     addSource(source: CanvasAsset): Promise<void>;
     append(asset: TimelineAsset): void;
@@ -53,7 +54,7 @@ export function EditorProvider({ ctx, compact = false, children }: { ctx: Canvas
         "--ve-text": theme.node.text, "--ve-muted": theme.node.muted, "--ve-line": theme.node.stroke,
         "--ve-hover": theme.toolbar.itemHover, "--ve-accent": theme.node.activeStroke,
     } as CSSProperties;
-    return <EditorContext.Provider value={{ ...entry, ctx, compact, error: error || entry.error, report, addFile, addSource, append }}>
+    return <EditorContext.Provider value={{ ...entry, ctx, compact, error: error || entry.error, report, clearError: () => setError(""), addFile, addSource, append }}>
         <div className={`ve-editor ${compact ? "ve-compact" : "ve-full"}`} style={style} data-canvas-shortcuts-ignore data-canvas-no-zoom
             onPointerDown={event => { if (!compact || (event.target as HTMLElement).closest("button,input,select,textarea,[role=slider],.ve-scroll,[role=separator],.ve-preview")) event.stopPropagation(); }}
             onMouseDown={event => { if (!compact || (event.target as HTMLElement).closest("button,input,select,textarea,[role=slider],.ve-scroll,[role=separator],.ve-preview")) event.stopPropagation(); }}
@@ -65,7 +66,7 @@ export function EditorProvider({ ctx, compact = false, children }: { ctx: Canvas
                 const timeline = entry.session.getSnapshot().timeline;
                 if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") { event.preventDefault(); if (event.shiftKey) entry.session.redo(); else entry.session.undo(); }
                 else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "y") { event.preventDefault(); entry.session.redo(); }
-                else if (event.key === " ") { event.preventDefault(); togglePlayback({ ...entry, ctx } as EditorState); }
+                else if (event.key === " ") { event.preventDefault(); togglePlayback({ session: entry.session, ctx }); }
                 else if ((event.key === "Delete" || event.key === "Backspace") && state.selected) { event.preventDefault(); entry.session.commit(removeClip(timeline, state.selected)); }
                 else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "b" && state.selected) { event.preventDefault(); entry.session.commit(splitClip(timeline, state.selected, state.time)); }
                 else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
@@ -115,7 +116,7 @@ export function useAssetUrl(asset: TimelineAsset | undefined) {
     return url;
 }
 
-export function togglePlayback(editor: EditorState) {
+export function togglePlayback(editor: Pick<EditorState, "session" | "ctx">) {
     const transport = editor.session.getTransport();
     const duration = timelineDuration(editor.session.getSnapshot().timeline);
     if (!duration || transport.busy) return;

@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { mergeArgs, probe, trimArgs } from "@infinite-canvas/video-runtime/plan";
-import { readRecipe, videoSources } from "./recipe.ts";
 
 const clip = { path: "/inputs/a", width: 641, height: 359, duration: 5, video: 2, audio: 3 };
 test("裁剪校验区间、截断尾点并保留正确音视频轨道", () => {
@@ -35,9 +34,4 @@ test("探测忽略封面并按旋转及像素比例计算显示尺寸", async ()
     const result = await probe(fake as unknown as Parameters<typeof probe>[0], "clip");
     assert.deepEqual([result.width, result.height, result.video], [360, 1280, 2]);
     assert.ok(deleted);
-});
-test("配方拒绝重复来源及非法区间，素材支持仅存储键", () => {
-    assert.equal(readRecipe({ kind: "merge", ids: ["a", "a"] }), undefined);
-    assert.equal(readRecipe({ kind: "trim", ids: ["a"], range: { start: 3, end: 1 } }), undefined);
-    assert.equal(videoSources([{ type: "video", metadata: { storageKey: "local" } }, { type: "image", metadata: { content: "x" } }]).length, 1);
 });

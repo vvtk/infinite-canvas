@@ -13,7 +13,8 @@ function AssetCard({ asset, source }: { asset?: TimelineAsset; source?: CanvasAs
     const busy = useTransport(value => value.busy);
     const kind = asset?.kind ?? source!.kind;
     const name = asset?.name ?? source!.name;
-    const added = editor.timeline.assets.some(item => source ? item.sourceId === source.id : item.id === asset?.id);
+    const used = new Set([...editor.timeline.visual, ...editor.timeline.audio].map(clip => clip.assetId));
+    const added = editor.timeline.assets.some(item => used.has(item.id) && (source ? item.sourceId === source.id : item.id === asset?.id));
     useEffect(() => {
         const controller = new AbortController();
         const signal = AbortSignal.any([controller.signal, editor.ctx.scope.signal]);
@@ -34,7 +35,7 @@ function AssetCard({ asset, source }: { asset?: TimelineAsset; source?: CanvasAs
     }}>
         {url && kind === "image" ? <img src={url} alt={name} /> : url && kind === "video" ? <video src={url} muted playsInline preload="metadata" /> : <span className="ve-kind"><Icon size={28} /></span>}
         {added && <span className="ve-badge">已添加</span>}
-        {pending ? <span className="ve-duration">读取中…</span> : asset && kind !== "image" ? <span className="ve-duration">{formatTime(asset.duration)}</span> : null}
+        {pending ? <span className="ve-duration">读取中…</span> : kind !== "image" && (asset?.duration ?? source?.duration) ? <span className="ve-duration">{formatTime((asset?.duration ?? source?.duration)!)}</span> : null}
     </button>;
 }
 

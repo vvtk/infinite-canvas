@@ -2,7 +2,7 @@ import { timelineDuration, type Timeline } from "@infinite-canvas/video-runtime/
 
 type Save = (timeline: Timeline, files: ReadonlyMap<string, Blob>) => Promise<void>;
 export type SessionSnapshot = { timeline: Timeline; saving: boolean; dirty: boolean; error: string; canUndo: boolean; canRedo: boolean };
-export type Transport = { time: number; playing: boolean; owner: string; selected: string | null; muted: boolean; volume: number; zoom: number; snap: boolean; busy: boolean };
+export type Transport = { time: number; playing: boolean; owner: string; selected: string | null; muted: boolean; volume: number; zoom: number; snap: boolean; busy: boolean; exportOpen: boolean; phase: string };
 
 // One ordered save queue for both node and editor; failed drafts remain editable and retryable.
 export class TimelineSession {
@@ -13,8 +13,9 @@ export class TimelineSession {
     private revision = 0;
     private persisted = 0;
     readonly files = new Map<string, Blob>();
+    exportJob: AbortController | null = null;
     private snapshot: SessionSnapshot;
-    private transport: Transport = { time: 0, playing: false, owner: "", selected: null, muted: false, volume: 1, zoom: 132, snap: true, busy: false };
+    private transport: Transport = { time: 0, playing: false, owner: "", selected: null, muted: false, volume: 1, zoom: 132, snap: true, busy: false, exportOpen: false, phase: "" };
     private transportListeners = new Set<() => void>();
     private save: Save;
     readonly signal: AbortSignal;
@@ -23,7 +24,7 @@ export class TimelineSession {
         this.save = save;
         this.signal = signal;
         this.snapshot = { timeline, saving: false, dirty: false, error, canUndo: false, canRedo: false };
-        signal.addEventListener("abort", () => { this.files.clear(); this.listeners.clear(); this.transportListeners.clear(); }, { once: true });
+        signal.addEventListener("abort", () => { this.exportJob?.abort(); this.files.clear(); this.listeners.clear(); this.transportListeners.clear(); }, { once: true });
     }
 
     getSnapshot = () => this.snapshot;

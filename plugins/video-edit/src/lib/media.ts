@@ -2,7 +2,7 @@ import type { CanvasNodeContext, ReadonlyCanvasNode } from "@infinite-canvas/plu
 import type { TimelineAsset } from "@infinite-canvas/video-runtime/timeline";
 import { newId } from "./timeline.ts";
 
-export type CanvasAsset = { id: string; name: string; kind: TimelineAsset["kind"]; storageKey?: string; url?: string };
+export type CanvasAsset = { id: string; name: string; kind: TimelineAsset["kind"]; storageKey?: string; url?: string; duration?: number };
 
 export function canvasAssets(nodes: readonly ReadonlyCanvasNode[]): CanvasAsset[] {
     return nodes.flatMap(node => {
@@ -10,8 +10,8 @@ export function canvasAssets(nodes: readonly ReadonlyCanvasNode[]): CanvasAsset[
         const metadata = node.metadata;
         const kind = node.type;
         const results = kind === "image" ? metadata?.images : metadata?.mediaResults;
-        if (results?.length) return results.filter(item => item.storageKey || item.content).map((item, index) => ({ id: `${node.id}:${item.id}`, name: `${node.title || "素材"}${results.length > 1 ? ` ${index + 1}` : ""}`, kind, storageKey: item.storageKey, url: item.content }));
-        return metadata?.storageKey || metadata?.content ? [{ id: node.id, name: node.title || "素材", kind, storageKey: metadata.storageKey, url: metadata.content }] : [];
+        if (results?.length) return results.filter(item => item.storageKey || item.content).map((item, index) => ({ id: `${node.id}:${item.id}`, name: `${node.title || "素材"}${results.length > 1 ? ` ${index + 1}` : ""}`, kind, storageKey: item.storageKey, url: item.content, duration: "durationMs" in item && typeof item.durationMs === "number" ? item.durationMs / 1000 : undefined }));
+        return metadata?.storageKey || metadata?.content ? [{ id: node.id, name: node.title || "素材", kind, storageKey: metadata.storageKey, url: metadata.content, duration: metadata.durationMs === undefined ? undefined : metadata.durationMs / 1000 }] : [];
     });
 }
 

@@ -78,7 +78,7 @@
 .ve-trim-handle:first-of-type { left:0; }
 .ve-trim-handle:last-of-type { right:0; }
 .ve-clip[aria-selected=true] .ve-trim-handle { background:var(--ve-accent); opacity:.5; }
-.ve-dialog { position:absolute; z-index:10; top:54px; right:16px; width:300px; padding:18px; background:var(--ve-surface); border:1px solid var(--ve-line); border-radius:12px; box-shadow:0 8px 32px color-mix(in srgb,var(--ve-bg) 55%,transparent); }
-.ve-dialog h3 { margin:0 0 16px; font-size:15px; }
-.ve-dialog label { display:grid; gap:5px; margin-bottom:12px; font-size:12px; }
+.ve-export-dialog { z-index:10; width:300px; padding:18px; background:var(--ve-surface); color:var(--ve-text); border:1px solid var(--ve-line); border-radius:12px; box-shadow:0 8px 32px color-mix(in srgb,var(--ve-bg) 55%,transparent); }
+.ve-export-dialog h3 { margin:0 0 16px; font-size:15px; }
+.ve-export-dialog label { display:grid; gap:5px; margin-bottom:12px; font-size:12px; }
 @media(max-width:700px) { .ve-library { padding:10px; } .ve-filter { gap:8px; } .ve-tools { gap:0; padding:0 5px; } .ve-zoom { gap:2px; } .ve-zoom input { width:50px!important; } .ve-preview-options { gap:0; right:4px; } .ve-preview-controls { justify-content:flex-start; padding-left:12px; } }

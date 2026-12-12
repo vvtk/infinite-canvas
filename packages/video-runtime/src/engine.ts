@@ -2,10 +2,19 @@ import { FFmpeg, FFFSType } from "@ffmpeg/ffmpeg";
 import { encoder, mergeArgs, probe, trimArgs, type VideoEdit } from "./plan.ts";
 import { createVideoEncoderAssets, type EncoderAssets } from "./encoder-assets.ts";
 
-// One worker per export: terminating it also releases the mounted inputs and WASM filesystem.
 export async function editCanvasVideo(edit: VideoEdit, signal: AbortSignal, onPhase: (phase: "loading" | "encoding") => void, sourcesConfig: EncoderAssets): Promise<Blob> {
     const sources = edit.kind === "trim" ? [edit.source] : edit.sources;
     if (!sources.length || sources.some((source) => !source.size) || (edit.kind === "merge" && sources.length < 2)) throw new Error("Video inputs are missing");
+    return encodeCanvasVideo(sources, signal, onPhase, sourcesConfig, async (ffmpeg, paths) => {
+        const clips: Awaited<ReturnType<typeof probe>>[] = [];
+        for (const path of paths) clips.push(await probe(ffmpeg, path));
+        return edit.kind === "trim" ? trimArgs(clips[0], edit.start, edit.end) : mergeArgs(clips);
+    });
+}
+
+// One worker per export; both simple edits and timelines share its lifetime and asset cleanup.
+export async function encodeCanvasVideo(sources: Blob[], signal: AbortSignal, onPhase: (phase: "loading" | "encoding") => void, sourcesConfig: Parameters<typeof createVideoEncoderAssets>[0], plan: (ffmpeg: FFmpeg, paths: string[]) => Promise<string[]>): Promise<Blob> {
+    if (!sources.length || sources.some(source => !source.size)) throw new Error("Video inputs are missing");
     signal.throwIfAborted();
     const ffmpeg = new FFmpeg();
     let assets: Awaited<ReturnType<typeof createVideoEncoderAssets>> | undefined;
@@ -19,12 +28,11 @@ export async function editCanvasVideo(edit: VideoEdit, signal: AbortSignal, onPh
         signal.throwIfAborted();
         await ffmpeg.load(assets.config, { signal });
         signal.throwIfAborted();
-        const blobs = sources.map((data, i) => ({ name: `clip-${i}`, data }));
+        const blobs = sources.map((data, i) => ({ name: `clip-${i}${data.type === "image/png" ? ".png" : ""}`, data }));
         await ffmpeg.createDir("/inputs");
         if (!await ffmpeg.mount(FFFSType.WORKERFS, { blobs }, "/inputs")) throw new Error("Cannot mount the video files");
-        const clips: Awaited<ReturnType<typeof probe>>[] = [];
-        for (const { name } of blobs) clips.push(await probe(ffmpeg, `/inputs/${name}`));
-        const args = edit.kind === "trim" ? trimArgs(clips[0], edit.start, edit.end) : mergeArgs(clips);
+        const args = await plan(ffmpeg, blobs.map(({ name }) => `/inputs/${name}`));
+        signal.throwIfAborted();
         onPhase("encoding");
         const result = await ffmpeg.exec([...args, ...encoder, "output.mp4"]);
         signal.throwIfAborted();
