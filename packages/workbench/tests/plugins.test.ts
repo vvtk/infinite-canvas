@@ -809,7 +809,9 @@ test("插件 Agent 按模型开关注册联网搜索，并在搜索失败后继�
     assert.ok(receivedError);
 });
 
-test("Web 官方源按 Gitee 快照直装，损坏或超大包不回源、不覆盖已停用插件", async (t) => {
+test("Web 官方目录优先直读 Gitee Raw，跨域受限时复用 Git 快照，损坏或超大包保留原安装", async (t) => {
+    const raw = "https://raw.giteeusercontent.com/vvtk/LLMRoam_canvas_plugin_storage/raw/main/index.json";
+    let blocked = false;
     const api = "https://gitee.com/api/v5/repos/vvtk/llmroam_canvas_plugin_storage/git/";
     const tar = gzipSync(await packTar(Object.entries({ "package/package.json": JSON.stringify(pkg), "package/dist/client.js": "export default {};" }).map(([name, body]) => ({ header: { name, size: Buffer.byteLength(body), type: "file" }, body }))));
     const integrity = `sha512-${createHash("sha512").update(tar).digest("base64")}`;
@@ -819,21 +821,31 @@ test("Web 官方源按 Gitee 快照直装，损坏或超大包不回源、不覆
     t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
         calls.push(url);
         assert.equal(init.credentials, "omit");
+        if (url === raw) {
+            assert.equal(init.referrerPolicy, "no-referrer");
+            if (blocked) throw new TypeError("Failed to fetch");
+            return new Response(index);
+        }
         if (url === `${api}trees/main?recursive=1`) return Response.json({ tree });
         const i = tree.findIndex(file => url === `${api}blobs/${file.sha}`);
         assert.notEqual(i, -1);
         return Response.json({ sha: tree[i].sha, encoding: "base64", content: [index, tar][i].toString("base64") });
     });
-    assert.equal((await adapter.config()).registry, DEFAULT_PLUGIN_REGISTRY);
+    assert.equal((await adapter.config()).registry, raw);
+    await adapter.configure({ registry: DEFAULT_PLUGIN_REGISTRY });
+    assert.equal((await adapter.index()).plugins[0].name, pkg.name);
+    assert.deepEqual(calls.splice(0), [raw]);
     const request = { name: pkg.name, version: "latest", host: "1.0.34" };
     await adapter.install(request);
-    assert.deepEqual(calls, [`${api}trees/main?recursive=1`, ...tree.map(file => `${api}blobs/${file.sha}`)]);
+    assert.deepEqual(calls.splice(0), [raw, `${api}trees/main?recursive=1`, `${api}blobs/${tree[1].sha}`]);
+    blocked = true;
     await adapter.enable("test", false);
     tar[0] ^= 1;
     await assert.rejects(adapter.install(request), { code: "PLUGIN_INVALID" });
+    assert.deepEqual(calls.splice(0), [raw, `${api}trees/main?recursive=1`, ...tree.map(file => `${api}blobs/${file.sha}`)]);
     tree[1].size = PLUGIN_PACKAGE_MAX_BYTES + 1;
     await assert.rejects(adapter.install(request), { code: "PLUGIN_PACKAGE_TOO_LARGE" });
-    assert.equal(calls.length, 8);
+    assert.deepEqual(calls, [raw, `${api}trees/main?recursive=1`, `${api}blobs/${tree[0].sha}`]);
     assert.equal((await adapter.list()).find(item => item.package.name === pkg.name)?.enabled, false);
     await adapter.remove("test");
 });

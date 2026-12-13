@@ -476,7 +476,7 @@ export const tips = defineExtensionPoint<{ text: string }>({ id: "example:tips",
 
 [分发仓库](https://gitee.com/vvtk/llmroam_canvas_plugin_storage)只保存 `index.json`、版本化安装包和图标。命令按运行清单打包，排除开发源码、构建脚本、源码映射和开发依赖。目录记录 SHA-512、插件 API 与宿主版本范围。默认兼容当前宿主主版本，依赖新宿主能力时在插件 `package.json` 中通过 `pluginHost` 指明实际范围，例如 `>=1.0.33 <2.0.0`。
 
-Web 通过 Gitee Git Trees API 获取 `main` 文件清单，按同一快照的 Blob SHA 直接下载目录和安装包，解码后校验 SHA-512。图标直接使用 Gitee Raw。自定义源继续使用标准 `index.json` 和安装包地址。
+Web 优先直接读取 [Gitee Raw 目录](https://raw.giteeusercontent.com/vvtk/LLMRoam_canvas_plugin_storage/raw/main/index.json)，跨域或网络请求受阻时通过 Gitee Git Trees 和 Blobs API 读取目录。安装包通过 Gitee Git API 下载，解码后校验 SHA-512。图标直接使用 Gitee Raw。自定义源继续使用标准 `index.json` 和安装包地址。
 
 一次发布将新包和索引一起提交，保留全部历史版本，推送后重新克隆校验。源码变更但版本未提高时先提交新版本号再发布。推送成功后若回读失败，先核对分发仓 `main` 的提交和目录，禁止覆盖同版本或强推。插件单独发版无需推送、打标签或构建主程序镜像。
 
