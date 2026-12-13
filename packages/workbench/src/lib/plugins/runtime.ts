@@ -123,6 +123,9 @@ export function setPluginCanvas(canvas: WorkbenchCanvasSession | null) {
         releaseCanvas = () => { for (const unsubscribe of listeners) unsubscribe(); };
     } else releaseCanvas = undefined;
     usePluginStore.setState((state) => ({ canvasRevision: state.canvasRevision + 1 }));
+    if (canvas) return () => {
+        if (currentCanvas === canvas) setPluginCanvas(null);
+    };
 }
 
 export function notifyPluginCanvas() {

@@ -195,10 +195,10 @@ async function projectDataFixture(t: TestContext) {
         const session = new CanvasSession({ project: useCanvasStore.getState().openProject(projectId)!, store: useCanvasStore.getState() });
         const view = new PluginScope();
         sessions.push(session); views.push(view);
-        setPluginCanvas(session);
+        const unbind = setPluginCanvas(session)!;
         const binding: ScopeBinding = { ...workspaceBinding, kind: "view", viewId: "scene-data:panel", projectId, signal: AbortSignal.any([session.signal, view.signal]) };
         const ctx = getPluginContributions(points.pages, binding, view).find(({ entry }) => entry.pluginId === owner)!.ctx;
-        return { ctx, view, session };
+        return { ctx, view, session, unbind };
     }
     return { storage, files, foreign, foreignFiles, first, second, load, open, owner, useCanvasStore, createCanvasStore, beforeClose };
 }
@@ -220,6 +220,8 @@ test("同项目重开时旧视图与尚未使用的会话能力仍只认原会�
     const api = workspace.capabilities.get(points.canvasSession, oldScope)!;
     const oldViewApi = original.ctx.capabilities.get(points.canvasSession, original.ctx.scope)!;
     const reopened = open(first);
+    original.unbind();
+    assert.equal(reopened.ctx.canvas().projectId, first);
     const before = reopened.session.getSnapshot(), originalBefore = original.session.getSnapshot();
     const ops = [{ type: "add_node" as const, node: { id: "late", type: "text", title: "旧编辑", position: { x: 0, y: 0 }, width: 100, height: 100, metadata: {} } }];
     assert.equal(original.session.signal.aborted, false);

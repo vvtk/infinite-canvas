@@ -5,7 +5,6 @@ import { usePluginViewScope } from "@workbench/hooks/use-plugin-view-scope";
 import { canvasNeighbors } from "@workbench/lib/canvas/graph-index";
 import { buildNodeContext } from "@workbench/lib/canvas/plugin-node-context";
 import { getNodeDefinition, getNodePluginId, resolveNodeTools } from "@workbench/lib/canvas/node-registry";
-import { setPluginCanvas } from "@workbench/lib/plugins/runtime";
 import { isGenerationPanelPinned } from "@workbench/lib/canvas/canvas-generation-placement";
 import { useCanvasPreferencesStore } from "@workbench/stores/use-canvas-preferences-store";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
@@ -70,10 +69,6 @@ export function usePluginHost({ session, nodesById, onMinimizeInline, theme, dia
         openPanel: (nodeId) => { session.signal.throwIfAborted(); setDialogNodeId(nodeId); },
         closePanel: (nodeId) => setDialogNodeId((current) => current === nodeId ? null : current),
     }), [session, setDialogNodeId, isGenerating, expandedNodeIds, setExpandedNodeIds]);
-    useLayoutEffect(() => {
-        setPluginCanvas(session);
-        return () => setPluginCanvas(null);
-    }, [session]);
     const inline = useMemo(() => createInlineNodeSessions(session.signal), [session]);
     const records = useSyncExternalStore(inline.subscribe, inline.getSnapshot);
     const foreground = dialogPanel && nodesById.get(dialogPanel.nodeId);

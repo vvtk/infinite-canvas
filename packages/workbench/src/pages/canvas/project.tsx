@@ -8,6 +8,8 @@ import { CANVAS_ASSET_DRAG_TYPE, parseCanvasAssetDrag, resolveCanvasAssetDrag } 
 import { models } from "@workbench/services/api/models/runtime";
 import { registerCloudCanvasSession } from "@workbench/features/cloud-data/apply-lifecycle";
 import { PluginPanels } from "@workbench/components/plugins/plugin-contributions";
+import { pluginProjectBinding, setPluginCanvas } from "@workbench/lib/plugins/runtime";
+import { usePluginStore } from "@workbench/stores/use-plugin-store";
 import { getPluginErrorMessage, PluginError } from "@infinite-canvas/shared/plugins";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type SetStateAction } from "react";
 import type { DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
@@ -167,7 +169,12 @@ export default function CanvasPage() {
 
 export function CanvasSessionView({ project, session, fitRequest }: { project: CanvasProject; session: CanvasSession; fitRequest?: number }) {
     const snapshot = useSyncExternalStore(session.subscribeView, session.getViewSnapshot);
-    return snapshot ? <InfiniteCanvasPage project={project} session={session} snapshot={snapshot} fitRequest={fitRequest} /> : <CanvasRefreshShell />;
+    // 已保存的插件节点会在首次渲染时同步读取当前画布。
+    const bound = usePluginStore(() => pluginProjectBinding?.signal === session.signal);
+    useLayoutEffect(() => {
+        if (!session.signal.aborted) return setPluginCanvas(session);
+    }, [session]);
+    return snapshot && bound ? <InfiniteCanvasPage project={project} session={session} snapshot={snapshot} fitRequest={fitRequest} /> : <CanvasRefreshShell />;
 }
 
 function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { project: CanvasProject; session: CanvasSession; snapshot: CanvasSessionSnapshot; fitRequest?: number }) {
