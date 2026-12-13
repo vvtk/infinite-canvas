@@ -12,7 +12,7 @@ import { ExportControl } from "./export-control";
 function Workspace({ onClose }: { onClose(): void }) {
     const editor = useEditor();
     const { session } = editor;
-    const phase = useTransport(value => value.exportOpen ? "" : value.phase);
+    const phase = useTransport(value => value.exportOpen || value.busy ? "" : value.phase);
     const requested = useTransport(value => value.libraryRequested);
     const root = useRef<HTMLDivElement>(null);
     const [libraryWidth, setLibraryWidth] = useState(360);
