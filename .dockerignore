@@ -17,3 +17,5 @@ output
 *.log
 .env*
 !.env.example
+packages/workbench/public/plugins
+artifacts

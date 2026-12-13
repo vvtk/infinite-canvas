@@ -33,9 +33,9 @@ export function createBrowserPlugins(): PluginAdapter {
             }
         }
     };
-    const bundledRegistry = import.meta.env?.VITE_PLUGIN_REGISTRY_PATH ?? (import.meta.env?.DEV ? "/__official-plugins/index.json" : undefined);
+    const defaultPath = import.meta.env?.VITE_PLUGIN_REGISTRY_PATH || "/__official-plugins/index.json";
     const config = async () => (await collection.getItem<PluginRegistryConfig>("config")) ?? {
-        registry: bundledRegistry ? new URL(bundledRegistry, window.location.origin).href : DEFAULT_PLUGIN_REGISTRY,
+        registry: typeof window === "undefined" ? DEFAULT_PLUGIN_REGISTRY : new URL(defaultPath, window.location.origin).href,
     };
     const fetchResource = async (url: string, signal?: AbortSignal) => {
         const sameOrigin = typeof window !== "undefined" && new URL(url).origin === window.location.origin;
