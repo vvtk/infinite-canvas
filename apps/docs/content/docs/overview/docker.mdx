@@ -9,6 +9,8 @@ Docker Web 镜像默认开启云端模式。要使用登录和云同步，请按
 
 > v1 使用新的浏览器存储。云 Web 用户可以登录后打开「个人中心 → 数据管理」，预览并确认导入同源的旧工作区。更换域名或端口前请先备份旧版数据，浏览器会隔离不同源的存储。
 
+Docker Web 构建时将正式插件及目录打入镜像。浏览器从同源 `/__official-plugins/index.json` 读取静态目录。
+
 ## 使用发布镜像
 
 ```bash
@@ -22,20 +24,6 @@ docker compose up -d
 ```text
 http://localhost:3000
 ```
-
-## 插件目录一次性接入
-
-Web 使用同源 `/__official-plugins/index.json`。`plugin-registry` 服务在请求目录时通过 Git 同步[公开分发仓库](https://gitee.com/vvtk/llmroam_canvas_plugin_storage)，校验安装包和图标后切换版本。缓存卷 `plugin-cache` 保留上次成功的目录。同步失败时有缓存就返回旧目录及 `X-Plugin-Registry-Stale: 1`，首次同步失败返回 503。首次访问需要下载仓库中的插件包。
-
-已有镜像可保留原版本和站点配置。将本仓的 `scripts/plugin-registry.mjs`、Compose 中的 `plugin-registry` 服务和 `plugin-cache` 卷加入部署目录，保留原来的端口、环境变量和持久卷。将新 `nginx.conf` 的 `/__official-plugins/` 代理段合并到现有配置，确保 Web 与分发服务在同一个 Docker 网络。云 Web 使用 `server/nginx.cloud.conf`，保留已有 `/api/` 代理。标准 Compose 配置已包含这些改动。
-
-```bash
-docker compose pull plugin-registry
-docker compose up -d --no-build --pull never plugin-registry app
-curl -f http://localhost:3000/__official-plugins/index.json
-```
-
-云 Web 使用现有 Compose 项目名和文件，将 `app` 替换为 `web`，只更新分发服务与 Web。已有部署若仅调整了挂载文件，记得重载 Nginx 配置。确认目录是 JSON 且从同源路径能下载 `.tgz`。之后只需发布插件，用户重新打开插件安装页即可获取新目录。旧镜像保留原有界面，新增的刷新按钮随主程序升级提供。仅运行单个静态容器时需另配同源服务或可跨域访问的自定义下载源。
 
 ## 本地构建镜像
 

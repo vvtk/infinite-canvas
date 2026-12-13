@@ -826,9 +826,6 @@ test("浏览器从 npm 解析版本、验证包与完整性；失败保留原安
     assert.equal(await adapter.asset("test", "1.0.0", "readme"), guide);
     assert.equal(await adapter.asset("test", "1.0.0", "icon"), `data:image/svg+xml;base64,${Buffer.from(icon).toString("base64")}`);
     await assert.rejects(adapter.asset("test", "2.0.0", "readme"));
-    await adapter.configure({ registry: "https://second.example/index.json" });
-    const updated = await adapter.install({ name: pkg.name, version: "latest", host: "1.0.0" });
-    assert.equal(updated.registry, "https://second.example/index.json");
     integrity = "sha512-invalid";
     await assert.rejects(adapter.install({ name: pkg.name, version: "latest", host: "1.0.0" }));
     assert.equal((await adapter.list()).find((item) => item.package.name === pkg.name)?.package.version, "1.0.0");

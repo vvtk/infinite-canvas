@@ -1,11 +1,4 @@
 services:
-  plugin-registry:
-    image: node:24-bookworm
-    command: ["node", "/plugin-registry.mjs"]
-    volumes:
-      - ./scripts/plugin-registry.mjs:/plugin-registry.mjs:ro
-      - plugin-cache:/cache
-    restart: unless-stopped
   web:
     build:
       context: .
@@ -14,7 +7,7 @@ services:
     environment:
       CANVAS_CLOUD_ENABLED: '1'
     volumes: ["./server/nginx.cloud.conf:/etc/nginx/conf.d/default.conf:ro"]
-    depends_on: [api, plugin-registry]
+    depends_on: [api]
     restart: unless-stopped
   api:
     build:
@@ -52,6 +45,5 @@ services:
     volumes: ["canvas-media:/data"]
     restart: unless-stopped
 volumes:
-  plugin-cache:
   canvas-postgres:
   canvas-media:

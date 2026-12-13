@@ -461,22 +461,9 @@ export const tips = defineExtensionPoint<{ text: string }>({ id: "example:tips",
 | npm | 发布到 npm 后，用户在 CLI 运行 `infinite-canvas plugin add <包名>@<版本>` |
 | 软件源 | 自建插件源：静态目录根部放 `index.json`，列出插件、各版本的包路径、校验值、适用软件版本 `host` 与插件 API 版本 `pluginApi`；用户在「设置 → 插件 → 下载源设置」或 `infinite-canvas plugin registry <地址>` 中填写 |
 
-安装时不执行包的生命周期脚本。CLI 将插件解压到工作区 `plugins/<插件id>/`，纯 Web 使用浏览器存储。
+在主仓库执行 `pnpm plugins:sync` 可将已提交的 `plugins/` 同步到 [Gitee 源码仓库](https://gitee.com/vvtk/llmroam_canvas_plugin)。此命令不发布安装包。Docker Web 使用随镜像打包的同源静态目录。
 
-### 官方插件独立发布
-
-在主仓 `plugins/` 开发，修改插件后提升 `package.json` 的 `version` 并提交。两个 Gitee 仓库使用独立的 `main` 分支。准备好工作区依赖、Git、tar 和两个仓库的写权限。CAD 使用本地引擎缓存，缺失时需要本地 Docker 构建 `cadcraft-engine` 目标。
-
-| 主仓根目录命令 | 效果 |
-| --- | --- |
-| `pnpm plugins:sync` | 只向[源码仓库](https://gitee.com/vvtk/llmroam_canvas_plugin)同步已提交的全部工作台插件及模板 |
-| `pnpm plugins:publish` | 同步源码，再构建并发布全部新增或升级的正式插件 |
-| `pnpm plugins:publish video-edit` | 同步全部源码，只发布视频编辑插件 |
-| `node --import tsx scripts/publish-plugin-index.mjs check` | 用已提交的源码在临时目录构建并解包核对，不推送 |
-
-[分发仓库](https://gitee.com/vvtk/llmroam_canvas_plugin_storage)只保存 `index.json`、版本化安装包和图标。命令按运行清单打包，排除开发源码、构建脚本、源码映射和开发依赖。目录记录 SHA-512、插件 API 与宿主版本范围。默认兼容当前宿主主版本，依赖新宿主能力时在插件 `package.json` 中通过 `pluginHost` 指明实际范围，例如 `>=1.0.33 <2.0.0`。
-
-一次发布将新包和索引一起提交，保留全部历史版本，推送后重新克隆校验。源码变更但版本未提高时先提交新版本号再发布。推送成功后若回读失败，先核对分发仓 `main` 的提交和目录，禁止覆盖同版本或强推。插件单独发版无需推送、打标签或构建主程序镜像。
+默认远程插件源是仓库的 `plugins-dist-v1` 分支，由「Publish Plugins」工作流构建并通过 `scripts/publish-plugin-index.mjs` 更新；同一版本号不能重复发布。安装时不执行包的生命周期脚本，插件解压到工作区 `plugins/<插件id>/`。
 
 ## 规范
 

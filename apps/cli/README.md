@@ -54,14 +54,13 @@ pnpm --dir apps/cli pack
 ## 插件安装
 
 ```bash
-infinite-canvas plugin registry https://gitee.com/vvtk/llmroam_canvas_plugin_storage/raw/main/index.json --data-dir ~/Canvas
+infinite-canvas plugin registry https://raw.githubusercontent.com/basketikun/infinite-canvas/plugins-dist-v1/index.json --data-dir ~/Canvas
 infinite-canvas plugin add <包名>@<版本> --data-dir ~/Canvas
-infinite-canvas plugin update canvas-plugin-video-edit --data-dir ~/Canvas
 infinite-canvas plugin list --data-dir ~/Canvas
 infinite-canvas plugin disable <插件ID> --data-dir ~/Canvas
 infinite-canvas plugin remove <插件ID> --data-dir ~/Canvas
 ```
 
-官方源默认使用 Gitee 的 `main` 分支。官方大包（如 CAD）的 Raw 地址可能要求登录，此时本地安装器需要系统可执行 `git`，从公开分发仓库读取同一文件并校验 SHA-512。也可以把下载源设为已部署的 Web 同源目录完整地址。安装和更新均按工作区当前软件源执行，也可通过 `add --registry <地址>` 设置。命令行和管理页面共用安装器，插件解压到工作区 `plugins/<插件id>/`。关闭占用工作区的服务后使用命令行；运行中使用页面中的插件管理。
+软件源按工作区保存，也可通过 `add --registry <地址>` 设置。命令行和管理页面共用安装器，插件解压到工作区 `plugins/<插件id>/`。关闭占用工作区的服务后使用命令行；运行中使用页面中的插件管理。
 
 包必须包含预构建入口 `dist/client.js`（或根目录 `client.js`），插件 id 取包名。安装不执行生命周期脚本，client/host 配对版本，本地能力使用原有认证。官方示例和 SDK 尚未发布公共 npm；包格式与发布准备见 [插件开发文档](../docs/content/docs/development/plugin-development.mdx)。

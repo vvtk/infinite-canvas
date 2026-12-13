@@ -33,13 +33,12 @@ export function createBrowserPlugins(): PluginAdapter {
             }
         }
     };
-    const defaultPath = import.meta.env?.VITE_PLUGIN_REGISTRY_PATH || "/__official-plugins/index.json";
+    const bundledRegistry = import.meta.env?.VITE_PLUGIN_REGISTRY_PATH;
     const config = async () => (await collection.getItem<PluginRegistryConfig>("config")) ?? {
-        registry: typeof window === "undefined" ? DEFAULT_PLUGIN_REGISTRY : new URL(defaultPath, window.location.origin).href,
+        registry: bundledRegistry ? new URL(bundledRegistry, window.location.origin).href : DEFAULT_PLUGIN_REGISTRY,
     };
     const fetchResource = async (url: string, signal?: AbortSignal) => {
-        const sameOrigin = typeof window !== "undefined" && new URL(url).origin === window.location.origin;
-        const response = await fetch(sameOrigin ? url : network.url(url), { signal, cache: "no-store" });
+        const response = await fetch(network.url(url), { signal });
         if (!response.ok) throw new PluginError("PLUGIN_DOWNLOAD_FAILED");
         return response;
     };
@@ -55,9 +54,9 @@ export function createBrowserPlugins(): PluginAdapter {
         signal?.throwIfAborted();
         return { pkg: readPluginArchive(files), files };
     };
-    const archiveRecord = async (bytes: Uint8Array, registry: string, signal?: AbortSignal, expected?: { name: string; version: string }) => {
+    const archiveRecord = async (bytes: Uint8Array, registry: string, signal?: AbortSignal, expectedName?: string) => {
         const { pkg, files: archive } = await readArchive(bytes, signal);
-        if (expected && (pkg.name !== expected.name || pkg.version !== expected.version)) throw new PluginError("PLUGIN_INVALID");
+        if (expectedName && pkg.name !== expectedName) throw new PluginError("PLUGIN_INVALID");
         const token = crypto.randomUUID();
         const record: BrowserPlugin = { package: pkg, registry, enabled: true, installedAt: new Date().toISOString(), sourceId: token, uploaded: registry === "" };
         const files = new Map<string, Blob>();
@@ -106,9 +105,9 @@ export function createBrowserPlugins(): PluginAdapter {
         install: async (request: PluginInstall, signal) => {
             try {
                 const previous = (await records()).find((item) => item.package.name === request.name);
-                const { registry } = await config();
-                const { bytes, version } = await fetchPluginTarball(fetchResource, registry, request, signal, previous?.package.version);
-                const { record, files, source } = await archiveRecord(bytes, registry, signal, { name: request.name, version });
+                const registry = previous?.registry || (await config()).registry;
+                const { bytes } = await fetchPluginTarball(fetchResource, registry, request, signal);
+                const { record, files, source } = await archiveRecord(bytes, registry, signal, request.name);
                 return await commit(record, files, source, signal);
             } catch (error) {
                 if (signal?.aborted) throw error;

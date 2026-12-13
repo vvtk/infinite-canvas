@@ -89,12 +89,10 @@
 - 每次任务完成前，都要根据实际变更检查并更新 `apps/docs/content/docs/progress/todo.mdx` 和 `apps/docs/content/docs/progress/pending-test.mdx`；如果功能或待办没有变化，也要确认无需修改。
 - 文档不要写过期日期；除非用户明确要求记录具体时间。
 
-## 插件源码与发布规则
+## 插件源码与打包规则
 
-- 日常开发以本仓库 `plugins/` 为准。`pnpm plugins:sync` 将已提交的全部工作台插件源码、模板、构建配置和说明同步到 `https://gitee.com/vvtk/llmroam_canvas_plugin.git` 的 `main`，不包含主程序、外部 Agent 插件、依赖、凭据或构建产物。
-- 唯一官方分发仓库为 `https://gitee.com/vvtk/llmroam_canvas_plugin_storage.git` 的 `main`。只允许 `index.json`、版本化 `.tgz` 和图标。安装包仅含运行产物、元信息、资源、许可证与使用说明，禁止项目或插件开发源码、源码映射、构建脚本、开发依赖及环境配置。两个插件仓库保持独立历史，禁止强推和覆盖已发布版本。
-- 修改插件功能时提升其 `package.json` 版本。用户明确要求发布插件时，在本地执行 `pnpm plugins:publish [插件目录名]`，同步源码，重新构建、解包检查、发布并回读验证目录、安装包与 SHA-512。模板不发布。未经发布或同步指令不推送。
-- 单独发布插件不推送主仓、不提升主程序版本、不打主程序标签、不构建或发布主程序镜像。依赖新宿主能力时须说明最低宿主要求并限制兼容范围。Web 通过同源 `/__official-plugins/index.json` 拉取，CLI/Desktop 默认使用 `https://gitee.com/vvtk/llmroam_canvas_plugin_storage/raw/main/index.json`。
+- 工作台插件在主仓库 `plugins/` 开发。用户明确要求同步源码时，执行 `pnpm plugins:sync`，将已提交的插件和模板同步至 `https://gitee.com/vvtk/llmroam_canvas_plugin.git` 的 `main`，保留独立历史，不强推。禁止同步主程序、外部 Agent 插件、依赖、凭据及构建产物。
+- Gitee 仓库只保存源码。Docker Web 镜像构建时打包正式插件及目录，运行时通过同源 `/__official-plugins/index.json` 提供静态文件，不依赖单独的 Gitee 分发仓库或同步服务。
 
 ## 发版本流程
 

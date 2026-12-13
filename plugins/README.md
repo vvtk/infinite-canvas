@@ -16,6 +16,6 @@
 
 开发单个工作台插件可运行其目录的 `pnpm dev`。在仓库根目录运行 `pnpm build:node-plugins` 可以一起构建多格式渲染器、全景、SketchUp 查看器、CAD 和视频编辑插件。
 
-本目录由主仓库维护。[源码仓库](https://gitee.com/vvtk/llmroam_canvas_plugin) 仅保存插件快照，构建依赖主仓库的工作区 SDK。提交插件改动并提升版本后，在主仓库执行 `pnpm plugins:publish` 或 `pnpm plugins:publish video-edit`。命令会同步全部源码并将正式安装包发布至[分发仓库](https://gitee.com/vvtk/llmroam_canvas_plugin_storage)。仅同步源码时使用 `pnpm plugins:sync`。
+本目录由主仓库维护。`pnpm plugins:sync` 将已提交的工作台插件及模板同步到 [Gitee 源码仓库](https://gitee.com/vvtk/llmroam_canvas_plugin)。插件构建依赖主仓库的工作区 SDK，Docker Web 在构建镜像时打包正式插件。
 
 在本地预览导演台和 WebDAV 同步，运行 `pnpm --filter canvas-plugin-director-desk --filter canvas-plugin-webdav-sync run build`，刷新开发工作台，再到「设置 → 插件」分别启用。
