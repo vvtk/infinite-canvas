@@ -126,17 +126,17 @@
 .ve-editor .ve-size-field input:not([type=range]):not([type=checkbox]) { flex:1; width:0; padding:0 0 0 9px; background:transparent; border:0; outline:0; font-size:14px; }
 .ve-size-field button { display:grid; place-items:center; width:28px; height:100%; cursor:pointer; color:var(--ve-muted); }
 .ve-size-field[data-open=true] svg { transform:rotate(180deg); }
-.ve-text-menu.ve-size-menu { width:142px; padding:9px 10px; display:block; }
-.ve-size-options { max-height:min(225px,calc(var(--radix-popover-content-available-height) - 20px)); overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; }
-.ve-size-options button { display:flex; align-items:center; justify-content:space-between; width:100%; height:45px; padding:0 10px; border-radius:8px; font-size:16px; font-variant-numeric:tabular-nums; }
+.ve-text-menu.ve-size-menu { width:142px; }
+.ve-font-options,.ve-size-options { display:grid; gap:2px; max-height:204px; overflow-y:auto; scrollbar-width:thin; }
+.ve-size-options { max-height:min(204px,calc(var(--radix-popover-content-available-height) - 18px)); overscroll-behavior:contain; }
+.ve-size-options button { display:flex; align-items:center; justify-content:space-between; font-variant-numeric:tabular-nums; }
 .ve-size-options button[data-active=true],.ve-size-options button[aria-selected=true] { background:var(--accent); }
 .ve-size-options svg { color:var(--ring); }
 .ve-font-menu { max-height:260px; }
-.ve-font-options { display:grid; gap:2px; max-height:204px; overflow-y:auto; scrollbar-width:thin; }
 .ve-text-menu { z-index:110; display:grid; gap:4px; padding:8px; width:196px; background:var(--popover); color:var(--popover-foreground); border:1px solid var(--border); border-radius:10px; font-size:13px; box-shadow:0 4px 18px color-mix(in srgb,var(--foreground) 12%,transparent); }
 .ve-text-menu label { display:flex; align-items:center; justify-content:space-between; padding:4px; }
 .ve-text-menu input:not([type=checkbox]) { min-width:0; padding:4px; border:1px solid var(--border); border-radius:5px; }
-.ve-text-menu:not(.ve-size-menu) button { text-align:left; padding:6px; border-radius:5px; cursor:pointer; }
+.ve-text-menu button { font-size:inherit; text-align:left; padding:6px; border-radius:5px; cursor:pointer; }
 .ve-text-menu button:hover,.ve-text-menu button[aria-pressed=true] { background:var(--accent); }
 .ve-status { padding:6px 16px; display:flex; align-items:center; gap:8px; color:var(--ve-muted); font-size:12px; }
 .ve-status[role=alert] { color:var(--ve-text); }
