@@ -23,19 +23,11 @@ docker compose up -d
 http://localhost:3000
 ```
 
-## 插件目录一次性接入
+## 官方插件直连 Gitee
 
-Web 使用同源 `/__official-plugins/index.json`。`plugin-registry` 服务在请求目录时通过 Git 同步[公开分发仓库](https://gitee.com/vvtk/llmroam_canvas_plugin_storage)，校验安装包和图标后切换版本。缓存卷 `plugin-cache` 保留上次成功的目录。同步失败时有缓存就返回旧目录及 `X-Plugin-Registry-Stale: 1`，首次同步失败返回 503。首次访问需要下载仓库中的插件包。
+浏览器直接从 [Gitee 分发仓库](https://gitee.com/vvtk/llmroam_canvas_plugin_storage)读取目录、图标和安装包。访问者需要能够连接 `gitee.com`。Gitee 不可用或限流时，刷新或安装会报错，已安装的插件保留。站点不代理下载。
 
-已有镜像可保留原版本和站点配置。将本仓的 `scripts/plugin-registry.mjs`、Compose 中的 `plugin-registry` 服务和 `plugin-cache` 卷加入部署目录，保留原来的端口、环境变量和持久卷。将新 `nginx.conf` 的 `/__official-plugins/` 代理段合并到现有配置，确保 Web 与分发服务在同一个 Docker 网络。云 Web 使用 `server/nginx.cloud.conf`，保留已有 `/api/` 代理。标准 Compose 配置已包含这些改动。
-
-```bash
-docker compose pull plugin-registry
-docker compose up -d --no-build --pull never plugin-registry app
-curl -f http://localhost:3000/__official-plugins/index.json
-```
-
-云 Web 使用现有 Compose 项目名和文件，将 `app` 替换为 `web`，只更新分发服务与 Web。已有部署若仅调整了挂载文件，记得重载 Nginx 配置。确认目录是 JSON 且从同源路径能下载 `.tgz`。之后只需发布插件，用户重新打开插件安装页即可获取新目录。旧镜像保留原有界面，新增的刷新按钮随主程序升级提供。仅运行单个静态容器时需另配同源服务或可跨域访问的自定义下载源。
+从旧的同源服务升级时，先更新 Web 镜像和 Nginx 配置，移除 Web 对 `plugin-registry` 的依赖。保留已有的端口、环境变量、业务卷和云 Web 的 `/api/` 代理。刷新页面，在浏览器网络面板确认安装时请求 `gitee.com` 的 `git/trees` 和 `git/blobs`，再停用旧的 `plugin-registry` 服务。旧页面需要重新加载。
 
 ## 本地构建镜像
 
