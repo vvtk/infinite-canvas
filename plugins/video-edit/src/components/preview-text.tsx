@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState, type CSSProperties, type PointerEvent } from "react";
-import { AlignCenter, AlignLeft, AlignRight, Bold, ChevronDown, Italic, Palette, Underline } from "lucide-react";
+import { useId, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { AlignCenter, AlignLeft, AlignRight, Bold, Check, ChevronDown, Italic, Palette, Underline } from "lucide-react";
 import { Popover } from "radix-ui";
 import { fontFamilies, fontSizeOptions, textFontSizes, type TextClip, type TextStyle } from "@infinite-canvas/video-runtime/timeline";
 import { fontStack, layoutText } from "../lib/render-text";
@@ -19,28 +19,64 @@ function NumberField({ value, label, list, onSave }: { value: number; label: str
 }
 
 function SizePicker({ value, onSave }: { value: number; onSave(value: number): void }) {
+    const listId = useId();
+    const highlighted = useRef<HTMLButtonElement>(null);
+    const input = useRef<HTMLInputElement>(null);
     const [open, setOpen] = useState(false);
-    const [draft, setDraft] = useState(String(value));
+    const [draft, setDraft] = useState<string | null>(null);
+    const [active, setActive] = useState<number | null>(null);
     const [custom, setCustom] = useState<number[]>([]);
-    const selecting = useRef(false);
     const options = useMemo(() => fontSizeOptions(value, custom), [custom, value]);
-    const commit = (next: number) => {
-        if (!Number.isFinite(next) || next <= 0 || next > 600) return;
-        const normalized = Math.round(next * 100) / 100;
-        if (!textFontSizes.includes(normalized)) setCustom(current => current.includes(normalized) ? current : [...current, normalized]);
-        setDraft(String(normalized));
+    function finish(next: number | null) {
         setOpen(false);
-        if (normalized !== value) onSave(normalized);
-    };
-    return <Popover.Root open={open} onOpenChange={next => { setOpen(next); selecting.current = false; if (next) setDraft(String(value)); }}>
-        <Popover.Trigger className="ve-button ve-size-trigger" aria-label="字号">{value}<ChevronDown size={12} /></Popover.Trigger>
-        <Popover.Portal><Popover.Content className="ve-text-menu ve-size-menu" sideOffset={8} align="start" onEscapeKeyDown={event => { event.stopPropagation(); setDraft(String(value)); setOpen(false); }}>
-            <input className="ve-size-input" aria-label="输入字号" type="number" min={1} max={600} step="any" value={draft} onChange={event => setDraft(event.target.value)} onBlur={() => { if (!selecting.current) commit(Number(draft)); }} onKeyDown={event => {
-                if (event.key === "Enter") { event.preventDefault(); commit(event.currentTarget.valueAsNumber); }
-                if (event.key === "Escape") { event.preventDefault(); setDraft(String(value)); setOpen(false); }
-            }} />
-            <div className="ve-size-options" role="listbox" aria-label="字号选项">
-                {options.map(size => <button key={size} type="button" role="option" aria-selected={size === value} onPointerDown={() => { selecting.current = true; }} onClick={() => { selecting.current = false; commit(size); }}>{size}</button>)}
+        setDraft(null);
+        setActive(null);
+        if (next === null || !Number.isFinite(next) || next <= 0 || next > 600) return;
+        const normalized = Math.round(next * 100) / 100;
+        if (!normalized || normalized === value) return;
+        if (!textFontSizes.includes(normalized) && !custom.includes(normalized)) setCustom([...custom, normalized]);
+        onSave(normalized);
+    }
+    return <Popover.Root open={open} onOpenChange={setOpen}>
+        <Popover.Anchor asChild><div className="ve-size-field" data-open={open}>
+            <input ref={input} role="combobox" aria-label="字号" aria-expanded={open} aria-controls={open ? listId : undefined}
+                aria-activedescendant={open && active !== null ? `${listId}-${active}` : undefined} inputMode="decimal" autoComplete="off"
+                value={draft ?? String(value)} onFocus={event => { event.currentTarget.select(); setOpen(true); }} onClick={() => setOpen(true)}
+                onChange={event => { setDraft(event.target.value); setActive(null); setOpen(true); }}
+                onBlur={() => finish(draft === null ? null : Number(draft))} onKeyDown={event => {
+                    event.stopPropagation();
+                    if (event.nativeEvent.isComposing) return;
+                    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                        event.preventDefault();
+                        const index = options.indexOf(active ?? value) + (event.key === "ArrowDown" ? 1 : -1);
+                        setActive(options[Math.max(0, Math.min(options.length - 1, index))]);
+                        setOpen(true);
+                        requestAnimationFrame(() => highlighted.current?.scrollIntoView({ block: "nearest" }));
+                    } else if (event.key === "Enter" || event.key === "Escape") {
+                        event.preventDefault();
+                        finish(event.key === "Escape" ? null : active ?? Number(event.currentTarget.value));
+                        event.currentTarget.select();
+                    }
+                }} />
+            <button type="button" tabIndex={-1} aria-label="选择字号" aria-expanded={open} onMouseDown={event => event.preventDefault()} onClick={() => {
+                if (open) finish(draft === null ? null : Number(draft));
+                else { input.current?.focus(); input.current?.select(); setOpen(true); }
+            }}><ChevronDown size={15} /></button>
+        </div></Popover.Anchor>
+        <Popover.Portal><Popover.Content className="ve-text-menu ve-size-menu" sideOffset={5} align="end" collisionPadding={8}
+            onOpenAutoFocus={event => {
+                event.preventDefault();
+                requestAnimationFrame(() => highlighted.current?.scrollIntoView({ block: "center" }));
+            }} onCloseAutoFocus={event => event.preventDefault()}
+            onInteractOutside={event => { if (input.current?.parentElement?.contains(event.target as Node)) event.preventDefault(); }}
+            onEscapeKeyDown={event => { event.preventDefault(); event.stopPropagation(); finish(null); input.current?.select(); }}>
+            <div id={listId} className="ve-size-options" role="listbox" aria-label="字号选项">
+                {options.map(size => <button key={size} id={`${listId}-${size}`} type="button" role="option" tabIndex={-1}
+                    aria-selected={size === value} data-active={size === active}
+                    ref={size === (active ?? value) ? highlighted : undefined}
+                    onMouseDown={event => event.preventDefault()} onClick={() => { finish(size); input.current?.select(); }}>
+                    {size}{size === value && <Check size={16} aria-hidden />}
+                </button>)}
             </div>
         </Popover.Content></Popover.Portal>
     </Popover.Root>;

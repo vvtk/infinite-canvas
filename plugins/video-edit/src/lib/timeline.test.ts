@@ -140,6 +140,8 @@ test("Ctrl/Cmd 滚轮缩放以指针时间为锚点并限制范围", () => {
 });
 
 test("字号自定义值按数值顺序插入预设列表", () => {
-    assert.deepEqual(fontSizeOptions(13), [...textFontSizes.slice(0, 1), 13, ...textFontSizes.slice(1)]);
-    assert.deepEqual(fontSizeOptions(15, [13]), [...textFontSizes.slice(0, 1), 13, 15, ...textFontSizes.slice(1)]);
+    assert.deepEqual(textFontSizes.slice(0, 5), [5, 6, 7, 8, 9]);
+    const sizes = fontSizeOptions(15, [13, 5, 13]);
+    assert.deepEqual(sizes.filter(size => size >= 12 && size <= 16), [12, 13, 15, 16]);
+    assert.equal(sizes.filter(size => size === 5).length, 1);
 });

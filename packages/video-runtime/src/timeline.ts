@@ -33,7 +33,7 @@ export type Timeline = {
     filename: string;
 };
 
-export const textFontSizes = [12, 16, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72, 80, 96, 120];
+export const textFontSizes = [5, 6, 7, 8, 9, 10, 11, 12, 16, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72, 80, 96, 120];
 export function fontSizeOptions(value: number, custom: number[] = []) {
     return [...new Set([...textFontSizes, ...custom, value].filter(size => Number.isFinite(size) && size > 0))].sort((a, b) => a - b);
 }
