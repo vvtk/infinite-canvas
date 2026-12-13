@@ -27,6 +27,8 @@ export function SystemChannelPage({ modelsOnly = false }: { modelsOnly?: boolean
     const session=useCloudSession();
     const channel=useConfigStore(state=>state.config.channels.find(item=>item.id===`${accountChannelPrefix}${session?.userId}`));
     const query = useQuery({ queryKey: ["admin", "system-channel",cloudSessionKey()], queryFn: ({signal}) => adminRequest<SystemChannelSnapshot>("/system-channel",undefined,"GET",signal), refetchOnWindowFocus: false,refetchOnReconnect:false });
+    // 支持拆分模型的 API 即使未选模型也会返回空字符串，不能用自动补全后的草稿判断。
+    const supportsLayerSplitModel = query.data?.data.defaults.layerSplitModel !== undefined;
     useEffect(() => { if (query.data) { setDraft(pruneSystemModels(query.data.data)); setPage(1); } }, [query.data]);
     const updateModels = (models: SystemModel[]) => {
         setDraft(current => current && pruneSystemModels({ ...current, models }));
@@ -36,7 +38,8 @@ export function SystemChannelPage({ modelsOnly = false }: { modelsOnly?: boolean
         if (!draft || !query.data || saving) return;
         setSaving(true);
         try {
-            await adminRequest("/system-channel", { data: draft, revision: query.data.revision }, "PATCH");
+            const data = supportsLayerSplitModel ? draft : { ...draft, defaults: { ...draft.defaults, layerSplitModel: undefined } };
+            await adminRequest("/system-channel", { data, revision: query.data.revision }, "PATCH");
             await query.refetch();
             void getCloudWeb()?.systemChannelChanged?.()?.catch(()=>message.warning("配置已保存，当前账号的模型配置刷新失败"));
             message.success("系统渠道已保存");
@@ -92,9 +95,11 @@ export function SystemChannelPage({ modelsOnly = false }: { modelsOnly?: boolean
                 <GenerationPreferences value={{ ...draft.defaults, systemPrompt: draft.defaults.systemPrompt ?? draft.defaults.textSystemPrompt }}
                     onChange={(key, value) => setDraft(current => current && { ...current, defaults: { ...current.defaults, [key]: value } })}
                     onOptionsChange={(category, options) => setDraft(current => current && { ...current, defaults: { ...current.defaults, generationOptions: { ...current.defaults.generationOptions, [category]: options } } })}
-                    renderModel={({ id, key, capability }) => <ModelPicker id={id} fullWidth
-                        catalog={draft.models.filter(model => model.capability === capability && draft.enabledModels.includes(model.name)).map(model => model.name)}
-                        value={draft.defaults[key]} onChange={value => setDraft(current => current && { ...current, defaults: { ...current.defaults, [key]: value } })} />} />
+                    renderModel={({ id, key, capability }) => key === "layerSplitModel" && !supportsLayerSplitModel
+                        ? <output id={id} className="block text-sm text-muted-foreground">升级云端 API 后可设置拆分模型</output>
+                        : <ModelPicker id={id} fullWidth
+                            catalog={draft.models.filter(model => model.capability === capability && draft.enabledModels.includes(model.name)).map(model => model.name)}
+                            value={draft.defaults[key]} onChange={value => setDraft(current => current && { ...current, defaults: { ...current.defaults, [key]: value } })} />} />
             </section>
         </>}
         </fieldset>
