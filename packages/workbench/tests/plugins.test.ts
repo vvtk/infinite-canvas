@@ -13,7 +13,7 @@ import { buildAgentPromptSources, defineCommand, disconnectAgentAttachment, reso
 import type { CanvasDocument, CanvasNodeData } from "@infinite-canvas/shared/canvas/schema/canvas";
 import type { NodeInfoRecord } from "../src/pages/canvas/hooks/use-node-info";
 import type { OpenNodePanel } from "../src/pages/canvas/hooks/use-plugin-host";
-import { PLUGIN_PACKAGE_MAX_BYTES, getPluginErrorMessage, PluginError, pluginErrorMessages, pluginPackageSchema, type InstalledPlugin, type PluginPackage } from "@infinite-canvas/shared/plugins";
+import { DEFAULT_PLUGIN_REGISTRY, PLUGIN_PACKAGE_MAX_BYTES, getPluginErrorMessage, PluginError, pluginErrorMessages, pluginPackageSchema, type InstalledPlugin, type PluginPackage } from "@infinite-canvas/shared/plugins";
 import { createMemoryCollection, createMemoryStorage, createMemoryWorkspaceConfig } from "./helpers/storage";
 import { initializeWorkspaceConfig } from "../src/services/workspace-config/runtime";
 import { initializeStorage, storage } from "../src/services/storage/runtime";
@@ -807,6 +807,35 @@ test("插件 Agent 按模型开关注册联网搜索，并在搜索失败后继�
     assert.equal(search.mock.callCount(), 1);
     assert.deepEqual(statuses, ["running", "failed"]);
     assert.ok(receivedError);
+});
+
+test("Web 官方源按 Gitee 快照直装，损坏或超大包不回源、不覆盖已停用插件", async (t) => {
+    const api = "https://gitee.com/api/v5/repos/vvtk/llmroam_canvas_plugin_storage/git/";
+    const tar = gzipSync(await packTar(Object.entries({ "package/package.json": JSON.stringify(pkg), "package/dist/client.js": "export default {};" }).map(([name, body]) => ({ header: { name, size: Buffer.byteLength(body), type: "file" }, body }))));
+    const integrity = `sha512-${createHash("sha512").update(tar).digest("base64")}`;
+    const index = Buffer.from(JSON.stringify({ version: 1, plugins: [{ name: pkg.name, title: "测试", versions: { "1.0.0": { tarball: "test.tgz", integrity, host: "^1", pluginApi: 3 } } }] }));
+    const tree = [index, tar].map((data, i) => ({ path: i ? "test.tgz" : "index.json", type: "blob", sha: String(i).repeat(40), size: data.length }));
+    const calls: string[] = [];
+    t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+        calls.push(url);
+        assert.equal(init.credentials, "omit");
+        if (url === `${api}trees/main?recursive=1`) return Response.json({ tree });
+        const i = tree.findIndex(file => url === `${api}blobs/${file.sha}`);
+        assert.notEqual(i, -1);
+        return Response.json({ sha: tree[i].sha, encoding: "base64", content: [index, tar][i].toString("base64") });
+    });
+    assert.equal((await adapter.config()).registry, DEFAULT_PLUGIN_REGISTRY);
+    const request = { name: pkg.name, version: "latest", host: "1.0.34" };
+    await adapter.install(request);
+    assert.deepEqual(calls, [`${api}trees/main?recursive=1`, ...tree.map(file => `${api}blobs/${file.sha}`)]);
+    await adapter.enable("test", false);
+    tar[0] ^= 1;
+    await assert.rejects(adapter.install(request), { code: "PLUGIN_INVALID" });
+    tree[1].size = PLUGIN_PACKAGE_MAX_BYTES + 1;
+    await assert.rejects(adapter.install(request), { code: "PLUGIN_PACKAGE_TOO_LARGE" });
+    assert.equal(calls.length, 8);
+    assert.equal((await adapter.list()).find(item => item.package.name === pkg.name)?.enabled, false);
+    await adapter.remove("test");
 });
 
 test("浏览器从 npm 解析版本、验证包与完整性；失败保留原安装", async (t) => {
