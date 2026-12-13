@@ -42,7 +42,7 @@ type EncodePlan = string[] | { args: string[]; encoder?: readonly string[] };
 export async function encodeCanvasVideo(sources: Blob[], signal: AbortSignal, onPhase: (phase: "loading" | "encoding", progress?: number) => void, sourcesConfig: EncoderAssets | undefined, plan: (ffmpeg: FFmpeg, paths: string[]) => Promise<EncodePlan>): Promise<Blob> {
     if (!sources.length || sources.some(source => !source.size)) throw new Error("Video inputs are missing");
     signal.throwIfAborted();
-    const [{ FFmpeg, FFFSType }, { createVideoEncoderAssets }, { encoder }] = await Promise.all([
+    const [{ FFmpeg, FFFSType }, { createVideoEncoderAssets }, { encoder, probe }] = await Promise.all([
         import("@ffmpeg/ffmpeg"),
         import("./encoder-assets.ts"),
         import("./plan.ts"),
