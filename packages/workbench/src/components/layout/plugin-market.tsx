@@ -76,7 +76,7 @@ export function PluginMarket() {
                 return <article key={entry.name} className="flex min-w-0 flex-col gap-3 rounded-xl border border-current/10 p-5">
                     <div className="flex items-center gap-3">
                         <span className="grid size-11 shrink-0 place-items-center rounded-lg border border-current/10 bg-current/5">
-                            {entry.icon ? <img referrerPolicy="no-referrer" src={entry.icon} alt="" className="size-6" /> : <Puzzle className="size-6 opacity-60" />}
+                            {entry.icon ? <img src={entry.icon} alt="" className="size-6" /> : <Puzzle className="size-6 opacity-60" />}
                         </span>
                         <span className="flex min-w-0 flex-1 flex-col">
                             <span className="truncate font-medium">{entry.title}</span>

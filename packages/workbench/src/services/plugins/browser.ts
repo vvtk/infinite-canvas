@@ -10,56 +10,6 @@ function sourceKey(record: BrowserPlugin) {
     return `source:${record.package.infiniteCanvas.id}:${record.sourceId ?? record.package.version}`;
 }
 
-const WEB_PLUGIN_REGISTRY = "https://raw.giteeusercontent.com/vvtk/LLMRoam_canvas_plugin_storage/raw/main/index.json";
-
-function registryReader(registry: string, signal?: AbortSignal) {
-    if (registry !== WEB_PLUGIN_REGISTRY) return async (url: string) => {
-        const sameOrigin = typeof window !== "undefined" && new URL(url).origin === window.location.origin;
-        const response = await fetch(sameOrigin ? url : network.url(url), { signal, cache: "no-store" });
-        if (!response.ok) throw new PluginError("PLUGIN_DOWNLOAD_FAILED");
-        return response;
-    };
-
-    const git = async (path: string) => {
-        const response = await fetch(`https://gitee.com/api/v5/repos/vvtk/llmroam_canvas_plugin_storage/git/${path}`, {
-            signal, cache: "no-store", credentials: "omit", redirect: "error",
-        });
-        if (!response.ok) throw new PluginError("PLUGIN_DOWNLOAD_FAILED");
-        return response.json();
-    };
-    let snapshot: ReturnType<typeof git> | undefined;
-    const base = new URL(".", registry).href;
-    return async (url: string) => {
-        if (url === registry) {
-            // Raw 被浏览器跨域策略拦截时，仍可直连 Gitee Git API 读取目录。
-            const response = await fetch(url, { signal, cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer" }).catch(error => {
-                if (signal?.aborted || !(error instanceof TypeError)) throw error;
-            });
-            if (response) {
-                if (!response.ok) throw new PluginError("PLUGIN_DOWNLOAD_FAILED");
-                return response;
-            }
-        }
-        // 大安装包使用 Blob API，避免 Contents 截断。一次安装只读取一次文件树。
-        const { tree, truncated } = await (snapshot ??= git("trees/main?recursive=1"));
-        if (truncated || !Array.isArray(tree)) throw new PluginError("PLUGIN_DOWNLOAD_FAILED");
-        const file = tree.find(item => item.type === "blob" && base + item.path === url);
-        if (!file || !/^[a-f0-9]{40}$/.test(file.sha) || !Number.isSafeInteger(file.size) || file.size < 0) throw new PluginError("PLUGIN_DOWNLOAD_FAILED");
-        if (file.size > PLUGIN_PACKAGE_MAX_BYTES) throw new PluginError("PLUGIN_PACKAGE_TOO_LARGE");
-        const blob = await git(`blobs/${file.sha}`);
-        if (blob.sha !== file.sha || blob.encoding !== "base64" || typeof blob.content !== "string" || blob.content.length !== Math.ceil(file.size / 3) * 4) throw new PluginError("PLUGIN_DOWNLOAD_FAILED");
-        let bytes: Uint8Array<ArrayBuffer>;
-        if (Uint8Array.fromBase64) bytes = Uint8Array.fromBase64(blob.content);
-        else {
-            const binary = atob(blob.content);
-            bytes = new Uint8Array(binary.length);
-            for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-        }
-        if (bytes.length !== file.size) throw new PluginError("PLUGIN_DOWNLOAD_FAILED");
-        return new Response(bytes);
-    };
-}
-
 /**
  * 浏览器只读取 npm 包内预构建的客户端入口，不执行安装脚本或加载 Node 依赖。
  */
@@ -83,12 +33,15 @@ export function createBrowserPlugins(): PluginAdapter {
             }
         }
     };
-    const config = async () => {
-        const saved = await collection.getItem<PluginRegistryConfig>("config");
-        const origin = typeof window === "undefined" ? undefined : window.location.origin;
-        const path = import.meta.env?.VITE_PLUGIN_REGISTRY_PATH;
-        const registry = saved?.registry ?? (origin && path ? new URL(path, origin).href : WEB_PLUGIN_REGISTRY);
-        return { registry: registry === DEFAULT_PLUGIN_REGISTRY || registry === `${origin}/__official-plugins/index.json` ? WEB_PLUGIN_REGISTRY : registry };
+    const defaultPath = import.meta.env?.VITE_PLUGIN_REGISTRY_PATH || "/__official-plugins/index.json";
+    const config = async () => (await collection.getItem<PluginRegistryConfig>("config")) ?? {
+        registry: typeof window === "undefined" ? DEFAULT_PLUGIN_REGISTRY : new URL(defaultPath, window.location.origin).href,
+    };
+    const fetchResource = async (url: string, signal?: AbortSignal) => {
+        const sameOrigin = typeof window !== "undefined" && new URL(url).origin === window.location.origin;
+        const response = await fetch(sameOrigin ? url : network.url(url), { signal, cache: "no-store" });
+        if (!response.ok) throw new PluginError("PLUGIN_DOWNLOAD_FAILED");
+        return response;
     };
     const readArchive = async (bytes: Uint8Array, signal?: AbortSignal) => {
         signal?.throwIfAborted();
@@ -148,16 +101,13 @@ export function createBrowserPlugins(): PluginAdapter {
     return {
         list: records,
         config,
-        index: async () => {
-            const { registry } = await config();
-            return fetchPluginIndex(registryReader(registry), registry);
-        },
+        index: async () => fetchPluginIndex(fetchResource, (await config()).registry),
         configure: (value) => write(async () => { await collection.setItem("config", pluginRegistrySchema.parse(value)); }),
         install: async (request: PluginInstall, signal) => {
             try {
                 const previous = (await records()).find((item) => item.package.name === request.name);
                 const { registry } = await config();
-                const { bytes, version } = await fetchPluginTarball(registryReader(registry, signal), registry, request, signal, previous?.package.version);
+                const { bytes, version } = await fetchPluginTarball(fetchResource, registry, request, signal, previous?.package.version);
                 const { record, files, source } = await archiveRecord(bytes, registry, signal, { name: request.name, version });
                 return await commit(record, files, source, signal);
             } catch (error) {
