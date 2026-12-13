@@ -79,9 +79,9 @@ export function ExportControl() {
     }
     const dimensions = outputSize(timeline);
     return <div className="ve-actions" style={{ gap: 0 }}><div className="ve-export-group">
-        <Popover.Root open={transport.exportOpen} onOpenChange={open => { if (!transport.busy) session.setTransport({ exportOpen: open }); }}>
+        <Popover.Root open={transport.exportOpen && (!editor.compact || !transport.owner || transport.owner === (ctx.scope.viewId ?? "editor"))} onOpenChange={open => { if (!transport.busy) session.setTransport({ exportOpen: open }); }}>
             <Popover.Trigger asChild><button className="ve-button ve-export" aria-label="导出时间线" disabled={!timelineDuration(timeline) || transport.busy}><Download size={16} />导出</button></Popover.Trigger>
-            <Popover.Content className="ve-export-dialog" align="end" sideOffset={12} onOpenAutoFocus={event => { event.preventDefault(); requestAnimationFrame(() => filenameInput.current?.focus()); }} onEscapeKeyDown={event => { event.stopPropagation(); if (transport.busy) session.exportJob?.abort(); }} onInteractOutside={event => { if (transport.busy) event.preventDefault(); }}>
+            <Popover.Portal><Popover.Content className="ve-editor ve-export-dialog" style={editor.style} data-canvas-shortcuts-ignore align="end" sideOffset={12} onOpenAutoFocus={event => { event.preventDefault(); requestAnimationFrame(() => filenameInput.current?.focus()); }} onEscapeKeyDown={event => { event.stopPropagation(); if (transport.busy) session.exportJob?.abort(); }} onInteractOutside={event => { if (transport.busy) event.preventDefault(); }}>
                 <h3>导出设置</h3>
                 <fieldset disabled={transport.busy}>
                     <label>文件名<input ref={filenameInput} value={filename} onChange={event => setFilename(event.target.value)} onBlur={() => { if (filename !== timeline.filename) session.commit({ ...session.getSnapshot().timeline, filename }); }} onKeyDown={event => {
@@ -97,7 +97,7 @@ export function ExportControl() {
                     <button className="ve-button" onClick={() => { if (transport.busy) session.exportJob?.abort(); else session.setTransport({ exportOpen: false }); }}>{transport.busy ? "取消导出" : "取消"}</button>
                     <button className="ve-button" disabled={transport.busy} onClick={() => { void submit(); }}>确认</button>
                 </div>
-            </Popover.Content>
+            </Popover.Content></Popover.Portal>
         </Popover.Root>
         <DropdownMenu.Root><DropdownMenu.Trigger asChild><button className="ve-button ve-export ve-icon" aria-label="更多导出方式" disabled={transport.busy}><ChevronDown size={14} /></button></DropdownMenu.Trigger>
             <DropdownMenu.Portal><DropdownMenu.Content className="z-[100] rounded-md border border-border bg-popover p-1 text-sm text-popover-foreground shadow-md" sideOffset={6}>

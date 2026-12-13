@@ -10,6 +10,7 @@ import type { Transport } from "../lib/session";
 type EditorState = ReturnType<typeof useTimeline> & {
     ctx: CanvasNodeContext;
     compact: boolean;
+    style: CSSProperties;
     error: string;
     report(reason: unknown): void;
     clearError(): void;
@@ -58,10 +59,10 @@ export function EditorProvider({ ctx, compact = false, children }: { ctx: Canvas
         "--ve-text": theme.node.text, "--ve-muted": theme.node.muted, "--ve-line": theme.node.stroke,
         "--ve-hover": theme.toolbar.itemHover, "--ve-accent": theme.node.activeStroke,
     } as CSSProperties;
-    return <EditorContext.Provider value={{ ...entry, ctx, compact, error: error || entry.error, report, clearError: () => { setError(""); if (!entry.dirty) entry.session.reportError(""); }, importing, openFiles: () => input.current?.click(), addSource, append }}>
+    return <EditorContext.Provider value={{ ...entry, ctx, compact, style, error: error || entry.error, report, clearError: () => { setError(""); if (!entry.dirty) entry.session.reportError(""); }, importing, openFiles: () => input.current?.click(), addSource, append }}>
         <div className={`ve-editor ${compact ? "ve-compact" : "ve-full"}`} style={style} data-canvas-shortcuts-ignore data-canvas-no-zoom
-            onPointerDown={event => { if (!compact || (event.target as HTMLElement).closest("button,input,select,textarea,[role=slider],.ve-scroll,[role=separator],.ve-preview")) event.stopPropagation(); }}
-            onMouseDown={event => { if (!compact || (event.target as HTMLElement).closest("button,input,select,textarea,[role=slider],.ve-scroll,[role=separator],.ve-preview")) event.stopPropagation(); }}
+            onPointerDown={event => { if (!compact || (event.target as HTMLElement).closest("button,input,select,textarea,[role=slider],.ve-scroll,[role=separator],.ve-text-box,.ve-text-tools")) event.stopPropagation(); }}
+            onMouseDown={event => { if (!compact || (event.target as HTMLElement).closest("button,input,select,textarea,[role=slider],.ve-scroll,[role=separator],.ve-text-box,.ve-text-tools")) event.stopPropagation(); }}
             onDoubleClick={event => { event.stopPropagation(); if (compact && !(event.target as HTMLElement).closest("button,input,select,textarea")) ctx.openPanel(); }} onWheel={event => event.stopPropagation()}
             onKeyDown={event => {
                 if (event.defaultPrevented || ignoreEditShortcut(event.target as HTMLElement, event.nativeEvent.isComposing)) return;

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Maximize, Pause, Play, Volume2, VolumeX } from "lucide-react";
+import { Ratio, Maximize, Pause, Play, Volume2, VolumeX } from "lucide-react";
 import { aspectRatios, clipDuration, formatTime, outputSize, timelineDuration, visualSegments, type AudioClip } from "@infinite-canvas/video-runtime/timeline";
 import { PreviewText } from "./preview-text";
 import { togglePlayback, useAssetUrl, useEditor, useTransport } from "./editor-context";
@@ -87,12 +87,17 @@ export function VideoPreview() {
     return <section className="ve-preview" aria-label="时间线预览">
         <div ref={stage} className="ve-preview-stage" onPointerDown={() => session.setTransport({ selected: null })}>
             <div className="ve-preview-frame" style={{ width, height: width / ratio }}>
-                {url && asset?.kind === "video" ? <video key={url} ref={video} src={url} playsInline preload="auto" onLoadedMetadata={event => { if (segment) event.currentTarget.currentTime = segment.clip.in + displayTime - segment.start; }} onCanPlay={() => { ready.current = true; session.setTransport({}); }} onWaiting={() => { ready.current = false; }} onError={() => { session.setTransport({ playing: false }); report(new Error("浏览器无法预览此视频")); }} /> : url && asset?.kind === "image" ? <img src={url} alt={asset.name} onLoad={() => { ready.current = true; }} onError={() => { session.setTransport({ playing: false }); report(new Error("无法预览此图片")); }} /> : null}
+                {url && asset?.kind === "video" ? <video key={url} ref={video} src={url} playsInline preload="auto" onLoadedMetadata={event => { if (segment) event.currentTarget.currentTime = segment.clip.in + displayTime - segment.start; }} onCanPlay={() => { ready.current = true; session.setTransport({}); }} onWaiting={() => { ready.current = false; }} onError={() => { session.setTransport({ playing: false }); report(new Error("浏览器无法预览此视频")); }} /> : url && asset?.kind === "image" ? <img draggable={false} src={url} alt={asset.name} onLoad={() => { ready.current = true; }} onError={() => { session.setTransport({ playing: false }); report(new Error("无法预览此图片")); }} /> : null}
                 {width > 0 && activeText.map(clip => <PreviewText key={clip.id} clip={clip} {...size} scale={width / size.width} stageWidth={bounds.width} />)}
                 {!timeline.assets.length && !timeline.text.length && <div className="ve-kind ve-empty" style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: ctx.theme.node.muted }}>添加素材开始剪辑</div>}
             </div>
         </div>
-        <div className="ve-preview-controls">
+        {compact ? <label className="ve-aspect">
+            <Ratio size={19} />{timeline.aspectRatio === "auto" ? "纵横比" : timeline.aspectRatio}
+            <select aria-label="画面比例" disabled={transport.busy} value={timeline.aspectRatio} onChange={event => session.commit({ ...timeline, aspectRatio: event.target.value })}>
+                {aspectRatios.map(ratio => <option key={ratio} value={ratio}>{ratio === "auto" ? "自动" : ratio}</option>)}
+            </select>
+        </label> : <div className="ve-preview-controls">
             <ToolButton label={transport.playing ? "暂停时间线预览" : "播放时间线预览"} disabled={!duration || transport.busy} onClick={() => togglePlayback(editor)}>{transport.playing ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" />}</ToolButton>
             <span>{formatTime(transport.time, true)} <span className="ve-muted">/ {formatTime(duration, true)}</span></span>
             <div className="ve-preview-options">
@@ -101,7 +106,7 @@ export function VideoPreview() {
                 <input type="range" aria-label="预览音量" min={0} max={1} step={0.01} value={transport.volume} onChange={event => session.setTransport({ volume: Number(event.target.value) })} style={{ width: 48 }} />
                 <ToolButton label="全屏播放" onClick={() => { if (document.fullscreenElement) void document.exitFullscreen().catch(report); else void stage.current?.requestFullscreen().catch(report); }}><Maximize size={15} /></ToolButton>
             </div>
-        </div>
+        </div>}
         {timeline.audio.map(clip => <AudioPreview key={clip.id} clip={clip} />)}
     </section>;
 }

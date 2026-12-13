@@ -14,12 +14,11 @@ export const editor: CanvasNodeDefinition = {
     title: "视频编辑",
     description: "图片、视频、音频与字幕时间线，预览并导出 MP4",
     icon: <Scissors size={16} />,
-    defaultSize: { width: 1200, height: 220 },
+    defaultSize: { width: 1200, height: 660 },
     defaultMetadata: {},
     Content: Editor,
     Panel: VideoEditDialog,
     panelPresentation: "fullscreen",
-    contentOverflow: "visible",
     appearance: { background: "transparent", border: "normal", bottomGradient: false },
     onDoubleClick: ctx => { ctx.openPanel(); return true; },
 };
