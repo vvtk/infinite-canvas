@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
-import { Puzzle } from "lucide-react";
-import { getPluginErrorMessage, selectPluginVersion, type PluginIndex } from "@infinite-canvas/shared/plugins";
+import { Puzzle, RefreshCw } from "lucide-react";
+import { getPluginErrorMessage, isNewerPluginVersion, selectPluginVersion, type PluginIndex } from "@infinite-canvas/shared/plugins";
 import { APP_VERSION } from "@workbench/constant/env";
 import { installPlugin, setPluginEnabled } from "@workbench/lib/plugins/manager";
 import { plugins as adapter } from "@workbench/services/plugins/runtime";
@@ -15,11 +15,17 @@ export function PluginMarket() {
     const [index, setIndex] = useState<PluginIndex>();
     const [busy, setBusy] = useState<string>();
     const [error, setError] = useState<string>();
+    const [revision, setRevision] = useState(0);
+    const [loading, setLoading] = useState(true);
     useEffect(() => {
         let active = true;
-        adapter.index().then((value) => { if (active) setIndex(value); }, (reason) => { if (active) setError(getPluginErrorMessage(reason)); });
+        adapter.index().then(value => {
+            if (active) setIndex(value);
+        }, reason => {
+            if (active) setError(getPluginErrorMessage(reason));
+        }).finally(() => { if (active) setLoading(false); });
         return () => { active = false; };
-    }, []);
+    }, [revision]);
     const localEntries = useMemo(() => installed
         .filter((record) => record.local && !index?.plugins.some((entry) => entry.name === record.package.name))
         .map((record) => ({
@@ -43,13 +49,20 @@ export function PluginMarket() {
                 await setPluginEnabled(entry.localRecord, true);
                 toast.success("本地插件已启用");
             } else {
-                await installPlugin({ name: entry.name, version: "latest" });
-                toast.success("插件已安装");
+                await installPlugin({ name: entry.name, version: entry.latest! });
+                toast.success(installed.some(item => item.package.name === entry.name) ? "插件已更新" : "插件已安装");
             }
         } catch (reason) { setError(getPluginErrorMessage(reason)); }
         finally { setBusy(undefined); }
     };
     return <div className="space-y-3">
+        <div className="flex justify-end">
+            <Button variant="ghost" size="sm" disabled={loading || Boolean(busy)} onClick={() => {
+                setError(undefined);
+                setLoading(true);
+                setRevision(value => value + 1);
+            }}><RefreshCw className={loading ? "size-4 animate-spin" : "size-4"} />刷新目录</Button>
+        </div>
         {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
         {!index && !error && !localEntries.length ? <p className="py-6 text-center text-sm opacity-60">正在加载…</p> : null}
         <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,320px),1fr))] gap-4">
@@ -58,6 +71,7 @@ export function PluginMarket() {
                 const record = installed.find((item) => item.package.name === entry.name);
                 const current = record?.package.version;
                 const local = "localRecord" in entry;
+                const upToDate = current && !record?.local && latest && !isNewerPluginVersion(latest, current);
                 const enabled = record && states[record.package.infiniteCanvas.id]?.status === "active";
                 return <article key={entry.name} className="flex min-w-0 flex-col gap-3 rounded-xl border border-current/10 p-5">
                     <div className="flex items-center gap-3">
@@ -72,7 +86,7 @@ export function PluginMarket() {
                     <p className="m-0 line-clamp-2 min-h-10 text-sm leading-5 opacity-60">{entry.description}</p>
                     <div className="flex justify-end">
                         {latest
-                            ? <Button size="sm" variant={current ? "outline" : "default"} disabled={Boolean(busy) || (local ? Boolean(enabled) : current === latest)} onClick={() => void install(entry)}>{busy === entry.name ? "正在安装…" : local ? enabled ? "已启用" : "启用" : current === latest ? "已安装" : current ? "更新" : "安装"}</Button>
+                            ? <Button size="sm" variant={current ? "outline" : "default"} disabled={loading || Boolean(busy) || (local ? Boolean(enabled) : Boolean(upToDate))} onClick={() => void install(entry)}>{busy === entry.name ? "正在安装…" : local ? enabled ? "已启用" : "启用" : upToDate ? "已安装" : current && !record?.local ? "更新" : "安装"}</Button>
                             : <span className="text-xs opacity-50">暂不支持当前版本</span>}
                     </div>
                 </article>;

@@ -1,5 +1,8 @@
+import { execFile } from "node:child_process";
+import { tmpdir } from "node:os";
+import { promisify } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
 import { unpackTar } from "modern-tar";
@@ -18,7 +21,22 @@ function isPluginFolder(name: string) {
 }
 
 async function fetchResource(url: string, signal?: AbortSignal) {
-    const response = await fetch(url, { signal });
+    const response = await fetch(url, { signal, cache: "no-store" });
+    // Gitee Raw 对匿名大文件请求返回 403。仅官方安装包改从同一公开仓库读取，仍校验目录中的 SHA-512。
+    const base = new URL(".", DEFAULT_PLUGIN_REGISTRY).href;
+    const file = url.slice(base.length);
+    if (response.status === 403 && url.startsWith(base) && /^packages\/canvas-plugin-[a-z0-9-]+\/[\w.+-]+\/[\w.+-]+\.tgz$/.test(file)) {
+        const dir = await mkdtemp(path.join(tmpdir(), "canvas-plugin-"));
+        try {
+            const git = promisify(execFile);
+            const options = { signal, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } };
+            await git("git", ["clone", "--bare", "--depth=1", "--branch=main", "https://gitee.com/vvtk/llmroam_canvas_plugin_storage.git", dir], options);
+            const { stdout } = await git("git", ["-C", dir, "cat-file", "blob", `HEAD:${file}`], { ...options, encoding: "buffer", maxBuffer: PLUGIN_PACKAGE_MAX_BYTES });
+            return new Response(new Uint8Array(stdout));
+        } finally {
+            await rm(dir, { recursive: true, force: true });
+        }
+    }
     if (!response.ok) throw new PluginError("PLUGIN_DOWNLOAD_FAILED");
     return response;
 }
@@ -154,11 +172,13 @@ export class PluginManager implements PluginAdapter {
         if (!spec.registry || spec.name !== request.name || !["version", "range", "tag"].includes(spec.type)) throw new PluginError("PLUGIN_INVALID");
         const cancellation = signal ? AbortSignal.any([this.controller.signal, signal]) : this.controller.signal;
         const state = await this.state();
-        const registry = state.installs[pluginIdFromName(request.name)]?.registry || state.config.registry;
+        const { registry } = state.config;
         try {
-            const { bytes } = await fetchPluginTarball(fetchResource, registry, request, cancellation);
+            const current = await this.describe(state, pluginIdFromName(request.name));
+            const { bytes, version } = await fetchPluginTarball(fetchResource, registry, request, cancellation, current?.package.version);
             const files = await unpackFiles(bytes);
-            if (readPluginArchive(files).name !== request.name) throw new PluginError("PLUGIN_INVALID");
+            const pkg = readPluginArchive(files);
+            if (pkg.name !== request.name || pkg.version !== version) throw new PluginError("PLUGIN_INVALID");
             return await this.installFiles(files, registry, false, cancellation);
         } catch (error) {
             if (cancellation.aborted) throw cancellation.reason;

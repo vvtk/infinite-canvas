@@ -59,7 +59,7 @@ test("上传与软件源安装解压到插件目录，同名替换保留启用�
     const registry = createServer(async (req, res) => {
         const bytes = await bundle();
         if (req.url === "/fixture.tgz") { res.end(bytes); return; }
-        if (req.url === "/index.json") {
+        if (req.url === "/index.json" || req.url === "/second.json") {
             res.setHeader("content-type", "application/json");
             res.end(JSON.stringify({ version: 1, plugins: [{ name: "canvas-plugin-fixture", title: "夹具", versions: { [version]: { tarball: "fixture.tgz", integrity: `sha512-${createHash("sha512").update(bytes).digest("base64")}`, host: ">=1.0.0", pluginApi: 3 } } }] }));
             return;
@@ -90,10 +90,15 @@ test("上传与软件源安装解压到插件目录，同名替换保留启用�
     assert.equal(await stylesheet.text(), css);
     for (const privateFile of ["package.json", "secret.txt", "dist/client.js.files.json"]) assert.equal((await fetch(`${original}/${privateFile}`, { headers })).status, 404);
     await manager.enable("fixture", false);
+    await manager.configure({ registry: `${origin}/second.json` });
     version = "2.0.0";
     css = ".fixture { color: blue }";
     const updated = await manager.install({ name: "canvas-plugin-fixture", version: "latest", host: "1.0.0" });
     assert.equal(updated.enabled, false);
+    assert.equal(updated.registry, `${origin}/second.json`);
+    version = "1.0.0";
+    await assert.rejects(manager.install({ name: "canvas-plugin-fixture", version: "latest", host: "1.0.0" }), { code: "PLUGIN_OLDER_VERSION" });
+    assert.equal((await manager.list())[0].package.version, "2.0.0");
     assert.equal((await manager.list()).length, 1);
     assert.equal(await (await fetch(`${api}/api/plugins/fixture/files/2.0.0/${updated.clientFiles!.generation}/${randomUUID()}/dist/plugin.css`, { headers })).text(), css);
     await assert.rejects(manager.source("fixture", "2.0.0", first.clientFiles!.generation), { code: "PLUGIN_NOT_FOUND" });

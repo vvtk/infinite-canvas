@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { maxSatisfying, satisfies } from "semver";
+import { gt, maxSatisfying, satisfies, valid } from "semver";
 
-export const DEFAULT_PLUGIN_REGISTRY = "https://raw.githubusercontent.com/basketikun/infinite-canvas/plugins-dist-v1/index.json";
+export const DEFAULT_PLUGIN_REGISTRY = "https://gitee.com/vvtk/llmroam_canvas_plugin_storage/raw/main/index.json";
 /** 宿主提供的插件 API 版本；插件版本声明的 pluginApi 必须与之相等才可安装。 */
 export const PLUGIN_API_VERSION = 3;
 export const PLUGIN_PACKAGE_MAX_BYTES = 50 * 1024 * 1024;
@@ -104,6 +104,7 @@ export type PluginStorage = {
 
 export const pluginErrorMessages = {
     PLUGIN_INVALID: "这个软件包不是可用的画布插件，请检查包名和版本。",
+    PLUGIN_OLDER_VERSION: "已安装的版本高于下载源中的最新兼容版本。",
     PLUGIN_INCOMPATIBLE: "这个插件暂时没有适配当前软件版本的版本，请更新软件后再安装。",
     PLUGIN_DOWNLOAD_FAILED: "无法获取插件，请检查下载源地址和网络后重试。",
     PLUGIN_INSTALL_FAILED: "插件安装未完成，请检查插件名称、版本和下载源后重试。",
@@ -237,12 +238,17 @@ export function selectPluginVersion(entry: PluginIndexEntry, version: string, ho
     return maxSatisfying(compatible, version === "latest" ? "*" : version) ?? undefined;
 }
 
+export function isNewerPluginVersion(version: string, current: string) {
+    return Boolean(valid(version) && valid(current) && gt(version, current));
+}
+
 /** 按 index.json 下载并校验指定版本的包（tgz 字节）。 */
-export async function fetchPluginTarball(fetchResource: FetchResource, registry: string, request: PluginInstall, signal?: AbortSignal) {
+export async function fetchPluginTarball(fetchResource: FetchResource, registry: string, request: PluginInstall, signal?: AbortSignal, current?: string) {
     const entry = (await fetchPluginIndex(fetchResource, registry, signal)).plugins.find((item) => item.name === request.name);
     if (!entry) throw new PluginError("PLUGIN_INVALID");
     const version = selectPluginVersion(entry, request.version, request.host);
     if (!version) throw new PluginError("PLUGIN_INCOMPATIBLE");
+    if (request.version === "latest" && current && isNewerPluginVersion(current, version)) throw new PluginError("PLUGIN_OLDER_VERSION");
     const selected = entry.versions[version];
     const bytes = new Uint8Array(await (await fetchResource(new URL(selected.tarball, registry).href, signal)).arrayBuffer());
     if (bytes.byteLength > PLUGIN_PACKAGE_MAX_BYTES) throw new PluginError("PLUGIN_PACKAGE_TOO_LARGE");
