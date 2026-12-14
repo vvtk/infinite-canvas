@@ -1,3 +1,5 @@
+import { Link } from "react-router-dom";
+import { useCreativeProjects, ownerOf } from "@workbench/stores/use-creative-project-store";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Popover, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@infinite-canvas/plugin-sdk/ui/tooltip";
@@ -80,6 +82,7 @@ function CanvasProjectMenu({ ctx, canvasScope }: CanvasActionProps) {
 
 function CanvasProjectTitle({ ctx, canvasScope }: CanvasActionProps) {
     const projectId = canvasScope.projectId!;
+    const owner = useCreativeProjects(s => ownerOf(`canvas:${projectId}`, s));
     const project = useCanvasStore((state) => state.projects.find((item) => item.id === projectId));
     const saveStatus = useCanvasStore((state) => state.saveStatus[projectId]);
     const { scope, renameProject } = useCanvasProjectActions(`canvas-title:${projectId}`, ctx.signal);
@@ -110,6 +113,7 @@ function CanvasProjectTitle({ ctx, canvasScope }: CanvasActionProps) {
     }, [editing, finishEditing]);
     if (!project) return null;
     return <div ref={titleRef} className="flex min-w-0 items-center gap-2">
+        {owner && <><Link title={owner.name} className="max-w-32 truncate text-sm hover:underline" style={{ color: theme.node.text }} to={`/projects/${owner.id}`}>{owner.name}</Link><span className="opacity-50">/</span></>}
         {editing ? <input
             autoFocus
             value={draft}

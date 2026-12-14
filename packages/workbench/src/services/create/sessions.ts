@@ -1,3 +1,4 @@
+import { assignProject, ownerOf } from "@workbench/stores/use-creative-project-store";
 import { storage } from "@workbench/services/storage/runtime";
 import { GenerationRecordDeletion, renameGenerationRecord } from "@workbench/services/generation-records";
 import { notifyCreateSessionsChanged } from "@workbench/lib/create-sessions-events";
@@ -43,5 +44,6 @@ export async function deleteCreateSession(id: string) {
         if (ids.length) await new GenerationRecordDeletion(kind, ids).remove(new AbortController().signal);
     }
     await deleteAgentThread(id);
+    if (ownerOf(`session:${id}`)) await assignProject(`session:${id}`);
     notifyCreateSessionsChanged();
 }

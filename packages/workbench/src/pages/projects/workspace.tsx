@@ -1,3 +1,10 @@
+import { toast } from "sonner";
+import { useNavigate } from "react-router-dom";
+import { Plus, FolderInput } from "lucide-react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@infinite-canvas/plugin-sdk/ui/dialog";
+import { ProjectPicker } from "@workbench/components/layout/project-picker";
+import { assignProject, ownerOf } from "@workbench/stores/use-creative-project-store";
+import { useCanvasProjectActions } from "@workbench/hooks/use-canvas-project-actions";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { ChevronRight, Folder, MessageSquare, Settings2 } from "lucide-react";
@@ -21,6 +28,10 @@ export function ProjectWorkspace({ project }: { project: CreativeProject }) {
     const [settings, setSettings] = useState(false);
     const [query, setQuery] = useState("");
     const { id } = project;
+    const [adding, setAdding] = useState(false);
+    const [filter, setFilter] = useState("");
+    const navigate = useNavigate();
+    const { createProject, creating, scope } = useCanvasProjectActions(`creative:${id}`);
     const members = useCreativeProjects(s => s.members);
     const canvases = useCanvasStore(s => s.projects);
     const sessions = useCreateSessionStore(s => s.sessions);
@@ -33,9 +44,13 @@ export function ProjectWorkspace({ project }: { project: CreativeProject }) {
     const boards = canvases.filter(c => members[`canvas:${c.id}`]?.creativeProjectId === id);
     const names = new Map(boards.map(c => [c.id, c.title]));
     const conversations = [
-        ...sessions.filter(s => members[`session:${s.id}`]?.creativeProjectId === id).map(s => ({ ...s, source: "创作", to: `/create?session=${encodeURIComponent(s.id)}` })),
-        ...threads.filter(t => names.has(t.projectId)).map(t => ({ title: t.title, updatedAt: Date.parse(t.updatedAt), source: `画布助手 · ${names.get(t.projectId)}`, to: `/canvas/${t.projectId}?thread=${encodeURIComponent(t.id)}` })),
+        ...sessions.filter(s => members[`session:${s.id}`]?.creativeProjectId === id).map(s => ({ ...s, sessionId: s.id, source: "创作", to: `/create?session=${encodeURIComponent(s.id)}` })),
+        ...threads.filter(t => names.has(t.projectId)).map(t => ({ sessionId: "", title: t.title, updatedAt: Date.parse(t.updatedAt), source: `画布助手 · ${names.get(t.projectId)}`, to: `/canvas/${t.projectId}?thread=${encodeURIComponent(t.id)}` })),
     ].sort((a, b) => b.updatedAt - a.updatedAt);
+    const candidates = [
+        ...canvases.map(c => ({ key: `canvas:${c.id}` as const, title: c.title, type: "画布" })),
+        ...sessions.map(s => ({ key: `session:${s.id}` as const, title: s.title, type: "对话" })),
+    ].filter(c => members[c.key]?.creativeProjectId !== id && c.title.toLowerCase().includes(filter.trim().toLowerCase()));
     const roots = [project.defaultFolder, ...project.folders];
     const visibleAssets = useMemo(() => projectAssets(project, folders, assets, members), [project, folders, assets, members]);
     function section(key: keyof typeof tabs, content: ReactNode) {
@@ -57,19 +72,41 @@ export function ProjectWorkspace({ project }: { project: CreativeProject }) {
             <p className="text-sm text-muted-foreground">{boards.length} 个画布　{conversations.length} 条对话　{visibleAssets.length} 个资产</p>
         </header>
         {settings && <ProjectDialog project={project} close={() => setSettings(false)} />}
+        {!project.archived && <div className="flex flex-wrap items-center gap-2">
+            <Button disabled={creating || !scope} onClick={async () => {
+                const canvas = await createProject(`${project.name} ${boards.length + 1}`);
+                if (!canvas) return;
+                try {
+                    await assignProject(`canvas:${canvas}`, id);
+                    if (!scope?.signal.aborted) navigate(`/canvas/${canvas}`);
+                } catch { toast.error("画布已创建，归入项目失败，请从已有内容添加"); }
+            }}><Plus />新建画布</Button>
+            <Button variant="outline" asChild><Link to={`/create?project=${id}`}><Plus />新建对话</Link></Button>
+            <Button variant="ghost" onClick={() => { setFilter(""); setAdding(true); }}><FolderInput />添加已有内容</Button>
+        </div>}
+        <Dialog open={adding} onOpenChange={setAdding}><DialogContent>
+            <DialogHeader><DialogTitle>添加已有内容</DialogTitle><DialogDescription>选择画布或完整对话，已有归属的内容将从原项目移入。</DialogDescription></DialogHeader>
+            <Input autoFocus value={filter} onChange={e => setFilter(e.target.value)} placeholder="搜索画布和对话" />
+            <div className="max-h-[50dvh] overflow-y-auto">{candidates.map(item => <button key={item.key} className="flex w-full items-center gap-3 rounded-lg p-2 text-sm hover:bg-muted" onClick={async () => {
+                const old = ownerOf(item.key);
+                if (old && !window.confirm(`将「${item.title}」及其全部历史从「${old.name}」移动到「${project.name}」？原项目记忆和资产不变。`)) return;
+                try { await assignProject(item.key, id); setAdding(false); }
+                catch { toast.error("添加失败，请重试"); }
+            }}><span className="text-muted-foreground">{item.type}</span><span className="flex-1 truncate text-left">{item.title}</span><span className="max-w-32 truncate">{ownerOf(item.key)?.name}</span><Plus className="size-4" /></button>)}{!candidates.length && empty}</div>
+        </DialogContent></Dialog>
         <nav className="flex gap-5 overflow-x-auto border-b text-sm">{Object.entries(tabs).map(([key, label]) => <Link key={key} to={`?tab=${key}`} aria-current={tab === key ? "page" : undefined} className="shrink-0 border-b-2 border-transparent pb-3 text-muted-foreground hover:text-foreground aria-[current]:border-foreground aria-[current]:text-foreground">{label}</Link>)}</nav>
         {!overview && <Input placeholder="搜索当前分类" aria-label="搜索当前分类" className="max-w-sm" value={query} onChange={e => setQuery(e.target.value)} />}
         {section("canvases", displayBoards.length ? <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">{displayBoards.map(board => {
             const key = board.nodes.find(n => n.metadata?.storageKey && n.type === "image")?.metadata?.storageKey;
-            return <Link key={board.id} to={`/canvas/${board.id}`} className="group min-w-0 space-y-1">
+            return <div key={board.id} className="relative min-w-0"><Link to={`/canvas/${board.id}`} className="group block min-w-0 space-y-1">
                 <ImageThumbnail className="mb-2 aspect-[16/10] rounded-xl bg-muted transition group-hover:opacity-80" storageKey={key} alt={board.title} />
                 <p className="truncate text-sm font-medium">{board.title}</p><p className="text-xs text-muted-foreground">{new Date(board.updatedAt).toLocaleString()}</p>
-            </Link>;
+            </Link><div className="absolute right-1 top-1 rounded-md bg-background/90"><ProjectPicker compact member={`canvas:${board.id}`} /></div></div>;
         })}</div> : empty)}
         {section("assets", <div className="flex flex-wrap gap-3">{folders.filter(f => roots.includes(f.id) && matches(f.name)).map(f => <Link key={f.id} to={`/assets?folder=${encodeURIComponent(f.id)}`} className="flex max-w-full items-center gap-2 rounded-lg bg-muted/60 px-4 py-3 text-sm hover:bg-muted"><Folder className="size-4 shrink-0" /><span className="truncate">{f.name}</span>{f.id === project.defaultFolder && <span className="text-xs text-muted-foreground">默认</span>}</Link>)}</div>)}
-        {section("conversations", rows.length ? <div>{rows.map(row => <Link key={row.to} to={row.to} className="flex items-center gap-3 rounded-lg px-2 py-3 text-sm hover:bg-muted">
+        {section("conversations", rows.length ? <div>{rows.map(row => <div key={row.to} className="flex items-center"><Link to={row.to} className="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-3 text-sm hover:bg-muted">
             <MessageSquare className="size-4 shrink-0 text-muted-foreground" /><span className="flex-1 truncate">{row.title || "新对话"}</span><span className="max-w-[42%] truncate text-xs text-muted-foreground">{row.source}</span><time className="hidden text-xs text-muted-foreground sm:block">{new Date(row.updatedAt).toLocaleString()}</time>
-        </Link>)}</div> : empty)}
+        </Link>{row.sessionId && <ProjectPicker compact member={`session:${row.sessionId}`} />}</div>)}</div> : empty)}
         {section("memory", empty)}
     </>;
 }

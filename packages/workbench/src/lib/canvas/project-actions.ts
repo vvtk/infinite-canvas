@@ -1,3 +1,4 @@
+import { assignProject, ownerOf } from "@workbench/stores/use-creative-project-store";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 
@@ -19,6 +20,7 @@ function deleteProject(projectId: string) {
             await useAgentChatStore.getState().flush(projectId);
             await useAgentChatStore.getState().deleteProjectThreads([projectId]);
             await store.deleteProjects([projectId]);
+            if (ownerOf(`canvas:${projectId}`)) await assignProject(`canvas:${projectId}`);
         } catch (error) {
             store.failProjectDeletion([projectId]);
             throw error;

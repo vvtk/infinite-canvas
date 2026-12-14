@@ -1,3 +1,4 @@
+import { ProjectPicker } from "@workbench/components/layout/project-picker";
 import { useRef } from "react";
 import { Check, Download, LoaderCircle, Pencil, Trash2, X } from "lucide-react";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -94,6 +95,7 @@ export function CanvasProjectCard({ project }: { project: CanvasProject }) {
                         </>
                     ) : (
                         <>
+                            <ProjectPicker compact member={`canvas:${project.id}`} disabled={Boolean(deletionStatus)} />
                             <Button variant="ghost" size="icon-xs" disabled={Boolean(deletionStatus)} onClick={() => void exportProjects([project], project.title || "无限画布")} aria-label="导出"><Download className="size-4" /></Button>
                             <Button variant="ghost" size="icon-xs" disabled={Boolean(deletionStatus)} onClick={beginTitleEditing} aria-label="重命名"><Pencil className="size-4" /></Button>
                             <Button variant="ghost" size="icon-xs" disabled={deletionStatus === "pending"} aria-busy={deletionStatus === "pending"} onClick={() => setDeleteIds([project.id])} aria-label={deletionStatus === "error" ? "重试删除" : "删除"}>
