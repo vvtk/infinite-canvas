@@ -37,6 +37,7 @@ import { CanvasToolbar } from "@workbench/components/canvas/canvas-toolbar";
 import { CanvasSidePanel } from "@workbench/components/canvas/canvas-side-panel";
 import { CanvasHoverPreview } from "@workbench/components/canvas/canvas-hover-preview";
 import { CanvasChrome } from "@workbench/components/canvas/canvas-chrome";
+import { ownerOf } from "@workbench/stores/use-creative-project-store";
 import { useCanvasStore, type CanvasProject } from "@workbench/stores/canvas/use-canvas-store";
 import { useCanvasProjectActions } from "@workbench/hooks/use-canvas-project-actions";
 import { restoreWebImageWrites } from "@workbench/lib/canvas/web-image-writes";
@@ -114,13 +115,19 @@ export default function CanvasPage() {
     const hydrated = useCanvasStore((state) => state.hydrated);
     const reloadVersion = useCanvasStore((state) => state.reloads[projectId] ?? 0);
     const deletionStatus = useCanvasStore((state) => state.projectDeletions[projectId]);
+    const afterDelete = useRef<{ id: string; next?: string } | null>(null);
     const exists = useCanvasStore((state) => state.projects.some((project) => project.id === projectId));
     const { deleteProjects } = useCanvasProjectActions(`canvas-deletion:${projectId}`);
     const [opened, setOpened] = useState<{ project: CanvasProject; session: CanvasSession; reloadVersion: number } | null>(null);
     useEffect(() => {
         if (!hydrated || deletionStatus) return;
         const project = useCanvasStore.getState().openProject(projectId);
-        if (!project) { navigate("/canvas", { replace: true }); return; }
+        if (!project) {
+            const next = afterDelete.current?.id === projectId ? afterDelete.current.next : undefined;
+            navigate(next && useCanvasStore.getState().openProject(next) ? `/canvas/${next}` : "/canvas", { replace: true });
+            return;
+        }
+        afterDelete.current = null;
         const controller = new AbortController();
         let close: (() => void) | undefined;
         const open = (current: CanvasProject, recovered = current.nodes) => {
@@ -134,7 +141,13 @@ export default function CanvasPage() {
             }).catch((error) => console.error("画布图片恢复保存失败", error));
             const unregisterCloudSession = registerCloudCanvasSession(session);
             const unsubscribe = useCanvasStore.subscribe((state) => {
-                if (state.projectDeletions[projectId]) void session.close().catch((error) => console.error("画布退出保存失败", error));
+                if (!state.projectDeletions[projectId] || afterDelete.current) return;
+                // 删除开始时侧栏会卸载，在归属解除前记下同组下一张画布。
+                const ownerId = ownerOf(`canvas:${projectId}`)?.id;
+                const available = state.projects.filter(p => !state.projectDeletions[p.id]).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+                const next = available.find(p => ownerOf(`canvas:${p.id}`)?.id === ownerId) ?? available[0];
+                afterDelete.current = { id: projectId, next: next?.id };
+                void session.close().catch((error) => console.error("画布退出保存失败", error));
             });
             setOpened({ project: restored, session, reloadVersion });
             close = () => { unregisterCloudSession(); unsubscribe(); void session.close().catch((error) => console.error("画布退出保存失败", error)); };
