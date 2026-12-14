@@ -11,7 +11,7 @@ import { executeCommand } from "@workbench/lib/plugins/commands";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
 import { isAudioFile } from "./canvas-generation-helpers";
 import { audioMetadata, getCanvasNodeCreationSpec, imageMetadata, videoMetadata } from "./canvas-node-factory";
-import { fitNodeSize } from "./canvas-node-size";
+import { registerCanvasNodeAsset } from "./register-canvas-asset";
 import type { CanvasSession } from "./canvas-session";
 import { prepareImage } from "./canvas-session-media";
 
@@ -64,7 +64,7 @@ export function registerCanvasMediaImport(session: CanvasSession, requests: Map<
                             const { width, height } = NODE_DEFAULT_SIZE[CanvasNodeType.Audio];
                             return { type: CanvasNodeType.Audio, title: file.name, width, height, metadata: audioMetadata(media) };
                         }
-                        return { type: CanvasNodeType.Video, title: file.name, ...fitNodeSize(media.width || 1280, media.height || 720, 420, 420), metadata: videoMetadata(media) };
+                        return { type: CanvasNodeType.Video, title: file.name, ...NODE_DEFAULT_SIZE[CanvasNodeType.Video], metadata: videoMetadata(media) };
                     } catch (error) {
                         controller.abort(error);
                         throw error;
@@ -117,6 +117,8 @@ export function registerCanvasMediaImport(session: CanvasSession, requests: Map<
                 commitHostTransaction(canvas, [{ type: "replace_graph", graph }], source ? undefined : { selection: { nodeIds: [imported[imported.length - 1].id], connectionId: null } });
                 await session.flush();
                 signal.throwIfAborted();
+                // 插件时间线也通过此命令交付，不能只在文件选择器和拖放回调中归档。
+                if (!session.tutorial) for (const node of imported) void registerCanvasNodeAsset(session.projectId, node, "上传");
                 const panel = added.findLast((node) => node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video);
                 const latest = canvas.getSnapshot();
                 if (!source && panel && latest.selection.nodeIds.length === 1 && latest.selection.nodeIds[0] === imported.at(-1)!.id &&

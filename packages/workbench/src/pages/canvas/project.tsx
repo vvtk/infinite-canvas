@@ -130,7 +130,9 @@ export default function CanvasPage() {
             const changed = nodes.some((node, i) => node !== current.nodes[i]);
             if (changed) useCanvasStore.getState().updateProject(projectId, { nodes });
             const session = new CanvasSession({ project: restored, store: useCanvasStore.getState() });
-            if (changed && recovered !== current.nodes) void session.flush().catch((error) => console.error("画布图片恢复保存失败", error));
+            if (changed && recovered !== current.nodes) void session.flush().then(() => {
+                registerChangedCanvasAssets(projectId, current.nodes, recovered, "生成");
+            }).catch((error) => console.error("画布图片恢复保存失败", error));
             const unregisterCloudSession = registerCloudCanvasSession(session);
             const unsubscribe = useCanvasStore.subscribe((state) => {
                 if (state.projectDeletions[projectId]) void session.close().catch((error) => console.error("画布退出保存失败", error));
@@ -1133,9 +1135,7 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
             const targetId = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-node-id]")?.dataset.nodeId : undefined;
             const targetType = canvasMediaFileType(files[0]);
             const target = before.find((node) => node.id === targetId && node.type === targetType);
-            void executeCommand(canvasImportMedia, { files, position, nodeId: target?.id }, commandOptions).then((snapshot) => {
-                if (!session.tutorial && !commandOptions.scope.signal.aborted) registerChangedCanvasAssets(session.projectId, before, snapshot.nodes);
-            }).catch((error) => {
+            void executeCommand(canvasImportMedia, { files, position, nodeId: target?.id }, commandOptions).catch((error) => {
                 if (!commandOptions.scope.signal.aborted) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error);
             });
         },

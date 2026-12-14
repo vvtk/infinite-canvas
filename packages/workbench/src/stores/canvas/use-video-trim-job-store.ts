@@ -6,6 +6,7 @@ import { STANDARD_NODE_SIZE } from "@infinite-canvas/shared/canvas/schema/node-s
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
 import { readMediaBlob, uploadMediaFile } from "@workbench/services/file-storage";
+import { registerCanvasNodeAsset } from "@workbench/lib/canvas/register-canvas-asset";
 import { videoMetadata } from "@workbench/lib/canvas/canvas-node-factory";
 
 type Resource = CanvasNodeResource & { signal?: AbortSignal; contributionId?: string };
@@ -77,6 +78,8 @@ async function saveOutput(session: CanvasSession, job: VideoTrimJob, output: Blo
     });
     if (!accepted) throw new PluginError("PLUGIN_NOT_FOUND");
     await session.flush();
+    const saved = session.getSnapshot().nodes.find(node => node.id === job.nodeId && node.metadata?.storageKey === uploaded.storageKey);
+    if (saved && !session.tutorial) void registerCanvasNodeAsset(session.projectId, saved, "视频剪裁");
 }
 
 function errorText(error: unknown) {
