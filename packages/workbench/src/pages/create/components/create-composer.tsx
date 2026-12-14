@@ -1,9 +1,9 @@
-import { BookOpen, FolderPlus, LoaderCircle, Plus, Send, SlidersHorizontal, Square, X } from "lucide-react";
-import { useId, useRef, type ReactNode } from "react";
-import { motion } from "motion/react";
+import { AudioLines, Bot, ImageIcon, Video, BookOpen, FolderPlus, LoaderCircle, Plus, Send, SlidersHorizontal, Square, X } from "lucide-react";
+import { useRef, type ReactNode } from "react";
+import { ProjectPicker } from "@workbench/components/layout/project-picker";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@infinite-canvas/plugin-sdk/ui/select";
+import { Select, SelectContent, SelectGroup, SelectLabel, SelectItem, SelectTrigger, SelectValue } from "@infinite-canvas/plugin-sdk/ui/select";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@infinite-canvas/plugin-sdk/ui/tooltip";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import { AudioSettingsPanel } from "@workbench/components/audio-settings-panel";
@@ -20,11 +20,15 @@ import type { ReferenceImage } from "@workbench/types/image";
 import type { CreateMode } from "@workbench/services/create/logs";
 import { CreationPromptEditor } from "./create-prompt-editor";
 
-const createTypes = [["agent", "Agent 模式", "Agent"], ["image", "图片创作", "图片"], ["video", "视频创作", "视频"], ["audio", "音频创作", "音频"]] as const;
+const createTypes = [["agent", "Agent 模式", Bot], ["image", "图片生成", ImageIcon], ["video", "视频生成", Video], ["audio", "音频生成", AudioLines]] as const;
 
 type UpdateAiConfig = <K extends Exclude<keyof AiConfig, "channels">>(key: K, value: AiConfig[K]) => unknown;
 
-export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, references, running, config, updateConfig, onGenerate, onAddFiles, onRemoveReference, onPreviewReference, onOpenPrompts, onOpenAssets, openConfigDialog, onStop, inline = false }: {
+export function CreateComposer({ projectId, sessionId, onProjectChange, blocked, type, onTypeChange, prompt, onPromptChange, references, running, config, updateConfig, onGenerate, onAddFiles, onRemoveReference, onPreviewReference, onOpenPrompts, onOpenAssets, openConfigDialog, onStop, inline = false }: {
+    projectId?: string;
+    sessionId?: string;
+    blocked?: boolean;
+    onProjectChange: (id: string) => void;
     type: CreateMode;
     onTypeChange: (type: CreateMode) => void;
     prompt: string;
@@ -44,10 +48,8 @@ export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, ref
     inline?: boolean;
 }) {
     const fileInput = useRef<HTMLInputElement>(null);
-    // 输入框会在空白页和底部之间换位，按实例区分滑动指示条，避免跨位置飞入。
-    const typeIndicatorId = useId();
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
-    const disabled = !prompt || running;
+    const disabled = !prompt || running || blocked;
     const summary = type === "agent" ? "" : type === "image"
         ? `${imageSizeLabel(config.size).replace(/^(\d+)k/i, "$1K")} · ${Math.max(1, Math.min(10, Number(config.count) || 1))} 张`
         : type === "video"
@@ -108,42 +110,30 @@ export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, ref
                     onChange={onPromptChange}
                     onSubmit={onGenerate}
                 />
-                <div className="mt-1.5 flex items-center gap-1.5 sm:flex-wrap sm:gap-2">
-                    <Select value={type} onValueChange={(value) => onTypeChange(value as CreateMode)}>
-                        <SelectTrigger size="sm" aria-label="创作类型" className="shrink-0 rounded-full sm:hidden"><SelectValue /></SelectTrigger>
-                        <SelectContent>{createTypes.map(([value, , short]) => <SelectItem key={value} value={value}>{short}</SelectItem>)}</SelectContent>
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 sm:gap-2">
+                    <ProjectPicker key={sessionId || "draft"} draft={projectId} member={sessionId ? `session:${sessionId}` : undefined} disabled={running || blocked} onChange={onProjectChange} />
+                    <Select value={type} onValueChange={value => onTypeChange(value as CreateMode)}>
+                        <SelectTrigger aria-label="创作类型" className="h-8 shrink-0 rounded-lg border-0 bg-muted/50 shadow-none data-[state=open]:bg-accent [&[data-state=open]>.canvas-select-chevron]:rotate-180"><SelectValue /></SelectTrigger>
+                        <SelectContent side="top" align="start" className="w-56 rounded-xl p-0.5">
+                            <SelectGroup>
+                                <SelectLabel className="px-3 py-2 text-xs text-muted-foreground">创作类型</SelectLabel>
+                                {createTypes.map(([value, label, Icon]) => <SelectItem key={value} value={value} className="rounded-lg py-3 pl-3 data-[state=checked]:bg-accent"><Icon className="size-4" />{label}</SelectItem>)}
+                            </SelectGroup>
+                        </SelectContent>
                     </Select>
-                    <div className="relative hidden shrink-0 sm:flex items-center rounded-full border bg-muted/60 p-0.5" role="tablist" aria-label="创作类型">
-                        {createTypes.map(([value, label]) => (
-                            <button
-                                key={value}
-                                type="button"
-                                role="tab"
-                                aria-selected={type === value}
-                                className={cn(
-                                    "relative h-7 rounded-full px-3 text-sm transition-colors",
-                                    type === value ? "text-foreground" : "text-muted-foreground hover:text-foreground",
-                                )}
-                                onClick={() => onTypeChange(value)}
-                            >
-                                {type === value ? <motion.span layoutId={typeIndicatorId} className="absolute inset-0 rounded-full bg-background shadow-sm dark:bg-input/80" transition={{ type: "spring", stiffness: 500, damping: 34 }} /> : null}
-                                <span className="relative">{label}</span>
-                            </button>
-                        ))}
-                    </div>
                     <ModelPicker
                         config={config}
                         value={type === "agent" ? config.textModel : config[modelKey] || config.model}
                         capability={type === "agent" ? "text" : type}
                         onChange={(model) => updateConfig(modelKey, model)}
-                        className="min-w-0 flex-1 sm:max-w-[220px] sm:min-w-[9rem] sm:flex-none"
+                        className="min-w-28 max-w-[min(100%,220px)] flex-1 sm:flex-none"
                         onMissingConfig={() => openConfigDialog(false)}
                     />
                     {type === "agent" ? <CreateAgentSettings /> : <Popover>
                         <PopoverTrigger asChild>
                             <Button type="button" variant="outline" aria-label="生成参数" className="h-8 shrink-0 rounded-full px-2.5 font-normal sm:px-3">
                                 <SlidersHorizontal data-icon="inline-start" />
-                                <span className="hidden truncate sm:inline">{summary}</span>
+                                <span className="hidden max-w-48 truncate xl:inline">{summary}</span>
                             </Button>
                         </PopoverTrigger>
                         <PopoverContent align="start" side="top" collisionPadding={12} onOpenAutoFocus={(event) => event.preventDefault()}

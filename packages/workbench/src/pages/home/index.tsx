@@ -42,6 +42,7 @@ export default function HomePage() {
     const projects = useCanvasStore((state) => state.projects);
     const hydrated = useCanvasStore((state) => state.hydrated);
     const [mode, setMode] = useState<HomeMode>("create");
+    const [creativeProjectId, setCreativeProjectId] = useState("");
     const [type, setType] = useState<CreateMode>("agent");
     const [prompt, setPrompt] = useState("");
     const [preparing, setPreparing] = useState(false);
@@ -81,8 +82,8 @@ export default function HomePage() {
                 const blob = await readReference(item, pageAbort());
                 files.push(new File([blob], item.name, { type: item.type || "image/png" }));
             }
-            stageCreateDraft({ type, files });
-            navigate(`/create?prompt=${encodeURIComponent(text)}&type=${type}&run=1`);
+            stageCreateDraft({ type, files, creativeProjectId });
+            navigate(`/create?prompt=${encodeURIComponent(text)}&type=${type}&run=1${creativeProjectId ? `&project=${encodeURIComponent(creativeProjectId)}` : ""}`);
         } catch (error) {
             console.error("[home] prepare create", error);
             if (!pageAbort().aborted) toast.error("参考图暂时无法带入创作页，请重试。", workbenchMessageOptions.error);
@@ -126,6 +127,8 @@ export default function HomePage() {
             <motion.section key={mode} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2, ease: HOME_SECTION_EASE }} className="mt-8" aria-label={mode === "create" ? "开始创作" : "最近画布"}>
                 {mode === "create" ? <CreateComposer
                     inline
+                    projectId={creativeProjectId}
+                    onProjectChange={setCreativeProjectId}
                     type={type}
                     onTypeChange={setType}
                     prompt={prompt}

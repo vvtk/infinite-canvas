@@ -2,6 +2,7 @@ import type { CreateMode } from "@workbench/services/create/logs";
 
 export type PendingCreateDraft = {
     type: CreateMode;
+    creativeProjectId?: string;
     files: File[];
 };
 

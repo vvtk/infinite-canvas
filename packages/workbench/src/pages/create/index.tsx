@@ -1,3 +1,4 @@
+import { assignProject, ownerOf, useCreativeProjects } from "@workbench/stores/use-creative-project-store";
 import { generationDefaults, useSystemChannelStore } from "@workbench/features/llmroam/system-channel";
 import { subscribeCreateSessionsChanged } from "@workbench/lib/create-sessions-events";
 import { History, Plus } from "lucide-react";
@@ -59,6 +60,14 @@ export default function CreatePage() {
     const [loaded, setLoaded] = useState(false);
     const [searchParams, setSearchParams] = useSearchParams();
     const sessionParam = searchParams.get("session");
+    const draftProject = searchParams.get("project") ?? "";
+    const projectsReady = useCreativeProjects(s => s.ready);
+    const savedProject = useCreativeProjects(s => ownerOf(`session:${activeSessionId}`, s));
+    const [binding, setBinding] = useState(false);
+    const submitting = useRef(false);
+    const currentSession = useRef(activeSessionId);
+    currentSession.current = activeSessionId;
+
     const promptParam = searchParams.get("prompt");
     const runParam = searchParams.get("run");
     const requestedType = searchParams.get("type");
@@ -102,6 +111,13 @@ export default function CreatePage() {
     const contextWindow = getTextAgentSettings(effectiveConfig, effectiveConfig.textModel)?.contextWindow;
     const running = Boolean(generation.runningSessions[activeSessionId]) || Boolean(agent.runningSession);
 
+    const blank = !agentThread && !entries.length;
+    const creativeProjectId = savedProject?.id ?? (blank ? draftProject : "");
+    const blocked = binding || !loaded || !agent.ready || !projectsReady || Boolean(sessionParam && sessionParam !== activeSessionId);
+    const chooseProject = (next: string) => {
+        setSearchParams({ session: activeSessionId, ...(blank && next ? { project: next } : {}) }, { replace: true });
+    };
+
     const applySessionMode = useCallback((id: string) => {
         if (agent.threads.some((thread) => thread.id === id)) setType("agent");
         else {
@@ -119,6 +135,7 @@ export default function CreatePage() {
     useEffect(() => {
         const pending = takeCreateDraft();
         if (!pending) return;
+        if (pending.creativeProjectId && pending.creativeProjectId !== draftProject) return;
         if (pending.type) setType(pending.type);
         if (!pending.files.length) return;
         setReferenceFilesReady(false);
@@ -196,8 +213,8 @@ export default function CreatePage() {
         if (sessionParam || promptParam || runParam) return;
         const id = createSessionId();
         setActiveSessionId(id);
-        if (requestedType === "video") setType("video");
-        setSearchParams({ session: id }, { replace: true });
+        setType(requestedType === "video" ? "video" : "agent");
+        setSearchParams({ session: id, ...(draftProject ? { project: draftProject } : {}) }, { replace: true });
         // 创作页没有指定对话时始终从空白对话开始，不自动打开最近记录。
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [sessionParam, promptParam, runParam, requestedType]);
@@ -306,8 +323,23 @@ export default function CreatePage() {
         setReferences([]);
     };
 
-    const generate = () => {
-        if (!prompt || running) return;
+    const generate = async () => {
+        if (!prompt || running || blocked || submitting.current) return;
+        if (blank && creativeProjectId && !savedProject) {
+            submitting.current = true;
+            setBinding(true);
+            try {
+                await assignProject(`session:${activeSessionId}`, creativeProjectId);
+                if (pageAbort().aborted || activeSessionId !== currentSession.current) return;
+                setSearchParams({ session: activeSessionId }, { replace: true });
+            } catch {
+                toast.error("项目归属未保存，请重新选择项目或重试。");
+                return;
+            } finally {
+                submitting.current = false;
+                setBinding(false);
+            }
+        }
         if (type === "agent") {
             touched.current = true;
             const text = prompt;
@@ -321,7 +353,7 @@ export default function CreatePage() {
 
     const autoRun = useRef(false);
     useEffect(() => {
-        if (!runParam || autoRun.current || !loaded || !agent.ready || !prompt || !referenceFilesReady) return;
+        if (!runParam || autoRun.current || blocked || !prompt || !referenceFilesReady || promptParam) return;
         autoRun.current = true;
         const next = new URLSearchParams(searchParams);
         next.delete("run");
@@ -329,7 +361,7 @@ export default function CreatePage() {
         generate();
         // 首页发送后直接提交，只执行一次。
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [runParam, loaded, agent.ready, prompt, referenceFilesReady]);
+    }, [runParam, blocked, promptParam, prompt, referenceFilesReady]);
 
     const saveImage = async (log: ImageLog, image: StoredOutputImage) => {
         try {
@@ -428,7 +460,7 @@ export default function CreatePage() {
         setActiveSessionId(id);
         setPrompt("");
         setReferences([]);
-        setSearchParams({ session: id }, { replace: true });
+        setSearchParams({ session: id, ...(creativeProjectId ? { project: creativeProjectId } : {}) }, { replace: true });
     };
 
     const openSession = (id: string) => {
@@ -448,6 +480,7 @@ export default function CreatePage() {
             }
             remove(targets.map((log) => log.id));
             await agent.remove(id);
+            if (ownerOf(`session:${id}`)) await assignProject(`session:${id}`);
             if (activeSessionId === id) createSession();
         } catch (error) {
             console.error("[create] delete session", error);
@@ -481,8 +514,11 @@ export default function CreatePage() {
     };
 
     const session = sessions.find((item) => item.id === activeSessionId);
-    const blank = !agentThread && !entries.length;
     const composerProps = {
+        projectId: creativeProjectId,
+        sessionId: blank && !savedProject ? undefined : activeSessionId,
+        onProjectChange: chooseProject,
+        blocked,
         type,
         onTypeChange: setType,
         prompt,
@@ -516,7 +552,7 @@ export default function CreatePage() {
     return (
         <main className="flex h-full min-w-0 overflow-hidden bg-background text-foreground">
             <section className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] [background-size:16px_16px] dark:bg-[radial-gradient(rgba(245,245,244,.16)_1px,transparent_1px)]">
-                {blank ? <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center px-6 pb-10">
+                {blank ? <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center-safe overflow-y-auto px-3 py-12 sm:px-6">
                     <Button type="button" variant="ghost" size="sm" className="absolute right-4 top-4 lg:hidden" onClick={() => setHistoryOpen(true)}><History data-icon="inline-start" />创作记录</Button>
                     <h2 className="text-balance text-center text-3xl font-semibold tracking-tight sm:text-[38px]">{greeting()}，今天想要创作什么？</h2>
                     <div className="mt-6 flex w-full max-w-[900px] flex-wrap items-center justify-center gap-2">
@@ -529,7 +565,7 @@ export default function CreatePage() {
                     </div>
                     <div className="mt-8 w-full max-w-[1000px]"><CreateComposer {...composerProps} inline /></div>
                 </div> : <>
-                    <div ref={feed} className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-6 pb-72 pt-8 lg:px-10 lg:pt-10">
+                    <div ref={feed} className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-6 pb-96 sm:pb-80 pt-8 lg:px-10 lg:pt-10">
                         <div className="mx-auto w-full max-w-[1000px]">
                             <div className="mb-10 flex items-center justify-between gap-4">
                                 <h2 className="min-w-0 truncate text-[26px] font-semibold tracking-[-0.03em]">{session?.title || "新对话"}</h2>
