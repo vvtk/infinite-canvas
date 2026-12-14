@@ -4,7 +4,7 @@ import { blobSha256 } from "@infinite-canvas/shared/utils/sha256";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { flushAssetWrites, findMediaAssetBySha256, useAssetStore, type Asset } from "@workbench/stores/use-asset-store";
 import { storage } from "@workbench/services/storage/runtime";
-import { mediaBlobMetadata, uploadMediaFile } from "./file-storage";
+import { uploadMediaFile } from "./file-storage";
 import { imageBlobDimensions, resolveImageInput, saveImageBlob, uploadImage, type UploadedImage } from "./image-storage";
 
 type MediaKind = "image" | "video" | "audio";
@@ -13,11 +13,10 @@ type AssetDetails = Pick<Asset, "title" | "source" | "note"> & Partial<Pick<Asse
 const pendingLocalUploads = new Map<string, Promise<string>>();
 const legacyAssetHashes = new Map<string, Promise<string | null>>();
 
-async function localMediaData(file: Blob, kind: MediaKind, signal?: AbortSignal) {
-    const meta = kind === "image" ? await imageBlobDimensions(file, signal) : await mediaBlobMetadata(file, signal);
+async function localImageData(file: Blob, signal?: AbortSignal) {
+    const { width, height } = await imageBlobDimensions(file, signal);
     signal?.throwIfAborted();
-    const mimeType = kind === "image" ? (file.type.startsWith("image/") ? file.type : "") : file.type || "application/octet-stream";
-    return { width: meta.width ?? 0, height: meta.height ?? 0, mimeType, bytes: file.size };
+    return { width, height, mimeType: file.type.startsWith("image/") ? file.type : "", bytes: file.size };
 }
 
 function localMediaStore(kind: MediaKind) {
@@ -67,7 +66,7 @@ async function saveLocalMediaAssetOnce(file: Blob, kind: MediaKind, details: Ass
     const existing = await findExistingLocalAsset(kind, file, sha256, signal);
     if (existing) return existing.id;
     const { storageKey, width = 0, height = 0, mimeType, bytes } = kind === "image"
-        ? { ...await localMediaData(file, kind, signal), storageKey: await saveImageBlob(file) }
+        ? { ...await localImageData(file, signal), storageKey: await saveImageBlob(file) }
         : await uploadMediaFile(file, kind, signal);
     signal?.throwIfAborted();
     return useAssetStore.getState().addAsset({ coverUrl: "", ...details, kind, data: { width, height, mimeType, bytes, storageKey, sha256 } });
@@ -84,7 +83,7 @@ export async function saveMediaAsset(source: Blob | string | null, kind: MediaKi
         if ("blob" in input) {
             const sha256 = await blobSha256(input.blob);
             if (!target) return saveLocalMediaAsset(input.blob, kind, details, signal, sha256);
-            const meta = await localMediaData(input.blob, kind, signal);
+            const meta = await localImageData(input.blob, signal);
             data = { ...meta, storageKey: await saveImageBlob(input.blob), sha256 };
         } else {
             const image: UploadedImage = "external" in input ? input.external : await uploadImage(input.url, { signal });
@@ -112,14 +111,14 @@ export const assetAccept = "image/*,video/*,audio/*,.dxf,.skp,.glb,.psd";
 
 export async function uploadAssetFile(file: File, details: AssetDetails, signal: AbortSignal) {
     const format = file.name.split(".").pop()?.toLowerCase();
-    const kind = format === "dxf" ? "cad" : format === "skp" || format === "glb" ? "sketchup" : format === "psd" ? "psd" : null;
-    if (!kind) {
+    if (format !== "dxf" && format !== "skp" && format !== "glb" && format !== "psd") {
         const media = file.type.startsWith("image/") ? "image" : file.type.startsWith("video/") ? "video" : file.type.startsWith("audio/") ? "audio" : null;
         if (!media || format === "dwg") return;
         const id = await saveMediaAsset(file, media, details, signal);
         await flushAssetWrites();
         return id;
     }
+    const kind = format === "dxf" ? "cad" : format === "psd" ? "psd" : "sketchup";
     const sha256 = await blobSha256(file);
     signal.throwIfAborted();
     const existing = useAssetStore.getState().assets.find(a => a.kind === kind && a.data.sha256 === sha256 && a.data.format === format && !a.metadata?.archiveId);
@@ -136,7 +135,7 @@ export async function uploadAssetFile(file: File, details: AssetDetails, signal:
     }
     signal.throwIfAborted();
     const id = useAssetStore.getState().addAsset({ coverUrl: "", ...details, kind,
-        data: { storageKey, bytes, mimeType, sha256, ...preview, format: format! as "dxf" | "skp" | "glb" | "psd" } });
+        data: { storageKey, bytes, mimeType, sha256, ...preview, format } });
     await flushAssetWrites();
     return id;
 }

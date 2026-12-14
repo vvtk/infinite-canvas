@@ -30,7 +30,7 @@ export function archiveFile(canvasId: string, nodeId: string, slotId: string, pr
         const next = assetSchema.parse({
             id: nanoid(), createdAt: now, source: "画布", folderId: project?.defaultFolder ?? defaultAssetFolderId,
             ...current, ...version, title: current?.title ?? version.title, updatedAt: now, coverUrl: "",
-            metadata: { ...current?.metadata, archiveId, nodeId, source: "canvas", fingerprint: version.fingerprint },
+            metadata: { ...current?.metadata, archiveId, nodeId, source: "canvas", ...(version.fingerprint && { fingerprint: version.fingerprint }) },
         });
         await commitFileArchive(next, current);
         if (project) await linkExisting(project, next.id);
@@ -55,11 +55,12 @@ export function archivePluginFile(canvasId: string, node: ReadonlyCanvasNode) {
     return archiveFile(canvasId, node.id, "", async previous => {
         if (!original) throw new Error("节点缺少原件");
         const storageKey = original.storageKey;
-        const file = await readMediaBlob(storageKey, undefined);
-        const sha256 = await blobSha256(file);
-        const data = { storageKey, sha256, bytes: file.size, mimeType: file.type || "application/octet-stream", width: 0, height: 0, coverKey };
+        const stored = previous?.data.storageKey === storageKey ? previous.data : undefined;
+        const file = stored ? undefined : await readMediaBlob(storageKey, undefined);
+        const sha256 = stored?.sha256 ?? (file && await blobSha256(file));
+        const data = { storageKey, sha256, bytes: stored?.bytes ?? file!.size, mimeType: stored?.mimeType || file?.type || "application/octet-stream", width: 0, height: 0, coverKey };
         if (cad) {
-            if (!previous && sha256 === meta.assetOriginHash) return;
+            if (!previous && sha256 && sha256 === meta.assetOriginHash) return;
             return { kind: "cad", title, data: { ...data, format: "dxf" } };
         }
         return { kind: "sketchup", title, data: { ...data, format: /\.glb$/i.test(title) ? "glb" : "skp", view: modelViewSchema.parse(view) } };

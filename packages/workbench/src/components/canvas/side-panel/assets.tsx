@@ -4,6 +4,7 @@ import { linkExisting, projectAssets } from "@workbench/services/projects/assets
 import { writeCanvasAssetDrag } from "@workbench/lib/canvas/canvas-asset-transfer";
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { Popover, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@infinite-canvas/plugin-sdk/ui/select";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { ListEmpty } from "@workbench/components/ui/list-empty";
 import { toast } from "sonner";
@@ -107,10 +108,13 @@ export function CanvasAssetsTab({ ctx, view }: ComponentProps<PluginCanvasSideTa
         }}>
         {project && <div className="flex gap-2 px-3 pb-2 text-xs">{[false, true].map(value => <button key={String(value)} aria-pressed={global === value} style={{ color: theme.node.text, background: global === value ? theme.toolbar.activeBg : undefined }} className="rounded-md px-2 py-1" onClick={() => { setGlobal(value); openFolder(allAssetsFolderId); }}>{value ? "全部资产" : "项目资产"}</button>)}</div>}
         <div className="flex items-center gap-2 px-3 pb-2 pt-1">
-            <select aria-label="资产类型" value={kind} onChange={e => setKind(e.target.value)} className="max-w-20 bg-transparent text-xs" style={{ color: theme.node.text }}>
-                <option value="">全部</option>
-                {Object.entries(assetKindLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            </select>
+            <Select value={kind || "all"} onValueChange={value => setKind(value === "all" ? "" : value)}>
+                <SelectTrigger aria-label="资产类型" className="h-6 max-w-24 gap-1 border-0 bg-transparent px-1 text-xs shadow-none" style={{ color: theme.node.text }}><SelectValue /></SelectTrigger>
+                <SelectContent>
+                    <SelectItem value="all">全部</SelectItem>
+                    {Object.entries(assetKindLabels).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
+                </SelectContent>
+            </Select>
             <SidePanelSearch placeholder="搜索资产" value={keyword} onChange={setKeyword} />
             <button type="button" disabled={uploading} onClick={() => { if (!ctx.signal.aborted) fileInputRef.current?.click(); }} className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold transition hover:bg-black/5 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/10" style={{ color: theme.node.text }}><Plus className="size-3.5" />添加</button>
             <input ref={fileInputRef} type="file" accept={assetAccept} multiple className="hidden" onChange={(event) => void handleFiles(event.target.files)} />
@@ -144,8 +148,9 @@ export function CanvasAssetsTab({ ctx, view }: ComponentProps<PluginCanvasSideTa
 function AssetCard({ asset, onInsert, onRemove }: { asset: Asset; onInsert: () => void; onRemove: () => void }) {
     const [confirming, setConfirming] = useState(false);
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
-    return <div draggable onDragStart={(event) => writeCanvasAssetDrag(event.dataTransfer, { source: "mine", id: asset.id })} className="group relative aspect-square overflow-hidden rounded-xl border transition duration-200 hover:-translate-y-0.5 hover:shadow-lg" style={{ borderColor: theme.node.stroke, background: theme.node.panel }}>
+    return <div title={asset.title} draggable onDragStart={(event) => writeCanvasAssetDrag(event.dataTransfer, { source: "mine", id: asset.id })} className="group relative aspect-square overflow-hidden rounded-xl border transition duration-200 hover:-translate-y-0.5 hover:shadow-lg" style={{ borderColor: theme.node.stroke, background: theme.node.panel }}>
         <AssetCover asset={asset} compact />
+        {"format" in asset.data && <div className="absolute inset-x-0 bottom-0 truncate px-2 py-1 text-xs" style={{ color: theme.node.text, background: theme.node.panel }}>{asset.title}</div>}
         <div className="absolute inset-0 flex items-center justify-center gap-2.5 opacity-0 transition duration-200 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
             <button type="button" onClick={onInsert} className="grid size-8 place-items-center rounded-full bg-white/90 text-stone-700 shadow-sm backdrop-blur transition hover:bg-white hover:text-stone-900 dark:bg-black/60 dark:text-stone-100 dark:hover:bg-black/80" aria-label="插入画布"><Plus className="size-4" /></button>
             <Popover open={confirming} onOpenChange={setConfirming}>

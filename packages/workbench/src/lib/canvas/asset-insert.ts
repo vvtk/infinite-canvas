@@ -29,6 +29,11 @@ export function registerCanvasAssetInsert(session: CanvasSession) {
                 };
             } else if (asset.kind === "cad" || asset.kind === "sketchup") {
                 const type = asset.kind === "cad" ? "cadcraft:drawing" : "sketchup-viewer:model";
+                if (!getNodeDefinition(type)) {
+                    const { waitForPlugin } = await import("@workbench/lib/plugins/manager");
+                    await waitForPlugin(asset.kind === "cad" ? "cadcraft" : "sketchup-viewer");
+                    signal.throwIfAborted();
+                }
                 if (!getNodeDefinition(type)) throw new PluginError(asset.kind === "cad" ? "PLUGIN_CAD_REQUIRED" : "PLUGIN_SKETCHUP_REQUIRED");
                 const slot = nanoid();
                 const name = asset.title.toLowerCase().endsWith(`.${asset.format}`) ? asset.title : `${asset.title}.${asset.format}`;
@@ -70,9 +75,9 @@ export function registerCanvasAssetInsert(session: CanvasSession) {
                     },
                 };
             }
-            const commit = () => commitHostTransaction(canvas, [{ type: "add_node", node }], { selection: { nodeIds: [node.id], connectionId: null } });
             signal.throwIfAborted();
-            await commit();
+            commitHostTransaction(canvas, [{ type: "add_node", node }], { selection: { nodeIds: [node.id], connectionId: null } });
+            await session.flush();
             signal.throwIfAborted();
             if (asset.kind === "image") await executeCommand(nodeOpenPanel, { nodeId: node.id }, { scope: context.scope, signal, session });
             signal.throwIfAborted();
