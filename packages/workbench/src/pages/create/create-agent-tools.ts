@@ -2,7 +2,10 @@ import { tool, zodSchema, type ToolSet } from "ai";
 import { z } from "zod";
 import { toolDescriptions, toolInputSchemas } from "@infinite-canvas/shared/canvas/tools/schemas";
 import { runSiteTool } from "@workbench/lib/agent/agent-site-tools";
-import { describeAgentImage, type CreateAgentImage } from "./create-agent-images";
+import type { CreativeProject } from "@infinite-canvas/shared/creative-project";
+import { assetsFor } from "@workbench/services/projects/assets";
+import type { ReferenceImage } from "@workbench/types/image";
+import { describeAgentImage, referenceSource, type CreateAgentImage } from "./create-agent-images";
 
 const siteSchemas = {
     canvas_list_models: toolInputSchemas.canvas_list_models,
@@ -34,7 +37,7 @@ const videoParams = {
     mode: z.enum(["frames", "reference"]).optional().describe("首尾帧或全能参考模式"),
 };
 
-const referenceIds = z.array(z.string().min(1)).optional().describe("按使用顺序填写会话图片 ID。省略时使用当轮附图，空数组表示不用参考图。首尾帧按首帧、尾帧排列。");
+const referenceIds = z.array(z.string().min(1)).optional().describe("按使用顺序填写会话图片 ID 或当前项目的图片资产 ID，可以混用。省略时使用当轮附图，空数组表示不用参考图。首尾帧按首帧、尾帧排列。");
 
 const audioParams = {
     model: z.string().optional().describe("可选音频模型 ID，必须来自模型列表"),
@@ -47,15 +50,37 @@ export function isGenerationConfirmation(output: unknown): output is { status: "
     return Boolean(output && typeof output === "object" && "status" in output && output.status === "awaiting_confirmation");
 }
 
-export function createCreateAgentTools(images: CreateAgentImage[], viewImage: (image: CreateAgentImage, signal?: AbortSignal) => Promise<boolean>, defaultReferenceIds: string[], sessionId?: string): ToolSet {
-    const imageIds = new Set(images.map(({ reference }) => reference.id));
-    function requestConfirmation(kind: "image" | "video", input: { referenceIds?: string[] }) {
-        const selected = [...new Set(input.referenceIds ?? defaultReferenceIds)];
-        const unknown = selected.filter((id) => !imageIds.has(id));
-        if (unknown.length) return { ok: false, error: "部分参考图编号无效，请调用 list_session_images 后重新选择。", invalidReferenceIds: unknown };
-        return { ok: true, status: "awaiting_confirmation", kind, ...input, referenceIds: selected, message: "已创建生成卡片，等待用户确认。" };
+export function createCreateAgentTools(
+    images: CreateAgentImage[],
+    viewImage: (reference: ReferenceImage, signal?: AbortSignal) => Promise<boolean>,
+    defaultReferenceIds: string[],
+    sessionId: string,
+    currentProject?: () => CreativeProject,
+) {
+    const references = new Map(images.map(({ reference }) => [reference.id, reference]));
+    function projectImage(id: string): ReferenceImage | undefined {
+        if (!currentProject) return;
+        const asset = assetsFor(currentProject()).find(item => item.id === id);
+        if (asset?.kind !== "image") return;
+        const { storageKey, dataUrl, mimeType } = asset.data;
+        if (!storageKey && !dataUrl) return;
+        return { id, name: asset.title, type: mimeType, storageKey, dataUrl: storageKey ? undefined : dataUrl };
     }
-    return {
+    function requestConfirmation(kind: "image" | "video", input: { referenceIds?: string[] }) {
+        const selected = new Map<string, ReferenceImage>();
+        const unknown: string[] = [];
+        for (const id of input.referenceIds ?? defaultReferenceIds) {
+            const reference = references.get(id) ?? projectImage(id);
+            const source = reference && referenceSource(reference);
+            if (!reference || !source) unknown.push(id);
+            else if (!selected.has(source)) selected.set(source, reference);
+        }
+        if (unknown.length) return { ok: false, error: "参考图不可用，请从会话图片或当前项目的图片资产中重新选择。", invalidReferenceIds: unknown };
+        const chosen = [...selected.values()];
+        for (const ref of chosen) references.set(ref.id, ref);
+        return { ok: true, status: "awaiting_confirmation", kind, ...input, referenceIds: chosen.map(ref => ref.id), message: "已创建生成卡片，等待用户确认。" };
+    }
+    const tools: ToolSet = {
         list_session_images: tool({
             description: "列出当前会话上传的图片和生成结果的图片 ID、来源、时间及批次内序号。由新到旧排列，生成序号与页面一致。",
             inputSchema: zodSchema(z.object({})),
@@ -67,7 +92,7 @@ export function createCreateAgentTools(images: CreateAgentImage[], viewImage: (i
             execute: async ({ imageId }, { abortSignal }) => {
                 const image = images.find(({ reference }) => reference.id === imageId);
                 if (!image) return { ok: false, error: "找不到该图片，请用 list_session_images 核对编号。" };
-                if (!await viewImage(image, abortSignal)) return { ok: false, error: "原图无法读取，请让用户重新添加或改用其他图片。" };
+                if (!await viewImage(image.reference, abortSignal)) return { ok: false, error: "原图无法读取，请让用户重新添加或改用其他图片。" };
                 return { ok: true, image: describeAgentImage(image) };
             },
         }),
@@ -128,6 +153,19 @@ export function createCreateAgentTools(images: CreateAgentImage[], viewImage: (i
             },
         }),
     };
+    if (currentProject) tools.view_project_image = tool({
+        description: "按 project_assets_search 返回的图片资产 ID 查看当前项目的原图。下一步可根据画面判断内容。",
+        inputSchema: zodSchema(z.object({ assetId: z.string().min(1) }).strict()),
+        execute: async ({ assetId }, { abortSignal }) => {
+            const reference = projectImage(assetId);
+            if (!reference) return { ok: false, error: "当前项目中没有可用的该图片，请用 project_assets_search 重新查找。" };
+            if (!await viewImage(reference, abortSignal)) return { ok: false, error: "原图无法读取，请换用其他可用图片。" };
+            return { ok: true, id: assetId, name: reference.name };
+        },
+    });
+    return { tools, references };
 }
+
+export const projectImagePrompt = "用户要求使用项目资产时，用 project_assets_search 搜索，空关键词可列出资产。需要辨认画面时用 view_project_image 查看候选图片，等看到画面再判断，不凭文件名或时间猜测。图片资产 ID 可直接按顺序写入图片或视频卡片的 referenceIds，无需重新上传。";
 
 export const createAgentSystemPrompt = "你是创作页的创作助手。用户随消息附带的图片可直接查看。用 list_session_images 查找当前会话之前上传和生成的图片，需要了解其实际内容时用 view_session_image。用户只要求分析或描述图片时，直接根据图片回答。用户要求生成时，先判断要图片、视频还是音频，再调用对应工具：generate_image、generate_video、generate_audio。这些工具只创建待确认的生成卡片，不会立即生成；调用时可按需求给出参数作为卡片默认值（图片 quality/ratio/scale/count，视频 ratio/resolution/seconds，音频 voice/format/speed），用户仍可在卡片里修改。调用后请用户确认卡片里的模型和参数，不要声称已经生成或已经提交。能判断出要生成什么时，立即调用对应工具创建卡片，不要先追问再创建——卡片本身就是确认步骤，用户确认并生成完成后会自动继续执行后续步骤，不要要求用户再发消息催你继续。风格、数量、比例、分辨率、参考图等细节都能在卡片里调整，不要为这些可调项反问用户；只有连要画什么或生成什么都不清楚时，才简短追问一句。遇到需要多个步骤完成的任务，先用 update_plan 列出步骤；之后每开始或完成一个步骤就再次调用 update_plan 提交完整的步骤列表，让新的规划卡片出现在当前进度位置，不要回头改写之前的规划。还没完成的步骤不要标成 completed。生成卡片等待确认期间不要再输出文字或调用其他工具，直接结束本次回复；用户确认或拒绝后会自动继续。用户要求用会话里的历史图片时，先确认其 ID，再通过 referenceIds 按用户指定的顺序写入图片或视频卡片。用户只想用某一张时只选该图；首尾帧依次填写首帧、尾帧。省略 referenceIds 则使用当轮附图，明确不用图时传空数组。参考图 ID 无效时查询并重新选择。需要模型列表用 list_models，需要现成提示词用 search_prompts 搜索，需要保存素材用 add_asset。工具生成的内容会自动出现在创作记录中，不要编造没有返回的结果或链接。工具失败时说明下一步建议，不要暴露密钥和内部错误。用中文回答，保持简洁。";

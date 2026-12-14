@@ -14,7 +14,7 @@ import type { ReferenceImage } from "@workbench/types/image";
 import { agentTitle, deleteAgentThread, readAgentThreads, saveAgentThread, type CreateAgentItem, type CreateAgentThread } from "@workbench/services/create/agent-logs";
 import { readImageBlob } from "@workbench/services/image-storage";
 import type { CreateLog } from "@workbench/services/create/logs";
-import { createAgentSystemPrompt, createCreateAgentTools, isGenerationConfirmation } from "./create-agent-tools";
+import { createAgentSystemPrompt, createCreateAgentTools, isGenerationConfirmation, projectImagePrompt } from "./create-agent-tools";
 import { collectCreateAgentImages, referenceSource } from "./create-agent-images";
 
 type SendOptions = { references: ReferenceImage[]; logs: CreateLog[] };
@@ -159,17 +159,20 @@ export function useCreateAgent({ config, openConfigDialog }: {
                 }
             }
             const project = await projectContext(`session:${sessionId}`, { agent: "创作 Agent", sessionId }, entry.role === "user" ? text : "", signal);
+            const creation = createCreateAgentTools(images, async (reference, abortSignal) => {
+                if (attachments.has(reference.id)) return true;
+                const attachment = await loadImage(reference, abortSignal);
+                if (!attachment) return false;
+                signal.throwIfAborted();
+                project.current?.();
+                attachments.set(reference.id, attachment);
+                return true;
+            }, [...attachments.keys()], sessionId, project.current);
             const result = await runModelCall<TextAgentResult>({
                 capability: "text",
                 script: requestConfig.script,
                 config: requestConfig,
-                tools: { ...project.tools, ...createCreateAgentTools(images, async ({ reference }, abortSignal) => {
-                    if (attachments.has(reference.id)) return true;
-                    const attachment = await loadImage(reference, abortSignal);
-                    if (!attachment) return false;
-                    attachments.set(reference.id, attachment);
-                    return true;
-                }, [...attachments.keys()], sessionId) },
+                tools: { ...project.tools, ...creation.tools },
                 // Chat Completions 工具响应会转换为文字。图片放在当轮用户消息里，原件不写入消息历史。
                 mapAgentStepMessages: (messages, includeAttachments) => {
                     if (!attachments.size && !missing.length) return messages;
@@ -184,7 +187,7 @@ export function useCreateAgent({ config, openConfigDialog }: {
                     });
                 },
                 stopWhen: ({ steps }) => steps.at(-1)?.toolResults.some(({ output }) => isGenerationConfirmation(output)) ?? false,
-                messages: [{ role: "system", content: [createAgentSystemPrompt, requestConfig.systemPrompt, project.prompt].filter(Boolean).join("\n\n") }, ...messages],
+                messages: [{ role: "system", content: [createAgentSystemPrompt, project.current && projectImagePrompt, requestConfig.systemPrompt, project.prompt].filter(Boolean).join("\n\n") }, ...messages],
                 contextTokens: latest.contextTokens,
                 signal,
                 onAgentCompacting: (value) => setCompacting(value),
@@ -226,8 +229,8 @@ export function useCreateAgent({ config, openConfigDialog }: {
                         const failed = output && typeof output === "object" && "ok" in output && output.ok === false;
                         const waiting = isGenerationConfirmation(output);
                         const references = waiting ? output.referenceIds?.flatMap((referenceId) => {
-                            const image = images.find(({ reference }) => reference.id === referenceId);
-                            return image ? [image.reference] : [];
+                            const reference = creation.references.get(referenceId);
+                            return reference ? [reference] : [];
                         }) : undefined;
                         update(latest.items.map((item) => item.id === id && item.role === "tool"
                             ? { ...item, status: failed ? "failed" : waiting ? "waiting" : "done", references, output: safeOutput(output) }

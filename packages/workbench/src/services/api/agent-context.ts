@@ -3,7 +3,7 @@ import type { RunPluginArgs } from "./model-plugin";
 
 // 检索结果只供当前工具循环使用，不写进会话或压缩摘要。
 export function temporaryTool(name: string) {
-    return name.startsWith("project_memory_") || name === "project_assets_search" || name === "project_history_search" || name === "assets_list";
+    return name.startsWith("project_memory_") || name === "view_project_image" || name === "project_assets_search" || name === "project_history_search" || name === "assets_list";
 }
 export function persistentMessages(messages: ModelMessage[]): ModelMessage[] {
     const result: ModelMessage[] = [];

@@ -24,7 +24,7 @@ export async function projectContext(key: ProjectMemberKey, source: MemorySource
     await loadProjects();
     const project = ownerOf(key);
     const tools: ToolSet = {};
-    if (!project) return { tools, prompt: "" };
+    if (!project) return { tools, prompt: "", current: undefined };
     const { id, name, description } = project;
     const current = () => {
         signal.throwIfAborted();
@@ -90,5 +90,5 @@ export async function projectContext(key: ProjectMemberKey, source: MemorySource
         tools.project_memory_forget = tool({ description: "仅按用户明确要求遗忘一条项目记忆。", inputSchema: zodSchema(z.object({ id: z.string().min(1) }).strict()), execute: ({ id }) => save(null, id) });
     }
     current();
-    return { tools, prompt: prompt.join("\n") };
+    return { tools, prompt: prompt.join("\n"), current };
 }
