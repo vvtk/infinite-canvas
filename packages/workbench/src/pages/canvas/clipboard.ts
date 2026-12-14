@@ -26,7 +26,7 @@ export async function pasteSystemClipboard(session: CanvasSession, scope: ScopeB
         signal.throwIfAborted();
         await session.flush();
         signal.throwIfAborted();
-        if (!session.tutorial) registerChangedCanvasAssets(before, snapshot.nodes);
+        if (!session.tutorial) registerChangedCanvasAssets(session.projectId, before, snapshot.nodes);
         signal.throwIfAborted();
         return "image";
     }

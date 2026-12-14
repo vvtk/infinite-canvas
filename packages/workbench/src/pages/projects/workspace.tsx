@@ -1,3 +1,10 @@
+import { useRef } from "react";
+import { Upload, FolderPlus } from "lucide-react";
+import { saveMediaAsset } from "@workbench/services/asset-upload";
+import { flushAssetWrites } from "@workbench/stores/use-asset-store";
+import { linkExisting } from "@workbench/services/projects/assets";
+import { saveProject } from "@workbench/stores/use-creative-project-store";
+import { folderPath } from "@workbench/lib/asset-folders";
 import { toast } from "sonner";
 import { useNavigate } from "react-router-dom";
 import { Plus, FolderInput } from "lucide-react";
@@ -28,6 +35,9 @@ export function ProjectWorkspace({ project }: { project: CreativeProject }) {
     const [settings, setSettings] = useState(false);
     const [query, setQuery] = useState("");
     const { id } = project;
+    const upload = useRef<HTMLInputElement>(null);
+    const [linking, setLinking] = useState(false);
+    const [saving, setSaving] = useState(false);
     const [adding, setAdding] = useState(false);
     const [filter, setFilter] = useState("");
     const navigate = useNavigate();
@@ -82,8 +92,40 @@ export function ProjectWorkspace({ project }: { project: CreativeProject }) {
                 } catch { toast.error("画布已创建，归入项目失败，请从已有内容添加"); }
             }}><Plus />新建画布</Button>
             <Button variant="outline" asChild><Link to={`/create?project=${id}`}><Plus />新建对话</Link></Button>
+            <Button variant="ghost" disabled={saving} onClick={() => upload.current?.click()}><Upload />上传资产</Button>
+            <input ref={upload} hidden type="file" multiple accept="image/*,video/*,audio/*" onChange={async e => {
+                const files = Array.from(e.currentTarget.files ?? []);
+                e.currentTarget.value = "";
+                setSaving(true);
+                try {
+                    for (const file of files) {
+                        const kind = file.type.split("/")[0];
+                        if (kind !== "image" && kind !== "audio" && kind !== "video") throw new Error("不支持的资产类型");
+                        const asset = await saveMediaAsset(file, kind, { title: file.name, folderId: project.defaultFolder, source: "项目上传" }, scope?.signal);
+                        await flushAssetWrites();
+                        await linkExisting(project, asset);
+                    }
+                    toast.success("已添加到项目资产");
+                } catch { toast.error("资产未全部添加，请检查后重试"); }
+                finally { setSaving(false); }
+            }} />
+            <Button variant="ghost" onClick={() => setLinking(true)}><FolderPlus />关联文件夹</Button>
             <Button variant="ghost" onClick={() => { setFilter(""); setAdding(true); }}><FolderInput />添加已有内容</Button>
         </div>}
+        <Dialog open={linking} onOpenChange={setLinking}><DialogContent>
+            <DialogHeader><DialogTitle>关联资产文件夹</DialogTitle><DialogDescription>项目 Agent 可以搜索关联文件夹及子目录。解除关联不会删除文件。</DialogDescription></DialogHeader>
+            <form className="space-y-4" onSubmit={async e => {
+                e.preventDefault();
+                const linked = new FormData(e.currentTarget).getAll("folder").map(String);
+                setSaving(true);
+                try { await saveProject({ id, folders: linked }); setLinking(false); }
+                catch { toast.error("关联保存失败，请重试"); }
+                finally { setSaving(false); }
+            }}>
+                <div className="max-h-[50dvh] overflow-auto">{folders.map(f => <label key={f.id} className="flex gap-2 rounded p-2 text-sm hover:bg-muted"><input type="checkbox" name="folder" value={f.id} defaultChecked={roots.includes(f.id)} disabled={f.id === project.defaultFolder} />{folderPath(folders, f.id).map(parent => parent.name).join(" / ")}</label>)}</div>
+                <Button disabled={saving} type="submit">保存关联</Button>
+            </form>
+        </DialogContent></Dialog>
         <Dialog open={adding} onOpenChange={setAdding}><DialogContent>
             <DialogHeader><DialogTitle>添加已有内容</DialogTitle><DialogDescription>选择画布或完整对话，已有归属的内容将从原项目移入。</DialogDescription></DialogHeader>
             <Input autoFocus value={filter} onChange={e => setFilter(e.target.value)} placeholder="搜索画布和对话" />
@@ -104,6 +146,9 @@ export function ProjectWorkspace({ project }: { project: CreativeProject }) {
             </Link><div className="absolute right-1 top-1 rounded-md bg-background/90"><ProjectPicker compact member={`canvas:${board.id}`} /></div></div>;
         })}</div> : empty)}
         {section("assets", <div className="flex flex-wrap gap-3">{folders.filter(f => roots.includes(f.id) && matches(f.name)).map(f => <Link key={f.id} to={`/assets?folder=${encodeURIComponent(f.id)}`} className="flex max-w-full items-center gap-2 rounded-lg bg-muted/60 px-4 py-3 text-sm hover:bg-muted"><Folder className="size-4 shrink-0" /><span className="truncate">{f.name}</span>{f.id === project.defaultFolder && <span className="text-xs text-muted-foreground">默认</span>}</Link>)}</div>)}
+        {tab === "assets" && <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{visibleAssets.filter(a => matches(a.title)).map(a => <Link key={a.id} className="truncate rounded-lg bg-muted/50 p-3 text-sm" to={`/assets?folder=${encodeURIComponent(a.folderId ?? "")}`}>
+            {a.kind === "image" && <ImageThumbnail storageKey={a.data.storageKey} alt={a.title} className="mb-2 aspect-video rounded-lg" />}{a.title}
+        </Link>)}</div>}
         {section("conversations", rows.length ? <div>{rows.map(row => <div key={row.to} className="flex items-center"><Link to={row.to} className="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-3 text-sm hover:bg-muted">
             <MessageSquare className="size-4 shrink-0 text-muted-foreground" /><span className="flex-1 truncate">{row.title || "新对话"}</span><span className="max-w-[42%] truncate text-xs text-muted-foreground">{row.source}</span><time className="hidden text-xs text-muted-foreground sm:block">{new Date(row.updatedAt).toLocaleString()}</time>
         </Link>{row.sessionId && <ProjectPicker compact member={`session:${row.sessionId}`} />}</div>)}</div> : empty)}

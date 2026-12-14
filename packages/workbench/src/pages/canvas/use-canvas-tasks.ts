@@ -146,7 +146,7 @@ export function useCanvasTasks(session: CanvasSession, cancel: (signal: AbortSig
         if (kind) {
             emitPluginEvent("result.applied", { projectId, kind, nodeIds: [binding.nodeId], taskId: binding.taskId });
             const applied = session.getSnapshot().nodes.find((node) => node.id === binding.nodeId);
-            if (!session.tutorial && applied && (applied.metadata?.images || applied.metadata?.mediaResults)) void registerCanvasNodeAsset(applied, "生成");
+            if (!session.tutorial && applied && (applied.metadata?.images || applied.metadata?.mediaResults)) void registerCanvasNodeAsset(session.projectId, applied, "生成");
         }
     }
 

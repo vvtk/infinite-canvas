@@ -1,3 +1,6 @@
+import { loadProjects, ownerOf } from "@workbench/stores/use-creative-project-store";
+import { assetsFor, linkExisting } from "@workbench/services/projects/assets";
+import type { CreativeProject } from "@infinite-canvas/shared/creative-project";
 import { fetchPrompts } from "@workbench/services/api/prompts";
 import { saveMediaAsset } from "@workbench/services/asset-upload";
 import { nanoid } from "nanoid";
@@ -32,10 +35,13 @@ export function isSiteTool(name: string): name is SiteToolName {
 }
 
 type SiteToolInput = Record<string, unknown>;
-type SiteToolContext = { canvasSnapshot?: CanvasAgentSnapshot | null; signal?: AbortSignal };
+type SiteToolContext = { sessionId?: string; canvasSnapshot?: CanvasAgentSnapshot | null; signal?: AbortSignal };
 type GenerationStatusItem = { id: string; source: "canvas" | "image" | "video" | "audio"; status: GenerationStatus; kind?: string; taskIds?: string[]; title?: string; updatedAt?: string; successCount?: number; failCount?: number; error?: string };
 
 export async function runSiteTool(name: SiteToolName, input: SiteToolInput, context: SiteToolContext = {}): Promise<unknown> {
+    const canvasId = context.canvasSnapshot?.projectId;
+    if (canvasId || context.sessionId) await loadProjects();
+    const project = canvasId ? ownerOf(`canvas:${canvasId}`) : context.sessionId ? ownerOf(`session:${context.sessionId}`) : undefined;
     switch (name) {
         case "canvas_list_models": {
             const { config } = useConfigStore.getState();
@@ -59,7 +65,7 @@ export async function runSiteTool(name: SiteToolName, input: SiteToolInput, cont
             signal.throwIfAborted();
             let media: ReturnType<typeof assetNode>;
             if (input.assetId) {
-                const asset = useAssetStore.getState().assets.find((item) => item.id === input.assetId);
+                const asset = assetsFor(project).find((item) => item.id === input.assetId);
                 if (!asset) throw new Error("ASSET_NOT_FOUND");
                 media = assetNode(asset);
             } else {
@@ -95,9 +101,9 @@ export async function runSiteTool(name: SiteToolName, input: SiteToolInput, cont
         case "prompts_search":
             return searchPrompts(input);
         case "assets_list":
-            return listAssets(input);
+            return listAssets(input, project);
         case "assets_add":
-            return addAsset(input, context.signal);
+            return addAsset(input, context.signal, project);
         default:
             throw new Error(`未知工具：${name}`);
     }
@@ -181,8 +187,9 @@ async function searchPrompts(input: SiteToolInput) {
     };
 }
 
-function listAssets(input: SiteToolInput) {
-    const { assets, hydrated } = useAssetStore.getState();
+export function listAssets(input: SiteToolInput, project?: CreativeProject) {
+    const assets = assetsFor(project);
+    const { hydrated } = useAssetStore.getState();
     if (!hydrated) throw new Error("资产还在加载中，请稍后重试");
     const kind = input.kind === "text" || input.kind === "image" || input.kind === "video" || input.kind === "audio" ? input.kind : "all";
     const keyword = String(input.keyword || "").trim().toLowerCase();
@@ -208,7 +215,8 @@ function listAssets(input: SiteToolInput) {
     return { total: filtered.length, page, pageSize, items };
 }
 
-async function addAsset(input: SiteToolInput, signal?: AbortSignal) {
+async function addAsset(input: SiteToolInput, signal?: AbortSignal, project?: CreativeProject) {
+    const folderId = project?.defaultFolder;
     signal?.throwIfAborted();
     const kind = input.kind;
     const title = String(input.title || "").trim();
@@ -219,14 +227,15 @@ async function addAsset(input: SiteToolInput, signal?: AbortSignal) {
     if (kind === "text") {
         const content = String(input.content || "").trim();
         if (!content) throw new Error("kind=text 时需要提供 content 文本内容");
-        const id = store.addAsset({ kind: "text", title, coverUrl: "", source, note, data: { content } });
+        const id = store.addAsset({ kind: "text", folderId, title, coverUrl: "", source, note, data: { content } });
         return { ok: true, id, kind: "text" };
     }
     if (kind === "image") {
         const imageUrl = String(input.imageUrl || "").trim();
         if (!imageUrl) throw new Error("kind=image 时需要提供 imageUrl（图片地址或 dataURL）");
         try {
-            const id = await saveMediaAsset(imageUrl, "image", { title, source, note }, signal);
+            const id = await saveMediaAsset(imageUrl, "image", { title, source, note, folderId }, signal);
+            if (project) await linkExisting(project, id);
             return { ok: true, id, kind: "image" };
         } catch (error) {
             signal?.throwIfAborted();

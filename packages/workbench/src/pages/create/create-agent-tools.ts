@@ -47,7 +47,7 @@ export function isGenerationConfirmation(output: unknown): output is { status: "
     return Boolean(output && typeof output === "object" && "status" in output && output.status === "awaiting_confirmation");
 }
 
-export function createCreateAgentTools(images: CreateAgentImage[], viewImage: (image: CreateAgentImage, signal?: AbortSignal) => Promise<boolean>, defaultReferenceIds: string[]): ToolSet {
+export function createCreateAgentTools(images: CreateAgentImage[], viewImage: (image: CreateAgentImage, signal?: AbortSignal) => Promise<boolean>, defaultReferenceIds: string[], sessionId?: string): ToolSet {
     const imageIds = new Set(images.map(({ reference }) => reference.id));
     function requestConfirmation(kind: "image" | "video", input: { referenceIds?: string[] }) {
         const selected = [...new Set(input.referenceIds ?? defaultReferenceIds)];
@@ -119,7 +119,7 @@ export function createCreateAgentTools(images: CreateAgentImage[], viewImage: (i
             description: toolDescriptions.assets_add,
             inputSchema: zodSchema(siteSchemas.assets_add),
             execute: async (input, { abortSignal }) => {
-                try { return { ok: true, result: await runSiteTool("assets_add", input as Record<string, unknown>, { signal: abortSignal }) }; }
+                try { return { ok: true, result: await runSiteTool("assets_add", input as Record<string, unknown>, { sessionId, signal: abortSignal }) }; }
                 catch (error) {
                     if (abortSignal?.aborted) throw error;
                     console.error("[create-agent] add asset", error);

@@ -146,7 +146,7 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
         }
         emitPluginEvent("result.applied", { projectId: session.projectId, kind, nodeIds: [nodeId], ...(taskId ? { taskId } : {}) });
         const applied = nodes.find((node) => node.id === nodeId);
-        if (!session.tutorial && applied) registerCanvasNodeAsset(applied, "生成");
+        if (!session.tutorial && applied) registerCanvasNodeAsset(session.projectId, applied, "生成");
         return true;
     }, [session, containerRef, task.canApply, task.applied, task.commitMedia]);
 

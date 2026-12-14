@@ -1,3 +1,5 @@
+import { useCreativeProjects, ownerOf } from "@workbench/stores/use-creative-project-store";
+import { linkExisting, projectAssets } from "@workbench/services/projects/assets";
 import { writeCanvasAssetDrag } from "@workbench/lib/canvas/canvas-asset-transfer";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from "react";
 import { Popover, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
@@ -23,8 +25,13 @@ import { defaultAssetFolderId } from "@infinite-canvas/shared/sync-records";
 
 export function CanvasAssetsTab({ ctx, view }: ComponentProps<PluginCanvasSideTab["Content"]>) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
-    const assets = useAssetStore((state) => state.assets);
+    const library = useAssetStore((state) => state.assets);
     const folders = useAssetStore((state) => state.folders);
+    const project = useCreativeProjects(s => ownerOf(`canvas:${ctx.scope.projectId}`, s));
+    const members = useCreativeProjects(s => s.members);
+    const [global, setGlobal] = useState(false);
+    const scoped = project && !global;
+    const assets = useMemo(() => project && !global ? projectAssets(project, folders, library, members) : library, [project, global, folders, library, members]);
     const removeAsset = useAssetStore((state) => state.removeAsset);
     const [keyword, setKeyword] = useState("");
     const [folderId, setFolderId] = useState(allAssetsFolderId);
@@ -37,17 +44,18 @@ export function CanvasAssetsTab({ ctx, view }: ComponentProps<PluginCanvasSideTa
         if (folderId !== allAssetsFolderId && folderId !== defaultAssetFolderId && !folders.some((folder) => folder.id === folderId)) setFolderId(allAssetsFolderId);
     }, [folderId, folders]);
     const currentFolders = useMemo(() => {
+        if (scoped) return [];
         const roots = folderId === allAssetsFolderId
             ? [defaultAssetFolder, ...folderChildren(folders, null)].sort((a, b) => a.name.localeCompare(b.name, "zh-CN"))
             : folderChildren(folders, folderId);
         return query ? roots.filter((folder) => folder.name.toLowerCase().includes(query)) : roots;
-    }, [folders, folderId, query]);
+    }, [folders, folderId, query, scoped]);
     const filtered = useMemo(() => {
         const source = folderId === allAssetsFolderId
-            ? (query ? assets : [])
+            ? (query || scoped ? assets : [])
             : assets.filter((asset) => assetFolderId(asset, folders) === folderId);
         return source.filter((asset) => !query || asset.title.toLowerCase().includes(query));
-    }, [assets, folders, folderId, query]);
+    }, [assets, folders, folderId, query, scoped]);
     const openFolder = (id: string) => {
         setFolderId(id);
         setKeyword("");
@@ -64,7 +72,8 @@ export function CanvasAssetsTab({ ctx, view }: ComponentProps<PluginCanvasSideTa
                     ctx.signal.throwIfAborted();
                     const kind = file.type.startsWith("image/") ? "image" : file.type.startsWith("video/") ? "video" : file.type.startsWith("audio/") ? "audio" : null;
                     if (!kind) continue;
-                    await saveMediaAsset(file, kind, { title: file.name || assetKindLabels[kind], folderId: folderId === allAssetsFolderId ? undefined : folderId }, ctx.signal);
+                    const id = await saveMediaAsset(file, kind, { title: file.name || assetKindLabels[kind], folderId: project?.defaultFolder ?? (folderId === allAssetsFolderId ? undefined : folderId) }, ctx.signal);
+                    if (project) await linkExisting(project, id);
                     count += 1;
                 }
                 return count;
@@ -89,6 +98,7 @@ export function CanvasAssetsTab({ ctx, view }: ComponentProps<PluginCanvasSideTa
     };
 
     return <div className="flex h-full flex-col">
+        {project && <div className="flex gap-2 px-3 pb-2 text-xs">{[false, true].map(value => <button key={String(value)} aria-pressed={global === value} style={{ color: theme.node.text, background: global === value ? theme.toolbar.activeBg : undefined }} className="rounded-md px-2 py-1" onClick={() => { setGlobal(value); openFolder(allAssetsFolderId); }}>{value ? "全部资产" : "项目资产"}</button>)}</div>}
         <div className="flex items-center gap-2 px-3 pb-2 pt-1">
             <SidePanelSearch placeholder="搜索资产" value={keyword} onChange={setKeyword} />
             <button type="button" disabled={uploading} onClick={() => { if (!ctx.signal.aborted) fileInputRef.current?.click(); }} className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold transition hover:bg-black/5 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/10" style={{ color: theme.node.text }}><Plus className="size-3.5" />添加</button>

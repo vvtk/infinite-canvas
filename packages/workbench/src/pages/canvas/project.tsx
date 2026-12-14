@@ -1134,7 +1134,7 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
             const targetType = canvasMediaFileType(files[0]);
             const target = before.find((node) => node.id === targetId && node.type === targetType);
             void executeCommand(canvasImportMedia, { files, position, nodeId: target?.id }, commandOptions).then((snapshot) => {
-                if (!session.tutorial && !commandOptions.scope.signal.aborted) registerChangedCanvasAssets(before, snapshot.nodes);
+                if (!session.tutorial && !commandOptions.scope.signal.aborted) registerChangedCanvasAssets(session.projectId, before, snapshot.nodes);
             }).catch((error) => {
                 if (!commandOptions.scope.signal.aborted) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error);
             });

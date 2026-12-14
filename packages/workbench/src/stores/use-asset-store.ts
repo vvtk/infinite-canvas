@@ -1,3 +1,4 @@
+import { useCreativeProjects } from "./use-creative-project-store";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
@@ -278,6 +279,7 @@ export const useAssetStore = create<AssetStore>()(
                 set((state) => ({ folders: state.folders.map((folder) => folder.id === id ? { ...folder, ...patch, ...(patch.name !== undefined && { name: patch.name.trim() }), updatedAt: now } : folder) }));
             },
             removeFolder: (id) => {
+                if (useCreativeProjects.getState().projects.some(p => p.defaultFolder === id)) throw new Error("项目默认文件夹不可删除");
                 assertAssetsLoaded();
                 const { folders, assets } = useAssetStore.getState();
                 if (id === defaultAssetFolderId) throw new Error("ASSET_FOLDER_DEFAULT");

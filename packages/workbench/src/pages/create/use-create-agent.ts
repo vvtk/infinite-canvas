@@ -164,7 +164,7 @@ export function useCreateAgent({ config, openConfigDialog }: {
                     if (!attachment) return false;
                     attachments.set(reference.id, attachment);
                     return true;
-                }, [...attachments.keys()]),
+                }, [...attachments.keys()], sessionId),
                 // Chat Completions 工具响应会转换为文字。图片放在当轮用户消息里，原件不写入消息历史。
                 mapAgentStepMessages: (messages, includeAttachments) => {
                     if (!attachments.size && !missing.length) return messages;

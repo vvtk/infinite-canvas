@@ -89,7 +89,7 @@ async function editImage(session: CanvasSession, nodeId: string, edit: ImageEdit
             ...children.map((child) => ({ type: "connect_nodes" as const, connection: { id: nanoid(), fromNodeId: nodeId, toNodeId: child.id } })),
         ], { selection: { nodeIds: children.map((child) => child.id), connectionId: null } });
         signal.throwIfAborted();
-        await Promise.all(children.map((child) => registerCanvasNodeAsset(child, "上传")));
+        await Promise.all(children.map((child) => registerCanvasNodeAsset(session.projectId, child, "上传")));
         if (edit.tool === "split") setDialogNodeId(null);
         else await executeCommand(nodeOpenPanel, { nodeId: children[0].id }, { scope: context.scope, signal, session });
         signal.throwIfAborted();

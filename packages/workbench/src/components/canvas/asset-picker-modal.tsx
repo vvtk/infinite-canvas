@@ -1,3 +1,6 @@
+import { useMatch } from "react-router-dom";
+import { projectAssets } from "@workbench/services/projects/assets";
+import { ownerOf, useCreativeProjects } from "@workbench/stores/use-creative-project-store";
 import { assetKindLabels } from "@workbench/constant/labels";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ChevronRight, Folder, Music2, Search, X } from "lucide-react";
@@ -17,6 +20,7 @@ import { toCanvasAssetInput } from "@workbench/lib/asset-utils";
 import { allAssetsFolderId, assetFolderId, assetFolderTreeCounts, defaultAssetFolder, folderChildren, folderPath } from "@workbench/lib/asset-folders";
 
 type Props = {
+    creativeProjectId?: string;
     open: boolean;
     parentSignal?: AbortSignal;
     onInsert: (payload: CanvasAssetInput, signal: AbortSignal) => Promise<void | boolean>;
@@ -25,7 +29,7 @@ type Props = {
 
 type PickAsset = (asset: Asset) => Promise<void>;
 
-export function AssetPickerModal({ open, parentSignal, onInsert, onClose }: Props) {
+export function AssetPickerModal({ creativeProjectId, open, parentSignal, onInsert, onClose }: Props) {
     const current = useRef<AbortController | null>(null);
     const pending = useRef<AbortController | null>(null);
     const [view, setView] = useState<{ parentSignal?: AbortSignal; controller: AbortController } | null>(null);
@@ -63,7 +67,7 @@ export function AssetPickerModal({ open, parentSignal, onInsert, onClose }: Prop
     };
     return (
         <CanvasDialog title="选择资产" open={open} width={860} top onClose={() => { current.current?.abort(); onClose(); }}>
-            <div className="min-h-[min(480px,60dvh)]"><MyAssetsTab onInsert={insert} /></div>
+            <div className="min-h-[min(480px,60dvh)]"><MyAssetsTab key={String(open) + creativeProjectId} creativeProjectId={creativeProjectId} onInsert={insert} /></div>
         </CanvasDialog>
     );
 }
@@ -98,10 +102,17 @@ function PickerCard({ asset, onPick }: { asset: Asset; onPick: PickAsset }) {
     );
 }
 
-function MyAssetsTab({ onInsert }: { onInsert: PickAsset }) {
+function MyAssetsTab({ onInsert, creativeProjectId }: { onInsert: PickAsset; creativeProjectId?: string }) {
+    const canvasId = useMatch("/canvas/:id")?.params.id;
+    const { projects, members } = useCreativeProjects();
+    const project = canvasId ? ownerOf(`canvas:${canvasId}`) : projects.find(p => p.id === creativeProjectId);
+    const [global, setGlobal] = useState(false);
+    const scoped = project && !global;
+
     useSyncExternalStore(subscribeImagePreviews, getImagePreviewRevision);
-    const assets = useAssetStore((state) => state.assets);
+    const library = useAssetStore((state) => state.assets);
     const folders = useAssetStore((state) => state.folders);
+    const assets = useMemo(() => project && !global ? projectAssets(project, folders, library, members) : library, [project, global, folders, library, members]);
     useEffect(() => { for (const asset of assets) if (asset.kind === "image") void loadImagePreview(asset.data.storageKey); }, [assets]);
     const [keyword, setKeyword] = useState("");
     const [kindFilter, setKindFilter] = useState("all");
@@ -112,22 +123,22 @@ function MyAssetsTab({ onInsert }: { onInsert: PickAsset }) {
     const counts = useMemo(() => assetFolderTreeCounts(valid, folders), [valid, folders]);
     const breadcrumb = useMemo(() => folder === allAssetsFolderId ? [] : folderPath(folders, folder), [folder, folders]);
     const visibleFolders = useMemo(() => {
-        if (kindFilter !== "all") return [];
+        if (scoped || kindFilter !== "all") return [];
         const roots = folder === allAssetsFolderId
             ? [defaultAssetFolder, ...folderChildren(folders, null)].sort((a, b) => a.name.localeCompare(b.name, "zh-CN"))
             : folderChildren(folders, folder);
         const query = keyword.trim().toLowerCase();
         return query ? roots.filter((item) => item.name.toLowerCase().includes(query)) : roots;
-    }, [folders, folder, keyword, kindFilter]);
+    }, [folders, folder, keyword, kindFilter, scoped]);
 
     const filtered = useMemo(() => {
         const query = keyword.trim().toLowerCase();
-        const rootOnly = folder === allAssetsFolderId && !query && kindFilter === "all";
+        const rootOnly = !scoped && folder === allAssetsFolderId && !query && kindFilter === "all";
         const source = folder === allAssetsFolderId ? valid : valid.filter((asset) => assetFolderId(asset, folders) === folder);
         return (rootOnly ? [] : source)
             .filter((asset) => kindFilter === "all" || asset.kind === kindFilter)
             .filter((asset) => !query || asset.title.toLowerCase().includes(query));
-    }, [valid, folders, folder, keyword, kindFilter]);
+    }, [valid, folders, folder, keyword, kindFilter, scoped]);
 
     const visible = useMemo(() => filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE), [filtered, page]);
 
@@ -145,6 +156,7 @@ function MyAssetsTab({ onInsert }: { onInsert: PickAsset }) {
     return (
         <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-2">
+                {project && <div className="flex gap-1">{[false, true].map(value => <button key={String(value)} type="button" className="rounded-lg px-2 py-1 text-sm aria-pressed:bg-accent" aria-pressed={value === global} onClick={() => { setGlobal(value); openFolder(allAssetsFolderId); }}>{value ? "全部资产" : "项目资产"}</button>)}</div>}
                 <label className="relative flex w-56 max-w-full items-center">
                     <Search aria-hidden className="pointer-events-none absolute left-2 size-3.5 text-muted-foreground" />
                     <Input aria-label="搜索资产" className="h-7 pl-7 pr-7 text-sm" placeholder="搜索资产" value={keyword} onChange={(event) => { setPage(1); setKeyword(event.target.value); }} />
