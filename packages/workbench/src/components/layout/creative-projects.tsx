@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Link, useMatch, useNavigate } from "react-router-dom";
-import { Ellipsis, Folder, FolderOpen, Pin, Plus } from "lucide-react";
+import { Ellipsis, Folder, FolderOpen, Pin, Plus, SquarePen } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { toast } from "sonner";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
@@ -54,7 +54,7 @@ export function ProjectDialog({ project, initialName, close, created, remove }: 
     </Dialog>;
 }
 
-export function ProjectMenu({ project }: { project: CreativeProject }) {
+export function ProjectMenu({ project, sidebar }: { project: CreativeProject; sidebar?: boolean }) {
     const [dialog, setDialog] = useState<"edit" | "remove">();
     const toggle = (key: "pinned" | "archived") => void saveProject({ id: project.id, [key]: !project[key] }).catch(() => toast.error("项目未保存，请重试"));
     const item = "cursor-pointer rounded px-3 py-2 text-sm outline-none data-highlighted:bg-accent";
@@ -62,6 +62,7 @@ export function ProjectMenu({ project }: { project: CreativeProject }) {
         <DropdownMenu.Root>
             <DropdownMenu.Trigger asChild><Button size="icon-xs" variant="ghost" aria-label={`管理项目 ${project.name}`}><Ellipsis /></Button></DropdownMenu.Trigger>
             <DropdownMenu.Portal><DropdownMenu.Content align="end" className="z-[1100] min-w-36 rounded-xl border bg-popover p-1 text-popover-foreground shadow-md">
+                {sidebar && <DropdownMenu.Item asChild className={item + " block"}><Link to={`/projects/${project.id}`}>打开项目工作台</Link></DropdownMenu.Item>}
                 <DropdownMenu.Item className={item} onSelect={() => setDialog("edit")}>项目设置</DropdownMenu.Item>
                 <DropdownMenu.Item className={item} onSelect={() => toggle("pinned")}>{project.pinned ? "取消置顶" : "置顶"}</DropdownMenu.Item>
                 <DropdownMenu.Item className={item} onSelect={() => toggle("archived")}>{project.archived ? "恢复项目" : "归档"}</DropdownMenu.Item>
@@ -72,7 +73,29 @@ export function ProjectMenu({ project }: { project: CreativeProject }) {
     </>;
 }
 
-export function ProjectSidebar() {
+function ProjectFolder({ project, current, children }: { project: CreativeProject; current: boolean; children: (id: string) => ReactNode }) {
+    const [open, setOpen] = useState(false);
+    const Icon = open ? FolderOpen : Folder;
+    const { id, name } = project;
+    return <div>
+        <div className="group flex items-center rounded-md pr-1 hover:bg-foreground/5 has-[[aria-current]]:bg-foreground/5">
+            <button type="button" className="flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2"
+                aria-expanded={open} aria-current={current ? "page" : undefined} title={name} onClick={() => setOpen(value => !value)}>
+                <Icon className="size-4 shrink-0" /><span className="truncate">{name}</span>
+                {project.pinned && <Pin className="size-3 shrink-0 text-muted-foreground" />}
+            </button>
+            <div className="flex shrink-0 items-center text-muted-foreground any-pointer-fine:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 has-[[data-state=open]]:opacity-100">
+                <ProjectMenu project={project} sidebar />
+                <Button size="icon-xs" variant="ghost" asChild>
+                    <Link to={`/create?project=${id}`} aria-label={`在「${name}」新建对话`} title="新建对话"><SquarePen /></Link>
+                </Button>
+            </div>
+        </div>
+        {open && <div role="group" aria-label={`${name}的创作对话和画布`} className="space-y-0.5 pl-4">{children(id)}</div>}
+    </div>;
+}
+
+export function ProjectSidebar({ children }: { children: (id: string) => ReactNode }) {
     const [create, setCreate] = useState(false);
     const id = useMatch("/projects/:id")?.params.id;
     const projects = useCreativeProjects(s => s.projects);
@@ -84,15 +107,7 @@ export function ProjectSidebar() {
             <Button size="icon-xs" variant="ghost" aria-label="新建项目" onClick={() => setCreate(true)}><Plus /></Button>
         </div>
         {error && <button onClick={() => void loadProjects().catch(() => {})}>读取失败，重试</button>}
-        {projects.filter(p => !p.archived).map(p => {
-            const Icon = id === p.id ? FolderOpen : Folder;
-            return <div key={p.id} className="group flex items-center rounded-md pr-1 hover:bg-foreground/5 has-[[aria-current]]:bg-foreground/5">
-                <Link className="flex h-8 min-w-0 flex-1 items-center gap-2 px-2" to={`/projects/${p.id}`} aria-current={id === p.id ? "page" : undefined} title={p.name}>
-                    <Icon className="size-4 shrink-0" /><span className="truncate">{p.name}</span>{p.pinned && <Pin className="size-3 shrink-0 text-muted-foreground" />}
-                </Link>
-                <div className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100"><ProjectMenu project={p} /></div>
-            </div>;
-        })}
+        {projects.filter(p => !p.archived).map(p => <ProjectFolder key={p.id} project={p} current={id === p.id}>{children}</ProjectFolder>)}
         {create && <ProjectDialog close={() => setCreate(false)} />}
     </section>;
 }

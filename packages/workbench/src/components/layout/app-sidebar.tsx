@@ -1,5 +1,5 @@
 import { ProjectSidebar } from "./creative-projects";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { motion } from "motion/react";
 import { Ellipsis, Folder, LayoutGrid, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus } from "lucide-react";
@@ -11,7 +11,8 @@ import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import type { CreateSession } from "@workbench/services/create/logs";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
-import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
+import { useCreativeProjects } from "@workbench/stores/use-creative-project-store";
+import { useCanvasStore, type CanvasProject } from "@workbench/stores/canvas/use-canvas-store";
 import { useCreateSessionStore } from "@workbench/stores/use-create-session-store";
 
 const RECENT_LIMIT = 5;
@@ -60,12 +61,41 @@ export function AppSidebar({ items, ...frame }: Pick<PluginLayoutProps, "items">
     </SidebarFrame>;
 }
 
+type HistoryItem = CreateSession | CanvasProject;
+
+function ProjectHistory({ entries, children }: { entries: HistoryItem[]; children: (entry: HistoryItem) => ReactNode }) {
+    const [all, setAll] = useState(false);
+    if (!entries.length) return <Empty>暂无创作对话和画布</Empty>;
+    return <>
+        {(all ? entries : entries.slice(0, RECENT_LIMIT)).map(children)}
+        {entries.length > RECENT_LIMIT && <button type="button" aria-expanded={all} onClick={() => setAll(value => !value)}
+            className="flex h-7 w-full cursor-pointer items-center rounded-md px-2 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground">
+            {all ? "收起" : "展开显示"}
+        </button>}
+    </>;
+}
+
 function AppSidebarContent({ items, collapsed, folded }: Pick<PluginLayoutProps, "items"> & SidebarState) {
     const { search } = useLocation();
     const sessions = useCreateSessionStore((state) => state.sessions);
     const hydrated = useCreateSessionStore((state) => state.hydrated);
     const projects = useCanvasStore((state) => state.projects);
     const projectsHydrated = useCanvasStore((state) => state.hydrated);
+    const members = useCreativeProjects(state => state.members);
+    const projectHistory = useMemo(() => {
+        const groups = new Map<string, HistoryItem[]>();
+        const add = (id: string | undefined, entry: HistoryItem) => {
+            if (!id) return;
+            const group = groups.get(id);
+            if (group) group.push(entry);
+            else groups.set(id, [entry]);
+        };
+        for (const session of sessions) add(members[`session:${session.id}`]?.creativeProjectId, session);
+        for (const canvas of projects) add(members[`canvas:${canvas.id}`]?.creativeProjectId, canvas);
+        const time = (entry: HistoryItem) => typeof entry.updatedAt === "number" ? entry.updatedAt : Date.parse(entry.updatedAt);
+        for (const group of groups.values()) group.sort((a, b) => time(b) - time(a));
+        return groups;
+    }, [members, sessions, projects]);
     const activeSession = new URLSearchParams(search).get("session");
     const navigate = useNavigate();
     const renameSession = useCreateSessionStore((state) => state.renameSession);
@@ -106,6 +136,38 @@ function AppSidebarContent({ items, collapsed, folded }: Pick<PluginLayoutProps,
         }
     };
 
+    const renderHistoryItem = (entry: HistoryItem) => {
+        if ("nodes" in entry) return <Link key={`canvas:${entry.id}`} to={`/canvas/${encodeURIComponent(entry.id)}`} title={entry.title || "未命名画布"}
+            className="flex h-8 items-center gap-2 rounded-md px-2 text-sm text-muted-foreground transition hover:bg-foreground/[0.045] hover:text-foreground">
+            <LayoutGrid className="size-3.5 shrink-0 opacity-55" />
+            <span className="min-w-0 flex-1 truncate">{entry.title || "未命名画布"}</span>
+        </Link>;
+        const session = entry;
+        return <div key={`session:${session.id}`} className="group relative">
+            <Link title={session.title || "新对话"} aria-current={session.id === activeSession ? "page" : undefined} to={`/create?session=${encodeURIComponent(session.id)}`}
+                className={cn("flex h-8 items-center gap-2 rounded-md px-2 pr-7 text-sm text-muted-foreground transition hover:bg-foreground/[0.045] hover:text-foreground",
+                    session.id === activeSession && "bg-foreground/[0.07] font-medium text-foreground")}>
+                <MessageSquare className="size-3.5 shrink-0 opacity-55" />
+                <span className="min-w-0 flex-1 truncate">{session.title || "新对话"}</span>
+                <span className="shrink-0 text-[11px] tabular-nums opacity-45">{session.count}</span>
+            </Link>
+            <DropdownMenu.Root>
+                <DropdownMenu.Trigger asChild>
+                    <button type="button" aria-label={`更多操作：${session.title || "新对话"}`}
+                        className="absolute right-1 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded text-muted-foreground opacity-55 transition hover:bg-foreground/[0.08] hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100">
+                        <Ellipsis className="size-4" />
+                    </button>
+                </DropdownMenu.Trigger>
+                <DropdownMenu.Portal>
+                    <DropdownMenu.Content align="end" sideOffset={4} className="workbench-dialog z-[1000] min-w-32 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg">
+                        <DropdownMenu.Item className="cursor-pointer rounded px-2.5 py-1.5 text-sm outline-none data-highlighted:bg-accent" onSelect={() => { setRenameTarget(session); setRenameTitle(session.title || "新对话"); }}>重命名</DropdownMenu.Item>
+                        <DropdownMenu.Item className="cursor-pointer rounded px-2.5 py-1.5 text-sm text-destructive outline-none data-highlighted:bg-accent" onSelect={() => setDeleteTarget(session)}>删除</DropdownMenu.Item>
+                    </DropdownMenu.Content>
+                </DropdownMenu.Portal>
+            </DropdownMenu.Root>
+        </div>;
+    };
+
     return <>
         <nav aria-label="主导航" className="shrink-0 space-y-1 px-2">
             {items.map((item) => <Link key={item.id} to={item.to} aria-current={item.active ? "page" : undefined} aria-label={folded ? item.title : undefined} title={folded ? item.title : undefined}
@@ -119,38 +181,15 @@ function AppSidebarContent({ items, collapsed, folded }: Pick<PluginLayoutProps,
         </nav>
         <div className={cn("thin-scrollbar mt-1 min-h-0 w-[220px] flex-1 overflow-y-auto px-2 pb-3 transition-opacity", collapsed ? "invisible pointer-events-none opacity-0" : "visible opacity-100 duration-150 delay-100")}
             inert={collapsed} aria-hidden={collapsed || undefined}>
-            <ProjectSidebar />
+            <ProjectSidebar>
+                {id => !hydrated || !projectsHydrated ? <Empty>加载中…</Empty> :
+                    <ProjectHistory entries={projectHistory.get(id) ?? []}>{renderHistoryItem}</ProjectHistory>}
+            </ProjectSidebar>
             <Section title="创作对话" allTo="/create/history" createTo="/create" createLabel="进入创作">
-                {!hydrated ? <Empty>加载中…</Empty> : sessions.length ? sessions.slice(0, RECENT_LIMIT).map((session) => <div key={session.id} className="group relative">
-                    <Link to={`/create?session=${encodeURIComponent(session.id)}`}
-                        className={cn("flex h-8 items-center gap-2 rounded-md px-2 pr-7 text-sm text-muted-foreground transition hover:bg-foreground/[0.045] hover:text-foreground",
-                            session.id === activeSession && "bg-foreground/[0.07] font-medium text-foreground")}>
-                        <MessageSquare className="size-3.5 shrink-0 opacity-55" />
-                        <span className="min-w-0 flex-1 truncate">{session.title || "新对话"}</span>
-                        <span className="shrink-0 text-[11px] tabular-nums opacity-45">{session.count}</span>
-                    </Link>
-                    <DropdownMenu.Root>
-                        <DropdownMenu.Trigger asChild>
-                            <button type="button" aria-label={`更多操作：${session.title || "新对话"}`}
-                                className="absolute right-1 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded text-muted-foreground opacity-55 transition hover:bg-foreground/[0.08] hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100">
-                                <Ellipsis className="size-4" />
-                            </button>
-                        </DropdownMenu.Trigger>
-                        <DropdownMenu.Portal>
-                            <DropdownMenu.Content align="end" sideOffset={4} className="workbench-dialog z-[1000] min-w-32 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg">
-                                <DropdownMenu.Item className="cursor-pointer rounded px-2.5 py-1.5 text-sm outline-none data-highlighted:bg-accent" onSelect={() => { setRenameTarget(session); setRenameTitle(session.title || "新对话"); }}>重命名</DropdownMenu.Item>
-                                <DropdownMenu.Item className="cursor-pointer rounded px-2.5 py-1.5 text-sm text-destructive outline-none data-highlighted:bg-accent" onSelect={() => setDeleteTarget(session)}>删除</DropdownMenu.Item>
-                            </DropdownMenu.Content>
-                        </DropdownMenu.Portal>
-                    </DropdownMenu.Root>
-                </div>) : <Empty>暂无对话</Empty>}
+                {!hydrated ? <Empty>加载中…</Empty> : sessions.length ? sessions.slice(0, RECENT_LIMIT).map(renderHistoryItem) : <Empty>暂无对话</Empty>}
             </Section>
             <Section title="画布历史" allTo="/canvas" createTo="/canvas?mode=new" createLabel="新建画布">
-                {!projectsHydrated ? <Empty>加载中…</Empty> : projects.length ? projects.slice(0, RECENT_LIMIT).map((project) => <Link key={project.id} to={`/canvas/${encodeURIComponent(project.id)}`}
-                    className="flex h-8 items-center gap-2 rounded-md px-2 text-sm text-muted-foreground transition hover:bg-foreground/[0.045] hover:text-foreground">
-                    <LayoutGrid className="size-3.5 shrink-0 opacity-55" />
-                    <span className="min-w-0 flex-1 truncate">{project.title || "未命名画布"}</span>
-                </Link>) : <Empty>暂无画布</Empty>}
+                {!projectsHydrated ? <Empty>加载中…</Empty> : projects.length ? projects.slice(0, RECENT_LIMIT).map(renderHistoryItem) : <Empty>暂无画布</Empty>}
             </Section>
         </div>
 
