@@ -1,3 +1,6 @@
+import type { ProjectMemory } from "@infinite-canvas/shared/creative-project";
+import { readMemories, useMemoryVersion } from "@workbench/services/projects/memory";
+import { Memories } from "./memories";
 import { useRef } from "react";
 import { Upload, FolderPlus } from "lucide-react";
 import { saveMediaAsset } from "@workbench/services/asset-upload";
@@ -35,6 +38,13 @@ export function ProjectWorkspace({ project }: { project: CreativeProject }) {
     const [settings, setSettings] = useState(false);
     const [query, setQuery] = useState("");
     const { id } = project;
+    const [memories, setMemories] = useState<ProjectMemory[]>([]);
+    const version = useMemoryVersion();
+    useEffect(() => {
+        let active = true;
+        void readMemories(id).then(rows => { if (active) setMemories(rows); }).catch(() => toast.error("项目记忆读取失败"));
+        return () => { active = false; };
+    }, [id, version]);
     const upload = useRef<HTMLInputElement>(null);
     const [linking, setLinking] = useState(false);
     const [saving, setSaving] = useState(false);
@@ -79,7 +89,7 @@ export function ProjectWorkspace({ project }: { project: CreativeProject }) {
             <div className="flex items-center gap-2"><h1 className="mr-auto truncate text-2xl font-semibold">{project.name}</h1>
                 <Button variant="ghost" onClick={() => setSettings(true)}><Settings2 />项目设置</Button><ProjectMenu project={project} /></div>
             {project.description && <p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">{project.description}</p>}
-            <p className="text-sm text-muted-foreground">{boards.length} 个画布　{conversations.length} 条对话　{visibleAssets.length} 个资产</p>
+            <p className="text-sm text-muted-foreground">{boards.length} 个画布　{conversations.length} 条对话　{visibleAssets.length} 个资产　{memories.length} 条记忆</p>
         </header>
         {settings && <ProjectDialog project={project} close={() => setSettings(false)} />}
         {!project.archived && <div className="flex flex-wrap items-center gap-2">
@@ -152,6 +162,6 @@ export function ProjectWorkspace({ project }: { project: CreativeProject }) {
         {section("conversations", rows.length ? <div>{rows.map(row => <div key={row.to} className="flex items-center"><Link to={row.to} className="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-3 text-sm hover:bg-muted">
             <MessageSquare className="size-4 shrink-0 text-muted-foreground" /><span className="flex-1 truncate">{row.title || "新对话"}</span><span className="max-w-[42%] truncate text-xs text-muted-foreground">{row.source}</span><time className="hidden text-xs text-muted-foreground sm:block">{new Date(row.updatedAt).toLocaleString()}</time>
         </Link>{row.sessionId && <ProjectPicker compact member={`session:${row.sessionId}`} />}</div>)}</div> : empty)}
-        {section("memory", empty)}
+        {section("memory", <Memories id={id} items={memories.filter(m => matches(m.title + m.category + m.content))} overview={overview} sources={new Set(conversations.map(row => row.to))} />)}
     </>;
 }
