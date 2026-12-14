@@ -5,7 +5,7 @@ import { ImageThumbnail } from "@workbench/components/image-thumbnail";
 import type { ReferenceImage } from "@workbench/types/image";
 import { referenceSource, type CreateAgentImage } from "../create-agent-images";
 
-const groups = [["upload", "会话上传"], ["result", "生成结果"]] as const;
+const groups = [["upload", "会话上传"], ["assistant", "助手发送"], ["result", "生成结果"]] as const;
 
 function ReferenceThumbnail({ reference }: { reference: ReferenceImage }) {
     return reference.storageKey ? <ImageThumbnail storageKey={reference.storageKey} alt={reference.name} className="size-full" />

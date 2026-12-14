@@ -60,7 +60,7 @@ export function CreateAgentConversation({ thread, logs, actions, running, agentM
     // 只在 Agent 真正给出回复、并且本轮没有等待确认或仍在执行的工具时展示本轮汇总。
     const roundItems = thread.items.slice(Math.max(0, lastUser));
     const pending = roundItems.some((item) => item.role === "tool" && (item.status === "running" || item.status === "waiting" || item.status === "generating"));
-    const lastAnswered = roundItems.findLast((item) => item.role === "assistant" && item.status === "done" && Boolean(item.text));
+    const lastAnswered = roundItems.findLast((item) => item.role === "assistant" && item.status === "done" && Boolean(item.text || item.references?.length));
     const answered = agentMode && !running && !pending && Boolean(lastAnswered);
     const waiting = roundItems.some((item) => item.role === "tool" && item.status === "waiting");
     return (
@@ -123,11 +123,18 @@ function AgentItem({ item, logs, config, actions, referencePicker, onConfirmGene
     );
     if (item.role === "tool") return <ToolItem item={item} logs={logs} config={config} actions={actions} referencePicker={referencePicker} onConfirmGeneration={onConfirmGeneration} onRejectGeneration={onRejectGeneration} />;
     // 只调用工具、没有文字和思考的步骤不渲染空消息，用量统一累计到本轮汇总。
-    if (!item.text && !item.reasoning) return null;
+    if (!item.text && !item.reasoning && !item.references?.length) return null;
     return (
         <Message from="assistant" className="max-w-full">
             {item.reasoning ? <Reasoning isStreaming={item.status === "running"}><ReasoningTrigger /><ReasoningContent>{item.reasoning}</ReasoningContent></Reasoning> : null}
             {item.text ? <MessageResponse className="agent-streamdown" isAnimating={item.status === "running"} lineNumbers={false} controls={{ code: { copy: true, download: false }, table: { copy: true, download: false, fullscreen: false } }} translations={{ copyCode: "复制代码", copied: "已复制", copyLink: "复制链接" }}>{item.text}</MessageResponse> : null}
+            {item.references?.length ? <div className={cn("grid w-full gap-3", item.references.length > 1 ? "max-w-2xl sm:grid-cols-2" : "max-w-lg")}>
+                {item.references.map(ref => <button type="button" key={ref.id} title={ref.name} onClick={() => actions.onPreviewReference(ref, item.references)}
+                    className="aspect-[4/3] cursor-zoom-in overflow-hidden rounded-xl bg-muted">
+                    {ref.storageKey ? <ImageThumbnail storageKey={ref.storageKey} alt={ref.name} className="size-full [&_img]:object-contain" />
+                        : <img src={ref.url || ref.dataUrl} alt={ref.name} className="size-full object-contain" />}
+                </button>)}
+            </div> : null}
         </Message>
     );
 }

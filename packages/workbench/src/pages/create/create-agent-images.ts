@@ -4,7 +4,7 @@ import type { ReferenceImage } from "@workbench/types/image";
 
 export type CreateAgentImage = {
     reference: ReferenceImage;
-    source: "upload" | "result";
+    source: "upload" | "result" | "assistant";
     createdAt: number;
     number?: number;
     batch?: string;
@@ -33,7 +33,7 @@ export function collectCreateAgentImages(sessionId: string, items: readonly Crea
     const knownSources = new Set<string>();
     const add = (entry: CreateAgentImage) => {
         const source = referenceSource(entry.reference);
-        if (!source || images.has(entry.reference.id) || (entry.source === "upload" && knownSources.has(source))) return;
+        if (!source || images.has(entry.reference.id) || (entry.source !== "result" && knownSources.has(source))) return;
         images.set(entry.reference.id, entry);
         knownSources.add(source);
     };
@@ -51,7 +51,10 @@ export function collectCreateAgentImages(sessionId: string, items: readonly Crea
             });
         });
     }
-    for (const item of items) if (item.role === "user") addUploads(item.references, item.createdAt);
+    for (const item of items) {
+        if (item.role === "user") addUploads(item.references, item.createdAt);
+        if (item.role === "assistant") for (const reference of item.references ?? []) add({ reference, source: "assistant", createdAt: item.createdAt });
+    }
     for (const item of items) if (item.role === "tool") addUploads(item.references, item.createdAt);
     for (const log of records) if (log.kind !== "audio") addUploads(log.references, log.createdAt);
     return [...images.values()].sort((left, right) => right.createdAt - left.createdAt);

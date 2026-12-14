@@ -206,6 +206,19 @@ export function useCreateAgent({ config, openConfigDialog }: {
                     update(latest.items.map((item) => item.id === assistantId && item.role === "assistant" ? { ...item, reasoning: (item.reasoning ?? "") + text } : item));
                 },
                 onAgentEvent: (event) => {
+                    if ("toolName" in event && event.toolName === "send_images") {
+                        if (event.type !== "tool-result") return;
+                        const result = event.output;
+                        if (!result || typeof result !== "object" || !("imageIds" in result) || !Array.isArray(result.imageIds)) return;
+                        const sent = result.imageIds.flatMap(id => creation.references.get(id) ?? []);
+                        update(latest.items.map(item => {
+                            if (item.id !== assistantId || item.role !== "assistant") return item;
+                            const images = [...(item.references ?? []), ...sent];
+                            return { ...item, references: [...new Map(images.map(ref => [referenceSource(ref), ref])).values()] };
+                        }));
+                        commit(latest, true);
+                        return;
+                    }
                     if ("toolName" in event && typeof event.toolName === "string" && temporaryTool(event.toolName)) return;
                     if (event.type === "start-step") {
                         assistantId = nanoid();
@@ -259,7 +272,7 @@ export function useCreateAgent({ config, openConfigDialog }: {
             if (typeof result === "string" || !result.messages) throw new Error("TEXT_TOOLS_UNSUPPORTED");
             signal.throwIfAborted();
             const lastUser = latest.items.findLastIndex((item) => item.role === "user");
-            const responded = latest.items.slice(lastUser + 1).some((item) => item.role === "tool" || item.role === "assistant" && item.text.trim());
+            const responded = latest.items.slice(lastUser + 1).some((item) => item.role === "tool" || item.role === "assistant" && (item.text.trim() || item.references?.length));
             if (!responded) {
                 latest = { ...latest, items: [...latest.items, { id: nanoid(), role: "error", text: "模型本次没有返回内容，请重试或更换文本模型。", createdAt: Date.now() }] };
                 commit(latest, true);
