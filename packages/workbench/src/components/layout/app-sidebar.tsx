@@ -1,7 +1,8 @@
+import { ProjectSidebar } from "./creative-projects";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { motion } from "motion/react";
-import { Ellipsis, LayoutGrid, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus } from "lucide-react";
+import { Ellipsis, Folder, LayoutGrid, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus } from "lucide-react";
 import type { PluginLayoutProps } from "@infinite-canvas/plugin-sdk";
 import { Dialog, DropdownMenu } from "radix-ui";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
@@ -114,9 +115,11 @@ function AppSidebarContent({ items, collapsed, folded }: Pick<PluginLayoutProps,
                     item.active && "bg-foreground/[0.07] font-medium text-foreground")}>
                 {item.label}
             </Link>)}
+            {folded && <Link className="flex h-10 items-center justify-center" title="项目" to="/projects"><Folder className="size-4" /></Link>}
         </nav>
         <div className={cn("thin-scrollbar mt-1 min-h-0 w-[220px] flex-1 overflow-y-auto px-2 pb-3 transition-opacity", collapsed ? "invisible pointer-events-none opacity-0" : "visible opacity-100 duration-150 delay-100")}
             inert={collapsed} aria-hidden={collapsed || undefined}>
+            <ProjectSidebar />
             <Section title="创作对话" allTo="/create/history" createTo="/create" createLabel="进入创作">
                 {!hydrated ? <Empty>加载中…</Empty> : sessions.length ? sessions.slice(0, RECENT_LIMIT).map((session) => <div key={session.id} className="group relative">
                     <Link to={`/create?session=${encodeURIComponent(session.id)}`}

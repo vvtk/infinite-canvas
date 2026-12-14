@@ -4,6 +4,11 @@ import { StorageError } from "@infinite-canvas/shared/storage-data";
 export const pluginVideoTaskStore = "plugin_video_tasks";
 
 export const browserStores: Record<string, string> = {
+    creativeProjects: "creativeProjects",
+    creativeProjectMembers: "creativeProjectMembers",
+    projectMemories: "projectMemories",
+    projectMemoryRevisions: "projectMemoryRevisions",
+    projectConversationIndex: "projectConversationIndex",
     state: "app_state", projects: "projects_v1", works: "works", preferences: "device_preferences",
     images: "image_files", previews: "image_previews", media: "media_files",
     imageRecords: "image_generation_logs", videoRecords: "video_generation_logs", audioRecords: "audio_generation_logs", agentRecords: "create_agent_records", chats: "agent_chat", promptCache: "prompt_cache",

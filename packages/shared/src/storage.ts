@@ -52,6 +52,13 @@ export interface StorageAdapter {
     readonly imageRecords: StorageCollection;
     readonly videoRecords: StorageCollection;
     readonly audioRecords: StorageCollection;
+    readonly creative?: {
+        creativeProjects: StorageCollection;
+        creativeProjectMembers: StorageCollection;
+        projectMemories: StorageCollection;
+        projectMemoryRevisions: StorageCollection;
+        projectConversationIndex: StorageCollection;
+    };
     readonly agentRecords: StorageCollection;
     readonly chats: StorageCollection & {
         syncRecords(): Promise<ChatSyncRecord[]>;

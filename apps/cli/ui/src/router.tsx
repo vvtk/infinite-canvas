@@ -2,6 +2,7 @@ import { PluginPageView } from "@infinite-canvas/workbench/components/plugins/pl
 import { createBrowserRouter, Outlet } from "react-router-dom";
 
 import UserLayout from "@infinite-canvas/workbench/layouts/user-layout";
+import ProjectsPage from "@infinite-canvas/workbench/pages/projects";
 import AssetsPage from "@infinite-canvas/workbench/pages/assets";
 import CanvasPage from "@infinite-canvas/workbench/pages/canvas";
 import CanvasProjectPage from "@infinite-canvas/workbench/pages/canvas/project";
@@ -23,6 +24,7 @@ export const router = createBrowserRouter([
             { path: "/", element: <HomePage /> },
             { path: "/create/history", element: <CreateHistoryPage /> },
             { path: "/create", element: <CreatePage /> },
+            { path: "/projects/:id?", element: <ProjectsPage /> },
             { path: "/assets", element: <AssetsPage /> },
             { path: "/prompts", element: <PromptsPage /> },
             { path: "/canvas", element: <CanvasPage /> },

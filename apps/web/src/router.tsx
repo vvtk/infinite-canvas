@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { AnalyticsTracker } from "@/components/layout/analytics-tracker";
 import { workbenchMessageOptions } from "@infinite-canvas/workbench/components/ui/sonner";
 import UserLayout, { type UserLayoutSiteProps } from "@infinite-canvas/workbench/layouts/user-layout";
+import ProjectsPage from "@infinite-canvas/workbench/pages/projects";
 import AssetsPage from "@infinite-canvas/workbench/pages/assets";
 import CanvasPage from "@infinite-canvas/workbench/pages/canvas";
 import CanvasWorkflowPage from "@infinite-canvas/workbench/pages/canvas/workflow-editor";
@@ -96,6 +97,7 @@ export const router = createBrowserRouter([
             { path: "/create/history", element: <CreateHistoryPage /> },
             { path: "/create", element: <CreatePage /> },
             { path: "/video", element: <Navigate to="/create?type=video" replace /> },
+            { path: "/projects/:id?", element: <ProjectsPage /> },
             { path: "/assets", element: <AssetsPage /> },
             { path: "/prompts", element: <PromptsPage /> },
             { path: "/canvas", element: <CanvasPage /> },

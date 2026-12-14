@@ -1,7 +1,8 @@
+import { loadProjects } from "@workbench/stores/use-creative-project-store";
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Link, useLocation, useMatch } from "react-router-dom";
-import { Puzzle } from "lucide-react";
+import { Folder, Puzzle } from "lucide-react";
 import type { PluginLayout, PluginLayoutProps } from "@infinite-canvas/plugin-sdk";
 import { layouts, pages } from "@infinite-canvas/plugin-sdk/builtin";
 import type { RegisteredContribution, ScopeBinding } from "@infinite-canvas/plugin-sdk/runtime";
@@ -59,6 +60,7 @@ type AdminNavigation = {
 };
 
 export default function UserLayout({ children, brand = defaultBrand, notice, hidePrivateChannels, adminNavigation }: UserLayoutSiteProps & { children: ReactNode; adminNavigation?: AdminNavigation }) {
+    useEffect(() => { if (!adminNavigation) void loadProjects().catch(() => {}); }, [adminNavigation]);
     const tools = useContext(NavigationContext);
     const { pathname } = useLocation();
     const canvas = useMatch("/canvas/:id");
@@ -81,7 +83,7 @@ export default function UserLayout({ children, brand = defaultBrand, notice, hid
     const entries = (binding ? resolveNavigation(catalog, binding) : catalog).map(({ icon, ...item }) => ({ ...item, label: <>{icon}<span>{item.title}</span></> }));
     const items = entries.filter((item) => !item.hidden);
     const actions = <UserStatusActions />;
-    const navigation = <AppTopNav items={adminNavigation ? [] : items} brand={brand} actions={actions} menu={adminNavigation?.mobile} />;
+    const navigation = <AppTopNav items={adminNavigation ? [] : [...items, { id: "projects", title: "项目", label: <><Folder className="size-4" />项目</>, active: pathname.startsWith("/projects"), to: "/projects" }]} brand={brand} actions={actions} menu={adminNavigation?.mobile} />;
     const sidebar = !canvas;
     const [isDesktop, setIsDesktop] = useState(() => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(min-width: 64rem)").matches);
     const [sidebarCollapsed, setSidebarCollapsed] = useState(() => typeof window !== "undefined" && localStorage.getItem("workbench-sidebar-collapsed") === "1");

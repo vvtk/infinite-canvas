@@ -22,11 +22,16 @@ import { pluginSyncStorageKey, pluginSyncStoragePrefix, type PluginSyncDomainSna
 import { applyWorkspaceConfigMutation, defaultWorkspaceConfig, storedWorkspaceConfigSchema, type WorkspaceConfigMutation } from "@infinite-canvas/shared/workspace-config";
 
 const directories: Record<string, string> = {
+    creativeProjects: "creative/creativeProjects",
+    creativeProjectMembers: "creative/creativeProjectMembers",
+    projectMemories: "creative/projectMemories",
+    projectMemoryRevisions: "creative/projectMemoryRevisions",
+    projectConversationIndex: "creative/projectConversationIndex",
     projects: "projects", works: "works", library: "library", scripts: "scripts", state: "state", preferences: "preferences",
     imageRecords: "records/image", videoRecords: "records/video", audioRecords: "records/audio", agentRecords: "records/agent", chats: "chats",
     images: "assets/images", previews: "assets/previews", media: "assets/media", privateChannels: "private/channels", privateConfig: "private/config", task: "private/task",
 };
-export const publicStorageCollections = ["projects", "works", "library", "scripts", "state", "preferences", "imageRecords", "videoRecords", "audioRecords", "agentRecords", "chats", "images", "previews", "media"] as const;
+export const publicStorageCollections = ["creativeProjects", "creativeProjectMembers", "projectMemories", "projectMemoryRevisions", "projectConversationIndex", "projects", "works", "library", "scripts", "state", "preferences", "imageRecords", "videoRecords", "audioRecords", "agentRecords", "chats", "images", "previews", "media"] as const;
 const binaryDirectories = ["assets/images", "assets/previews", "assets/media"];
 const recordDirectories = [...Object.values(directories).filter((directory) => !directory.startsWith("assets/") && !directory.startsWith("private/")), directories.task];
 const pluginData = "plugins/data", pluginFiles = "plugins/files";

@@ -167,6 +167,13 @@ export function createHttpStorage(): StorageAdapter {
         },
         preferences,
         images: collection("images"), previews: collection("previews"), media: collection("media"),
+        creative: {
+            creativeProjects: collection("creativeProjects"),
+            creativeProjectMembers: collection("creativeProjectMembers"),
+            projectMemories: collection("projectMemories"),
+            projectMemoryRevisions: collection("projectMemoryRevisions"),
+            projectConversationIndex: collection("projectConversationIndex"),
+        },
         agentRecords: collection("agentRecords"),
         imageRecords: collection("imageRecords"), videoRecords: collection("videoRecords"), audioRecords: collection("audioRecords"),
         chats: {
