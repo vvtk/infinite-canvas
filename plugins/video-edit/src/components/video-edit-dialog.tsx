@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { useEffect, useRef, useState } from "react";
-import { X } from "lucide-react";
+import { Keyboard, X } from "lucide-react";
+import { Popover } from "radix-ui";
 import type { CanvasNodePanelProps } from "@infinite-canvas/plugin-sdk";
 import { EditorProvider, useEditor, useTransport } from "./editor-context";
 import { AssetLibrary } from "./asset-library";
@@ -8,6 +8,21 @@ import { VideoPreview } from "./video-preview";
 import { TimelineView } from "./timeline-view";
 import { ToolButton } from "./tool-button";
 import { ExportControl } from "./export-control";
+
+const shortcuts = [
+    ["播放 / 暂停", "Space"],
+    ["跳到开头 / 结尾", "Home / End"],
+    ["播放头逐帧移动", "← / →"],
+    ["调整主轨片段顺序", "Shift + ← / →"],
+    ["移动音频或文字片段", "← / → · Shift 每次 1 秒"],
+    ["分割所选片段", "Ctrl / ⌘ B"],
+    ["删除所选片段", "Delete / Backspace"],
+    ["撤销", "Ctrl / ⌘ Z"],
+    ["重做", "Ctrl / ⌘ Shift Z"],
+    ["保存", "Ctrl / ⌘ S"],
+    ["缩放时间线", "Ctrl / ⌘ + 滚轮"],
+    ["关闭浮层或编辑器", "Esc"],
+];
 
 function Workspace({ onClose }: { onClose(): void }) {
     const editor = useEditor();
@@ -48,7 +63,21 @@ function Workspace({ onClose }: { onClose(): void }) {
         }
         if (event.key === "Escape") { event.preventDefault(); void close(); }
     }}>
-        <header className="ve-header"><h2>时间线</h2><div className="ve-actions"><ExportControl /><ToolButton label="关闭时间线编辑器" onClick={() => void close()}><X size={18} /></ToolButton></div></header>
+        <header className="ve-header">
+            <h2>时间线</h2>
+            <div className="ve-actions">
+                <Popover.Root>
+                    <Popover.Trigger asChild><ToolButton label="键盘快捷键"><Keyboard size={16} /></ToolButton></Popover.Trigger>
+                    <Popover.Content className="ve-shortcuts" align="end" sideOffset={10} collisionPadding={12} aria-label="键盘快捷键"
+                        onEscapeKeyDown={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
+                        <h3>键盘快捷键</h3>
+                        {shortcuts.map(([label, keys]) => <div key={label}><span>{label}</span><kbd>{keys}</kbd></div>)}
+                    </Popover.Content>
+                </Popover.Root>
+                <ExportControl />
+                <ToolButton label="关闭时间线编辑器" onClick={() => void close()}><X size={18} /></ToolButton>
+            </div>
+        </header>
         <div className="ve-workspace">
             {library && <AssetLibrary width={Math.min(libraryWidth, bounds.width * 0.6)} onResize={event => resize(event, "x")} onHide={() => setLibrary(false)} />}
             <VideoPreview />
