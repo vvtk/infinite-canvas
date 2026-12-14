@@ -58,7 +58,9 @@ export function CanvasProjectsTab({ ctx }: ComponentProps<PluginCanvasSideTab["C
     const [pending, setPending] = useState(false);
     const busy = useRef(false);
     const create = async () => {
-        const id = await createProject(`无限画布 ${canvases.length + 1}`);
+        if (!ready || owner?.archived) return;
+        const title = owner ? `${owner.name} ${(groups.get(owner.id)?.length ?? 0) + 1}` : `无限画布 ${canvases.length + 1}`;
+        const id = await createProject(title, owner?.id);
         if (id && scope && !scope.signal.aborted) navigate(`/canvas/${id}`);
     };
     const saveTitle = async () => {
@@ -114,7 +116,9 @@ export function CanvasProjectsTab({ ctx }: ComponentProps<PluginCanvasSideTab["C
     };
     const archiveOpen = openFolders.includes(archiveKey);
     return <div className="flex h-full flex-col">
-        <button type="button" disabled={creating || !scope} aria-busy={creating} onClick={() => void create()} className="m-2.5 flex h-11 shrink-0 items-center justify-center gap-2 rounded-lg text-sm transition hover:bg-black/5 disabled:opacity-40 dark:hover:bg-white/10">{creating ? <LoaderCircle className="size-4 animate-spin" /> : <Plus className="size-4" />}新建画布</button>
+        <button type="button" disabled={creating || !scope || !ready || owner?.archived} aria-busy={creating}
+            title={owner?.archived ? "请先恢复已归档项目" : owner ? `在「${owner.name}」新建画布` : "新建未分组画布"} onClick={() => void create()} className="m-2.5 flex h-11 shrink-0 items-center justify-center gap-2 rounded-lg text-sm transition hover:bg-black/5 disabled:opacity-40 dark:hover:bg-white/10">{creating ? <LoaderCircle className="size-4 animate-spin" /> : <Plus className="size-4" />}新建画布</button>
+        {owner?.archived && <p className="px-3 pb-2 text-center text-xs opacity-70">请先恢复已归档项目再新建画布</p>}
         <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-2 pb-3">
             {error ? <button type="button" className={rowClass} onClick={() => void loadProjects().catch(() => {})}>项目读取失败，点击重试</button>
                 : !ready ? <p className={headingClass}>加载中…</p> : <>
