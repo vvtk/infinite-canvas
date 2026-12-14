@@ -164,6 +164,7 @@ export type RunTextAgentInput = GenerateTextInput & {
     context?: { summary?: string; tokens?: number };
     /** 仅总结 history，不新增用户消息或执行工具。 */
     compactContext?: boolean;
+    projectConversation?: { nodeId: string; threadId: string; userText: string };
     /** 工具在当前插件的客户端作用域执行；stop 禁止本轮尚未执行的工具。 */
     tools: Record<string, TextAgentTool>;
 };

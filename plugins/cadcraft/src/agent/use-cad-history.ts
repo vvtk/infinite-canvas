@@ -70,6 +70,7 @@ export function useCadHistory(ctx: CanvasNodeContext) {
 
     const active = history?.threads.find(thread => thread.id === history.activeId);
     return {
+        activeId: () => current.current?.activeId,
         active, threads: history?.threads ?? [], ready: Boolean(history), error: failure?.message ?? "", saving,
         canSend: Boolean(history && (!failure || failure.mode === "submit")),
         canWrite: () => Boolean(current.current && !unsaved.current && !writing.current),

@@ -3,7 +3,7 @@ import type { GenerateVideoInput, ModelsCapability, ModelCapability, RunTextAgen
 import { getAgentUsage, type AgentTokenUsage } from "@infinite-canvas/plugin-sdk";
 import type { CapabilityCallContext } from "@infinite-canvas/plugin-sdk/runtime";
 import type { AiTextMessage } from "@infinite-canvas/shared/model-execution";
-import { PluginError, pluginJsonSchema } from "@infinite-canvas/shared/plugins";
+import { DEFAULT_PLUGIN_REGISTRY, PluginError, pluginJsonSchema } from "@infinite-canvas/shared/plugins";
 import { generationDefaults, generationSystemPrompt } from "@workbench/features/llmroam/system-channel";
 import { runModelCall } from "@workbench/services/api/model-plugin";
 import type { TextAgentResult } from "@workbench/services/api/text-agent";
@@ -13,9 +13,27 @@ import { requestVideoGeneration, storeGeneratedVideo } from "@workbench/services
 import { imageToDataUrl, readImageBlob } from "@workbench/services/image-storage";
 import { channelWrites, getModelConfigIssue, getTextAgentSettings, modelOptionLabel, resolveModelRequestConfig, selectableModelsByCapability, setTextAgentSettings, useConfigStore, type AiConfig } from "@workbench/stores/use-config-store";
 import { buildGenerationConfig } from "@workbench/lib/canvas/canvas-generation-helpers";
+import { usePluginStore } from "@workbench/stores/use-plugin-store";
+import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import { capabilityCaller } from "./capability-caller";
 import { openedWorkSignal } from "./project-data";
 import { readPluginVideoTask, submitPluginVideo } from "./video-tasks";
+
+async function officialAgentContext(context: CapabilityCallContext, conversation: { nodeId: string; threadId: string; userText: string }, signal: AbortSignal) {
+    const { pluginId, packageName, scope } = capabilityCaller(context);
+    const canvasId = scope.projectId;
+    if (!canvasId || (pluginId !== "cadcraft" && pluginId !== "sketchup-viewer") || packageName !== `canvas-plugin-${pluginId}`) return;
+    const installed = usePluginStore.getState().plugins.find(row => row.package.infiniteCanvas.id === pluginId && row.package.name === packageName);
+    if (!installed || installed.uploaded || !installed.enabled) return;
+    const bundled = import.meta.env?.VITE_PLUGIN_REGISTRY_PATH;
+    if (!installed.local && installed.registry !== DEFAULT_PLUGIN_REGISTRY && (!bundled || installed.registry !== new URL(bundled, window.location.origin).href)) return;
+    const { nodeId, threadId, userText } = conversation;
+    const cad = pluginId === "cadcraft";
+    const node = useCanvasStore.getState().openProject(canvasId)?.nodes.find(n => n.id === nodeId);
+    if (node?.type !== (cad ? "cadcraft:drawing" : "sketchup-viewer:model")) return;
+    const { projectContext } = await import("@workbench/lib/agent/project-tools");
+    return projectContext(`canvas:${canvasId}`, { agent: cad ? "CAD Agent" : "SketchUp Agent", canvasId, nodeId, threadId }, userText, signal);
+}
 
 function modelConfig(capability: ModelCapability, model: string | undefined, overrides?: Partial<AiConfig>) {
     const state = useConfigStore.getState();
@@ -129,8 +147,10 @@ export const workspaceModelMethods: ModelsCapability = {
             }));
             return { role: "user" as const, content: [{ type: "text" as const, text: message.content }, ...files] };
         }));
+        const project = input.projectConversation && !input.compactContext
+            ? await officialAgentContext(context, input.projectConversation, signal) : undefined;
         const messages: ModelMessage[] = [
-            { role: "system", content: [call.systemPrompt, input.system].filter(Boolean).join("\n") },
+            { role: "system", content: [call.systemPrompt, input.system, project?.prompt].filter(Boolean).join("\n") },
             ...(input.context?.summary ? [{ role: "system" as const, content: input.context.summary }] : []),
             ...history,
         ];
@@ -159,7 +179,7 @@ export const workspaceModelMethods: ModelsCapability = {
         let started = false;
         try {
             const result = await runModelCall<TextAgentResult | string>({
-                capability: "text", script: call.script, config: call, messages, tools, signal,
+                capability: "text", script: call.script, config: call, messages, tools: { ...tools, ...project?.tools }, signal,
                 contextTokens: input.context?.tokens,
                 compactContext: input.compactContext,
                 canSearchWeb: () => !stopped,

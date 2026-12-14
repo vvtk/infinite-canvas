@@ -310,7 +310,8 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
                 },
             };
             const webSearch = ctx.models.getTextAgentSettings?.({ model: runModel })?.webSearch;
-            const result = await ctx.models.runTextAgent(traceSketchupTools(input, active, call => { parts.onTool(call); showParts(); }, webSearch));
+            const projectConversation = { nodeId: ctx.node.id, threadId, userText: text };
+            const result = await ctx.models.runTextAgent(traceSketchupTools({ ...input, projectConversation }, active, call => { parts.onTool(call); showParts(); }, webSearch));
             active.throwIfAborted();
             modelText = result.text;
             metrics = { usage: result.usage, outputTokensPerSecond: result.outputTokensPerSecond };

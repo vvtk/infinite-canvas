@@ -2,7 +2,6 @@ import { create } from "zustand";
 import { nanoid } from "nanoid";
 import { creativeProjectSchema, projectMemberSchema, type CreativeProject, type ProjectMember, type ProjectMemberKey } from "@infinite-canvas/shared/creative-project";
 import { storage } from "@workbench/services/storage/runtime";
-import { flushAssetWrites, useAssetStore } from "./use-asset-store";
 
 export function projectStorage() {
     if (!storage.creative) throw new Error("当前存储不支持项目");
@@ -24,6 +23,7 @@ function sorted(projects: CreativeProject[], members: ProjectState["members"]) {
     return projects.sort((a, b) => Number(b.pinned) - Number(a.pinned) || activity.get(b.id)! - activity.get(a.id)!);
 }
 export function loadProjects() {
+    if (!storage.creative) return Promise.resolve();
     return loading ??= (async () => {
         const db = projectStorage();
         const projects: CreativeProject[] = [], members: ProjectState["members"] = {};
@@ -62,6 +62,7 @@ export function saveProject(patch: Partial<CreativeProject> & { id?: string }) {
         const { projects, members } = store.getState();
         const current = projects.find(p => p.id === patch.id);
         if (patch.id && !current) throw new Error("项目已删除");
+        const { useAssetStore, flushAssetWrites } = await import("./use-asset-store");
         const library = useAssetStore.getState();
         const name = (patch.name ?? current?.name ?? "").trim();
         if (!name) throw new Error("请输入项目名称");

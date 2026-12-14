@@ -178,7 +178,8 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
                 runAgent: async input => {
                     if (!ctx.models.runTextAgent) throw new Error("请更新画布以使用 CAD Agent 工具调用。");
                     const webSearch = ctx.models.getTextAgentSettings?.({ model: draft.selectedModel })?.webSearch;
-                    const reply = await ctx.models.runTextAgent(traceCadTools(input, active, call => {
+                    const projectConversation = { nodeId, threadId: history.activeId()!, userText: delegated ? "" : text };
+                    const reply = await ctx.models.runTextAgent(traceCadTools({ ...input, projectConversation }, active, call => {
                         parts.onTool(call);
                         showParts();
                     }, webSearch));

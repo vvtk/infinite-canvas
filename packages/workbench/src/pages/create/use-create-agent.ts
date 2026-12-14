@@ -1,3 +1,5 @@
+import { projectContext } from "@workbench/lib/agent/project-tools";
+import { persistentMessages, temporaryTool } from "@workbench/services/api/agent-context";
 import { generationSystemPrompt } from "@workbench/features/llmroam/system-channel";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { nanoid } from "nanoid";
@@ -154,17 +156,18 @@ export function useCreateAgent({ config, openConfigDialog }: {
                     update([...latest.items, notice]);
                 }
             }
+            const project = await projectContext(`session:${sessionId}`, { agent: "创作 Agent", sessionId }, entry.role === "user" ? text : "", signal);
             const result = await runModelCall<TextAgentResult>({
                 capability: "text",
                 script: requestConfig.script,
                 config: requestConfig,
-                tools: createCreateAgentTools(images, async ({ reference }, abortSignal) => {
+                tools: { ...project.tools, ...createCreateAgentTools(images, async ({ reference }, abortSignal) => {
                     if (attachments.has(reference.id)) return true;
                     const attachment = await loadImage(reference, abortSignal);
                     if (!attachment) return false;
                     attachments.set(reference.id, attachment);
                     return true;
-                }, [...attachments.keys()], sessionId),
+                }, [...attachments.keys()], sessionId) },
                 // Chat Completions 工具响应会转换为文字。图片放在当轮用户消息里，原件不写入消息历史。
                 mapAgentStepMessages: (messages, includeAttachments) => {
                     if (!attachments.size && !missing.length) return messages;
@@ -179,14 +182,14 @@ export function useCreateAgent({ config, openConfigDialog }: {
                     });
                 },
                 stopWhen: ({ steps }) => steps.at(-1)?.toolResults.some(({ output }) => isGenerationConfirmation(output)) ?? false,
-                messages: [{ role: "system", content: [createAgentSystemPrompt, requestConfig.systemPrompt].filter(Boolean).join("\n\n") }, ...messages],
+                messages: [{ role: "system", content: [createAgentSystemPrompt, requestConfig.systemPrompt, project.prompt].filter(Boolean).join("\n\n") }, ...messages],
                 contextTokens: latest.contextTokens,
                 signal,
                 onAgentCompacting: (value) => setCompacting(value),
                 onAgentContextCompacted: (compactedMessages, usage) => {
                     latest = {
                         ...latest,
-                        messages: compactedMessages.slice(1),
+                        messages: persistentMessages(compactedMessages.slice(1)),
                         contextTokens: undefined,
                         updatedAt: Date.now(),
                         items: [...latest.items, { id: nanoid(), role: "notice", text: "已压缩较早的对话，保留最近两轮原文。", usage: usageOf(usage), createdAt: Date.now() }],
@@ -198,6 +201,7 @@ export function useCreateAgent({ config, openConfigDialog }: {
                     update(latest.items.map((item) => item.id === assistantId && item.role === "assistant" ? { ...item, reasoning: (item.reasoning ?? "") + text } : item));
                 },
                 onAgentEvent: (event) => {
+                    if ("toolName" in event && typeof event.toolName === "string" && temporaryTool(event.toolName)) return;
                     if (event.type === "start-step") {
                         assistantId = nanoid();
                         const reasoning = pendingReasoning || undefined;
@@ -243,7 +247,7 @@ export function useCreateAgent({ config, openConfigDialog }: {
                     }
                 },
                 onAgentStepEnd: (step) => {
-                    latest = { ...latest, messages: [...latest.messages, ...step.response.messages], updatedAt: Date.now() };
+                    latest = { ...latest, messages: [...latest.messages, ...persistentMessages(step.response.messages)], updatedAt: Date.now() };
                     commit(latest, true);
                 },
             });

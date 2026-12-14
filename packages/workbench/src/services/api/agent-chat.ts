@@ -1,3 +1,5 @@
+import { projectContext } from "@workbench/lib/agent/project-tools";
+import { persistentMessages, temporaryTool } from "@workbench/services/api/agent-context";
 import { generationDefaults, generationSystemPrompt } from "@workbench/features/llmroam/system-channel";
 import { nanoid } from "nanoid";
 import type { ModelMessage } from "ai";
@@ -128,12 +130,14 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
         requestConfig.systemPrompt = generationSystemPrompt(config, config.textModel, "text");
         requestConfig.reasoningEffort = requestConfig.agentSettings?.reasoningEffort ?? config.reasoningEffort;
         failureMessage = "本次回复未完成，请稍后重试，或在渠道设置中检查模型与调用方式。";
+        const project = options.compact ? undefined : await projectContext(`canvas:${projectId}`,
+            { agent: "画布助手", canvasId: projectId, threadId }, items.findLast(item => item.role === "user")?.text ?? "", signal);
         const result = await runModelCall<TextAgentResult>({
             capability: "text",
             script: requestConfig.script,
             config: requestConfig,
-            tools: await createCanvasTools(projectId, signal),
-            messages: [{ role: "system", content: `${instructions}\n当前项目：${projectId}\n${requestConfig.systemPrompt}` }, ...contextMessages],
+            tools: { ...await createCanvasTools(projectId, signal), ...project?.tools },
+            messages: [{ role: "system", content: `${instructions}\n当前画布 ID：${projectId}\n${requestConfig.systemPrompt}\n${project?.prompt ?? ""}` }, ...contextMessages],
             signal,
             contextTokens,
             compactContext: options.compact,
@@ -141,7 +145,7 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
             onAgentContextCompacted: (compactedMessages, usage) => {
                 signal.throwIfAborted();
                 compacted = true;
-                contextMessages = compactedMessages.slice(1);
+                contextMessages = persistentMessages(compactedMessages.slice(1));
                 contextTokens = undefined;
                 items = [...items, { id: nanoid(), role: "notice", text: "已总结较早内容，保留最近两轮原文。完整聊天记录仍可查看。", usage: { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, reasoningTokens: usage.outputTokenDetails.reasoningTokens, cacheReadTokens: usage.inputTokenDetails.cacheReadTokens } }];
                 agent.setAgentState({ liveItems: items });
@@ -156,6 +160,7 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
                 }
             },
             onAgentEvent: (event) => {
+                if ("toolName" in event && typeof event.toolName === "string" && temporaryTool(event.toolName)) return;
                 if (event.type === "start-step") {
                     assistantId = nanoid();
                     items = [...items, { id: assistantId, role: "assistant", text: "", status: "running" }];
@@ -193,7 +198,11 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
                     updateItem(toolItemIds.get(event.toolCallId)!, { status: "failed", text: "操作未完成，请检查画布后继续。" });
                 }
             },
-            onAgentStepEnd: (step) => { messages.push(...step.response.messages); contextMessages.push(...step.response.messages); },
+            onAgentStepEnd: (step) => {
+                const saved = persistentMessages(step.response.messages);
+                messages.push(...saved);
+                contextMessages.push(...saved);
+            },
         });
         if (options.compact) {
             if (!compacted) throw new Error("CHAT_COMPACTION_FAILED");

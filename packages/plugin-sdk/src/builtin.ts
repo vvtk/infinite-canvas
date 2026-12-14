@@ -248,6 +248,7 @@ export const models = defineCapability<ModelsCapability>({
                 }).strict()).optional(),
                 context: z.object({ summary: z.string().optional(), tokens: z.number().nonnegative().optional() }).strict().optional(),
                 compactContext: z.boolean().optional(),
+                projectConversation: z.object({ nodeId: z.string().min(1), threadId: z.string().min(1), userText: z.string() }).optional(),
                 onWebSearch: z.custom<NonNullable<RunTextAgentInput["onWebSearch"]>>(value => typeof value === "function").optional(),
                 tools: z.record(z.string().regex(/^[a-zA-Z0-9_-]+$/), textAgentTool),
             }).refine(input => input.compactContext || Object.keys(input.tools).length > 0),

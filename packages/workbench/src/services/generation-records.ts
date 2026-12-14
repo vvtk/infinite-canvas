@@ -74,6 +74,7 @@ export class GenerationRecordDeletion {
 }
 
 type RecordStatus = {
+    sessionId?: string;
     id: string;
     createdAt: number;
     durationMs: number;
@@ -107,7 +108,7 @@ export async function readGenerationRecords<T extends RecordStatus>(kind: "image
     return records.sort((a, b) => b.createdAt - a.createdAt);
 }
 
-export async function readWorkbenchStatus(kind: "image" | "video" | "audio", recordId?: string, signal?: AbortSignal) {
+export async function readWorkbenchStatus(kind: "image" | "video" | "audio", recordId?: string, signal?: AbortSignal, belongs?: (sessionId: string) => boolean) {
     const collection = recordStore(kind);
     const records: RecordStatus[] = [];
     if (recordId) {
@@ -117,7 +118,7 @@ export async function readWorkbenchStatus(kind: "image" | "video" | "audio", rec
         await collection.iterate<RecordStatus, void>((record) => { records.push(record); });
     }
 
-    return Promise.all(records.map(async (record) => {
+    return Promise.all(records.filter(row => !belongs || belongs(row.sessionId || `record:${row.id}`)).map(async (record) => {
         const taskIds = record.tasks?.map((slot) => slot.taskId) ?? (record.taskId ? [record.taskId] : []);
         let status: GenerationStatus = record.status === "success" ? "succeeded" : record.status === "failed" ? "failed" : record.status === "interrupted" ? "interrupted" : "running";
         let successCount = record.successCount ?? Number(status === "succeeded");
