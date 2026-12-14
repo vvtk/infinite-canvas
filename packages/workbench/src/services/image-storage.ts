@@ -172,17 +172,21 @@ export function readImagePreview(storageKey: string) {
     return storage.previews.getItem<Blob>(storageKey);
 }
 
-/** 读取缩略图；缺失时用原图补建一次，别处导入的图片也能显示。 */
-export async function loadImagePreview(storageKey?: string) {
+async function createStoredImagePreview(storageKey: string) {
+    const original = await storage.images.getItem<Blob>(storageKey);
+    return original && createImageThumbnail(original).catch(() => undefined);
+}
+
+/** 图片和视频共用预览缓存，缺失时按素材类型补建。 */
+export async function loadImagePreview(storageKey?: string, createPreview = createStoredImagePreview) {
     if (!storageKey) return undefined;
     const cached = previewUrls.get(storageKey);
     if (cached) return cached;
     let preview = await storage.previews.getItem<Blob>(storageKey);
     if (!preview) {
-        const original = await storage.images.getItem<Blob>(storageKey);
-        preview = original && await createImageThumbnail(original).catch(() => undefined) || null;
+        preview = await createPreview(storageKey) ?? null;
         if (!preview) return undefined;
-        await storage.previews.setItem(storageKey, preview);
+        await storage.previews.setItem(storageKey, preview).catch(error => console.error("[preview] cache", error));
     }
     const url = previewUrls.get(storageKey) ?? URL.createObjectURL(preview);
     previewUrls.set(storageKey, url);

@@ -4,7 +4,7 @@ import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { Play, X } from "lucide-react";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
-import { readMediaBlob } from "@workbench/services/file-storage";
+import { createVideoPoster, readMediaBlob } from "@workbench/services/file-storage";
 import { getImagePreviewRevision, loadImagePreview, previewUrlFor, subscribeImagePreviews } from "@workbench/services/image-storage";
 import { network } from "@workbench/services/network/runtime";
 
@@ -32,7 +32,17 @@ export function MediaPlayer({ source, read, canvas, className }: { source: Sourc
     const poster = kind === "video" ? previewUrlFor(storageKey) : undefined;
     // 浏览器无法下载保存的外链视频没有封面图，直接让视频元素加载开头画面作为封面。
     const remotePoster = kind === "video" && !storageKey && url ? network.url(url) : undefined;
-    useEffect(() => { if (kind === "video") void loadImagePreview(storageKey); }, [kind, storageKey]);
+    useEffect(() => {
+        if (kind !== "video" || !storageKey || poster) return;
+        const controller = new AbortController();
+        const signal = parentSignal ? AbortSignal.any([parentSignal, controller.signal]) : controller.signal;
+        void loadImagePreview(storageKey, async key => {
+            signal.throwIfAborted();
+            const blob = read ? await read(key, url, signal) : await readMediaBlob(key, url, { signal });
+            return createVideoPoster(blob, signal);
+        }).catch(error => { if (!signal.aborted) console.error("[media] poster", error); });
+        return () => controller.abort();
+    }, [kind, storageKey, url, parentSignal, read, poster]);
     useLayoutEffect(() => {
         setPhase("idle");
         return () => current.current?.(false);

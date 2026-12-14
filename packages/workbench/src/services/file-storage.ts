@@ -36,9 +36,13 @@ export async function mediaBlobMetadata(blob: Blob, signal?: AbortSignal): Promi
     return meta;
 }
 
-async function readMediaInfo(blob: Blob, signal?: AbortSignal): Promise<Pick<UploadedFile, "width" | "height" | "durationMs"> & { poster?: Blob }> {
+export async function createVideoPoster(blob: Blob, signal: AbortSignal) {
+    return (await readMediaInfo(blob, signal, "video")).poster;
+}
+
+async function readMediaInfo(blob: Blob, signal?: AbortSignal, kind = blob.type.split("/")[0]): Promise<Pick<UploadedFile, "width" | "height" | "durationMs"> & { poster?: Blob }> {
     signal?.throwIfAborted();
-    const read = blob.type.startsWith("video/") ? readVideoMeta : blob.type.startsWith("audio/") ? readAudioMeta : undefined;
+    const read = kind === "video" ? readVideoMeta : kind === "audio" ? readAudioMeta : undefined;
     if (!read) return {};
     const url = URL.createObjectURL(blob);
     try { return await read(url, signal); }
