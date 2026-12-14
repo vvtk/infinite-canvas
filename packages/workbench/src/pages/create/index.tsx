@@ -34,7 +34,7 @@ import { greeting } from "@workbench/lib/greeting";
 import { createSessionId, createSessions, mergeSessions, sessionIdOf, sessionLogs, type AudioLog, type CreateKind, type CreateLog, type CreateMode, type ImageLog, type VideoLog } from "@workbench/services/create/logs";
 import { agentSession, type CreateAgentItem } from "@workbench/services/create/agent-logs";
 import { useCreateAgent } from "./use-create-agent";
-import { generationImageId, generationImageNumber } from "./create-agent-images";
+import { generationImageId, generationImageNumber, referenceSource } from "./create-agent-images";
 import { CreateAgentConversation } from "./components/create-agent-conversation";
 import { CreateComposer } from "./components/create-composer";
 import { CreateEntry, type CreateEntryActions } from "./components/create-entry";
@@ -497,6 +497,29 @@ export default function CreatePage() {
             const list = references.length ? references : [reference];
             const index = Math.max(0, list.findIndex((item) => item.id === reference.id));
             void openPreview(list.map((item, order) => ({ id: `log-reference:${item.id}`, alt: `参考图 ${order + 1}`, storageKey: item.storageKey, url: item.url || item.dataUrl, signal: pageAbort() })), index);
+        },
+        onUseReference: reference => {
+            const duplicate = (item: ReferenceImage) => item.id === reference.id || referenceSource(item) === referenceSource(reference);
+            if (references.some(duplicate)) {
+                toast.info("这张图片已在参考图中");
+                return;
+            }
+            setReferences(items => items.some(duplicate) ? items : [...items, reference]);
+            toast.success("已加入参考图", workbenchMessageOptions.success);
+        },
+        onDownloadReference: async reference => {
+            const signal = pageAbort();
+            try {
+                const blob = await readReference(reference, signal);
+                signal.throwIfAborted();
+                const type = blob.type.startsWith("image/") ? blob.type : reference.type;
+                const extension = mime.getExtension(type);
+                const name = reference.name || "图片";
+                const base = mime.getType(name)?.startsWith("image/") ? name.replace(/\.[^.]+$/, "") : name;
+                saveAs(blob, extension && mime.getType(name) !== type ? `${base}.${extension}` : name);
+            } catch {
+                if (!signal.aborted) toast.error("图片暂时无法读取", workbenchMessageOptions.error);
+            }
         },
         onAddReference: addReference,
         onSaveImage: saveImage,

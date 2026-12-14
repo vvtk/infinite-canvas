@@ -1,5 +1,7 @@
 import { useMemo, type ReactNode } from "react";
-import { ArrowDownLeft, ArrowUpRight, Brain, Database, Gauge, CheckCircle2, Circle, CircleDot, Sparkles } from "lucide-react";
+import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
+import { ReferenceThumbnail } from "./reference-thumbnail";
+import { Download, ImagePlus, ArrowDownLeft, ArrowUpRight, Brain, Database, Gauge, CheckCircle2, Circle, CircleDot, Sparkles } from "lucide-react";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import type { CreateLog } from "@workbench/services/create/logs";
 import type { CreateAgentItem, CreateAgentThread } from "@workbench/services/create/agent-logs";
@@ -129,11 +131,17 @@ function AgentItem({ item, logs, config, actions, referencePicker, onConfirmGene
             {item.reasoning ? <Reasoning isStreaming={item.status === "running"}><ReasoningTrigger /><ReasoningContent>{item.reasoning}</ReasoningContent></Reasoning> : null}
             {item.text ? <MessageResponse className="agent-streamdown" isAnimating={item.status === "running"} lineNumbers={false} controls={{ code: { copy: true, download: false }, table: { copy: true, download: false, fullscreen: false } }} translations={{ copyCode: "复制代码", copied: "已复制", copyLink: "复制链接" }}>{item.text}</MessageResponse> : null}
             {item.references?.length ? <div className={cn("grid w-full gap-3", item.references.length > 1 ? "max-w-2xl sm:grid-cols-2" : "max-w-lg")}>
-                {item.references.map(ref => <button type="button" key={ref.id} title={ref.name} onClick={() => actions.onPreviewReference(ref, item.references)}
-                    className="aspect-[4/3] cursor-zoom-in overflow-hidden rounded-xl bg-muted">
-                    {ref.storageKey ? <ImageThumbnail storageKey={ref.storageKey} alt={ref.name} className="size-full [&_img]:object-contain" />
-                        : <img src={ref.url || ref.dataUrl} alt={ref.name} className="size-full object-contain" />}
-                </button>)}
+                {item.references.map(ref => <figure key={ref.id} className="min-w-0 overflow-hidden rounded-xl border bg-background" title={ref.name}>
+                    <button type="button" aria-label={`预览 ${ref.name}`} onClick={() => actions.onPreviewReference(ref, item.references)}
+                        className="block aspect-[4/3] w-full cursor-zoom-in bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+                        <ReferenceThumbnail reference={ref} />
+                    </button>
+                    <figcaption className="flex items-center gap-1 px-2 py-1.5">
+                        <span className="mr-auto min-w-0 truncate pl-1 text-xs text-muted-foreground">{ref.name}</span>
+                        <Button variant="ghost" size="sm" onClick={() => actions.onUseReference(ref)}><ImagePlus />用作参考图</Button>
+                        <Button variant="ghost" size="icon-sm" title="下载原图" aria-label={`下载 ${ref.name}`} onClick={() => void actions.onDownloadReference(ref)}><Download /></Button>
+                    </figcaption>
+                </figure>)}
             </div> : null}
         </Message>
     );

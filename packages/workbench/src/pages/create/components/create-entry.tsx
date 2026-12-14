@@ -19,6 +19,8 @@ export type CreateEntryActions = {
     signal: AbortSignal;
     onPreviewImage: (image: StoredOutputImage, images?: StoredOutputImage[]) => void;
     onPreviewReference: (reference: ReferenceImage, references?: ReferenceImage[]) => void;
+    onUseReference: (reference: ReferenceImage) => void;
+    onDownloadReference: (reference: ReferenceImage) => Promise<void>;
     onAddReference: (image: StoredOutputImage) => Promise<void>;
     onSaveImage: (log: ImageLog, image: StoredOutputImage) => Promise<void>;
     onDownloadImage: (image: StoredOutputImage) => Promise<void>;
