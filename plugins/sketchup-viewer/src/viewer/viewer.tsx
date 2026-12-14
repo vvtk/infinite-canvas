@@ -114,13 +114,13 @@ export function Viewer({ ctx, request, scope, agent, bridgeRef, onReadyChange, i
         if (saved) current.setCamera(saved.camera); else current.fit(preset);
         current.setDisplay(presentation);
         previousSource.current = activeSource.current;
-        activeSource.current = { name: next.name, slot: next.slot, original: file, pending: !saved, convertedGlb: isGlb(next.name) ? undefined : glb };
+        activeSource.current = { name: next.name, slot: next.slot, original: file, pending: !saved && !savedThumbnail, convertedGlb: isGlb(next.name) ? undefined : glb };
         setSource(activeSource.current);
         setHasThumbnail(savedThumbnail);
         setDisplay(presentation);
         setTool("orbit");
         setSectionOpen(false);
-        setDirty(!saved);
+        setDirty(!saved && !savedThumbnail);
         setSelection(null);
     }
 
@@ -281,7 +281,8 @@ export function Viewer({ ctx, request, scope, agent, bridgeRef, onReadyChange, i
             if (importFile) { try { await showNewFile(importFile); } catch (error) { signal.throwIfAborted(); if (view && file) await show(file, view, view, savedThumbnail); throw error; } return; }
             if (!view) return;
             if (!file) throw new Error("节点的模型附件已丢失，请重新打开本地模型");
-            await show(file, view, view, savedThumbnail);
+            // 上传的模型已有附件，自动取景后保持干净，第一次编辑才保存新视角。
+            await show(file, view, view.camera && view.display ? view : undefined, savedThumbnail || !view.camera);
         }).then(() => { if (!signal.aborted) onReadyChange(true); }, error => {
             if (!signal.aborted) onReadyChange(false, error instanceof Error ? error.message : "无法初始化 SketchUp 查看器");
         });

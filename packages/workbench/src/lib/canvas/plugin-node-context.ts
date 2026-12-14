@@ -1,5 +1,6 @@
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { uploadMediaFile } from "@workbench/services/file-storage";
+import { archivePluginFile } from "./file-archive";
 import { canvasNodeIndex } from "./graph-index";
 import { getPluginNodeContext } from "@workbench/lib/plugins/runtime";
 import type { CanvasTheme } from "@workbench/lib/canvas-theme";
@@ -40,6 +41,8 @@ export function buildNodeContext(host: CanvasPluginHost, node: CanvasNodeData, t
             if (canvas.getNodes().find(item => item.id === node.id)?.type !== node.type) throw new PluginError("PLUGIN_NOT_FOUND");
             const result = host.canvas.transact([{ type: "update_node", id: node.id, metadata: { ...patch, attachments: slots } }], { source: { kind: "plugin", id: context.id } });
             await canvas.flush();
+            const saved = result.nodes.find(item => item.id === node.id);
+            if (saved) await archivePluginFile(canvas.projectId, saved);
             return result;
         },
         updateNode: (patch) => canvas.transact([{ type: "update_node", id: node.id, patch }]),

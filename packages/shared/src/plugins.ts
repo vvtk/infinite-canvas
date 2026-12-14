@@ -116,6 +116,8 @@ export const pluginErrorMessages = {
     PLUGIN_CONFLICT: "插件的功能标识与已有功能重复，请联系插件作者调整。",
     PLUGIN_CONTRACT_MISMATCH: "插件功能与当前版本不匹配，请更新相关插件。",
     PLUGIN_SCOPE_CLOSED: "当前页面已关闭，插件操作已取消。",
+    PLUGIN_CAD_REQUIRED: "请先安装并启用 CAD 图纸插件，再将 DXF 插入画布。",
+    PLUGIN_SKETCHUP_REQUIRED: "请先安装并启用 SketchUp 查看器插件，再将模型插入画布。",
     PLUGIN_INACTIVE: "插件已停用，当前操作已取消。",
     PLUGIN_PROJECT_CHANGED: "画布已切换，当前操作已取消。",
     PLUGIN_AGENT_TOOLS_UNSUPPORTED: "当前模型或调用方式不支持工具调用，请在渠道设置中选择支持工具调用的文本调用方式。",

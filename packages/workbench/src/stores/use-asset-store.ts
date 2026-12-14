@@ -214,6 +214,30 @@ async function saveSyncedAssets(assets: Asset[]) {
     finally { if (assetWrite === saved) assetWrite = undefined; }
 }
 
+/** 先写入新版本，成功后再发布给订阅者。失败的归档不进入普通编辑的重试队列。 */
+export async function commitFileArchive(next: Asset, previous?: Asset) {
+    assertAssetsLoaded();
+    const save = async () => {
+        if (previous && !useAssetStore.getState().assets.includes(previous)) throw new PluginError("PLUGIN_CONFLICT");
+        await storage.editAssetLibrary({ put: [serializeAsset(next)], remove: [] });
+        const assets = useAssetStore.getState().assets;
+        const current = assets.find(item => item.id === next.id);
+        if (previous && current !== previous) {
+            // 写入期间的改名、移动或删除仍优先，后续差量按队列顺序保存。
+            if (current) useAssetStore.getState().updateAsset(next.id, { data: next.data, metadata: next.metadata });
+            return;
+        }
+        lastLocalAssets = previous ? assets.map(item => item === previous ? next : item) : [next, ...assets];
+        acceptingStoredAssets = true;
+        try { useAssetStore.setState({ assets: lastLocalAssets }); }
+        finally { acceptingStoredAssets = false; }
+    };
+    const write = (pendingWrites.length ? savePendingAssetWrites() : assetWrite ?? Promise.resolve()).then(save);
+    assetWrite = write;
+    try { await write; }
+    finally { if (assetWrite === write) assetWrite = undefined; }
+}
+
 export function appendImportedAssets(assets: Asset[], folders: AssetFolder[] = []) {
     assertAssetsLoaded();
     return useAssetStore.setState((state) => ({ assets: [...assets, ...state.assets], folders: [...folders, ...state.folders] }));

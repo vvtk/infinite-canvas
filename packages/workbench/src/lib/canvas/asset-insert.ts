@@ -7,6 +7,7 @@ import { NODE_DEFAULT_SIZE } from "@infinite-canvas/shared/canvas/schema/node-sp
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { executeCommand } from "@workbench/lib/plugins/commands";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
+import { getNodeDefinition } from "./node-registry";
 import { createCanvasNode, getCanvasNodeCreationSpec } from "./canvas-node-factory";
 import type { CanvasSession } from "./canvas-session";
 
@@ -25,7 +26,19 @@ export function registerCanvasAssetInsert(session: CanvasSession) {
                     ...createCanvasNode(CanvasNodeType.Text, position, { content: asset.content, status: "success" }),
                     title: asset.title || asset.content.slice(0, 32) || "Assistant Text",
                 };
-            } else if (asset.kind === "cad" || asset.kind === "sketchup" || asset.kind === "psd") {
+            } else if (asset.kind === "cad" || asset.kind === "sketchup") {
+                const type = asset.kind === "cad" ? "cadcraft:drawing" : "sketchup-viewer:model";
+                if (!getNodeDefinition(type)) throw new PluginError(asset.kind === "cad" ? "PLUGIN_CAD_REQUIRED" : "PLUGIN_SKETCHUP_REQUIRED");
+                const slot = nanoid();
+                const name = asset.title.toLowerCase().endsWith(`.${asset.format}`) ? asset.title : `${asset.title}.${asset.format}`;
+                node = createCanvasNode(type, position, {
+                    attachments: [{ slot, storageKey: asset.storageKey }],
+                    ...(asset.coverKey && { mediaKind: "image", storageKey: asset.coverKey }),
+                    ...(asset.kind === "cad" ? { cadName: name, cadSlot: slot } : { sketchupView: { slot, name, ...asset.view } }),
+                    ...(asset.sha256 && { assetOriginHash: asset.sha256 }),
+                });
+                node.title = asset.title;
+            } else if (asset.kind === "psd") {
                 throw new PluginError("PLUGIN_INACTIVE");
             } else {
                 const imageSpec = asset.kind === "image" ? getCanvasNodeCreationSpec(CanvasNodeType.Image) : undefined;
