@@ -75,7 +75,9 @@ export type CanvasNodeResource = {
     attachment?: { name: string; storageKey: string };
 };
 export type NodeResourceContribution = { resolve(node: ReadonlyCanvasNode, slotId?: string): CanvasNodeResource | null };
+type FileAssetData = typeof import("@infinite-canvas/shared/sync-records").fileAssetData;
 export type CanvasAssetInput =
+    | { [K in keyof FileAssetData]: { kind: K; title: string } & FileAssetData[K]["_output"] }[keyof FileAssetData]
     | { kind: "text"; title: string; content: string }
     | { kind: "image"; title: string; url?: string; storageKey?: string; width: number; height: number; bytes: number; mimeType: string }
     | { kind: "video"; title: string; url?: string; storageKey?: string; width: number; height: number; bytes: number; mimeType: string }

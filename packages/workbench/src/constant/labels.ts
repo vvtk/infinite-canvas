@@ -6,6 +6,9 @@ export const modelCapabilityLabels: Record<string, string> = {
 };
 
 export const assetKindLabels: Record<string, string> = {
+    cad: "CAD",
+    sketchup: "SketchUp",
+    psd: "文件包",
     text: "文本",
     image: "图片",
     video: "视频",

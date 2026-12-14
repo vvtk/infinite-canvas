@@ -8,7 +8,6 @@ import { PluginError } from "@infinite-canvas/shared/plugins";
 import { executeCommand } from "@workbench/lib/plugins/commands";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
 import { createCanvasNode, getCanvasNodeCreationSpec } from "./canvas-node-factory";
-import { fitNodeSize } from "./canvas-node-size";
 import type { CanvasSession } from "./canvas-session";
 
 export function registerCanvasAssetInsert(session: CanvasSession) {
@@ -26,10 +25,11 @@ export function registerCanvasAssetInsert(session: CanvasSession) {
                     ...createCanvasNode(CanvasNodeType.Text, position, { content: asset.content, status: "success" }),
                     title: asset.title || asset.content.slice(0, 32) || "Assistant Text",
                 };
+            } else if (asset.kind === "cad" || asset.kind === "sketchup" || asset.kind === "psd") {
+                throw new PluginError("PLUGIN_INACTIVE");
             } else {
                 const imageSpec = asset.kind === "image" ? getCanvasNodeCreationSpec(CanvasNodeType.Image) : undefined;
-                const size = imageSpec ?? (asset.kind === "audio" ? NODE_DEFAULT_SIZE[CanvasNodeType.Audio]
-                    : fitNodeSize(asset.width || NODE_DEFAULT_SIZE[CanvasNodeType.Video].width, asset.height || NODE_DEFAULT_SIZE[CanvasNodeType.Video].height, 420, 420));
+                const size = imageSpec ?? NODE_DEFAULT_SIZE[asset.kind === "audio" ? CanvasNodeType.Audio : CanvasNodeType.Video];
                 node = {
                     id: nanoid(),
                     type: asset.kind === "image" ? CanvasNodeType.Image : asset.kind === "audio" ? CanvasNodeType.Audio : CanvasNodeType.Video,
@@ -51,7 +51,8 @@ export function registerCanvasAssetInsert(session: CanvasSession) {
                 };
             }
             const commit = () => commitHostTransaction(canvas, [{ type: "add_node", node }], { selection: { nodeIds: [node.id], connectionId: null } });
-            commit();
+            signal.throwIfAborted();
+            await commit();
             signal.throwIfAborted();
             if (asset.kind === "image") await executeCommand(nodeOpenPanel, { nodeId: node.id }, { scope: context.scope, signal, session });
             signal.throwIfAborted();

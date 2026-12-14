@@ -19,7 +19,25 @@ export const assetFolderSchema = z.object({
 }).strict();
 export type StoredAssetFolder = z.infer<typeof assetFolderSchema>;
 export { defaultAssetFolderId };
+const vector = z.tuple([number, number, number]);
+export const modelViewSchema = z.object({
+    camera: z.object({ projection: z.enum(["perspective", "orthographic"]), position: vector, target: vector, height: number, zoom: number }),
+    display: z.object({
+        wireframe: z.boolean(), materials: z.boolean(), background: z.boolean(), shadows: z.boolean(),
+        shadowTime: z.object({ month: number, minutes: number }).optional(),
+        section: z.object({ axis: z.enum(["x", "y", "z"]), offset: number, reversed: z.boolean() }).nullable(),
+    }),
+});
+const file = media.extend({ storageKey: text.min(1), coverKey: key });
+export const fileAssetData = {
+    cad: file.extend({ format: z.literal("dxf") }),
+    sketchup: file.extend({ format: z.enum(["skp", "glb"]), view: modelViewSchema.optional() }),
+    psd: file.extend({ format: z.literal("psd") }),
+};
 export const assetSchema = z.discriminatedUnion("kind", [
+    asset.extend({ kind: z.literal("cad"), data: fileAssetData.cad }),
+    asset.extend({ kind: z.literal("sketchup"), data: fileAssetData.sketchup }),
+    asset.extend({ kind: z.literal("psd"), data: fileAssetData.psd }),
     asset.extend({ kind: z.literal("text"), data: z.object({ content: text }) }),
     asset.extend({ kind: z.literal("image"), data: media.extend({ dataUrl: text.optional() }) }),
     asset.extend({ kind: z.literal("video"), data: media.extend({ url: text.optional() }) }),
@@ -95,6 +113,10 @@ export function applyAssetEdits(library: unknown, edits: AssetLibraryEdits) {
 
 export function assetResources(asset: z.infer<typeof assetSchema>): Extract<ArchiveResource, { collection: "images" | "media" }>[] {
     if (asset.kind === "text") return [];
+    if (asset.kind === "cad" || asset.kind === "sketchup" || asset.kind === "psd") {
+        const original = { collection: "media" as const, key: asset.data.storageKey };
+        return asset.data.coverKey ? [original, { collection: "images", key: asset.data.coverKey }] : [original];
+    }
     if (asset.data.storageKey) return [{ collection: asset.kind === "image" ? "images" : "media", key: asset.data.storageKey }];
     const url = asset.kind === "image" ? asset.data.dataUrl : asset.data.url;
     if (!url || url.startsWith("blob:")) throw new StorageError("STORAGE_INVALID");

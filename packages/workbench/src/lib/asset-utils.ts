@@ -17,7 +17,11 @@ export function serializeAsset(asset: Asset): Asset {
 
 export function toCanvasAssetInput(asset: Asset): CanvasAssetInput {
     if (asset.kind === "text") return { kind: "text", content: asset.data.content, title: asset.title };
-    if (asset.kind === "video" || asset.kind === "audio") return { kind: asset.kind, title: asset.title, ...asset.data };
-    const { dataUrl, ...data } = asset.data;
+    if (asset.kind === "video" || asset.kind === "audio") {
+        const { sha256: _sha256, ...data } = asset.data;
+        return { kind: asset.kind, title: asset.title, ...data };
+    }
+    if (asset.kind !== "image") return { kind: asset.kind, title: asset.title, ...asset.data } as CanvasAssetInput;
+    const { dataUrl, sha256: _sha256, ...data } = asset.data;
     return { kind: "image", title: asset.title, url: dataUrl, ...data };
 }

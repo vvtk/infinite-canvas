@@ -22,12 +22,12 @@ import { formatBytes } from "@workbench/lib/image-utils";
 import { flushAssetWrites, useAssetStore, type Asset, type AssetFolder, type AssetKind } from "@workbench/stores/use-asset-store";
 import { exportAssets, importAssetPackage } from "./asset-transfer";
 import { StorageError } from "@infinite-canvas/shared/storage-data";
-import { saveMediaAsset } from "@workbench/services/asset-upload";
+import { assetAccept, uploadAssetFile } from "@workbench/services/asset-upload";
 import { defaultAssetFolderId } from "@infinite-canvas/shared/sync-records";
 import { AssetFolderMoveDialog, AssetFolderNameDialog, type AssetMoveTarget } from "./asset-folder-dialogs";
 import { allAssetsFolderId, assetFolderId, assetFolderTreeCounts, defaultAssetFolder, folderChildren, folderLatestUpdatedAt, folderPath } from "@workbench/lib/asset-folders";
 
-const kindFilterLabels: Record<AssetKind | "all" | "folder", string> = { all: "全部类型", folder: "文件夹", text: "文本", image: "图片", video: "视频", audio: "音频" };
+const kindFilterLabels: Record<AssetKind | "all" | "folder", string> = { all: "全部类型", folder: "文件夹", text: "文本", image: "图片", video: "视频", audio: "音频", cad: "CAD", sketchup: "SketchUp", psd: "文件包" };
 const sortLabels = { newest: "最新添加", oldest: "最早上传", name: "名称排序" } as const;
 const assetPageSize = 10;
 type AssetSort = keyof typeof sortLabels;
@@ -78,7 +78,7 @@ export default function AssetsPage() {
         if (previewAsset && !assets.includes(previewAsset)) setPreviewAsset(assets.find((asset) => asset.id === previewAsset.id) ?? null);
     }, [assets, previewAsset]);
 
-    const validAssets = useMemo(() => assets.filter((asset) => asset.kind === "text" || asset.kind === "image" || asset.kind === "video" || asset.kind === "audio"), [assets]);
+    const validAssets = assets;
     const folderCounts = useMemo(() => assetFolderTreeCounts(validAssets, folders), [validAssets, folders]);
     const breadcrumb = useMemo(() => currentFolder === allAssetsFolderId ? [] : folderPath(folders, currentFolder), [folders, currentFolder]);
 
@@ -87,7 +87,7 @@ export default function AssetsPage() {
     }, [breadcrumb.length, currentFolder, foldersReady]);
 
     const visibleFolders = useMemo(() => {
-        if (currentFolder !== allAssetsFolderId && kindFilter !== "all" && kindFilter !== "folder") return [];
+        if (kindFilter !== "all" && kindFilter !== "folder") return [];
         const roots = currentFolder === allAssetsFolderId
             ? [defaultAssetFolder, ...folderChildren(folders, null)].sort((a, b) => a.name.localeCompare(b.name, "zh-CN"))
             : folderChildren(folders, currentFolder);
@@ -99,7 +99,7 @@ export default function AssetsPage() {
         const query = keyword.trim().toLowerCase();
         const folderOnly = kindFilter === "folder";
         const source = currentFolder === allAssetsFolderId
-            ? (query ? validAssets : [])
+            ? (query || kindFilter !== "all" ? validAssets : [])
             : validAssets.filter((asset) => assetFolderId(asset, folders) === currentFolder);
         return (folderOnly ? [] : source)
             .filter((asset) => kindFilter === "all" || asset.kind === kindFilter)
@@ -209,17 +209,17 @@ export default function AssetsPage() {
     };
 
     const downloadAsset = async (asset: Asset) => {
-        if (asset.kind !== "image" && asset.kind !== "video" && asset.kind !== "audio") return;
+        if (asset.kind === "text") return;
         const pageSignal = downloads.current?.signal;
         if (!pageSignal || pageSignal.aborted || !useAssetStore.getState().assets.includes(asset)) return;
         const controller = new AbortController();
         const signal = AbortSignal.any([pageSignal, controller.signal]);
         const unsubscribe = useAssetStore.subscribe((state) => { if (!state.assets.includes(asset)) controller.abort(); });
         try {
-            const blob = asset.kind === "image" ? await readImageBlob(asset.data.storageKey, asset.data.dataUrl, { signal }) : await readMediaBlob(asset.data.storageKey, asset.data.url, { signal });
+            const blob = asset.kind === "image" ? await readImageBlob(asset.data.storageKey, asset.data.dataUrl, { signal }) : await readMediaBlob(asset.data.storageKey, "url" in asset.data ? asset.data.url : undefined, { signal });
             signal.throwIfAborted();
-            const ext = asset.data.mimeType?.split("/")[1]?.split("+")[0] || (asset.kind === "video" ? "mp4" : asset.kind === "audio" ? "mp3" : "png");
-            saveAs(blob, `${asset.title || "asset"}.${ext}`);
+            const ext = "format" in asset.data ? asset.data.format : asset.data.mimeType?.split("/")[1]?.split("+")[0] || (asset.kind === "video" ? "mp4" : asset.kind === "audio" ? "mp3" : "png");
+            saveAs(blob, asset.title.toLowerCase().endsWith(`.${ext}`) ? asset.title : `${asset.title || "asset"}.${ext}`);
         } catch (error) {
             if (signal.aborted) return;
             console.error("[assets] download", error);
@@ -244,14 +244,12 @@ export default function AssetsPage() {
         let count = 0;
         try {
             for (const file of files) {
-                const kind = file.type.startsWith("image/") ? "image" as const : file.type.startsWith("video/") ? "video" as const : file.type.startsWith("audio/") ? "audio" as const : null;
-                if (!kind) continue;
-                await saveMediaAsset(file, kind, { title: file.name, source: "导入", folderId }, signal);
+                if (!await uploadAssetFile(file, { title: file.name, source: "导入", folderId }, signal)) continue;
                 count += 1;
             }
             if (signal.aborted) return;
             if (count) toast.success(`已导入 ${count} 个资产`, workbenchMessageOptions.success);
-            else toast.warning("仅支持图片、视频或音频文件", workbenchMessageOptions.warning);
+            else toast.warning("支持图片、视频、音频、DXF、SKP、GLB 和 PSD 文件", workbenchMessageOptions.warning);
         } catch (error) {
             if (!signal.aborted) toast.error("资产未能保存，请重试。", workbenchMessageOptions.error);
         } finally {
@@ -363,7 +361,14 @@ export default function AssetsPage() {
 
     return (
         <div className="flex h-full flex-col overflow-hidden bg-background text-stone-900 dark:text-stone-100">
-            <main className="min-h-0 flex-1 overflow-y-auto bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] px-6 py-6 [background-size:16px_16px] dark:bg-[radial-gradient(rgba(245,245,244,.14)_1px,transparent_1px)]"
+            <main
+        onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.stopPropagation(); } }}
+        onDrop={event => {
+            if (!event.dataTransfer.files.length) return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (!uploading) void uploadAssets(event.dataTransfer.files);
+        }} className="min-h-0 flex-1 overflow-y-auto bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] px-6 py-6 [background-size:16px_16px] dark:bg-[radial-gradient(rgba(245,245,244,.14)_1px,transparent_1px)]"
                 onContextMenu={(event) => {
                     if (event.target instanceof Element && event.target.closest("header, [data-asset-card], [data-folder-card]")) return;
                     openContextMenu(event, { kind: "blank" });
@@ -381,7 +386,7 @@ export default function AssetsPage() {
                         <Select value={kindFilter} onValueChange={(value) => { setKindFilter(value as AssetKind | "all" | "folder"); setVisibleCount(assetPageSize); }}>
                             <SelectTrigger className="asset-toolbar-select" aria-label="资产类型"><SelectValue /></SelectTrigger>
                             <SelectContent>
-                                {(["all", "folder", "text", "image", "video", "audio"] as const).map((option) => <SelectItem key={option} value={option}>{kindFilterLabels[option]}</SelectItem>)}
+                                {(["all", "folder", "text", "image", "video", "audio", "cad", "sketchup", "psd"] as const).map((option) => <SelectItem key={option} value={option}>{kindFilterLabels[option]}</SelectItem>)}
                             </SelectContent>
                         </Select>
 
@@ -468,7 +473,7 @@ export default function AssetsPage() {
                 <p id={`${deleteDescription}-folder`}>{deletingFolder && `确定删除「${deletingFolder.name}」吗？文件夹里还有文件或子文件夹时不能删除。`}</p>
             </AssetDialog>
 
-            <input ref={uploadInputRef} type="file" accept="image/*,video/*,audio/*,application/zip,.zip" multiple className="hidden" onChange={(event) => void uploadAssets(event.target.files)} />
+            <input ref={uploadInputRef} type="file" accept={`${assetAccept},application/zip,.zip`} multiple className="hidden" onChange={(event) => void uploadAssets(event.target.files)} />
 
             <AssetDialog title="删除资产" open={Boolean(deletion)} width={520} descriptionId={deleteDescription}
                 onDismiss={() => { if (!savingDeletion) setDeletion(null); }}
@@ -588,7 +593,7 @@ function AssetDetailDialog({ asset, onClose, onCopy, onDownload }: { asset: Asse
                 <Dialog.Close aria-label="关闭" className="absolute right-3 top-3 grid size-8 place-items-center rounded text-current/50 hover:bg-muted hover:text-current"><X aria-hidden className="size-5" /></Dialog.Close>
                 {asset ? <div className="flex h-[min(520px,68vh)] flex-col gap-3">
                     <Dialog.Title className="shrink-0 pr-8 text-base font-semibold">{asset.title}</Dialog.Title>
-                    <div className={`flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-lg border border-stone-200 dark:border-stone-800 ${asset.kind === "text" ? "bg-background" : "bg-stone-950"}`}>
+                    <div className={`flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-lg border border-stone-200 dark:border-stone-800 ${asset.kind === "text" || "format" in asset.data ? "bg-background" : "bg-stone-950"}`}>
                         {asset.kind === "image" ? (
                             originalUrl ? <img src={originalUrl} alt={asset.title} className="mx-auto block max-h-full max-w-full object-contain" />
                                 : originalError ? <div className="grid min-h-48 place-items-center text-sm text-stone-400">暂时无法读取原图</div>
@@ -597,7 +602,7 @@ function AssetDetailDialog({ asset, onClose, onCopy, onDownload }: { asset: Asse
                             <MediaPlayer key={asset.id} source={{ kind: "video", storageKey: asset.data.storageKey, url: asset.data.url }} className="max-h-full w-full" />
                         ) : asset.kind === "audio" ? (
                             <MediaPlayer key={asset.id} source={{ kind: "audio", storageKey: asset.data.storageKey, url: asset.data.url }} className="w-full p-3" />
-                        ) : (
+                        ) : asset.kind !== "text" ? <AssetCover asset={asset} detail /> : (
                             <div className="h-full w-full overflow-y-auto whitespace-pre-wrap p-4 text-sm leading-6">{asset.data.content}</div>
                         )}
                     </div>

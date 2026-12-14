@@ -1,3 +1,4 @@
+import { fileAssetData } from "@infinite-canvas/shared/sync-records";
 import { z } from "zod";
 import { isValidElementType } from "react-is";
 import { isValidElement, type ElementType } from "react";
@@ -173,10 +174,13 @@ export const canvasInsertAsset = defineCommand({
     input: z.object({
         asset: z.discriminatedUnion("kind", [
             z.object({ kind: z.literal("text"), title: z.string(), content: z.string() }).strict(),
+            fileAssetData.cad.extend({ kind: z.literal("cad"), title: z.string() }).strict(),
+            fileAssetData.sketchup.extend({ kind: z.literal("sketchup"), title: z.string() }).strict(),
+            fileAssetData.psd.extend({ kind: z.literal("psd"), title: z.string() }).strict(),
             mediaAsset.extend({ kind: z.literal("image") }),
             mediaAsset.extend({ kind: z.literal("video") }),
             mediaAsset.extend({ kind: z.literal("audio") }),
-        ]).refine((asset) => asset.kind === "text" || Boolean(asset.storageKey || asset.url)),
+        ]).refine((asset) => asset.kind === "text" || Boolean(asset.storageKey || ("url" in asset && asset.url))),
         position: z.object({ x: z.number().finite(), y: z.number().finite() }).strict(),
     }).strict(),
     output: canvasSnapshotSchema,

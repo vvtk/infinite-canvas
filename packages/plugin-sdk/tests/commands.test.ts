@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { z } from "zod";
 import { defineCommand } from "../src/commands";
-import { canvasApply, canvasRedo, canvasSelect, canvasSession, canvasSnapshotSchema, canvasUndo, canvasViewport, commands, models } from "../src/builtin";
+import { canvasInsertAsset, canvasApply, canvasRedo, canvasSelect, canvasSession, canvasSnapshotSchema, canvasUndo, canvasViewport, commands, models } from "../src/builtin";
 import { ExtensionRegistry, PluginScope, contribute, type ScopeBinding } from "../src/runtime/index";
 import { readonlySnapshot } from "../src/readonly-snapshot";
 import type { CanvasSnapshot } from "../src/canvas";
@@ -164,4 +164,16 @@ test("画布flush通过正式能力跟踪，调用者停止等待保存真实结
     release();
     await Promise.all([pending, closing]);
     assert.equal(closed, true);
+});
+
+test("画布资产插入校验文件格式与原件引用", () => {
+    const accepts = (kind: string, format: string, storageKey = "file:1") => canvasInsertAsset.input.safeParse({
+        position: { x: 0, y: 0 }, asset: { kind, format, storageKey, title: "素材", bytes: 8, width: 0, height: 0, mimeType: "application/octet-stream" },
+    }).success;
+    for (const [kind, format] of [["cad", "dxf"], ["sketchup", "skp"], ["sketchup", "glb"], ["psd", "psd"]]) {
+        assert.ok(accepts(kind, format));
+        assert.ok(!accepts(kind, format, ""));
+    }
+    assert.ok(!accepts("cad", "dwg"));
+    assert.ok(!accepts("psd", "glb"));
 });

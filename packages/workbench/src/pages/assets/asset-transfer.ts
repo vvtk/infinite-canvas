@@ -26,7 +26,7 @@ function collectAssetResources(assets: Asset[]) {
         if (asset.kind === "text") continue;
         for (const ref of assetResources(asset)) {
             const id = archiveResourceId(ref);
-            if (!refs.has(id)) refs.set(id, { ...ref, mimeType: asset.data.mimeType });
+            if (!refs.has(id)) refs.set(id, { ...ref, mimeType: ref.collection === "images" && asset.kind !== "image" ? "image/png" : asset.data.mimeType });
         }
     }
     return refs;
@@ -97,9 +97,15 @@ export async function importAssetPackage(file: File, signal?: AbortSignal): Prom
         updatedAt: now,
     }));
     const assets = data.assets.map((asset) => {
-        const [ref] = assetResources(asset);
+        const [ref, cover] = assetResources(asset);
         const result = serializeAsset(asset);
         if (ref && result.kind !== "text") result.data = { ...result.data, storageKey: keys.get(archiveResourceId(ref))! };
+        if (cover && "coverKey" in result.data) result.data.coverKey = keys.get(archiveResourceId(cover))!;
+        // 导入的是独立副本，后续保存源画布时不应替换它。
+        if (result.metadata?.archiveId) {
+            const { archiveId, ...metadata } = result.metadata;
+            result.metadata = metadata;
+        }
         const folderId = asset.folderId === undefined ? undefined
             : asset.folderId === defaultAssetFolderId ? defaultAssetFolderId
                 : folderIds.get(asset.folderId) ?? defaultAssetFolderId;

@@ -1,6 +1,6 @@
 import { blobSha256 } from "@infinite-canvas/shared/utils/sha256";
 import { PluginError } from "@infinite-canvas/shared/plugins";
-import { findMediaAssetBySha256, useAssetStore, type Asset } from "@workbench/stores/use-asset-store";
+import { flushAssetWrites, findMediaAssetBySha256, useAssetStore, type Asset } from "@workbench/stores/use-asset-store";
 import { storage } from "@workbench/services/storage/runtime";
 import { mediaBlobMetadata, uploadMediaFile } from "./file-storage";
 import { imageBlobDimensions, resolveImageInput, saveImageBlob, uploadImage, type UploadedImage } from "./image-storage";
@@ -104,4 +104,28 @@ export async function saveMediaAsset(source: Blob | string | null, kind: MediaKi
     if (!store.assets.includes(target)) throw new PluginError("PLUGIN_CONFLICT");
     store.updateAsset(target.id, next);
     return target.id;
+}
+
+export const assetAccept = "image/*,video/*,audio/*,.dxf,.skp,.glb,.psd";
+
+export async function uploadAssetFile(file: File, details: AssetDetails, signal: AbortSignal) {
+    const format = file.name.split(".").pop()?.toLowerCase();
+    const kind = format === "dxf" ? "cad" : format === "skp" || format === "glb" ? "sketchup" : format === "psd" ? "psd" : null;
+    if (!kind) {
+        const media = file.type.startsWith("image/") ? "image" : file.type.startsWith("video/") ? "video" : file.type.startsWith("audio/") ? "audio" : null;
+        if (!media || format === "dwg") return;
+        const id = await saveMediaAsset(file, media, details, signal);
+        await flushAssetWrites();
+        return id;
+    }
+    const sha256 = await blobSha256(file);
+    signal.throwIfAborted();
+    const existing = useAssetStore.getState().assets.find(a => a.kind === kind && a.data.sha256 === sha256 && a.data.format === format && !a.metadata?.archiveId);
+    if (existing) return existing.id;
+    const { storageKey, bytes, mimeType } = await uploadMediaFile(file, kind, signal);
+    signal.throwIfAborted();
+    const id = useAssetStore.getState().addAsset({ coverUrl: "", ...details, kind,
+        data: { storageKey, bytes, mimeType, sha256, width: 0, height: 0, format: format! as "dxf" | "skp" | "glb" | "psd" } });
+    await flushAssetWrites();
+    return id;
 }

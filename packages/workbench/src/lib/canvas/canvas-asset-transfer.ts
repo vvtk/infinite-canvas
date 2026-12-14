@@ -48,7 +48,7 @@ export async function resolveCanvasAssetDrag(drag: CanvasAssetDrag, signal: Abor
     let id: string;
     if (asset.kind === "text") id = useAssetStore.getState().addAsset({ ...common, kind: "text", data: { content: asset.content } });
     else {
-        if (!asset.url) throw new PluginError("PLUGIN_NOT_FOUND");
+        if (!("url" in asset) || !asset.url) throw new PluginError("PLUGIN_NOT_FOUND");
         const blob = asset.kind === "image" ? await readImageBlob(undefined, asset.url, { signal }) : await readMediaBlob(undefined, asset.url, { signal });
         const media = asset.kind === "image" ? await prepareImage(blob, signal) : await uploadMediaFile(blob, asset.kind, signal);
         signal.throwIfAborted();

@@ -1,3 +1,4 @@
+import { AssetCover } from "@workbench/components/asset-cover";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { Textarea } from "@infinite-canvas/plugin-sdk/ui/textarea";
@@ -69,7 +70,7 @@ export function AssetEditor({ asset, trigger, onClosed }: { asset: Asset; trigge
                         : <div className="grid min-h-40 place-items-center text-sm text-stone-400">暂无预览</div>
                 ) : asset.kind === "video" ? (
                     <MediaPlayer key={asset.id} source={{ kind: "video", storageKey: asset.data.storageKey, url: asset.data.url }} className="max-h-full w-full" />
-                ) : (
+                ) : asset.kind !== "audio" ? <div className="size-full bg-background"><AssetCover asset={asset} detail /></div> : (
                     <MediaPlayer key={asset.id} source={{ kind: "audio", storageKey: asset.data.storageKey, url: asset.data.url }} className="w-full p-3" />
                 )}
             </div>}

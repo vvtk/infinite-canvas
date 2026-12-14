@@ -74,7 +74,7 @@ export function AssetPickerModal({ creativeProjectId, open, parentSignal, onInse
 
 const PAGE_SIZE = 8;
 
-const kindOptions = ["all", "text", "image", "video", "audio"];
+const kindOptions = ["all", "text", "image", "video", "audio", "cad", "sketchup", "psd"];
 
 function PickerCard({ asset, onPick }: { asset: Asset; onPick: PickAsset }) {
     const { title, kind } = asset;
@@ -111,7 +111,7 @@ function MyAssetsTab({ onInsert, creativeProjectId }: { onInsert: PickAsset; cre
     const [folder, setFolder] = useState<string>(allAssetsFolderId);
     const [page, setPage] = useState(1);
 
-    const valid = useMemo(() => assets.filter((asset) => asset.kind === "text" || asset.kind === "image" || asset.kind === "video" || asset.kind === "audio"), [assets]);
+    const valid = assets;
     const counts = useMemo(() => assetFolderTreeCounts(valid, folders), [valid, folders]);
     const breadcrumb = useMemo(() => folder === allAssetsFolderId ? [] : folderPath(folders, folder), [folder, folders]);
     const visibleFolders = useMemo(() => {
@@ -154,7 +154,7 @@ function MyAssetsTab({ onInsert, creativeProjectId }: { onInsert: PickAsset; cre
                     <Input aria-label="搜索资产" className="h-7 pl-7 pr-7 text-sm" placeholder="搜索资产" value={keyword} onChange={(event) => { setPage(1); setKeyword(event.target.value); }} />
                     {keyword && <button type="button" aria-label="清除搜索" className="absolute right-1.5 p-0.5 text-muted-foreground" onClick={(event) => { setPage(1); setKeyword(""); event.currentTarget.parentElement?.querySelector("input")?.focus(); }}><X className="size-3.5" /></button>}
                 </label>
-                <div className="flex gap-1.5">
+                <div className="flex flex-wrap gap-1.5">
                     {kindOptions.map((option) => (
                         <button type="button" key={option} aria-pressed={kindFilter === option} className={cn("prompt-filter-tag", kindFilter === option && "is-active")}
                             onClick={() => { setPage(1); setKindFilter(option); }}>
