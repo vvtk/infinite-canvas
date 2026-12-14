@@ -6,7 +6,7 @@ import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@infinite-canvas/plugin-sdk/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
 import type { ProjectMemberKey } from "@infinite-canvas/shared/creative-project";
-import { assignProject, ownerOf, useCreativeProjects } from "@workbench/stores/use-creative-project-store";
+import { assignProject, ownerOf, useCreativeProjects, useProjectRuns } from "@workbench/stores/use-creative-project-store";
 import { ProjectDialog } from "./creative-projects";
 
 type PickerProps = {
@@ -18,6 +18,7 @@ type PickerProps = {
 };
 export function ProjectPicker({ member, draft, onChange, disabled, compact }: PickerProps) {
     const state = useCreativeProjects();
+    const running = useProjectRuns(s => Boolean(member && s[member]));
     const id = member ? ownerOf(member, state)?.id : draft;
     const selected = state.projects.find(p => p.id === id);
     const [open, setOpen] = useState(false);
@@ -38,7 +39,7 @@ export function ProjectPicker({ member, draft, onChange, disabled, compact }: Pi
     return <>
         <Popover open={open} onOpenChange={value => { if (value) setQuery(""); setOpen(value); }}>
             <PopoverTrigger asChild>
-                <Button type="button" size={compact ? "icon-xs" : "sm"} variant="ghost" disabled={disabled || !state.ready || busy} title={label} aria-label={`选择项目：${label}`} className="group shrink-0 font-normal">
+                <Button type="button" size={compact ? "icon-xs" : "sm"} variant="ghost" disabled={disabled || running || !state.ready || busy} title={label} aria-label={`选择项目：${label}`} className="group shrink-0 font-normal">
                     {compact ? <FolderInput /> : <><Folder /><span className="max-w-20 truncate sm:max-w-36">{label}</span><ChevronDown className="opacity-60 group-data-[state=open]:rotate-180" /></>}
                 </Button>
             </PopoverTrigger>
@@ -67,7 +68,7 @@ export function ProjectPicker({ member, draft, onChange, disabled, compact }: Pi
             <DialogHeader><DialogTitle>{canvas ? "移动画布" : "移动对话"}</DialogTitle>
                 <DialogDescription>从「{selected?.name || "未分组"}」移动到「{state.projects.find(p => p.id === target)?.name || "未分组"}」？{canvas ? "画布和内部会话" : "全部对话历史和生成记录"}将一起移动。后续使用新归属的记忆，原项目的记忆和资产文件夹保持不变。</DialogDescription>
             </DialogHeader>
-            <DialogFooter><Button disabled={busy} variant="ghost" onClick={() => setTarget(undefined)}>取消</Button><Button disabled={busy || disabled} onClick={async () => {
+            <DialogFooter><Button disabled={busy} variant="ghost" onClick={() => setTarget(undefined)}>取消</Button><Button disabled={busy || disabled || running} onClick={async () => {
                 setBusy(true);
                 try {
                     await assignProject(member, target);

@@ -1,9 +1,10 @@
+import type { ReferenceImage } from "@workbench/types/image";
 import type { CreateMode } from "@workbench/services/create/logs";
 
 export type PendingCreateDraft = {
     type: CreateMode;
     creativeProjectId?: string;
-    files: File[];
+    references: ReferenceImage[];
 };
 
 let pending: PendingCreateDraft | undefined;

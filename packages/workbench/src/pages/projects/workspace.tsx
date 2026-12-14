@@ -18,7 +18,7 @@ import { ProjectDialog, ProjectMenu } from "@workbench/components/layout/creativ
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import { useAgentChatStore } from "@workbench/stores/use-agent-chat-store";
 import { useCreateSessionStore } from "@workbench/stores/use-create-session-store";
-import { assignProject, ownerOf, saveProject, useCreativeProjects } from "@workbench/stores/use-creative-project-store";
+import { assignProject, ownerOf, saveProject, useCreativeProjects, useProjectRuns } from "@workbench/stores/use-creative-project-store";
 import { flushAssetWrites, useAssetStore } from "@workbench/stores/use-asset-store";
 import { linkExisting, projectAssets } from "@workbench/services/projects/assets";
 
@@ -44,6 +44,7 @@ export function ProjectWorkspace({ project }: { project: CreativeProject }) {
     const [filter, setFilter] = useState("");
     const navigate = useNavigate();
     const { createProject, creating, scope } = useCanvasProjectActions(`creative:${id}`);
+    const running = useProjectRuns();
     const members = useCreativeProjects(s => s.members);
     const canvases = useCanvasStore(s => s.projects);
     const sessions = useCreateSessionStore(s => s.sessions);
@@ -141,7 +142,7 @@ export function ProjectWorkspace({ project }: { project: CreativeProject }) {
         <Dialog open={adding} onOpenChange={setAdding}><DialogContent>
             <DialogHeader><DialogTitle>添加已有内容</DialogTitle><DialogDescription>选择画布或完整对话，已有归属的内容将从原项目移入。</DialogDescription></DialogHeader>
             <Input autoFocus value={filter} onChange={e => setFilter(e.target.value)} placeholder="搜索画布和对话" />
-            <div className="max-h-[50dvh] overflow-y-auto">{candidates.map(item => <button key={item.key} className="flex w-full items-center gap-3 rounded-lg p-2 text-sm hover:bg-muted" onClick={async () => {
+            <div className="max-h-[50dvh] overflow-y-auto">{candidates.map(item => <button key={item.key} disabled={Boolean(running[item.key])} className="flex w-full items-center gap-3 rounded-lg p-2 text-sm hover:bg-muted disabled:opacity-50" onClick={async () => {
                 const old = ownerOf(item.key);
                 if (old && !window.confirm(`将「${item.title}」及其全部历史从「${old.name}」移动到「${project.name}」？原项目记忆和资产不变。`)) return;
                 try { await assignProject(item.key, id); setAdding(false); }

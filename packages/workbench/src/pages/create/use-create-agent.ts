@@ -1,3 +1,4 @@
+import { beginProjectRun } from "@workbench/stores/use-creative-project-store";
 import { projectContext } from "@workbench/lib/agent/project-tools";
 import { persistentMessages, temporaryTool } from "@workbench/services/api/agent-context";
 import { generationSystemPrompt } from "@workbench/features/llmroam/system-channel";
@@ -111,6 +112,7 @@ export function useCreateAgent({ config, openConfigDialog }: {
 
         const controller = new AbortController();
         runRef.current = controller;
+        const endRun = beginProjectRun(`session:${sessionId}`);
         setRunningSession(sessionId);
         const { signal } = controller;
         const toolItemIds = new Map<string, string>();
@@ -272,6 +274,7 @@ export function useCreateAgent({ config, openConfigDialog }: {
             latest = { ...latest, items: [...nextItems, { id: nanoid(), role: "error", text: message, createdAt: Date.now() }] };
             commit(latest, true);
         } finally {
+            endRun();
             runRef.current = null;
             setRunningSession(null);
             setCompacting(false);

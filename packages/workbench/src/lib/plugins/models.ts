@@ -32,7 +32,15 @@ async function officialAgentContext(context: CapabilityCallContext, conversation
     const node = useCanvasStore.getState().openProject(canvasId)?.nodes.find(n => n.id === nodeId);
     if (node?.type !== (cad ? "cadcraft:drawing" : "sketchup-viewer:model")) return;
     const { projectContext } = await import("@workbench/lib/agent/project-tools");
-    return projectContext(`canvas:${canvasId}`, { agent: cad ? "CAD Agent" : "SketchUp Agent", canvasId, nodeId, threadId }, userText, signal);
+    const { beginProjectRun } = await import("@workbench/stores/use-creative-project-store");
+    const endRun = beginProjectRun(`canvas:${canvasId}`);
+    try {
+        const project = await projectContext(`canvas:${canvasId}`, { agent: cad ? "CAD Agent" : "SketchUp Agent", canvasId, nodeId, threadId }, userText, signal);
+        return { ...project, endRun };
+    } catch (error) {
+        endRun();
+        throw error;
+    }
 }
 
 function modelConfig(capability: ModelCapability, model: string | undefined, overrides?: Partial<AiConfig>) {
@@ -147,10 +155,8 @@ export const workspaceModelMethods: ModelsCapability = {
             }));
             return { role: "user" as const, content: [{ type: "text" as const, text: message.content }, ...files] };
         }));
-        const project = input.projectConversation && !input.compactContext
-            ? await officialAgentContext(context, input.projectConversation, signal) : undefined;
         const messages: ModelMessage[] = [
-            { role: "system", content: [call.systemPrompt, input.system, project?.prompt].filter(Boolean).join("\n") },
+            { role: "system", content: [call.systemPrompt, input.system].filter(Boolean).join("\n") },
             ...(input.context?.summary ? [{ role: "system" as const, content: input.context.summary }] : []),
             ...history,
         ];
@@ -176,6 +182,9 @@ export const workspaceModelMethods: ModelsCapability = {
                 return pluginJsonSchema.parse(output);
             },
         })]));
+        const project = input.projectConversation && !input.compactContext
+            ? await officialAgentContext(context, input.projectConversation, signal) : undefined;
+        if (project?.prompt) messages[0] = { role: "system", content: `${messages[0].content}\n${project.prompt}` };
         let started = false;
         try {
             const result = await runModelCall<TextAgentResult | string>({
@@ -219,6 +228,8 @@ export const workspaceModelMethods: ModelsCapability = {
                 throw new PluginError("PLUGIN_AGENT_TOOLS_UNSUPPORTED", { cause: error });
             }
             throw error;
+        } finally {
+            project?.endRun();
         }
     },
     listModels({ capability }, { signal }) {

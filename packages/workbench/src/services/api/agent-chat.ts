@@ -1,3 +1,4 @@
+import { beginProjectRun } from "@workbench/stores/use-creative-project-store";
 import { projectContext } from "@workbench/lib/agent/project-tools";
 import { persistentMessages, temporaryTool } from "@workbench/services/api/agent-context";
 import { generationDefaults, generationSystemPrompt } from "@workbench/features/llmroam/system-channel";
@@ -51,6 +52,7 @@ export async function sendAgentMessage(projectId: string, prompt: string, option
     let finish!: () => void;
     const run = { projectId, threadId: submission?.threadId ?? selected, controller, done: new Promise<void>((resolve) => { finish = resolve; }) };
     useAgentChatStore.setState({ run });
+    const endRun = beginProjectRun(`canvas:${projectId}`);
     const stop = () => controller.abort(context.signal.reason);
     const leave = () => controller.abort(options.signal?.reason);
     options.signal?.addEventListener("abort", leave, { once: true });
@@ -99,6 +101,7 @@ export async function sendAgentMessage(projectId: string, prompt: string, option
             useAgentChatStore.setState({ run: null });
             if (useAgentStore.getState().controller === controller) agent.setAgentState({ runningThreadId: "", controller: null, liveItems: [], compacting: false });
         }
+        endRun();
         finish();
     }
 }

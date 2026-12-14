@@ -77,12 +77,9 @@ export default function HomePage() {
         if (!text || preparing) return;
         setPreparing(true);
         try {
-            const files = [];
-            for (const item of references) {
-                const blob = await readReference(item, pageAbort());
-                files.push(new File([blob], item.name, { type: item.type || "image/png" }));
-            }
-            stageCreateDraft({ type, files, creativeProjectId });
+            for (const item of references) await readReference(item, pageAbort());
+            pageAbort().throwIfAborted();
+            stageCreateDraft({ type, references, creativeProjectId });
             navigate(`/create?prompt=${encodeURIComponent(text)}&type=${type}&run=1${creativeProjectId ? `&project=${encodeURIComponent(creativeProjectId)}` : ""}`);
         } catch (error) {
             console.error("[home] prepare create", error);

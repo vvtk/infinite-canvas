@@ -1,5 +1,5 @@
 import { ModelExecutionError, modelAssetUrl, type ModelAsset } from "@infinite-canvas/shared/model-http";
-import { useCallback, useRef, useState } from "react";
+import { useRef } from "react";
 import { toast } from "sonner";
 
 import { notifyCreateSessionsChanged } from "@workbench/lib/create-sessions-events";
@@ -10,13 +10,14 @@ import { createVideoGenerationTask, isLocalVideoPending, isVideoTaskFailed, vide
 import type { VideoGenerationResult, VideoGenerationTask } from "@workbench/services/api/models/types";
 import { storage } from "@workbench/services/storage/runtime";
 import { hasUnverifiedVideoTask, submittingRecords, updateGenerationRecord } from "@workbench/services/generation-records";
+import { beginProjectRun } from "@workbench/stores/use-creative-project-store";
 import { registerProjectAsset } from "@workbench/services/projects/assets";
 import { boolConfig, channelWrites, getModelConfigIssue, useConfigStore, type AiConfig } from "@workbench/stores/use-config-store";
 import { clampVideoSeconds } from "@workbench/lib/media-size";
 import { normalizeVideoResolutionValue, normalizeVideoSizeValue } from "@workbench/components/video-settings-panel";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import type { ReferenceImage } from "@workbench/types/image";
-import { buildAudioLog, buildImageLog, buildVideoLog, serializeLog, type AudioLog, type CreateLog, type ImageLog, type VideoLog } from "@workbench/services/create/logs";
+import { sessionIdOf, buildAudioLog, buildImageLog, buildVideoLog, serializeLog, type AudioLog, type CreateLog, type ImageLog, type VideoLog } from "@workbench/services/create/logs";
 import { prepareImageResult } from "./image-result";
 import { prepareVideoResult, saveVideoChange, type VideoChange, type VideoDelivery } from "./video-result";
 import { prepareAudioResult, saveAudioChange } from "./audio-result";
@@ -64,19 +65,9 @@ function normalizeResolution(value: string) {
 
 export function useCreateGeneration(records: RecordsApi, pageSignal: { current: AbortController }, config: AiConfig) {
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
-    const [runningSessions, setRunningSessions] = useState<Record<string, number>>({});
     const unconfirmed = useRef(new Map<string, VideoDelivery>());
     const generating = useRef(false);
     const activeVideoLogs = useRef(new Set<string>());
-
-    const startSession = useCallback((sessionId: string) => setRunningSessions((value) => ({ ...value, [sessionId]: (value[sessionId] || 0) + 1 })), []);
-    const finishSession = useCallback((sessionId: string) => setRunningSessions((value) => {
-        const count = (value[sessionId] || 0) - 1;
-        const next = { ...value };
-        if (count > 0) next[sessionId] = count;
-        else delete next[sessionId];
-        return next;
-    }), []);
 
     const readImageLog = async (id: string) => {
         const stored = await storage.imageRecords.getItem<ImageLog>(id);
@@ -98,7 +89,7 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
 
     async function runImageLog(log: ImageLog, submit: ((slotId: string, signal: AbortSignal | undefined) => Promise<string>) | undefined, onStarted?: () => void) {
         const signal = pageSignal.current.signal;
-        startSession(log.sessionId || "");
+        const endRun = beginProjectRun(`session:${sessionIdOf(log)}`);
         records.upsert(log);
         submittingRecords.add(log.id);
         try {
@@ -145,7 +136,7 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
                         kind: "image", storageKey: outcome.image.storageKey, url: outcome.image.dataUrl,
                         width: outcome.image.width, height: outcome.image.height, bytes: outcome.image.bytes, mimeType: outcome.image.mimeType,
                         title: log.title || "生成图片", source: "创作", metadata: { source: "create-page", prompt: log.prompt, recordId: log.id },
-                    }, { sessionId: log.sessionId }).catch((error) => console.error("[assets] register generated image", error));
+                    }, { sessionId: sessionIdOf(log) }).catch((error) => console.error("[assets] register generated image", error));
                 } catch (error) {
                     console.error("[create] save image result", error);
                     records.update(log.id, (current) => current.kind === "image" ? applyImageOutcome(current, slot.id, { error: "生成结果尚未保存，请重新生成。" }, durationMs) : current);
@@ -159,7 +150,7 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
             }
         } finally {
             submittingRecords.delete(log.id);
-            finishSession(log.sessionId || "");
+            endRun();
         }
     }
 
@@ -189,7 +180,7 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
         if ((!immediate && (signal.aborted || !(log.taskId && models.tasks || log.task))) || activeVideoLogs.current.has(log.id) || savingVideoResults.has(log.id)) return false;
         if (hasUnverifiedVideoTask(log)) return false;
         activeVideoLogs.current.add(log.id);
-        startSession(log.sessionId || "");
+        const endRun = beginProjectRun(`session:${sessionIdOf(log)}`);
         let received = false;
         try {
             let delivery: VideoDelivery;
@@ -219,7 +210,7 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
                     kind: "video", storageKey: change.video.storageKey, url: change.video.url,
                     width: change.video.width, height: change.video.height, bytes: change.video.bytes, mimeType: change.video.mimeType,
                     title: log.title || "生成视频", source: "创作", metadata: { source: "create-page", prompt: log.prompt, recordId: log.id },
-                }, { sessionId: log.sessionId }).catch((error) => console.error("[assets] register generated video", error));
+                }, { sessionId: sessionIdOf(log) }).catch((error) => console.error("[assets] register generated video", error));
                 toast.success("视频已生成", workbenchMessageOptions.success);
             }
             else if (change.status !== "submitted") toast.error(change.error, workbenchMessageOptions.error);
@@ -231,7 +222,7 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
         } finally {
             activeVideoLogs.current.delete(log.id);
             if (received) savingVideoResults.delete(log.id);
-            if (!signal.aborted) finishSession(log.sessionId || "");
+            endRun();
         }
     }
 
@@ -261,7 +252,7 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
         const log = buildVideoLog(options.prompt, model, requestConfig, options.references, options.sessionId);
         options.onLog?.(log);
         generating.current = true;
-        startSession(log.sessionId || "");
+        const endRun = beginProjectRun(`session:${sessionIdOf(log)}`);
         const signal = models.tasks ? pageSignal.current.signal : undefined;
         const taskId = models.tasks ? log.id : undefined;
         log.taskId = taskId;
@@ -301,7 +292,7 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
         } finally {
             generating.current = false;
             submittingRecords.delete(log.id);
-            finishSession(log.sessionId || "");
+            endRun();
         }
     }
 
@@ -316,7 +307,7 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
         const log = buildAudioLog(options.prompt, model, activeConfig, options.sessionId);
         options.onLog?.(log);
         generating.current = true;
-        startSession(log.sessionId || "");
+        const endRun = beginProjectRun(`session:${sessionIdOf(log)}`);
         records.upsert(log);
         submittingRecords.add(log.id);
         const signal = pageSignal.current.signal;
@@ -332,7 +323,7 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
                 kind: "audio", storageKey: audio.storageKey, url: audio.url,
                 width: audio.width, height: audio.height, bytes: audio.bytes, mimeType: audio.mimeType,
                 title: log.title || "生成音频", source: "创作", metadata: { source: "create-page", prompt: log.prompt, recordId: log.id },
-            }, { sessionId: log.sessionId }).catch((error) => console.error("[assets] register generated audio", error));
+            }, { sessionId: sessionIdOf(log) }).catch((error) => console.error("[assets] register generated audio", error));
             if (!signal.aborted) toast.success("音频已生成", workbenchMessageOptions.success);
         } catch (error) {
             if (signal.aborted) return;
@@ -347,7 +338,7 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
         } finally {
             generating.current = false;
             submittingRecords.delete(log.id);
-            finishSession(log.sessionId || "");
+            endRun();
         }
     }
 
@@ -364,7 +355,6 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
     }
 
     return {
-        runningSessions,
         generateImage,
         generateVideo,
         generateAudio,

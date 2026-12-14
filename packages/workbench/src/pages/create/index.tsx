@@ -1,4 +1,4 @@
-import { assignProject, ownerOf, useCreativeProjects } from "@workbench/stores/use-creative-project-store";
+import { assignProject, ownerOf, useCreativeProjects, useProjectRuns } from "@workbench/stores/use-creative-project-store";
 import { generationDefaults, useSystemChannelStore } from "@workbench/features/llmroam/system-channel";
 import { subscribeCreateSessionsChanged } from "@workbench/lib/create-sessions-events";
 import { History, Plus } from "lucide-react";
@@ -72,7 +72,6 @@ export default function CreatePage() {
     const runParam = searchParams.get("run");
     const requestedType = searchParams.get("type");
     const appliedPrompt = useRef<string | null>(null);
-    const [referenceFilesReady, setReferenceFilesReady] = useState(true);
     const [promptDialogOpen, setPromptDialogOpen] = useState(false);
     const [assetPickerOpen, setAssetPickerOpen] = useState(false);
     const [historyOpen, setHistoryOpen] = useState(false);
@@ -109,7 +108,8 @@ export default function CreatePage() {
     const entries = useMemo(() => sessionLogs(logs, activeSessionId), [logs, activeSessionId]);
     const agentRunning = agent.runningSession === activeSessionId;
     const contextWindow = getTextAgentSettings(effectiveConfig, effectiveConfig.textModel)?.contextWindow;
-    const running = Boolean(generation.runningSessions[activeSessionId]) || Boolean(agent.runningSession);
+    const running = useProjectRuns(s => Boolean(s[`session:${activeSessionId}`])) || Boolean(agent.runningSession)
+        || Boolean(agentThread?.items.some(item => item.role === "tool" && item.status === "generating"));
 
     const blank = !agentThread && !entries.length;
     const creativeProjectId = savedProject?.id ?? (blank ? draftProject : "");
@@ -137,19 +137,15 @@ export default function CreatePage() {
         if (!pending) return;
         if (pending.creativeProjectId && pending.creativeProjectId !== draftProject) return;
         if (pending.type) setType(pending.type);
-        if (!pending.files.length) return;
-        setReferenceFilesReady(false);
-        void addReferenceFiles(pending.files, pageAbort()).finally(() => {
-            if (!pageAbort().aborted) setReferenceFilesReady(true);
-        });
+        setReferences(pending.references);
         // 首页带入的参考图只消费一次。
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
     useEffect(() => {
-        if (!loaded) return;
+        if (!loaded || !projectsReady) return;
         for (const log of logs) generation.resume(log);
-    }, [loaded]);
+    }, [loaded, projectsReady]);
 
     useEffect(() => {
         feed.current?.scrollTo({ top: feed.current.scrollHeight, behavior: "smooth" });
@@ -353,7 +349,7 @@ export default function CreatePage() {
 
     const autoRun = useRef(false);
     useEffect(() => {
-        if (!runParam || autoRun.current || blocked || !prompt || !referenceFilesReady || promptParam) return;
+        if (!runParam || autoRun.current || blocked || !prompt || promptParam) return;
         autoRun.current = true;
         const next = new URLSearchParams(searchParams);
         next.delete("run");
@@ -361,7 +357,7 @@ export default function CreatePage() {
         generate();
         // 首页发送后直接提交，只执行一次。
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [runParam, blocked, promptParam, prompt, referenceFilesReady]);
+    }, [runParam, blocked, promptParam, prompt]);
 
     const saveImage = async (log: ImageLog, image: StoredOutputImage) => {
         try {

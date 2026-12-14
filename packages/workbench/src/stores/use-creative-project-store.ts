@@ -85,8 +85,21 @@ export function saveProject(patch: Partial<CreativeProject> & { id?: string }) {
         return project;
     });
 }
+// 页面切换时仍可能有生成任务收尾。所有移动入口共用同一份运行状态。
+export const useProjectRuns = create<Partial<Record<ProjectMemberKey, number>>>(() => ({}));
+export function beginProjectRun(key: ProjectMemberKey) {
+    useProjectRuns.setState(state => ({ [key]: (state[key] ?? 0) + 1 }));
+    return () => useProjectRuns.setState(state => {
+        const next = { ...state };
+        const count = (state[key] ?? 0) - 1;
+        if (count > 0) next[key] = count;
+        else delete next[key];
+        return next;
+    }, true);
+}
 export function assignProject(key: ProjectMemberKey, id?: string) {
     return projectWrite(async () => {
+        if (useProjectRuns.getState()[key]) throw new Error("请先停止当前任务");
         const state = store.getState();
         if (id && !state.projects.some(p => p.id === id && (!p.archived || ownerOf(key)?.id === id))) throw new Error("项目不可用");
         const members = { ...state.members };
@@ -102,6 +115,7 @@ export function assignProject(key: ProjectMemberKey, id?: string) {
 export function deleteProject(id: string) {
     return projectWrite(async () => {
         const db = projectStorage(), state = store.getState();
+        if (Object.keys(useProjectRuns.getState()).some(key => ownerOf(key as ProjectMemberKey)?.id === id)) throw new Error("请先停止项目中的任务");
         const members = { ...state.members };
         for (const collection of [db.projectMemories, db.projectMemoryRevisions, db.projectConversationIndex, db.creativeProjectMembers]) {
             const keys: string[] = [];

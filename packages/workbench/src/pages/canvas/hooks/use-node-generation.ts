@@ -1,3 +1,4 @@
+import { beginProjectRun } from "@workbench/stores/use-creative-project-store";
 import { placeGeneratedNode, readGenerationPlacement } from "@workbench/lib/canvas/canvas-generation-placement";
 import { uploadCanvasReferences } from "@workbench/lib/canvas/manual-references";
 import { computeMediaSize, inferMediaScale } from "@workbench/lib/media-size";
@@ -223,7 +224,18 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
     }), [session]);
 
 
-    const startGenerationRequest = useMemo(() => startNodeGenerationRequest.bind(null, generationRequestsRef.current, session.signal), [session]);
+    const startGenerationRequest = useCallback((nodeId: string, originId: string, runningId?: string, controller?: AbortController, parent?: AbortSignal) => {
+        const requests = generationRequestsRef.current;
+        const previous = requests.get(nodeId);
+        const active = startNodeGenerationRequest(requests, session.signal, nodeId, originId, runningId, controller, parent);
+        const request = requests.get(nodeId)!;
+        if (previous !== request && !session.tutorial) {
+            const release = request.release;
+            const endRun = beginProjectRun(`canvas:${session.projectId}`);
+            request.release = () => { request.release = release; release(); endRun(); };
+        }
+        return active;
+    }, [session]);
 
     const finishGenerationRequest = useCallback((targetNodeId: string, controller: AbortController) => {
         task.finish(targetNodeId, controller.signal);
