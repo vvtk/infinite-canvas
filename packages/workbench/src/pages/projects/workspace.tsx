@@ -89,7 +89,7 @@ export function ProjectWorkspace({ project }: { project: CreativeProject }) {
     const rows = conversations.filter(c => matches(c.title + c.source));
     return <>
         <header className="space-y-3">
-            <div className="flex items-center gap-2"><h1 className="mr-auto truncate text-2xl font-semibold">{project.name}</h1>
+            <div className="flex flex-wrap items-center gap-2"><h1 className="mr-auto min-w-0 max-w-full truncate text-2xl font-semibold" title={project.name}>{project.name}</h1>
                 <Button variant="ghost" onClick={() => setSettings(true)}><Settings2 />项目设置</Button><ProjectMenu project={project} /></div>
             {project.description && <p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">{project.description}</p>}
             <p className="text-sm text-muted-foreground">{boards.length} 个画布　{conversations.length} 条对话　{visibleAssets.length} 个资产　{memories.length} 条记忆</p>

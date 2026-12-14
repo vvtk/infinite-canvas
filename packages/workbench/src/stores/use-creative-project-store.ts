@@ -85,9 +85,23 @@ export function saveProject(patch: Partial<CreativeProject> & { id?: string }) {
         return project;
     });
 }
+// 活动排序单独写回，不让时间戳保存失败影响已完成的创作。
+export function markProjectActive(id: string) {
+    const updatedAt = Date.now();
+    void projectWrite(async () => {
+        const { projects, members } = store.getState();
+        const current = projects.find(p => p.id === id);
+        if (!current || current.updatedAt >= updatedAt) return;
+        const next = await projectStorage().creativeProjects.setItem(id, { ...current, updatedAt });
+        store.setState({ projects: sorted(projects.map(p => p.id === id ? next : p), members) });
+    }).catch(error => console.error("[projects] update activity", error));
+}
+
 // 页面切换时仍可能有生成任务收尾。所有移动入口共用同一份运行状态。
 export const useProjectRuns = create<Partial<Record<ProjectMemberKey, number>>>(() => ({}));
 export function beginProjectRun(key: ProjectMemberKey) {
+    const project = ownerOf(key);
+    if (project && !useProjectRuns.getState()[key]) markProjectActive(project.id);
     useProjectRuns.setState(state => ({ [key]: (state[key] ?? 0) + 1 }));
     return () => useProjectRuns.setState(state => {
         const next = { ...state };
@@ -103,7 +117,9 @@ export function assignProject(key: ProjectMemberKey, id?: string) {
         const state = store.getState();
         if (id && !state.projects.some(p => p.id === id && (!p.archived || ownerOf(key)?.id === id))) throw new Error("项目不可用");
         const members = { ...state.members };
-        const db = projectStorage().creativeProjectMembers;
+        const { creativeProjectMembers: db, projectConversationIndex } = projectStorage();
+        const oldId = members[key]?.creativeProjectId;
+        if (oldId && oldId !== id && !key.startsWith("asset:")) await projectConversationIndex.removeItem(oldId);
         if (id) members[key] = await db.setItem(key, { creativeProjectId: id, updatedAt: Date.now() });
         else {
             await db.removeItem(key);

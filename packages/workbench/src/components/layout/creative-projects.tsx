@@ -79,7 +79,8 @@ export function ProjectSidebar() {
     const error = useCreativeProjects(s => s.error);
     return <section className="mt-4 text-sm">
         <div className="flex h-8 items-center justify-between px-2 text-muted-foreground">
-            <Link className="text-[11px] font-medium tracking-wide hover:text-foreground" to="/projects">项目</Link>
+            <h2 className="mr-auto text-[11px] font-medium tracking-wide">项目</h2>
+            <Link className="rounded px-1.5 py-0.5 text-[11px] hover:bg-foreground/5 hover:text-foreground" aria-label="查看全部项目" to="/projects">全部</Link>
             <Button size="icon-xs" variant="ghost" aria-label="新建项目" onClick={() => setCreate(true)}><Plus /></Button>
         </div>
         {error && <button onClick={() => void loadProjects().catch(() => {})}>读取失败，重试</button>}
@@ -89,7 +90,7 @@ export function ProjectSidebar() {
                 <Link className="flex h-8 min-w-0 flex-1 items-center gap-2 px-2" to={`/projects/${p.id}`} aria-current={id === p.id ? "page" : undefined} title={p.name}>
                     <Icon className="size-4 shrink-0" /><span className="truncate">{p.name}</span>{p.pinned && <Pin className="size-3 shrink-0 text-muted-foreground" />}
                 </Link>
-                <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100"><ProjectMenu project={p} /></div>
+                <div className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100"><ProjectMenu project={p} /></div>
             </div>;
         })}
         {create && <ProjectDialog close={() => setCreate(false)} />}

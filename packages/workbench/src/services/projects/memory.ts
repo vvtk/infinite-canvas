@@ -1,10 +1,13 @@
 import { nanoid } from "nanoid";
 import { create } from "zustand";
 import { memorySchema, type ProjectMemory, type MemorySource } from "@infinite-canvas/shared/creative-project";
-import { projectStorage, projectWrite, useCreativeProjects } from "@workbench/stores/use-creative-project-store";
+import { markProjectActive, projectStorage, projectWrite, useCreativeProjects } from "@workbench/stores/use-creative-project-store";
 
 export const useMemoryVersion = create<number>(() => 0);
-function changed() { useMemoryVersion.setState(n => n + 1); }
+function changed(id: string) {
+    useMemoryVersion.setState(n => n + 1);
+    markProjectActive(id);
+}
 export async function readMemories(creativeProjectId: string, versionsOf?: string) {
     const db = projectStorage();
     const collection = versionsOf ? db.projectMemoryRevisions : db.projectMemories;
@@ -39,7 +42,7 @@ export function changeMemory(creativeProjectId: string, previous: ProjectMemory 
             await db.projectMemoryRevisions.iterate<ProjectMemory, void>((row, key) => { if (row.id === id && row.creativeProjectId === creativeProjectId) keys.push(key); });
             guard?.();
             await db.projectMemories.removeItem(id);
-            changed();
+            changed(creativeProjectId);
             for (const key of keys) await db.projectMemoryRevisions.removeItem(key);
             return;
         }
@@ -48,7 +51,7 @@ export function changeMemory(creativeProjectId: string, previous: ProjectMemory 
         if (current) await db.projectMemoryRevisions.setItem(`${id}:${current.updatedAt}`, current);
         guard?.();
         await db.projectMemories.setItem(id, next);
-        changed();
+        changed(creativeProjectId);
         return next;
     });
 }

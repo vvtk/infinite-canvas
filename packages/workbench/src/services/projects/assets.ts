@@ -1,4 +1,4 @@
-import { assignProject, loadProjects, ownerOf, useCreativeProjects } from "@workbench/stores/use-creative-project-store";
+import { assignProject, loadProjects, markProjectActive, ownerOf, useCreativeProjects } from "@workbench/stores/use-creative-project-store";
 import { registerMediaAsset, useAssetStore, type MediaAssetInput } from "@workbench/stores/use-asset-store";
 import type { CreativeProject, ProjectMember, ProjectMemberKey } from "@infinite-canvas/shared/creative-project";
 import { folderDescendantIds } from "@workbench/lib/asset-folders";
@@ -17,6 +17,7 @@ export function assetsFor(project?: CreativeProject) {
 
 export async function linkExisting(project: CreativeProject, assetId: string) {
     if (!assetsFor(project).some(a => a.id === assetId)) await assignProject(`asset:${project.id}:${assetId}`, project.id);
+    else markProjectActive(project.id);
 }
 
 export async function registerProjectAsset(input: MediaAssetInput, target: { canvasId?: string; sessionId?: string; creativeProjectId?: string }) {

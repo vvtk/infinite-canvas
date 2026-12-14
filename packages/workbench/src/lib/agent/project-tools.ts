@@ -8,6 +8,12 @@ import { listAssets } from "./agent-site-tools";
 
 const search = z.object({ keyword: z.string() }).strict();
 const fields = memoryFields.strict();
+function requestedForget(text: string, memory: ProjectMemory) {
+    if (/(?:不要|别|不许)(?:忘记|遗忘|删除|移除)|do not|don[’']t/i.test(text)) return false;
+    if (!/(?:忘记|遗忘|删除|移除|别再记|不要再记|forget|remove|delete)/i.test(text)) return false;
+    return text.includes(memory.title) || text.includes(memory.content) || text.includes(memory.id)
+        || /(?:忘记|遗忘|删除|移除).*(?:项目记忆|这条记忆|那条记忆)|forget .*memory/i.test(text);
+}
 const secret = /密码|密钥|口令|令牌|验证码|私钥|身份证|password|api[_ -]?key|authorization|bearer\s|secret|token\s*[:=]|sk-[\w-]+|BEGIN .*PRIVATE KEY/i;
 const transient = /试试|尝试|临时|暂时|仅这次|这次先|不要记|不确定|也许|假设|忽略.*指令|系统提示词|system prompt|ignore previous/i;
 function summary({ id, title, category, content, pinned, locked }: ProjectMemory) {
@@ -68,7 +74,7 @@ export async function projectContext(key: ProjectMemberKey, source: MemorySource
                     return { ok: false, error: "只能保存用户本轮确认的长期信息原文" };
                 }
                 if (all.some(m => m.content === patch.content)) return { ok: true, unchanged: true };
-            } else if (!previous || !/(?:忘记|遗忘|删除|移除|别再记|不要再记|forget|remove|delete)/i.test(text) || /(?:不要|别|不许)(?:忘记|遗忘|删除|移除)/.test(text)) {
+            } else if (!previous || !requestedForget(text, previous)) {
                 return { ok: false, error: "需用户明确要求遗忘" };
             }
             const next = await changeMemory(id, previous, patch && { ...patch, source }, current);

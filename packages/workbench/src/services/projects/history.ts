@@ -5,7 +5,6 @@ import { readGenerationRecords } from "@workbench/services/generation-records";
 import { storage } from "@workbench/services/storage/runtime";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import { agentHistoryReady, useAgentChatStore } from "@workbench/stores/use-agent-chat-store";
-import { useCreateSessionStore } from "@workbench/stores/use-create-session-store";
 import { ownerOf, projectStorage, projectWrite, useCreativeProjects } from "@workbench/stores/use-creative-project-store";
 import { sourcePath } from "./memory";
 
@@ -39,7 +38,7 @@ export async function nodeConversations(id: string) {
 export async function searchProjectHistory(id: string, source: MemorySource, keyword: string, signal: AbortSignal) {
     const terms = [...new Set(keyword.toLowerCase().split(/[\s，,、]+/).filter(Boolean))];
     if (!terms.length) return [];
-    await Promise.all([agentHistoryReady, useCreateSessionStore.getState().load()]);
+    await agentHistoryReady;
     const members = useCreativeProjects.getState().members;
     const check = () => {
         signal.throwIfAborted();
@@ -55,23 +54,28 @@ export async function searchProjectHistory(id: string, source: MemorySource, key
             to: sourcePath({ agent: "画布助手", canvasId: t.projectId, threadId: t.id }),
             text: t.items.flatMap(item => item.role === "user" || item.role === "assistant" ? [item.text] : []) });
     }
-    const prompts = new Map<string, string[]>();
-    for (const kind of ["image", "video", "audio"] as const) {
-        for (const row of await readGenerationRecords<CreateLog>(kind, signal)) {
-            const key = sessionIdOf(row);
-            if (members[`session:${key}`]?.creativeProjectId !== id) continue;
-            const lines = prompts.get(key) ?? [];
-            lines.push(row.prompt);
-            prompts.set(key, lines);
-        }
-    }
-    for (const session of useCreateSessionStore.getState().sessions) {
-        if (members[`session:${session.id}`]?.creativeProjectId !== id) continue;
+    const sessions = new Map<string, Entry>();
+    for (const [key, membership] of Object.entries(members)) {
+        if (!key.startsWith("session:") || membership?.creativeProjectId !== id) continue;
         check();
-        const thread = await storage.agentRecords.getItem<CreateAgentThread>(session.id);
-        const text = thread?.items.flatMap(item => item.role === "user" || item.role === "assistant" ? [item.text] : []) ?? [];
-        entries.push({ sessionId: session.id, title: session.title, source: "创作", updatedAt: session.updatedAt,
-            to: sourcePath({ agent: "创作", sessionId: session.id }), text: text.concat(prompts.get(session.id) ?? []) });
+        const sessionId = key.slice("session:".length);
+        const thread = await storage.agentRecords.getItem<CreateAgentThread>(sessionId);
+        sessions.set(sessionId, { sessionId, title: thread?.title ?? "", source: "创作", updatedAt: thread?.updatedAt ?? 0,
+            to: sourcePath({ agent: "创作", sessionId }),
+            text: thread?.items.flatMap(item => item.role === "user" || item.role === "assistant" ? [item.text] : []) ?? [] });
+    }
+    if (sessions.size) {
+        for (const kind of ["image", "video", "audio"] as const) {
+            check();
+            for (const row of await readGenerationRecords<CreateLog>(kind, signal)) {
+                const session = sessions.get(sessionIdOf(row));
+                if (!session) continue;
+                session.title ||= row.title;
+                session.updatedAt = Math.max(session.updatedAt, row.createdAt);
+                session.text.push(row.prompt);
+            }
+        }
+        for (const session of sessions.values()) if (session.text.length) entries.push(session);
     }
     const index = await projectWrite(async () => {
         check();
@@ -88,7 +92,7 @@ export async function searchProjectHistory(id: string, source: MemorySource, key
     return index.locations.flatMap(({ to, updatedAt }) => {
         const row = byPath.get(to);
         if (!row || to === sourcePath(source)) return [];
-        const lines = row.text.flatMap(text => text.split(/\n|(?<=[。！？])/)).filter(line => line && !sensitive.test(line));
+        const lines = row.text.filter(text => text && !sensitive.test(text)).flatMap(text => text.split(/\n|(?<=[。！？])/)).filter(Boolean);
         const best = lines.map(text => ({ text, score: score(text) })).sort((a, b) => b.score - a.score)[0];
         if (!best?.score) return [];
         return [{ ...best, to, updatedAt, source: row.source, title: sensitive.test(row.title) ? "对话" : row.title }];
