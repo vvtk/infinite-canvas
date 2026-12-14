@@ -1,24 +1,16 @@
-import type { ProjectMemory } from "@infinite-canvas/shared/creative-project";
+import { nodeConversations, type Conversation } from "@workbench/services/projects/history";
+import type { CreativeProject, ProjectMemory } from "@infinite-canvas/shared/creative-project";
 import { readMemories, useMemoryVersion } from "@workbench/services/projects/memory";
 import { Memories } from "./memories";
-import { useRef } from "react";
-import { Upload, FolderPlus } from "lucide-react";
 import { saveMediaAsset } from "@workbench/services/asset-upload";
-import { flushAssetWrites } from "@workbench/stores/use-asset-store";
-import { linkExisting } from "@workbench/services/projects/assets";
-import { saveProject } from "@workbench/stores/use-creative-project-store";
 import { folderPath } from "@workbench/lib/asset-folders";
 import { toast } from "sonner";
-import { useNavigate } from "react-router-dom";
-import { Plus, FolderInput } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@infinite-canvas/plugin-sdk/ui/dialog";
 import { ProjectPicker } from "@workbench/components/layout/project-picker";
-import { assignProject, ownerOf } from "@workbench/stores/use-creative-project-store";
 import { useCanvasProjectActions } from "@workbench/hooks/use-canvas-project-actions";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Link, useSearchParams } from "react-router-dom";
-import { ChevronRight, Folder, MessageSquare, Settings2 } from "lucide-react";
-import type { CreativeProject } from "@infinite-canvas/shared/creative-project";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Upload, FolderPlus, Plus, FolderInput, ChevronRight, Folder, MessageSquare, Settings2 } from "lucide-react";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { ImageThumbnail } from "@workbench/components/image-thumbnail";
@@ -26,9 +18,9 @@ import { ProjectDialog, ProjectMenu } from "@workbench/components/layout/creativ
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import { useAgentChatStore } from "@workbench/stores/use-agent-chat-store";
 import { useCreateSessionStore } from "@workbench/stores/use-create-session-store";
-import { useCreativeProjects } from "@workbench/stores/use-creative-project-store";
-import { useAssetStore } from "@workbench/stores/use-asset-store";
-import { projectAssets } from "@workbench/services/projects/assets";
+import { assignProject, ownerOf, saveProject, useCreativeProjects } from "@workbench/stores/use-creative-project-store";
+import { flushAssetWrites, useAssetStore } from "@workbench/stores/use-asset-store";
+import { linkExisting, projectAssets } from "@workbench/services/projects/assets";
 
 const tabs = { overview: "概览", canvases: "画布", conversations: "对话", assets: "资产", memory: "项目记忆" };
 export function ProjectWorkspace({ project }: { project: CreativeProject }) {
@@ -63,7 +55,17 @@ export function ProjectWorkspace({ project }: { project: CreativeProject }) {
     const matches = (title: string) => title.toLowerCase().includes(query.trim().toLowerCase());
     const boards = canvases.filter(c => members[`canvas:${c.id}`]?.creativeProjectId === id);
     const names = new Map(boards.map(c => [c.id, c.title]));
+    const [pluginThreads, setPluginThreads] = useState<Conversation[]>([]);
+    useEffect(() => {
+        let active = true;
+        setPluginThreads([]);
+        void nodeConversations(id).then(rows => {
+            if (active) setPluginThreads(rows.map(({ text, ...row }) => row));
+        }).catch(() => { if (active) toast.error("插件对话读取失败，请重新打开项目"); });
+        return () => { active = false; };
+    }, [id, members, canvases]);
     const conversations = [
+        ...pluginThreads,
         ...sessions.filter(s => members[`session:${s.id}`]?.creativeProjectId === id).map(s => ({ ...s, sessionId: s.id, source: "创作", to: `/create?session=${encodeURIComponent(s.id)}` })),
         ...threads.filter(t => names.has(t.projectId)).map(t => ({ sessionId: "", title: t.title, updatedAt: Date.parse(t.updatedAt), source: `画布助手 · ${names.get(t.projectId)}`, to: `/canvas/${t.projectId}?thread=${encodeURIComponent(t.id)}` })),
     ].sort((a, b) => b.updatedAt - a.updatedAt);

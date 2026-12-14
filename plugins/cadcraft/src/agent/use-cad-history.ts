@@ -31,7 +31,11 @@ export function useCadHistory(ctx: CanvasNodeContext) {
         setFailure(undefined);
         try {
             const saved = await ctx.storage.get<History>(key);
-            if (!signal.aborted && !cancelled()) show(saved ?? { activeId: null, threads: [] });
+            if (signal.aborted || cancelled()) return;
+            const params = new URLSearchParams(window.location.search);
+            const requested = params.get("agentNode") === ctx.node.id ? params.get("agentThread") : null;
+            if (requested && saved?.threads.some(thread => thread.id === requested)) show({ ...saved, activeId: requested });
+            else show(saved ?? { activeId: null, threads: [] });
         } catch {
             if (!signal.aborted && !cancelled()) setFailure({ message: "CAD 聊天记录暂时无法读取。" });
         }

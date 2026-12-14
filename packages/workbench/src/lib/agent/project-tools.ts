@@ -41,6 +41,16 @@ export async function projectContext(key: ProjectMemberKey, source: MemorySource
         inputSchema: zodSchema(search.extend({ page: z.number().int().positive().optional() })),
         execute: async input => listAssets(input, current()),
     });
+    if (project.searchHistory) tools.project_history_search = tool({
+        description: "用空格分隔关键词，检索同项目其他对话，返回相关片段和来源路径。",
+        inputSchema: zodSchema(search),
+        execute: async ({ keyword }) => {
+            const { searchProjectHistory } = await import("@workbench/services/projects/history");
+            const results = await searchProjectHistory(current().id, source, keyword, signal);
+            current();
+            return results;
+        },
+    });
     if (project.memory) tools.project_memory_search = tool({
         description: "搜索当前项目的共享记忆，空关键词列出全部。",
         inputSchema: zodSchema(search),

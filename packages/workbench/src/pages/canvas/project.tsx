@@ -13,7 +13,7 @@ import { usePluginStore } from "@workbench/stores/use-plugin-store";
 import { getPluginErrorMessage, PluginError } from "@infinite-canvas/shared/plugins";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type SetStateAction } from "react";
 import type { DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Group, LoaderCircle, Video } from "lucide-react";
 import { saveAs } from "file-saver";
 
@@ -42,7 +42,7 @@ import { useCanvasStore, type CanvasProject } from "@workbench/stores/canvas/use
 import { useCanvasProjectActions } from "@workbench/hooks/use-canvas-project-actions";
 import { restoreWebImageWrites } from "@workbench/lib/canvas/web-image-writes";
 import { CanvasSession, type CanvasSessionSnapshot } from "@workbench/lib/canvas/canvas-session";
-import { canvasApply, canvasUndo, canvasRedo, canvasSelect, canvasViewport, canvasFocusNode, canvasDeleteNodes, canvasGroupNodes, canvasUngroupNodes, commands, nodePreviewImage, canvasImportMedia, canvasInsertAsset } from "@infinite-canvas/plugin-sdk/builtin";
+import { nodeOpenPanel, canvasApply, canvasUndo, canvasRedo, canvasSelect, canvasViewport, canvasFocusNode, canvasDeleteNodes, canvasGroupNodes, canvasUngroupNodes, commands, nodePreviewImage, canvasImportMedia, canvasInsertAsset } from "@infinite-canvas/plugin-sdk/builtin";
 import type { CanvasAssetInput, CommandContext, PluginCommand } from "@infinite-canvas/plugin-sdk";
 import { executeCommand } from "@workbench/lib/plugins/commands";
 import { registerChangedCanvasAssets } from "@workbench/lib/canvas/register-canvas-asset";
@@ -1157,6 +1157,19 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
     const handleNodeHoverEnd = useCallback((nodeId: string) => {
         setHoveredNodeId((current) => (current === nodeId ? null : current));
     }, []);
+    const [params] = useSearchParams();
+    const openedAgent = useRef("");
+    useEffect(() => {
+        const nodeId = params.get("agentNode"), thread = params.get("agentThread");
+        if (!view || !nodeId || !thread || session.tutorial || openedAgent.current === params.toString()) return;
+        const node = session.getSnapshot().nodes.find(n => n.id === nodeId);
+        if (node?.type !== "cadcraft:drawing" && node?.type !== "sketchup-viewer:model") return;
+        openedAgent.current = params.toString();
+        setSelectedNodeIds(new Set([nodeId]));
+        void executeCommand(nodeOpenPanel, { nodeId }, commandOptions).catch(() => {
+            if (!session.signal.aborted) toast.error("无法打开对应的 Agent，请检查插件是否已启用");
+        });
+    }, [view, params, commandOptions, session, setSelectedNodeIds]);
     const handleNodeContextMenu = useCallback((event: ReactMouseEvent, nodeId: string) => {
         event.preventDefault();
         event.stopPropagation();
