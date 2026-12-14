@@ -2,6 +2,7 @@ import { generationDefaults } from "@workbench/features/llmroam/system-channel";
 import { CheckCircle2, Clock3, Image as ImageIcon, LoaderCircle, Music, SlidersHorizontal, Video, XCircle } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
+import { Textarea } from "@infinite-canvas/plugin-sdk/ui/textarea";
 import { Popover, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
 import type { ModelCapability } from "@infinite-canvas/shared/models";
 import { AudioSettingsPanel } from "@workbench/components/audio-settings-panel";
@@ -18,10 +19,10 @@ import type { CreateLog } from "@workbench/services/create/logs";
 import { CreateEntry, type CreateEntryActions } from "./create-entry";
 import { CreateAgentCardReferences } from "./create-agent-card-references";
 import type { CreateAgentImage } from "../create-agent-images";
-import type { ReferenceImage } from "@workbench/types/image";
 
 type GenerationKind = "image" | "video" | "audio";
 type ToolItem = Extract<CreateAgentItem, { role: "tool" }>;
+export type GenerationCardPatch = Partial<Pick<ToolItem, "input" | "references">>;
 
 const kindMeta: Record<GenerationKind, { label: string; icon: typeof ImageIcon; capability: ModelCapability; modelKey: "imageModel" | "videoModel" | "audioModel" }> = {
     image: { label: "生成图片", icon: ImageIcon, capability: "image", modelKey: "imageModel" },
@@ -75,7 +76,7 @@ function draftValues(kind: GenerationKind | null, input: unknown, config: AiConf
 function readPrompt(input: unknown) {
     if (!input || typeof input !== "object" || !("prompt" in input)) return "";
     const prompt = (input as { prompt?: unknown }).prompt;
-    return typeof prompt === "string" ? prompt.trim() : "";
+    return typeof prompt === "string" ? prompt : "";
 }
 
 function summary(kind: GenerationKind, config: AiConfig) {
@@ -84,14 +85,14 @@ function summary(kind: GenerationKind, config: AiConfig) {
     return `${audioVoiceLabel(config.audioVoice)} · ${audioFormatLabel(config.audioFormat)} · ${audioSpeedLabel(config.audioSpeed)}`;
 }
 
-export function CreateAgentGenerationCard({ item, config, log, actions, running, images, onChangeReferences, onConfirm, onReject }: {
+export function CreateAgentGenerationCard({ item, config, log, actions, running, images, onChange, onConfirm, onReject }: {
     item: ToolItem;
     config: AiConfig;
     log?: CreateLog;
     actions: CreateEntryActions;
     running: boolean;
     images: CreateAgentImage[];
-    onChangeReferences: (references: ReferenceImage[]) => void;
+    onChange: (patch: GenerationCardPatch) => void;
     onConfirm: (overrides: Partial<AiConfig>) => Promise<void>;
     onReject: () => void;
 }) {
@@ -100,13 +101,15 @@ export function CreateAgentGenerationCard({ item, config, log, actions, running,
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
     const [values, setValues] = useState<Partial<AiConfig>>(() => draftValues(kind, item.input, config));
     const [busy, setBusy] = useState(false);
+    const [draft, setDraft] = useState<string | null>(null);
     const localConfig = useEffectiveConfig();
     if (!kind) return null;
     const meta = kindMeta[kind];
     const model = values[meta.modelKey] || config[meta.modelKey];
     const modelDefaults = model === config[meta.modelKey] ? config : generationDefaults(localConfig, model, kind);
     const panelConfig = { ...modelDefaults, ...values, model };
-    const prompt = readPrompt(item.input);
+    const savedPrompt = readPrompt(item.input);
+    const prompt = draft ?? savedPrompt;
     // 有生成记录时以记录状态为准，避免旧会话快照把已生成的卡片显示成「失败」或一直「生成中」。
     const displayStatus = log ? (log.status === "success" ? "done" : log.status === "failed" || log.status === "interrupted" ? "failed" : "generating") : item.status;
     const status = statusMeta[displayStatus];
@@ -114,7 +117,8 @@ export function CreateAgentGenerationCard({ item, config, log, actions, running,
     const StatusIcon = status.icon;
     const Icon = meta.icon;
     const disabled = busy || running || item.status !== "waiting";
-    const editableReferences = !disabled && !compact && kind !== "audio";
+    const editable = !disabled && !compact;
+    const editableReferences = editable && kind !== "audio";
     const update = (key: keyof AiConfig, value: string) => setValues((current) => ({ ...current, [key]: value }));
 
     return (
@@ -132,12 +136,30 @@ export function CreateAgentGenerationCard({ item, config, log, actions, running,
                 </span>
             </div>
             <div className={compact ? "space-y-2 p-3" : "space-y-3 p-3"}>
-                {prompt ? (compact
-                    ? <div className="rounded-lg bg-muted/40 px-3 py-2"><p className="line-clamp-2 overflow-hidden break-words text-sm leading-6 text-muted-foreground" style={{ maxHeight: "3rem" }} title={prompt}>{prompt.replace(/\s+/g, " ")}</p></div>
-                    : <p className="whitespace-pre-wrap break-words rounded-lg bg-muted/40 px-3 py-2 text-sm leading-6">{prompt}</p>) : null}
+                {compact ? (prompt && <div className="rounded-lg bg-muted/40 px-3 py-2"><p className="line-clamp-2 overflow-hidden break-words text-sm leading-6 text-muted-foreground" style={{ maxHeight: "3rem" }} title={prompt}>{prompt.replace(/\s+/g, " ")}</p></div>)
+                    : (prompt || editable) && <div className="group/prompt relative rounded-lg bg-muted/40 text-sm leading-6">
+                        {/* 文本撑开高度，输入框与文本重合，首次点击直接在对应位置落下光标。 */}
+                        <p aria-hidden={editable} className="whitespace-pre-wrap break-words px-3 py-2 group-focus-within/prompt:invisible">
+                            {prompt || <span className="text-muted-foreground">请输入提示词</span>}{prompt.endsWith("\n") && "\u200b"}
+                        </p>
+                        {editable && <Textarea aria-label="编辑生成提示词" placeholder="请输入提示词" value={prompt}
+                            className="absolute inset-0 block size-full min-h-0 resize-none overflow-hidden rounded-lg border-0 bg-transparent px-3 py-2 text-sm leading-6 opacity-0 shadow-none focus:opacity-100 focus:ring-1 focus:ring-ring/50 focus-visible:ring-1 dark:bg-transparent"
+                            onChange={event => setDraft(event.currentTarget.value)}
+                            onKeyDown={event => {
+                                if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+                                event.stopPropagation();
+                                event.currentTarget.value = savedPrompt;
+                                event.currentTarget.blur();
+                            }}
+                            onBlur={event => {
+                                const value = event.currentTarget.value;
+                                if (value !== savedPrompt && item.input && typeof item.input === "object") onChange({ input: { ...item.input, prompt: value } });
+                                setDraft(null);
+                            }} />}
+                    </div>}
                 {kind !== "audio" && (item.references?.length || editableReferences) ? <CreateAgentCardReferences
                     frames={kind === "video" && panelConfig.videoMode !== "reference"} onPreview={actions.onPreviewReference}
-                    references={item.references ?? []} images={images} editable={editableReferences} compact={compact} onChange={onChangeReferences} /> : null}
+                    references={item.references ?? []} images={images} editable={editableReferences} compact={compact} onChange={references => onChange({ references })} /> : null}
                 {compact ? (item.status === "rejected" ? <p className="text-xs text-muted-foreground">已拒绝这张生成卡片，等 Agent 调整后续操作。</p> : null) : <>
                 <div className="flex flex-wrap items-center gap-2">
                     <ModelPicker config={config} value={model} capability={meta.capability} className="max-w-[220px]"
@@ -158,7 +180,7 @@ export function CreateAgentGenerationCard({ item, config, log, actions, running,
                     </Popover>
                     <div className="ml-auto flex items-center gap-2">
                         <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={() => { if (!busy) onReject(); }}>拒绝</Button>
-                        <Button type="button" size="sm" disabled={disabled || !prompt} aria-busy={busy || item.status === "generating"} onClick={async () => {
+                        <Button type="button" size="sm" disabled={disabled || !prompt.trim()} aria-busy={busy || item.status === "generating"} onClick={async () => {
                             if (busy) return;
                             setBusy(true);
                             const { quality, size, count, background, videoSize, vquality, videoSeconds, videoGenerateAudio, videoWatermark, videoMode, audioVoice, audioFormat, audioSpeed, audioInstructions } = panelConfig;

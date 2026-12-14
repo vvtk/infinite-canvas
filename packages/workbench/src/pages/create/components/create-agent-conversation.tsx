@@ -6,10 +6,9 @@ import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import type { CreateLog } from "@workbench/services/create/logs";
 import type { CreateAgentItem, CreateAgentThread } from "@workbench/services/create/agent-logs";
 import type { AiConfig } from "@workbench/stores/use-config-store";
-import { CreateAgentGenerationCard } from "./create-agent-generation-card";
+import { CreateAgentGenerationCard, type GenerationCardPatch } from "./create-agent-generation-card";
 import { readPlanSteps } from "../create-agent-plan";
 import { collectCreateAgentImages, type CreateAgentImage } from "../create-agent-images";
-import type { ReferenceImage } from "@workbench/types/image";
 import { getAgentUsage } from "@infinite-canvas/plugin-sdk";
 import { CreateEntry, type CreateEntryActions } from "./create-entry";
 import { ImageThumbnail } from "@workbench/components/image-thumbnail";
@@ -33,7 +32,7 @@ const toolLabels: Record<string, string> = {
 
 const numberFormat = new Intl.NumberFormat("zh-CN");
 
-export function CreateAgentConversation({ thread, logs, actions, running, agentMode, compacting, contextWindow, config, onChangeReferences, onConfirmGeneration, onRejectGeneration }: {
+export function CreateAgentConversation({ thread, logs, actions, running, agentMode, compacting, contextWindow, config, onChangeCard, onConfirmGeneration, onRejectGeneration }: {
     thread: CreateAgentThread;
     logs: CreateLog[];
     actions: CreateEntryActions;
@@ -44,10 +43,10 @@ export function CreateAgentConversation({ thread, logs, actions, running, agentM
     config: AiConfig;
     onConfirmGeneration: (item: Extract<CreateAgentItem, { role: "tool" }>, overrides: Partial<AiConfig>) => Promise<void>;
     onRejectGeneration: (item: Extract<CreateAgentItem, { role: "tool" }>) => void;
-    onChangeReferences: (itemId: string, references: ReferenceImage[]) => void;
+    onChangeCard: (itemId: string, patch: GenerationCardPatch) => void;
 }) {
     const images = useMemo(() => collectCreateAgentImages(thread.id, thread.items, logs), [thread.id, thread.items, logs]);
-    const referencePicker = { images, running, onChangeReferences };
+    const referencePicker = { images, running, onChangeCard };
     // 生成结果已经挂在发起它的工具卡片里，不再作为独立记录重复插入时间线。
     const attached = new Set(thread.items.flatMap((item) => item.role === "tool" && item.logId ? [item.logId] : []));
     const timeline = [
@@ -88,7 +87,7 @@ function AgentStatus({ label }: { label: string }) {
 type ReferencePicker = {
     images: CreateAgentImage[];
     running: boolean;
-    onChangeReferences: (itemId: string, references: ReferenceImage[]) => void;
+    onChangeCard: (itemId: string, patch: GenerationCardPatch) => void;
 };
 
 function AgentItem({ item, logs, config, actions, referencePicker, onConfirmGeneration, onRejectGeneration }: {
@@ -164,7 +163,7 @@ function ToolItem({ item, logs, config, actions, referencePicker, onConfirmGener
     if (item.toolName === "search_prompts") return <PromptSearchItem item={item} />;
     if (generationTools.has(item.toolName)) return <CreateAgentGenerationCard item={item} config={config}
         log={logs.find((log) => log.id === item.logId)} actions={actions} running={referencePicker.running} images={referencePicker.images}
-        onChangeReferences={(references) => referencePicker.onChangeReferences(item.id, references)}
+        onChange={patch => referencePicker.onChangeCard(item.id, patch)}
         onConfirm={(overrides) => onConfirmGeneration(item, overrides)} onReject={() => onRejectGeneration(item)} />;
     return (
         <Tool defaultOpen className="mb-0">

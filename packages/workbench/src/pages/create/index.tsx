@@ -36,6 +36,7 @@ import { agentSession, type CreateAgentItem } from "@workbench/services/create/a
 import { useCreateAgent } from "./use-create-agent";
 import { generationImageId, generationImageNumber, referenceSource } from "./create-agent-images";
 import { CreateAgentConversation } from "./components/create-agent-conversation";
+import type { GenerationCardPatch } from "./components/create-agent-generation-card";
 import { CreateComposer } from "./components/create-composer";
 import { CreateEntry, type CreateEntryActions } from "./components/create-entry";
 import { CreateHistory } from "./components/create-history";
@@ -233,9 +234,9 @@ export default function CreatePage() {
         else await generation.generateAudio(options);
     };
 
-    const changeCardReferences = (itemId: string, references: ReferenceImage[]) => {
+    const changeGenerationCard = (itemId: string, patch: GenerationCardPatch) => {
         if (!agentThread || agentRunning) return;
-        agent.patchItem(agentThread.id, itemId, (item) => item.role === "tool" && item.status === "waiting" ? { ...item, references } : item);
+        agent.patchItem(agentThread.id, itemId, (item) => item.role === "tool" && item.status === "waiting" ? { ...item, ...patch } : item);
     };
 
     const confirmAgentGeneration = async (item: Extract<CreateAgentItem, { role: "tool" }>, overrides: Partial<AiConfig>) => {
@@ -594,7 +595,7 @@ export default function CreatePage() {
                                 </div>
                             </div>
                             {agentThread ? (
-                                <CreateAgentConversation thread={agentThread} logs={entries} actions={actions} running={agentRunning} agentMode={type === "agent"} compacting={agent.compacting} contextWindow={contextWindow} config={generationConfig} onChangeReferences={changeCardReferences} onConfirmGeneration={confirmAgentGeneration} onRejectGeneration={rejectAgentGeneration} />
+                                <CreateAgentConversation thread={agentThread} logs={entries} actions={actions} running={agentRunning} agentMode={type === "agent"} compacting={agent.compacting} contextWindow={contextWindow} config={generationConfig} onChangeCard={changeGenerationCard} onConfirmGeneration={confirmAgentGeneration} onRejectGeneration={rejectAgentGeneration} />
                             ) : (
                                 <div className="flex flex-col gap-10">
                                     {entries.map((log) => <CreateEntry key={log.id} log={log} actions={actions} />)}
