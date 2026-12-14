@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Images } from "lucide-react";
+import { Images, Plus } from "lucide-react";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Dialog, DialogTrigger } from "@infinite-canvas/plugin-sdk/ui/dialog";
 import type { ReferenceImage } from "@workbench/types/image";
@@ -9,17 +9,23 @@ import { ReferencePicker } from "./reference-picker";
 
 type Selection = { references: ReferenceImage[]; onChange: (references: ReferenceImage[]) => void };
 
-export function CreateAgentCardReferences({ references, images, editable, compact, onChange }: Selection & {
+export function CreateAgentCardReferences({ references, images, editable, compact, frames, onPreview, onChange }: Selection & {
     images: CreateAgentImage[];
     editable: boolean;
     compact: boolean;
+    frames: boolean;
+    onPreview: (reference: ReferenceImage, references: ReferenceImage[]) => void;
 }) {
     const [open, setOpen] = useState(false);
-    return <div className="space-y-2">
-        {references.length > 0 && <ReferenceOrder references={references} editable={editable} compact={compact} onChange={onChange} />}
+    return <div className="flex flex-wrap items-start gap-2">
+        {references.length > 0 && <ReferenceOrder references={references} editable={editable} compact={compact} frames={frames} onPreview={onPreview} onChange={onChange} />}
         {editable && <Dialog open={open} onOpenChange={setOpen}>
-            <DialogTrigger asChild><Button type="button" size="sm" variant="ghost"><Images />参考图</Button></DialogTrigger>
-            {open && <ReferencePicker images={images} initial={references} confirm={next => { onChange(next); setOpen(false); }} />}
+            <DialogTrigger asChild>
+                <Button type="button" size="sm" variant="ghost" aria-label="参考图" className={references.length ? "h-20 w-28 flex-col gap-1 rounded-lg border border-dashed text-muted-foreground" : undefined}>
+                    {references.length ? <><Plus />添加</> : <><Images />参考图</>}
+                </Button>
+            </DialogTrigger>
+            {open && <ReferencePicker images={images} initial={references} frames={frames} confirm={next => { onChange(next); setOpen(false); }} />}
         </Dialog>}
     </div>;
 }

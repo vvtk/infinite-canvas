@@ -136,6 +136,7 @@ export function CreateAgentGenerationCard({ item, config, log, actions, running,
                     ? <div className="rounded-lg bg-muted/40 px-3 py-2"><p className="line-clamp-2 overflow-hidden break-words text-sm leading-6 text-muted-foreground" style={{ maxHeight: "3rem" }} title={prompt}>{prompt.replace(/\s+/g, " ")}</p></div>
                     : <p className="whitespace-pre-wrap break-words rounded-lg bg-muted/40 px-3 py-2 text-sm leading-6">{prompt}</p>) : null}
                 {kind !== "audio" && (item.references?.length || editableReferences) ? <CreateAgentCardReferences
+                    frames={kind === "video" && panelConfig.videoMode !== "reference"} onPreview={actions.onPreviewReference}
                     references={item.references ?? []} images={images} editable={editableReferences} compact={compact} onChange={onChangeReferences} /> : null}
                 {compact ? (item.status === "rejected" ? <p className="text-xs text-muted-foreground">已拒绝这张生成卡片，等 Agent 调整后续操作。</p> : null) : <>
                 <div className="flex flex-wrap items-center gap-2">
