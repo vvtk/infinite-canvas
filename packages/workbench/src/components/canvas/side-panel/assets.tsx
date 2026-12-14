@@ -1,14 +1,15 @@
+import { AssetCover } from "@workbench/components/asset-cover";
 import { useCreativeProjects, ownerOf } from "@workbench/stores/use-creative-project-store";
 import { linkExisting, projectAssets } from "@workbench/services/projects/assets";
 import { writeCanvasAssetDrag } from "@workbench/lib/canvas/canvas-asset-transfer";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { Popover, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { ListEmpty } from "@workbench/components/ui/list-empty";
 import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { SidePanelSearch } from "./search";
-import { Folder, Image as ImageIcon, Music2, Plus, Trash2, Video } from "lucide-react";
+import { Folder, Plus, Trash2 } from "lucide-react";
 import type { PluginCanvasSideTab } from "@infinite-canvas/plugin-sdk";
 import { canvasInsertAsset } from "@infinite-canvas/plugin-sdk/builtin";
 import { getPluginErrorMessage } from "@infinite-canvas/shared/plugins";
@@ -17,7 +18,6 @@ import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { toCanvasAssetInput } from "@workbench/lib/asset-utils";
 import { runPluginCallback } from "@workbench/lib/plugins/runtime";
 import { saveMediaAsset } from "@workbench/services/asset-upload";
-import { getImagePreviewRevision, loadImagePreview, previewUrlFor, subscribeImagePreviews } from "@workbench/services/image-storage";
 import { useAssetStore, flushAssetWrites, type Asset } from "@workbench/stores/use-asset-store";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import { allAssetsFolderId, assetFolderId, assetFolderTreeCounts, defaultAssetFolder, folderChildren, folderPath } from "@workbench/lib/asset-folders";
@@ -134,7 +134,7 @@ function AssetCard({ asset, onInsert, onRemove }: { asset: Asset; onInsert: () =
     const [confirming, setConfirming] = useState(false);
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     return <div draggable onDragStart={(event) => writeCanvasAssetDrag(event.dataTransfer, { source: "mine", id: asset.id })} className="group relative aspect-square overflow-hidden rounded-xl border transition duration-200 hover:-translate-y-0.5 hover:shadow-lg" style={{ borderColor: theme.node.stroke, background: theme.node.panel }}>
-        <AssetCover asset={asset} />
+        <AssetCover asset={asset} compact />
         <div className="absolute inset-0 flex items-center justify-center gap-2.5 opacity-0 transition duration-200 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
             <button type="button" onClick={onInsert} className="grid size-8 place-items-center rounded-full bg-white/90 text-stone-700 shadow-sm backdrop-blur transition hover:bg-white hover:text-stone-900 dark:bg-black/60 dark:text-stone-100 dark:hover:bg-black/80" aria-label="插入画布"><Plus className="size-4" /></button>
             <Popover open={confirming} onOpenChange={setConfirming}>
@@ -151,15 +151,4 @@ function AssetCard({ asset, onInsert, onRemove }: { asset: Asset; onInsert: () =
             </Popover>
         </div>
     </div>;
-}
-
-function AssetCover({ asset }: { asset: Asset }) {
-    useSyncExternalStore(subscribeImagePreviews, getImagePreviewRevision);
-    const [failed, setFailed] = useState<string>();
-    const storageKey = asset.kind === "image" ? asset.data.storageKey : undefined;
-    useEffect(() => { if (asset.kind === "image") void loadImagePreview(storageKey); }, [asset.kind, storageKey]);
-    if (asset.kind === "text") return <div className="size-full overflow-hidden whitespace-pre-wrap break-words p-2.5 text-[11px] leading-snug opacity-80">{asset.data.content}</div>;
-    const Icon = asset.kind === "video" ? Video : asset.kind === "audio" ? Music2 : ImageIcon;
-    const preview = asset.coverUrl || previewUrlFor(storageKey);
-    return preview && preview !== failed ? <img src={preview} alt="" onError={() => setFailed(preview)} className="size-full object-cover transition duration-300 group-hover:scale-[1.04]" /> : <div className="grid size-full place-items-center"><Icon className="size-6 opacity-50" /></div>;
 }

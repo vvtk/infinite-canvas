@@ -1,3 +1,4 @@
+import { loadImagePreview } from "./image-storage";
 import { network } from "@workbench/services/network/runtime";
 import { storedAssetFromUrl } from "@workbench/lib/media-source";
 import { ModelExecutionError } from "@infinite-canvas/shared/model-http";
@@ -36,7 +37,18 @@ export async function mediaBlobMetadata(blob: Blob, signal?: AbortSignal): Promi
     return meta;
 }
 
-export async function createVideoPoster(blob: Blob, signal: AbortSignal) {
+const videoPreviews = new Map<string, Promise<string | undefined>>();
+
+export function loadVideoPreview(key: string) {
+    const pending = videoPreviews.get(key);
+    if (pending) return pending;
+    const task = loadImagePreview(key, async id => createVideoPoster(await readMediaBlob(id, undefined)))
+        .finally(() => videoPreviews.delete(key));
+    videoPreviews.set(key, task);
+    return task;
+}
+
+export async function createVideoPoster(blob: Blob, signal?: AbortSignal) {
     return (await readMediaInfo(blob, signal, "video")).poster;
 }
 

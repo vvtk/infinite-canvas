@@ -1,9 +1,10 @@
+import { AssetCover } from "@workbench/components/asset-cover";
 import { useMatch } from "react-router-dom";
 import { projectAssets } from "@workbench/services/projects/assets";
 import { ownerOf, useCreativeProjects } from "@workbench/stores/use-creative-project-store";
 import { assetKindLabels } from "@workbench/constant/labels";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { ChevronRight, Folder, Music2, Search, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ChevronRight, Folder, Search, X } from "lucide-react";
 import { toast } from "sonner";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { CanvasDialog } from "./canvas-dialog";
@@ -14,8 +15,7 @@ import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import type { CanvasAssetInput } from "@infinite-canvas/plugin-sdk";
 import { getPluginErrorMessage, PluginError } from "@infinite-canvas/shared/plugins";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
-import { getImagePreviewRevision, loadImagePreview, subscribeImagePreviews } from "@workbench/services/image-storage";
-import { assetCoverUrl, useAssetStore, type Asset } from "@workbench/stores/use-asset-store";
+import { useAssetStore, type Asset } from "@workbench/stores/use-asset-store";
 import { toCanvasAssetInput } from "@workbench/lib/asset-utils";
 import { allAssetsFolderId, assetFolderId, assetFolderTreeCounts, defaultAssetFolder, folderChildren, folderPath } from "@workbench/lib/asset-folders";
 
@@ -77,20 +77,14 @@ const PAGE_SIZE = 8;
 const kindOptions = ["all", "text", "image", "video", "audio"];
 
 function PickerCard({ asset, onPick }: { asset: Asset; onPick: PickAsset }) {
-    const [failed, setFailed] = useState<string>();
     const { title, kind } = asset;
-    const cover = assetCoverUrl(asset);
     return (
         <button
             type="button"
             className="group relative cursor-pointer overflow-hidden rounded-lg border border-stone-200 bg-white text-left transition hover:border-stone-400 hover:shadow-md dark:border-stone-700 dark:bg-stone-900 dark:hover:border-stone-500"
             onClick={() => void onPick(asset)}
         >
-            {cover && cover !== failed ? (
-                <img src={cover} alt={title} onError={() => setFailed(cover)} className="aspect-[4/3] w-full object-cover" />
-            ) : (
-                <div className="flex aspect-[4/3] items-center justify-center bg-stone-100 p-3 text-center text-xs leading-5 text-stone-500 dark:bg-stone-800 dark:text-stone-400">{kind === "audio" ? <Music2 aria-hidden className="size-6" /> : title}</div>
-            )}
+            <AssetCover asset={asset} />
             <div className="p-2.5">
                 <div className="flex items-center justify-between gap-2">
                     <span className="line-clamp-1 text-xs font-medium text-stone-800 dark:text-stone-200">{title}</span>
@@ -109,11 +103,9 @@ function MyAssetsTab({ onInsert, creativeProjectId }: { onInsert: PickAsset; cre
     const [global, setGlobal] = useState(false);
     const scoped = project && !global;
 
-    useSyncExternalStore(subscribeImagePreviews, getImagePreviewRevision);
     const library = useAssetStore((state) => state.assets);
     const folders = useAssetStore((state) => state.folders);
     const assets = useMemo(() => project && !global ? projectAssets(project, folders, library, members) : library, [project, global, folders, library, members]);
-    useEffect(() => { for (const asset of assets) if (asset.kind === "image") void loadImagePreview(asset.data.storageKey); }, [assets]);
     const [keyword, setKeyword] = useState("");
     const [kindFilter, setKindFilter] = useState("all");
     const [folder, setFolder] = useState<string>(allAssetsFolderId);

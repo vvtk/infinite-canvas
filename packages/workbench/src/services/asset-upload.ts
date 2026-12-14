@@ -64,10 +64,11 @@ async function saveLocalMediaAssetOnce(file: Blob, kind: MediaKind, details: Ass
     signal?.throwIfAborted();
     const existing = await findExistingLocalAsset(kind, file, sha256, signal);
     if (existing) return existing.id;
-    const meta = await localMediaData(file, kind, signal);
-    const storageKey = kind === "image" ? await saveImageBlob(file) : (await uploadMediaFile(file, kind, signal)).storageKey;
+    const { storageKey, width = 0, height = 0, mimeType, bytes } = kind === "image"
+        ? { ...await localMediaData(file, kind, signal), storageKey: await saveImageBlob(file) }
+        : await uploadMediaFile(file, kind, signal);
     signal?.throwIfAborted();
-    return useAssetStore.getState().addAsset({ coverUrl: "", ...details, kind, data: { ...meta, storageKey, sha256 } });
+    return useAssetStore.getState().addAsset({ coverUrl: "", ...details, kind, data: { width, height, mimeType, bytes, storageKey, sha256 } });
 }
 
 export async function saveMediaAsset(source: Blob | string | null, kind: MediaKind, details: AssetDetails, signal?: AbortSignal, target?: Asset): Promise<string> {
@@ -93,8 +94,8 @@ export async function saveMediaAsset(source: Blob | string | null, kind: MediaKi
     } else {
         const sha256 = await blobSha256(source);
         if (!target) return saveLocalMediaAsset(source, kind, details, signal, sha256);
-        const meta = await localMediaData(source, kind, signal);
-        data = { ...meta, storageKey: (await uploadMediaFile(source, kind, signal)).storageKey, sha256 };
+        const media = await uploadMediaFile(source, kind, signal);
+        data = { storageKey: media.storageKey, width: media.width ?? 0, height: media.height ?? 0, mimeType: media.mimeType, bytes: media.bytes, sha256 };
     }
     signal?.throwIfAborted();
     const store = useAssetStore.getState();

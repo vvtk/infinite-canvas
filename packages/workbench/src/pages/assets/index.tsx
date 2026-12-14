@@ -1,7 +1,9 @@
+import { readImageBlob } from "@workbench/services/image-storage";
+import { AssetCover } from "@workbench/components/asset-cover";
 import { useSearchParams } from "react-router-dom";
 import { assetKindLabels } from "@workbench/constant/labels";
 import { Check, Copy, Download, Folder, FolderPlus, ListChecks, LoaderCircle, MoreHorizontal, MoveRight, PencilLine, Search, Trash2, Upload, X } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { toast } from "sonner";
 import { saveAs } from "file-saver";
 import { Dialog, DropdownMenu } from "radix-ui";
@@ -17,8 +19,7 @@ import { useCopyText } from "@workbench/hooks/use-copy-text";
 import { MediaPlayer } from "@workbench/components/media-player";
 import { readMediaBlob } from "@workbench/services/file-storage";
 import { formatBytes } from "@workbench/lib/image-utils";
-import { getImagePreviewRevision, loadImagePreview, readImageBlob, subscribeImagePreviews } from "@workbench/services/image-storage";
-import { assetCoverUrl, flushAssetWrites, useAssetStore, type Asset, type AssetFolder, type AssetKind } from "@workbench/stores/use-asset-store";
+import { flushAssetWrites, useAssetStore, type Asset, type AssetFolder, type AssetKind } from "@workbench/stores/use-asset-store";
 import { exportAssets, importAssetPackage } from "./asset-transfer";
 import { StorageError } from "@infinite-canvas/shared/storage-data";
 import { saveMediaAsset } from "@workbench/services/asset-upload";
@@ -53,7 +54,6 @@ export default function AssetsPage() {
         downloads.current = controller;
         return () => { controller.abort(); if (downloads.current === controller) downloads.current = null; };
     }, []);
-    useEffect(() => { for (const asset of assets) if (asset.kind === "image") void loadImagePreview(asset.data.storageKey); }, [assets]);
     const [keyword, setKeyword] = useState("");
     const [kindFilter, setKindFilter] = useState<AssetKind | "all" | "folder">("all");
     const [sort, setSort] = useState<AssetSort>("newest");
@@ -511,9 +511,6 @@ function AssetCard({ asset, selecting, selected, onSelect, onOpen, menuItems, on
     menuItems: ContextMenuItem[];
     onContextMenu: (event: ReactMouseEvent<HTMLElement>) => void;
 }) {
-    useSyncExternalStore(subscribeImagePreviews, getImagePreviewRevision);
-    const [failedCover, setFailedCover] = useState<string>();
-    const cover = assetCoverUrl(asset);
     const activate = selecting ? onSelect : onOpen;
     const badge = selecting ? <button type="button" className={`asset-select-badge${selected ? " is-selected" : ""}`} aria-label={selected ? "取消选择" : "选择资产"} aria-pressed={selected}
         onClick={(event) => { event.stopPropagation(); onSelect(); }}>{selected && <Check aria-hidden className="size-3.5" />}</button> : null;
@@ -537,13 +534,7 @@ function AssetCard({ asset, selecting, selected, onSelect, onOpen, menuItems, on
             <button type="button" aria-label={asset.title} aria-pressed={selecting ? selected : undefined} className="asset-card-cover block cursor-pointer text-left" onClick={activate}>
                 {asset.kind === "text" ? (
                     <div className="flex aspect-[4/3] items-start overflow-hidden p-4 text-left text-sm leading-6 text-stone-700 dark:text-stone-300"><span className="line-clamp-6 whitespace-pre-wrap">{asset.data.content}</span></div>
-                ) : cover && cover !== failedCover ? (
-                    <img src={cover} alt={asset.title} onError={() => setFailedCover(cover)} className="aspect-[4/3] w-full object-cover" />
-                ) : (
-                    <div className="flex aspect-[4/3] items-center justify-center bg-stone-100 p-5 text-center text-sm leading-6 text-stone-600 dark:bg-stone-900 dark:text-stone-300">
-                        {asset.kind === "audio" ? "音频文件" : "暂无封面"}
-                    </div>
-                )}
+                ) : <AssetCover asset={asset} />}
             </button>
             <button type="button" className="block w-full text-left" onClick={activate}>
                 <div className="flex items-center gap-2 px-3 py-2.5">

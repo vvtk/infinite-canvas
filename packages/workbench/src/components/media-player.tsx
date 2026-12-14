@@ -4,7 +4,7 @@ import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { Play, X } from "lucide-react";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
-import { createVideoPoster, readMediaBlob } from "@workbench/services/file-storage";
+import { createVideoPoster, loadVideoPreview, readMediaBlob } from "@workbench/services/file-storage";
 import { getImagePreviewRevision, loadImagePreview, previewUrlFor, subscribeImagePreviews } from "@workbench/services/image-storage";
 import { network } from "@workbench/services/network/runtime";
 
@@ -34,6 +34,10 @@ export function MediaPlayer({ source, read, canvas, className }: { source: Sourc
     const remotePoster = kind === "video" && !storageKey && url ? network.url(url) : undefined;
     useEffect(() => {
         if (kind !== "video" || !storageKey || poster) return;
+        if (!read && !parentSignal) {
+            void loadVideoPreview(storageKey).catch(error => console.error("[media] poster", error));
+            return;
+        }
         const controller = new AbortController();
         const signal = parentSignal ? AbortSignal.any([parentSignal, controller.signal]) : controller.signal;
         void loadImagePreview(storageKey, async key => {

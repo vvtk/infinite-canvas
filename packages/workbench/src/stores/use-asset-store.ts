@@ -12,7 +12,6 @@ import { reportStorageError } from "@workbench/services/storage/status";
 import { StorageError } from "@infinite-canvas/shared/storage-data";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { assetLibraryKey, assetLibrarySchema, defaultAssetFolderId, type StoredAsset, type StoredAssetFolder } from "@infinite-canvas/shared/sync-records";
-import { previewUrlFor } from "@workbench/services/image-storage";
 
 export type Asset = StoredAsset;
 export type AssetKind = Asset["kind"];
@@ -35,12 +34,6 @@ type AssetStore = {
     removeFolder: (id: string) => void;
     replaceAssets: (assets: Asset[], synced?: boolean) => Promise<void>;
 };
-
-// 图片使用用户封面或已有缓存预览，其他素材保留其封面。
-export function assetCoverUrl(asset: Asset) {
-    if (asset.kind === "text") return undefined;
-    return asset.kind === "image" ? asset.coverUrl || previewUrlFor(asset.data.storageKey) : asset.coverUrl;
-}
 
 let lastLocalAssets: Asset[] = [];
 let lastLocalFolders: AssetFolder[] = [];
