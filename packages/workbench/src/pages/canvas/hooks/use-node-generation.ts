@@ -23,7 +23,7 @@ import { builtinPlugin } from "@workbench/lib/plugins/registry";
 import { emitPluginEvent } from "@workbench/lib/plugins/runtime";
 import { getNodeDefinition, getNodeSpec, readNodeResource } from "@workbench/lib/canvas/node-registry";
 import { failImageResult, hasSavedImageResult, imageResultSlots, mergeImageResults, writeMediaResult } from "@workbench/lib/canvas/node-media-results";
-import { registerCanvasNodeAsset } from "@workbench/lib/canvas/register-canvas-asset";
+import { archiveImagePack, registerCanvasNodeAsset } from "@workbench/lib/canvas/register-canvas-asset";
 import { layerSplitPrompt } from "@workbench/lib/canvas/image-pack";
 import { useCanvasTasks } from "../use-canvas-tasks";
 import { models } from "@workbench/services/api/models/runtime";
@@ -1004,6 +1004,13 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
 
     const saveNodeAsset = useCallback(
         async (node: CanvasNodeData, context: CommandContext, slotId?: string) => {
+            const images = node.metadata?.images;
+            const image = images?.find(item => item.id === (slotId ?? node.metadata?.primaryImageId)) ?? (!slotId ? images?.[0] : undefined);
+            if (image?.pack) {
+                if (await archiveImagePack(session.projectId, node, image)) toast.success("图片包已存入我的资产", workbenchMessageOptions.success);
+                else if (image.pack.images.some(file => file.status !== "success")) throw new PluginError("PLUGIN_IMAGE_PACK_INCOMPLETE");
+                return;
+            }
             const resource = readNodeResource(node, "execute", context.scope, slotId);
             if (resource?.kind === "text") {
                 const content = resource.text;
@@ -1045,7 +1052,7 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
             });
             toast.success("已加入我的资产", workbenchMessageOptions.success);
         },
-        [addAsset],
+        [addAsset, session],
     );
 
     const handlers = useRef({ handleGenerateNode, handleRetryNode, generateImageFromTextNode, saveNodeAsset, stopGenerationByRunningId, pollVideoNodeTask, effectiveConfig, applyImageResults });

@@ -5,7 +5,7 @@ import { readImageBlob } from "@workbench/services/image-storage";
 import { createZip } from "@workbench/lib/zip";
 import { imageExtension } from "./canvas-generation-helpers";
 
-type ImageResult = NonNullable<NonNullable<ReadonlyCanvasNode["metadata"]>["images"]>[number];
+export type ImageResult = NonNullable<NonNullable<ReadonlyCanvasNode["metadata"]>["images"]>[number];
 type ImagePack = NonNullable<ImageResult["pack"]>;
 export const layerSplitPrompt = "Unstack this image. Put each visual element on its own transparent layer, positioned exactly where it appears in the original.";
 
@@ -18,6 +18,16 @@ export function imagePackLayerCount(pack: ImagePack | undefined) {
     return pack?.editor?.layers.length ?? pack?.images.length ?? 0;
 }
 
+export async function readLayerInput(pack: ImagePack, width: number, height: number, name: string, signal: AbortSignal) {
+    const read = async (file: ImagePack["images"][number]) => ({ id: file.id, source: await readImageBlob(file.storageKey, file.content, { signal }) });
+    const [files, editorFiles] = await Promise.all([Promise.all(pack.images.map(read)), Promise.all((pack.editorFiles ?? []).map(read))]);
+    const svg = files.find(file => file.source.type === "image/svg+xml");
+    return {
+        name, width, height, files, editorFiles, svg: svg ? await svg.source.text() : undefined,
+        state: pack.editor && layerEditorStateSchema.parse(pack.editor), original: pack.original && layerEditorStateSchema.parse(pack.original),
+    };
+}
+
 export async function createImagePackZip(pack: ImagePack, signal: AbortSignal, name = "图片包") {
     signal.throwIfAborted();
     if (pack.images.some((image) => image.status !== "success" || !(image.storageKey || image.content))) throw new PluginError("PLUGIN_IMAGE_PACK_INCOMPLETE");
@@ -25,10 +35,8 @@ export async function createImagePackZip(pack: ImagePack, signal: AbortSignal, n
     try {
         if (pack.editor) {
             const { prepareLayerDocument, exportLayersZip } = await import("@workbench/components/canvas/layer-editor/document");
-            const read = async (image: ImagePack["images"][number]) => ({ id: image.id, source: await readImageBlob(image.storageKey, image.content, { signal }) });
-            const [files, editorFiles] = await Promise.all([Promise.all(pack.images.map(read)), Promise.all((pack.editorFiles ?? []).map(read))]);
-            const state = layerEditorStateSchema.parse(pack.editor), svg = files.find(file => file.source.type === "image/svg+xml");
-            const prepared = await prepareLayerDocument({ name, width: state.width, height: state.height, files, editorFiles, state, svg: svg ? await svg.source.text() : undefined }, signal);
+            const input = await readLayerInput(pack, pack.editor.width, pack.editor.height, name, signal);
+            const prepared = await prepareLayerDocument(input, signal);
             signal.throwIfAborted();
             const zip = await exportLayersZip(prepared.document, prepared.assets, name);
             signal.throwIfAborted();

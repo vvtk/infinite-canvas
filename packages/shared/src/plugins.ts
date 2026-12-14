@@ -122,6 +122,7 @@ export const pluginErrorMessages = {
     PLUGIN_PROJECT_CHANGED: "画布已切换，当前操作已取消。",
     PLUGIN_AGENT_TOOLS_UNSUPPORTED: "当前模型或调用方式不支持工具调用，请在渠道设置中选择支持工具调用的文本调用方式。",
     PLUGIN_OPERATION_FAILED: "插件操作未完成，请重试或联系插件作者。",
+    PLUGIN_PSD_INVALID: "无法还原 PSD 图层，请检查文件或另存为兼容模式的 RGB PSD。原件仍可下载。",
     PLUGIN_IMAGE_PACK_INCOMPLETE: "图片包尚未保存完整，暂时无法下载压缩包。请等待保存完成或重试失败的结果。",
     PLUGIN_IMAGE_PACK_READ_FAILED: "无法读取图片包中的原图，本次未导出压缩包。请检查存储后重试。",
     PLUGIN_DEVELOPMENT_ONLY: "请在开发模式中加载本地插件。",

@@ -7,6 +7,7 @@ import { NODE_DEFAULT_SIZE } from "@infinite-canvas/shared/canvas/schema/node-sp
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { executeCommand } from "@workbench/lib/plugins/commands";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
+import { readMediaBlob } from "@workbench/services/file-storage";
 import { getNodeDefinition } from "./node-registry";
 import { createCanvasNode, getCanvasNodeCreationSpec } from "./canvas-node-factory";
 import type { CanvasSession } from "./canvas-session";
@@ -39,7 +40,13 @@ export function registerCanvasAssetInsert(session: CanvasSession) {
                 });
                 node.title = asset.title;
             } else if (asset.kind === "psd") {
-                throw new PluginError("PLUGIN_INACTIVE");
+                const { restorePsd } = await import("./psd-asset");
+                const file = await readMediaBlob(asset.storageKey, undefined, { signal });
+                const image = await restorePsd(file, signal).catch(cause => { throw new PluginError("PLUGIN_PSD_INVALID", { cause }); });
+                const { storageKey, content, naturalWidth, naturalHeight, bytes, mimeType } = image;
+                node = createCanvasNode(CanvasNodeType.Image, position, { storageKey, content, naturalWidth, naturalHeight, bytes, mimeType,
+                    status: "success", primaryImageId: image.id, images: [image] });
+                node.title = asset.title;
             } else {
                 const imageSpec = asset.kind === "image" ? getCanvasNodeCreationSpec(CanvasNodeType.Image) : undefined;
                 const size = imageSpec ?? NODE_DEFAULT_SIZE[asset.kind === "audio" ? CanvasNodeType.Audio : CanvasNodeType.Video];

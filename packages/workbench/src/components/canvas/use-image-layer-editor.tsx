@@ -8,7 +8,8 @@ import { PluginError, getPluginErrorMessage } from "@infinite-canvas/shared/plug
 import { bindHostActions, hostActions } from "@workbench/lib/canvas/host-actions";
 import { executeCommand } from "@workbench/lib/plugins/commands";
 import { canvasBinding } from "@workbench/lib/plugins/runtime";
-import { getImagePack, layerSplitPrompt } from "@workbench/lib/canvas/image-pack";
+import { archiveImagePack } from "@workbench/lib/canvas/register-canvas-asset";
+import { getImagePack, layerSplitPrompt, readLayerInput } from "@workbench/lib/canvas/image-pack";
 import { readNodeResource } from "@workbench/lib/canvas/node-registry";
 import { prepareImage } from "@workbench/lib/canvas/canvas-session-media";
 import { getCanvasNodeCreationSpec, imageMetadata } from "@workbench/lib/canvas/canvas-node-factory";
@@ -49,17 +50,9 @@ export function useImageLayerEditor(session: CanvasSession) {
         if (pack.images.some(file => file.status !== "success")) return;
         record.loadingFiles = true; record.slotId = image.id; record.signature = packSignature(image);
         try {
-            const read = async (file: CanvasImageFile) => ({ id: file.id, source: await readImageBlob(file.storageKey, file.content, { signal: record.controller.signal }) });
-            const [files, editorFiles] = await Promise.all([
-                Promise.all(pack.images.map(async (file, index) => ({ ...await read(file), name: index ? `图层 ${index}` : "背景" }))),
-                Promise.all((pack.editorFiles ?? []).map(read)),
-            ]);
+            const input = await readLayerInput(pack, image.naturalWidth, image.naturalHeight, node.title || "生成图片包", record.controller.signal);
             slot(record);
-            const svg = files.find(file => file.source.type === "image/svg+xml");
-            record.input = {
-                name: node.title || "生成图片包", width: image.naturalWidth, height: image.naturalHeight,
-                files, editorFiles, svg: svg ? await svg.source.text() : undefined, state: pack.editor ? structuredClone(pack.editor) : undefined,
-            };
+            record.input = input;
             record.error = undefined; update(record);
         } catch (error) {
             if (!record.controller.signal.aborted) { record.error = error instanceof Error ? error.message : "图片包读取失败"; update(record); }
@@ -185,6 +178,7 @@ export function useImageLayerEditor(session: CanvasSession) {
             }) }), { source: { kind: "ui" }, history: false });
             throw error;
         }
+        if (!session.tutorial) await archiveImagePack(session.projectId, node, updated);
     };
     const importLayers = async (record: Record, images: LayerEditorImage[]) => {
         slot(record);

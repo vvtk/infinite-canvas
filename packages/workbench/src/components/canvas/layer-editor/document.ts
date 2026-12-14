@@ -3,7 +3,7 @@ import { createZip } from "@workbench/lib/zip";
 import type { CanvasImageLayer, CanvasImageLayerText, CanvasLayerEditorState } from "@infinite-canvas/shared/canvas/schema/canvas";
 
 export type LayerFile = { id: string; name?: string; source: Blob | string };
-export type LayerEditorInput = { name: string; width: number; height: number; files?: LayerFile[]; editorFiles?: LayerFile[]; svg?: string; state?: LayerDocument };
+export type LayerEditorInput = { name: string; width: number; height: number; files?: LayerFile[]; editorFiles?: LayerFile[]; svg?: string; state?: LayerDocument; original?: LayerDocument };
 export type LayerText = CanvasImageLayerText;
 export type Layer = CanvasImageLayer;
 /** 图层按从后到前排列；文件由调用方持有，编辑状态不保存临时 URL。 */
@@ -125,14 +125,15 @@ export async function prepareLayerDocument(input: LayerEditorInput, signal: Abor
     if (!(input.width > 0 && input.height > 0 && Number.isFinite(input.width) && Number.isFinite(input.height))) throw new Error("画面尺寸无效");
     const assets: LayerAssets = new Map();
     if (input.state) {
-        const original = await prepareLayerDocument({ ...input, state: undefined }, signal);
+        const original = input.original ? { document: input.original, assets: new Map<string, LayerBitmap>() }
+            : await prepareLayerDocument({ ...input, state: undefined }, signal);
         for (const [key, bitmap] of original.assets) assets.set(key, bitmap);
         const restored = structuredClone(input.state);
-        for (const layer of restored.layers) {
+        for (const layer of [...restored.layers, ...input.original?.layers ?? []]) {
             if (layer.svg) { layer.svg = serialize(cleanSvg(layer.svg)); layer.texts = readTexts(layer.svg); }
             const source = layer.svg ? svgUrl(layer.svg) : [...input.files ?? [], ...input.editorFiles ?? []].find(file => file.id === layer.sourceId)?.source;
             if (!source) throw new Error(`图层「${layer.name}」的文件已丢失`);
-            assets.set(layerKey(layer), await loadBitmap(source, signal));
+            if (!assets.has(layerKey(layer))) assets.set(layerKey(layer), await loadBitmap(source, signal));
         }
         return { document: restored, original: original.document, assets };
     }
@@ -212,7 +213,7 @@ export function paintLayers(canvas: HTMLCanvasElement, doc: LayerDocument, asset
     context.globalAlpha = 1;
 }
 
-function canvasBlob(canvas: HTMLCanvasElement) {
+export function canvasBlob(canvas: HTMLCanvasElement) {
     return new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("无法导出图片")), "image/png"));
 }
 
@@ -280,9 +281,8 @@ export async function exportLayerDocument(doc: LayerDocument, assets: LayerAsset
     return { document: structuredClone(doc), composite: await canvasBlob(canvas), svg: doc.layers.some(layer => layer.svg) ? exportLayerSvg(doc, assets) : undefined };
 }
 
-export async function exportLayersPsd(doc: LayerDocument, assets: LayerAssets) {
+export async function exportLayersPsd(doc: LayerDocument, assets: LayerAssets, canvas = document.createElement("canvas")) {
     const { writePsd } = await import("ag-psd");
-    const canvas = document.createElement("canvas");
     paintLayers(canvas, doc, assets);
     const children = doc.layers.map(layer => {
         // 保留画面外的像素，透明度交给 PSD 图层属性，避免重复叠加。

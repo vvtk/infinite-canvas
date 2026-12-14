@@ -10,8 +10,8 @@ import { loadProjects, ownerOf } from "@workbench/stores/use-creative-project-st
 import { commitFileArchive, useAssetStore, type Asset } from "@workbench/stores/use-asset-store";
 
 type FileAsset = Extract<Asset, { kind: "cad" | "sketchup" | "psd" }>;
-type Version = { title: string; kind: FileAsset["kind"]; data: FileAsset["data"] };
-const saving = new Map<string, Promise<void>>();
+type Version = { fingerprint?: string; title: string; kind: FileAsset["kind"]; data: FileAsset["data"] };
+const saving = new Map<string, Promise<boolean>>();
 
 /** 同槽位排队，保证较早开始的编码不会最后覆盖新版本。 */
 export function archiveFile(canvasId: string, nodeId: string, slotId: string, prepare: (previous?: FileAsset) => Promise<Version | undefined>) {
@@ -23,20 +23,22 @@ export function archiveFile(canvasId: string, nodeId: string, slotId: string, pr
             (a.kind === "psd" || a.kind === "cad" || a.kind === "sketchup") && a.metadata?.archiveId === archiveId);
         const previous = find();
         const version = await prepare(previous);
-        if (!version) return;
+        if (!version) return true;
         const current = find();
-        if (previous && !current) return;
+        if (previous && !current) return false;
         const now = new Date().toISOString();
         const next = assetSchema.parse({
             id: nanoid(), createdAt: now, source: "画布", folderId: project?.defaultFolder ?? defaultAssetFolderId,
             ...current, ...version, title: current?.title ?? version.title, updatedAt: now, coverUrl: "",
-            metadata: { ...current?.metadata, archiveId, nodeId, source: "canvas" },
+            metadata: { ...current?.metadata, archiveId, nodeId, source: "canvas", fingerprint: version.fingerprint },
         });
         await commitFileArchive(next, current);
         if (project) await linkExisting(project, next.id);
+        return true;
     }).catch(error => {
         console.error("[assets] archive", error);
         toast.error("画布内容已保留，文件归档失败，请重新保存。", workbenchMessageOptions.error);
+        return false;
     }).finally(() => { if (saving.get(archiveId) === task) saving.delete(archiveId); });
     saving.set(archiveId, task);
     return task;

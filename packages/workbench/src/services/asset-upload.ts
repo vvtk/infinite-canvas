@@ -1,3 +1,5 @@
+import { toast } from "sonner";
+import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { blobSha256 } from "@infinite-canvas/shared/utils/sha256";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { flushAssetWrites, findMediaAssetBySha256, useAssetStore, type Asset } from "@workbench/stores/use-asset-store";
@@ -124,8 +126,17 @@ export async function uploadAssetFile(file: File, details: AssetDetails, signal:
     if (existing) return existing.id;
     const { storageKey, bytes, mimeType } = await uploadMediaFile(file, kind, signal);
     signal.throwIfAborted();
+    let preview: { width: number; height: number; coverKey?: string } = { width: 0, height: 0 };
+    if (kind === "psd") {
+        try { preview = await (await import("@workbench/lib/canvas/psd-asset")).psdCover(file, signal); }
+        catch {
+            signal.throwIfAborted();
+            toast.warning("无法解析 PSD 预览，仅保存原件。", workbenchMessageOptions.warning);
+        }
+    }
+    signal.throwIfAborted();
     const id = useAssetStore.getState().addAsset({ coverUrl: "", ...details, kind,
-        data: { storageKey, bytes, mimeType, sha256, width: 0, height: 0, format: format! as "dxf" | "skp" | "glb" | "psd" } });
+        data: { storageKey, bytes, mimeType, sha256, ...preview, format: format! as "dxf" | "skp" | "glb" | "psd" } });
     await flushAssetWrites();
     return id;
 }
