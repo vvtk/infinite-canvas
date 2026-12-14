@@ -7,7 +7,7 @@ import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { readMediaBlob } from "@workbench/services/file-storage";
 import { linkExisting } from "@workbench/services/projects/assets";
 import { loadProjects, ownerOf } from "@workbench/stores/use-creative-project-store";
-import { commitFileArchive, useAssetStore, type Asset } from "@workbench/stores/use-asset-store";
+import { commitFileArchive, useAssetStore, waitForAssetLibrary, type Asset } from "@workbench/stores/use-asset-store";
 
 type FileAsset = Extract<Asset, { kind: "cad" | "sketchup" | "psd" }>;
 type Version = { fingerprint?: string; title: string; kind: FileAsset["kind"]; data: FileAsset["data"] };
@@ -17,7 +17,8 @@ const saving = new Map<string, Promise<boolean>>();
 export function archiveFile(canvasId: string, nodeId: string, slotId: string, prepare: (previous?: FileAsset) => Promise<Version | undefined>) {
     const archiveId = JSON.stringify([canvasId, nodeId, slotId]);
     const task = (saving.get(archiveId) ?? Promise.resolve()).then(async () => {
-        await loadProjects();
+        await Promise.all([loadProjects(), waitForAssetLibrary()]);
+        if (!useAssetStore.getState().hydrated) throw new Error("无法读取资产库");
         const project = ownerOf(`canvas:${canvasId}`);
         const find = () => useAssetStore.getState().assets.find((a): a is FileAsset =>
             (a.kind === "psd" || a.kind === "cad" || a.kind === "sketchup") && a.metadata?.archiveId === archiveId);

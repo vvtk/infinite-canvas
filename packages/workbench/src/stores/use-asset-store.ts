@@ -104,18 +104,20 @@ export function registerMediaAsset(input: MediaAssetInput): Promise<string | nul
     return task;
 }
 
-async function registerMediaAssetOnce(input: MediaAssetInput): Promise<string | null> {
-    if (!useAssetStore.getState().hydrated) {
-        await new Promise<void>((resolve) => {
-            if (useAssetStore.getState().hydrated || useAssetStore.getState().loadError) { resolve(); return; }
-            const unsubscribe = useAssetStore.subscribe((state) => {
-                if (!state.hydrated && !state.loadError) return;
-                unsubscribe();
-                resolve();
-            });
-            if (useAssetStore.getState().hydrated || useAssetStore.getState().loadError) { unsubscribe(); resolve(); }
+export async function waitForAssetLibrary() {
+    const { hydrated, loadError } = useAssetStore.getState();
+    if (hydrated || loadError) return;
+    await new Promise<void>(resolve => {
+        const unsubscribe = useAssetStore.subscribe(state => {
+            if (!state.hydrated && !state.loadError) return;
+            unsubscribe();
+            resolve();
         });
-    }
+    });
+}
+
+async function registerMediaAssetOnce(input: MediaAssetInput): Promise<string | null> {
+    await waitForAssetLibrary();
     if (!useAssetStore.getState().hydrated) return null;
     const existing = findMediaAsset(input);
     if (existing) return existing.id;
