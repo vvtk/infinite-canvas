@@ -1,0 +1,75 @@
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { ChevronRight, Folder, MessageSquare, Settings2 } from "lucide-react";
+import type { CreativeProject } from "@infinite-canvas/shared/creative-project";
+import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
+import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
+import { ImageThumbnail } from "@workbench/components/image-thumbnail";
+import { ProjectDialog, ProjectMenu } from "@workbench/components/layout/creative-projects";
+import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
+import { useAgentChatStore } from "@workbench/stores/use-agent-chat-store";
+import { useCreateSessionStore } from "@workbench/stores/use-create-session-store";
+import { useCreativeProjects } from "@workbench/stores/use-creative-project-store";
+import { useAssetStore } from "@workbench/stores/use-asset-store";
+import { projectAssets } from "@workbench/services/projects/assets";
+
+const tabs = { overview: "概览", canvases: "画布", conversations: "对话", assets: "资产", memory: "项目记忆" };
+export function ProjectWorkspace({ project }: { project: CreativeProject }) {
+    const [params] = useSearchParams();
+    const tab = params.get("tab") || "overview";
+    const overview = tab === "overview";
+    const [settings, setSettings] = useState(false);
+    const [query, setQuery] = useState("");
+    const { id } = project;
+    const members = useCreativeProjects(s => s.members);
+    const canvases = useCanvasStore(s => s.projects);
+    const sessions = useCreateSessionStore(s => s.sessions);
+    const threads = useAgentChatStore(s => s.threads);
+    const folders = useAssetStore(s => s.folders);
+    const assets = useAssetStore(s => s.assets);
+    useEffect(() => { void useCreateSessionStore.getState().load(); }, []);
+    useEffect(() => setQuery(""), [tab]);
+    const matches = (title: string) => title.toLowerCase().includes(query.trim().toLowerCase());
+    const boards = canvases.filter(c => members[`canvas:${c.id}`]?.creativeProjectId === id);
+    const names = new Map(boards.map(c => [c.id, c.title]));
+    const conversations = [
+        ...sessions.filter(s => members[`session:${s.id}`]?.creativeProjectId === id).map(s => ({ ...s, source: "创作", to: `/create?session=${encodeURIComponent(s.id)}` })),
+        ...threads.filter(t => names.has(t.projectId)).map(t => ({ title: t.title, updatedAt: Date.parse(t.updatedAt), source: `画布助手 · ${names.get(t.projectId)}`, to: `/canvas/${t.projectId}?thread=${encodeURIComponent(t.id)}` })),
+    ].sort((a, b) => b.updatedAt - a.updatedAt);
+    const roots = [project.defaultFolder, ...project.folders];
+    const visibleAssets = useMemo(() => projectAssets(project, folders, assets, members), [project, folders, assets, members]);
+    function section(key: keyof typeof tabs, content: ReactNode) {
+        if (!overview && tab !== key) return null;
+        return <section className="space-y-3">
+            <div className="flex items-center justify-between"><h2 className="font-medium">{key === "conversations" && overview ? "最近对话" : key === "assets" ? "资产文件夹" : tabs[key]}</h2>
+                {overview && <Link to={`?tab=${key}`} className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">查看全部<ChevronRight className="size-3" /></Link>}
+            </div>{content}
+        </section>;
+    }
+    const empty = <p className="py-3 text-sm text-muted-foreground">{query ? "无匹配结果" : "暂无内容"}</p>;
+    const displayBoards = boards.filter(c => matches(c.title));
+    const rows = conversations.filter(c => matches(c.title + c.source));
+    return <>
+        <header className="space-y-3">
+            <div className="flex items-center gap-2"><h1 className="mr-auto truncate text-2xl font-semibold">{project.name}</h1>
+                <Button variant="ghost" onClick={() => setSettings(true)}><Settings2 />项目设置</Button><ProjectMenu project={project} /></div>
+            {project.description && <p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">{project.description}</p>}
+            <p className="text-sm text-muted-foreground">{boards.length} 个画布　{conversations.length} 条对话　{visibleAssets.length} 个资产</p>
+        </header>
+        {settings && <ProjectDialog project={project} close={() => setSettings(false)} />}
+        <nav className="flex gap-5 overflow-x-auto border-b text-sm">{Object.entries(tabs).map(([key, label]) => <Link key={key} to={`?tab=${key}`} aria-current={tab === key ? "page" : undefined} className="shrink-0 border-b-2 border-transparent pb-3 text-muted-foreground hover:text-foreground aria-[current]:border-foreground aria-[current]:text-foreground">{label}</Link>)}</nav>
+        {!overview && <Input placeholder="搜索当前分类" aria-label="搜索当前分类" className="max-w-sm" value={query} onChange={e => setQuery(e.target.value)} />}
+        {section("canvases", displayBoards.length ? <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">{displayBoards.map(board => {
+            const key = board.nodes.find(n => n.metadata?.storageKey && n.type === "image")?.metadata?.storageKey;
+            return <Link key={board.id} to={`/canvas/${board.id}`} className="group min-w-0 space-y-1">
+                <ImageThumbnail className="mb-2 aspect-[16/10] rounded-xl bg-muted transition group-hover:opacity-80" storageKey={key} alt={board.title} />
+                <p className="truncate text-sm font-medium">{board.title}</p><p className="text-xs text-muted-foreground">{new Date(board.updatedAt).toLocaleString()}</p>
+            </Link>;
+        })}</div> : empty)}
+        {section("assets", <div className="flex flex-wrap gap-3">{folders.filter(f => roots.includes(f.id) && matches(f.name)).map(f => <Link key={f.id} to={`/assets?folder=${encodeURIComponent(f.id)}`} className="flex max-w-full items-center gap-2 rounded-lg bg-muted/60 px-4 py-3 text-sm hover:bg-muted"><Folder className="size-4 shrink-0" /><span className="truncate">{f.name}</span>{f.id === project.defaultFolder && <span className="text-xs text-muted-foreground">默认</span>}</Link>)}</div>)}
+        {section("conversations", rows.length ? <div>{rows.map(row => <Link key={row.to} to={row.to} className="flex items-center gap-3 rounded-lg px-2 py-3 text-sm hover:bg-muted">
+            <MessageSquare className="size-4 shrink-0 text-muted-foreground" /><span className="flex-1 truncate">{row.title || "新对话"}</span><span className="max-w-[42%] truncate text-xs text-muted-foreground">{row.source}</span><time className="hidden text-xs text-muted-foreground sm:block">{new Date(row.updatedAt).toLocaleString()}</time>
+        </Link>)}</div> : empty)}
+        {section("memory", empty)}
+    </>;
+}

@@ -1,3 +1,4 @@
+import { ProjectWorkspace } from "./workspace";
 import { useState } from "react";
 import { Folder, Plus } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
@@ -15,7 +16,7 @@ export default function ProjectsPage() {
     const project = projects.find(p => p.id === id);
     const visible = projects.filter(p => p.archived === archived && p.name.toLowerCase().includes(query.trim().toLowerCase()));
     return <main className="h-full overflow-auto"><div className="mx-auto max-w-6xl space-y-7 px-5 py-9 sm:px-10">
-        {error ? <Button onClick={() => void loadProjects().catch(() => {})}>读取失败，重试</Button> : !ready ? "加载中…" : id ? project ? <div className="flex items-center gap-2"><h1 className="text-2xl font-semibold">{project.name}</h1><ProjectMenu project={project} /></div> : <Link to="/projects">项目不存在，返回全部项目</Link> : <>
+        {error ? <Button onClick={() => void loadProjects().catch(() => {})}>读取失败，重试</Button> : !ready ? "加载中…" : id ? project ? <ProjectWorkspace key={project.id} project={project} /> : <Link to="/projects">项目不存在，返回全部项目</Link> : <>
             <div className="flex items-center justify-between"><h1 className="text-2xl font-semibold">我的项目</h1><Button onClick={() => setCreate(true)}><Plus />新建项目</Button></div>
             <div className="flex flex-wrap items-center gap-2">
                 {[false, true].map(value => <Button key={String(value)} variant={archived === value ? "secondary" : "ghost"} onClick={() => setArchived(value)}>{value ? "已归档" : "全部项目"}</Button>)}

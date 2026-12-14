@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { motion } from "motion/react";
-import { useMatch } from "react-router-dom";
+import { useMatch, useSearchParams } from "react-router-dom";
 
 import { AgentPanelAction, AgentPanelTabs, AgentResizeHandle } from "@infinite-canvas/plugin-sdk/ui/agent-panel";
 import { History, MessageSquare, PanelRightClose, Plug, Plus } from "lucide-react";
@@ -30,6 +30,20 @@ export function AgentPanel() {
     useEffect(() => {
         if (useAgentStore.getState().panelOpen) useAgentStore.getState().closePanel();
     }, [projectId]);
+    const [params, setParams] = useSearchParams();
+    useEffect(() => {
+        const thread = params.get("thread");
+        if (!projectId || !thread || !historyReady || busy) return;
+        const history = useAgentChatStore.getState();
+        if (history.threads.some(t => t.projectId === projectId && t.id === thread)) {
+            history.selectThread(projectId, thread);
+            setAgentState({ activeTab: "chat" });
+            useAgentStore.getState().openPanel();
+        }
+        const next = new URLSearchParams(params);
+        next.delete("thread");
+        setParams(next, { replace: true });
+    }, [projectId, params, setParams, historyReady, busy, setAgentState]);
     if (!projectId) return null;
     return (
         <motion.div

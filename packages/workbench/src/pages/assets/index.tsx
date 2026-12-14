@@ -1,3 +1,4 @@
+import { useSearchParams } from "react-router-dom";
 import { assetKindLabels } from "@workbench/constant/labels";
 import { Check, Copy, Download, Folder, FolderPlus, ListChecks, LoaderCircle, MoreHorizontal, MoveRight, PencilLine, Search, Trash2, Upload, X } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent } from "react";
@@ -56,7 +57,9 @@ export default function AssetsPage() {
     const [keyword, setKeyword] = useState("");
     const [kindFilter, setKindFilter] = useState<AssetKind | "all" | "folder">("all");
     const [sort, setSort] = useState<AssetSort>("newest");
-    const [currentFolder, setCurrentFolder] = useState<string>(allAssetsFolderId);
+    const [params] = useSearchParams();
+    const foldersReady = useAssetStore(s => s.hydrated);
+    const [currentFolder, setCurrentFolder] = useState<string>(() => params.get("folder") || allAssetsFolderId);
     const [visibleCount, setVisibleCount] = useState(assetPageSize);
     const loadMoreRef = useRef<HTMLDivElement>(null);
     const [editor, setEditor] = useState<{ asset: Asset; trigger: HTMLElement | null } | null>(null);
@@ -80,8 +83,8 @@ export default function AssetsPage() {
     const breadcrumb = useMemo(() => currentFolder === allAssetsFolderId ? [] : folderPath(folders, currentFolder), [folders, currentFolder]);
 
     useEffect(() => {
-        if (currentFolder !== allAssetsFolderId && !breadcrumb.length) setCurrentFolder(allAssetsFolderId);
-    }, [breadcrumb.length, currentFolder]);
+        if (foldersReady && currentFolder !== allAssetsFolderId && !breadcrumb.length) setCurrentFolder(allAssetsFolderId);
+    }, [breadcrumb.length, currentFolder, foldersReady]);
 
     const visibleFolders = useMemo(() => {
         if (currentFolder !== allAssetsFolderId && kindFilter !== "all" && kindFilter !== "folder") return [];
