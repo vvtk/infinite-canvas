@@ -34,7 +34,6 @@ import { InfiniteCanvas } from "@workbench/components/canvas/infinite-canvas";
 import { Minimap } from "@workbench/components/canvas/canvas-mini-map";
 import { CanvasNode } from "@workbench/components/canvas/canvas-node";
 import { CanvasToolbar } from "@workbench/components/canvas/canvas-toolbar";
-import { AssetPickerModal } from "@workbench/components/canvas/asset-picker-modal";
 import { CanvasSidePanel } from "@workbench/components/canvas/canvas-side-panel";
 import { CanvasHoverPreview } from "@workbench/components/canvas/canvas-hover-preview";
 import { CanvasChrome } from "@workbench/components/canvas/canvas-chrome";
@@ -43,7 +42,7 @@ import { useCanvasProjectActions } from "@workbench/hooks/use-canvas-project-act
 import { restoreWebImageWrites } from "@workbench/lib/canvas/web-image-writes";
 import { CanvasSession, type CanvasSessionSnapshot } from "@workbench/lib/canvas/canvas-session";
 import { nodeOpenPanel, canvasApply, canvasUndo, canvasRedo, canvasSelect, canvasViewport, canvasFocusNode, canvasDeleteNodes, canvasGroupNodes, canvasUngroupNodes, commands, nodePreviewImage, canvasImportMedia, canvasInsertAsset } from "@infinite-canvas/plugin-sdk/builtin";
-import type { CanvasAssetInput, CommandContext, PluginCommand } from "@infinite-canvas/plugin-sdk";
+import type { CommandContext, PluginCommand } from "@infinite-canvas/plugin-sdk";
 import { executeCommand } from "@workbench/lib/plugins/commands";
 import { registerChangedCanvasAssets } from "@workbench/lib/canvas/register-canvas-asset";
 import { builtinPlugin, pluginRegistry, workspaceBinding } from "@workbench/lib/plugins/registry";
@@ -245,7 +244,6 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
     const { view, hoverNodeId, canvasTool, isMiniMapOpen } = useCanvasView(session, containerRef, setContextMenu);
     useLayoutEffect(() => view ? registerCanvasViewCommands(session, view) : undefined, [session, view]);
     const [nodeCreatePosition, setNodeCreatePosition] = useState<Position | null>(null);
-    const [assetPickerOpen, setAssetPickerOpen] = useState(false);
     const [imageSettingsOwner, setImageSettingsOwner] = useState<AbortSignal | null>(null);
     const nodeImageSettingsOpen = imageSettingsOwner !== null && !imageSettingsOwner.aborted;
     const videoTool = useCanvasVideoToolStore(state => state.tool);
@@ -1142,10 +1140,6 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
         [commandOptions, screenToCanvas, session],
     );
 
-    const handleAssetInsert = useCallback(async (asset: CanvasAssetInput, signal: AbortSignal) => {
-        await executeCommand(canvasInsertAsset, { asset, position: getCanvasCenter!() }, { ...commandOptions, signal });
-    }, [commandOptions, getCanvasCenter]);
-
     // Memoize every callback and render function passed to CanvasNode.
     // CanvasNode uses React.memo, but new prop references would invalidate it on every render and rerender every node
     // during click, hover, or viewport changes, which is especially expensive for Markdown. These useCallback values
@@ -1347,7 +1341,6 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
                     </footer>
                 </CanvasDialog>
 
-                {!session.tutorial && <AssetPickerModal parentSignal={commandOptions.scope.signal} open={assetPickerOpen} onInsert={handleAssetInsert} onClose={() => setAssetPickerOpen(false)} />}
             </section>
         </main>
     );

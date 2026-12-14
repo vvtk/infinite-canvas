@@ -81,17 +81,17 @@ function PickerCard({ asset, onPick }: { asset: Asset; onPick: PickAsset }) {
     return (
         <button
             type="button"
-            className="group relative cursor-pointer overflow-hidden rounded-lg border border-stone-200 bg-white text-left transition hover:border-stone-400 hover:shadow-md dark:border-stone-700 dark:bg-stone-900 dark:hover:border-stone-500"
+            className="group relative cursor-pointer overflow-hidden rounded-lg border border-border bg-card text-left text-card-foreground transition hover:border-foreground/30 hover:shadow-md"
             onClick={() => void onPick(asset)}
         >
             <AssetCover asset={asset} />
             <div className="p-2.5">
                 <div className="flex items-center justify-between gap-2">
-                    <span className="line-clamp-1 text-xs font-medium text-stone-800 dark:text-stone-200">{title}</span>
+                    <span className="line-clamp-1 text-xs font-medium">{title}</span>
                     <span className="shrink-0 rounded border border-border bg-muted px-1.5 text-[10px]">{assetKindLabels[kind]}</span>
                 </div>
             </div>
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-stone-950/0 text-sm font-medium text-white opacity-0 transition group-hover:bg-stone-950/55 group-hover:opacity-100">插入</div>
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-foreground/70 text-sm font-medium text-background opacity-0 transition group-hover:opacity-100 group-focus-visible:opacity-100">插入</div>
         </button>
     );
 }

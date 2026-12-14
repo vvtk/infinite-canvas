@@ -10,8 +10,9 @@ import { ListEmpty } from "@workbench/components/ui/list-empty";
 import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { SidePanelSearch } from "./search";
-import { Folder, Plus, Trash2 } from "lucide-react";
-import type { PluginCanvasSideTab } from "@infinite-canvas/plugin-sdk";
+import { AssetPickerModal } from "../asset-picker-modal";
+import { Folder, Maximize2, Plus, Trash2 } from "lucide-react";
+import type { CanvasAssetInput, PluginCanvasSideTab } from "@infinite-canvas/plugin-sdk";
 import { canvasInsertAsset } from "@infinite-canvas/plugin-sdk/builtin";
 import { getPluginErrorMessage } from "@infinite-canvas/shared/plugins";
 import { assetKindLabels } from "@workbench/constant/labels";
@@ -37,6 +38,7 @@ export function CanvasAssetsTab({ ctx, view }: ComponentProps<PluginCanvasSideTa
     const [kind, setKind] = useState("");
     const [keyword, setKeyword] = useState("");
     const [folderId, setFolderId] = useState(allAssetsFolderId);
+    const [pickerOpen, setPickerOpen] = useState(false);
     const [uploading, setUploading] = useState(false);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const query = keyword.trim().toLowerCase();
@@ -92,9 +94,12 @@ export function CanvasAssetsTab({ ctx, view }: ComponentProps<PluginCanvasSideTa
             }
         }
     };
+    const insert = async (asset: CanvasAssetInput, signal: AbortSignal) => {
+        await ctx.commands.execute(canvasInsertAsset, { asset, position: view.getCenter() }, { scope: ctx.scope, signal });
+    };
     const insertAsset = async (asset: Asset) => {
         if (ctx.signal.aborted) return;
-        try { await ctx.commands.execute(canvasInsertAsset, { asset: toCanvasAssetInput(asset), position: view.getCenter() }, { scope: ctx.scope }); }
+        try { await insert(toCanvasAssetInput(asset), ctx.signal); }
         catch (error) { if (!ctx.signal.aborted) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); }
     };
 
@@ -117,6 +122,7 @@ export function CanvasAssetsTab({ ctx, view }: ComponentProps<PluginCanvasSideTa
             </Select>
             <SidePanelSearch placeholder="搜索资产" value={keyword} onChange={setKeyword} />
             <button type="button" disabled={uploading} onClick={() => { if (!ctx.signal.aborted) fileInputRef.current?.click(); }} className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold transition hover:bg-black/5 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/10" style={{ color: theme.node.text }}><Plus className="size-3.5" />添加</button>
+            <button type="button" title="选择资产" aria-label="选择资产" onClick={() => setPickerOpen(true)} className="grid size-6 shrink-0 place-items-center rounded-md hover:bg-black/5 dark:hover:bg-white/10"><Maximize2 className="size-3.5" /></button>
             <input ref={fileInputRef} type="file" accept={assetAccept} multiple className="hidden" onChange={(event) => void handleFiles(event.target.files)} />
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
@@ -142,6 +148,7 @@ export function CanvasAssetsTab({ ctx, view }: ComponentProps<PluginCanvasSideTa
             })(); }} />)}</div> : null}
             {!currentFolders.length && !filtered.length ? <ListEmpty text={query ? "没有找到资产" : folderId === allAssetsFolderId ? "暂无资产" : "这个文件夹没有资产"} className="pt-16" /> : null}
         </div>
+        {pickerOpen && <AssetPickerModal parentSignal={ctx.signal} open onInsert={insert} onClose={() => setPickerOpen(false)} />}
     </div>;
 }
 
@@ -152,10 +159,10 @@ function AssetCard({ asset, onInsert, onRemove }: { asset: Asset; onInsert: () =
         <AssetCover asset={asset} compact />
         {"format" in asset.data && <div className="absolute inset-x-0 bottom-0 truncate px-2 py-1 text-xs" style={{ color: theme.node.text, background: theme.node.panel }}>{asset.title}</div>}
         <div className="absolute inset-0 flex items-center justify-center gap-2.5 opacity-0 transition duration-200 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
-            <button type="button" onClick={onInsert} className="grid size-8 place-items-center rounded-full bg-white/90 text-stone-700 shadow-sm backdrop-blur transition hover:bg-white hover:text-stone-900 dark:bg-black/60 dark:text-stone-100 dark:hover:bg-black/80" aria-label="插入画布"><Plus className="size-4" /></button>
+            <button type="button" onClick={onInsert} className="grid size-8 cursor-pointer place-items-center rounded-full bg-popover text-popover-foreground shadow-sm after:absolute after:inset-0 hover:bg-accent" aria-label={`插入画布 ${asset.title}`}><Plus className="size-4" /></button>
             <Popover open={confirming} onOpenChange={setConfirming}>
                 <PopoverTrigger asChild>
-                <button type="button" className="grid size-8 place-items-center rounded-full bg-white/90 text-stone-700 shadow-sm backdrop-blur transition hover:bg-white hover:text-red-500 dark:bg-black/60 dark:text-stone-100 dark:hover:bg-black/80 dark:hover:text-red-400" aria-label="移除资产"><Trash2 className="size-4" /></button>
+                    <button type="button" className="relative grid size-8 place-items-center rounded-full bg-popover text-popover-foreground shadow-sm hover:text-destructive" aria-label="移除资产"><Trash2 className="size-4" /></button>
                 </PopoverTrigger>
                 <PopoverContent side="top" role="alertdialog" aria-label="移除该资产？" data-canvas-shortcuts-ignore className="workbench-dialog generation-workspace-controls z-[1000] w-auto p-3" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}>
                     <p className="font-semibold">移除该资产？</p>
