@@ -1,5 +1,6 @@
 import type { CreateAgentItem } from "@workbench/services/create/agent-logs";
 import { sessionLogs, type CreateLog, type ImageLog } from "@workbench/services/create/logs";
+import type { ImageAsset } from "@workbench/stores/use-asset-store";
 import type { ReferenceImage } from "@workbench/types/image";
 
 export type CreateAgentImage = {
@@ -12,6 +13,11 @@ export type CreateAgentImage = {
 
 export function referenceSource(reference: ReferenceImage) {
     return reference.storageKey || reference.url || reference.dataUrl;
+}
+
+export function assetReference(asset: ImageAsset): ReferenceImage {
+    const { storageKey, dataUrl, mimeType } = asset.data;
+    return { id: asset.id, name: asset.title, type: mimeType, storageKey, dataUrl: storageKey ? undefined : dataUrl };
 }
 
 export function generationImageId(logId: string, imageId: string) {

@@ -6,7 +6,7 @@ import type { CreativeProject } from "@infinite-canvas/shared/creative-project";
 import { assetsFor } from "@workbench/services/projects/assets";
 import { readImageBlob } from "@workbench/services/image-storage";
 import type { ReferenceImage } from "@workbench/types/image";
-import { describeAgentImage, referenceSource, type CreateAgentImage } from "./create-agent-images";
+import { assetReference, describeAgentImage, referenceSource, type CreateAgentImage } from "./create-agent-images";
 
 const siteSchemas = {
     canvas_list_models: toolInputSchemas.canvas_list_models,
@@ -63,9 +63,7 @@ export function createCreateAgentTools(
         if (!currentProject) return;
         const asset = assetsFor(currentProject()).find(item => item.id === id);
         if (asset?.kind !== "image") return;
-        const { storageKey, dataUrl, mimeType } = asset.data;
-        if (!storageKey && !dataUrl) return;
-        return { id, name: asset.title, type: mimeType, storageKey, dataUrl: storageKey ? undefined : dataUrl };
+        return assetReference(asset);
     }
     function resolveImages(ids: string[]) {
         const selected = new Map<string, ReferenceImage>();
@@ -179,7 +177,7 @@ export function createCreateAgentTools(
         inputSchema: zodSchema(z.object({ assetId: z.string().min(1) }).strict()),
         execute: async ({ assetId }, { abortSignal }) => {
             const reference = projectImage(assetId);
-            if (!reference) return { ok: false, error: "当前项目中没有可用的该图片，请用 project_assets_search 重新查找。" };
+            if (!reference || !referenceSource(reference)) return { ok: false, error: "当前项目中没有可用的该图片，请用 project_assets_search 重新查找。" };
             if (!await viewImage(reference, abortSignal)) return { ok: false, error: "原图无法读取，请换用其他可用图片。" };
             return { ok: true, id: assetId, name: reference.name };
         },
