@@ -280,6 +280,23 @@ export async function exportLayerDocument(doc: LayerDocument, assets: LayerAsset
     return { document: structuredClone(doc), composite: await canvasBlob(canvas), svg: doc.layers.some(layer => layer.svg) ? exportLayerSvg(doc, assets) : undefined };
 }
 
+export async function exportLayersPsd(doc: LayerDocument, assets: LayerAssets) {
+    const { writePsd } = await import("ag-psd");
+    const canvas = document.createElement("canvas");
+    paintLayers(canvas, doc, assets);
+    const children = doc.layers.map(layer => {
+        // 保留画面外的像素，透明度交给 PSD 图层属性，避免重复叠加。
+        const left = Math.floor(layer.x), top = Math.floor(layer.y);
+        const x = layer.x - left, y = layer.y - top;
+        const width = Math.ceil(x + layer.width * layer.scale), height = Math.ceil(y + layer.height * layer.scale);
+        const pixels = document.createElement("canvas");
+        paintLayers(pixels, { ...doc, width, height }, assets, { ...layer, x, y, opacity: 1 });
+        return { name: layer.name, left, top, canvas: pixels, hidden: !layer.visible, opacity: layer.opacity, protected: { position: layer.locked } };
+    });
+    const bytes = writePsd({ width: canvas.width, height: canvas.height, canvas, children }, { noBackground: true });
+    return new Blob([bytes], { type: "image/vnd.adobe.photoshop" });
+}
+
 export async function exportLayersZip(doc: LayerDocument, assets: LayerAssets, name: string) {
     const result = await exportLayerDocument(doc, assets), files: { name: string; data: BlobPart }[] = [{ name: "composite.png", data: result.composite }];
     if (result.svg) files.push({ name: "layers.svg", data: result.svg });

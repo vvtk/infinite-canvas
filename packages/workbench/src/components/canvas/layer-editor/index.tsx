@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { ContextMenu, Dialog, Popover } from "radix-ui";
+import { ContextMenu, Dialog, DropdownMenu, Popover } from "radix-ui";
 import { nanoid } from "nanoid";
-import { Copy, Import, Scissors, Trash2 } from "lucide-react";
+import { ChevronDown, Copy, FileImage, Import, Scissors, Trash2 } from "lucide-react";
 import { CanvasNodeCropDialog } from "../canvas-node-crop-dialog";
 import { CanvasDialog } from "../canvas-dialog";
 import { AlignCenterHorizontal, AlignCenterVertical, AlignLeft, AlignCenter, AlignRight, ArrowDown, ArrowUp, Download, Eye, EyeOff, FolderArchive, GripVertical, Hand, Info, Italic, Keyboard, Layers, LoaderCircle, LockKeyhole, Minus, MousePointer2, Plus, Redo2, RotateCcw, Save, Undo2, X } from "lucide-react";
@@ -9,7 +9,7 @@ import { Switch } from "@infinite-canvas/plugin-sdk/ui/switch";
 import { saveAs } from "file-saver";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
-import { changeLayerText, clamp, exportLayerDocument, exportLayerImage, exportLayersZip, hitLayer, layerKey, paintLayers, prepareLayerDocument, type Layer, type LayerAssets, type LayerDocument, type LayerEditorInput, type LayerEditorSave, type LayerEditorImage, type LayerFile, type LayerText } from "./document";
+import { changeLayerText, clamp, exportLayerDocument, exportLayerImage, exportLayersPsd, exportLayersZip, hitLayer, layerKey, paintLayers, prepareLayerDocument, type Layer, type LayerAssets, type LayerDocument, type LayerEditorInput, type LayerEditorSave, type LayerEditorImage, type LayerFile, type LayerText } from "./document";
 import styles from "./layer-editor.module.css";
 
 export type { LayerDocument, LayerEditorInput, LayerEditorSave, LayerEditorImage } from "./document";
@@ -255,7 +255,7 @@ function LayerEditor({ input, preview, loading, error, onRetry, onClose, onSave,
         const keydown = (event: KeyboardEvent) => {
             if (!content.current || !content.current.contains(document.activeElement)) return;
             const target = event.target instanceof HTMLElement ? event.target : null;
-            if (target?.closest("[role='menu']")) return;
+            if (target?.closest("[role='menu']") || target?.matches("[aria-haspopup='menu']") && [" ", "ArrowDown", "ArrowUp"].includes(event.key)) return;
             const typing = target?.matches("input,textarea,select,[contenteditable='true']");
             if (event.key === "Escape") {
                 event.preventDefault(); event.stopImmediatePropagation();
@@ -414,10 +414,28 @@ function LayerEditor({ input, preview, loading, error, onRetry, onClose, onSave,
                 </div></aside></div>
                 {ready && status && <div className="le-error" role="alert">{status}<button type="button" aria-label="关闭提示" onClick={() => setMessage("")}><X size={14} /></button></div>}
                 <footer className="le-foot"><span className="le-note"><Info size={13} />移动、隐藏与排序均在本地完成，不额外调用模型</span><div className="le-export">
-                    <button disabled={!canChangeAll || Boolean(inlineText)} onClick={() => void run("正在打包", async () => { saveAs(await exportLayersZip(copy(historyRef.current.document), assets.current, input?.name ?? "图片"), `${baseName}_图层.zip`); })}><FolderArchive />下载图层 (.zip)</button>
-                    <button disabled={!canChangeAll || Boolean(inlineText) || !doc.layers.length || !onImport} onClick={() => importLayers()}><Import />导入画布</button>
-                    <button disabled={!canChangeAll || Boolean(inlineText)} onClick={() => void run("正在导出", async () => { const result = await exportLayerDocument(copy(historyRef.current.document), assets.current); saveAs(result.composite, `${baseName}.png`); })}><Download />导出 PNG</button>
-                    {doc.layers.some(item => item.svg) && <button disabled={!canChangeAll || Boolean(inlineText)} onClick={() => void run("正在导出", async () => { const result = await exportLayerDocument(copy(historyRef.current.document), assets.current); if (result.svg) saveAs(new Blob([result.svg], { type: "image/svg+xml" }), `${baseName}.svg`); })}><Download />导出 SVG</button>}
+                    <DropdownMenu.Root>
+                        <DropdownMenu.Trigger disabled={!canChangeAll || Boolean(inlineText)}><Download />导出<ChevronDown /></DropdownMenu.Trigger>
+                        <DropdownMenu.Portal container={content.current}>
+                            <DropdownMenu.Content className="le-context-menu" side="top" align="end" sideOffset={8} aria-label="导出选项">
+                                <DropdownMenu.Item disabled={!doc.layers.length || !onImport} onSelect={() => importLayers()}><Import />导入画布</DropdownMenu.Item>
+                                <DropdownMenu.Item onSelect={() => void run("正在打包", async () => {
+                                    saveAs(await exportLayersZip(copy(historyRef.current.document), assets.current, input?.name ?? "图片"), `${baseName}_图层.zip`);
+                                })}><FolderArchive />下载图层 ZIP</DropdownMenu.Item>
+                                <DropdownMenu.Item onSelect={() => void run("正在导出", async () => {
+                                    const result = await exportLayerDocument(copy(historyRef.current.document), assets.current);
+                                    saveAs(result.composite, `${baseName}.png`);
+                                })}><FileImage />导出 PNG</DropdownMenu.Item>
+                                <DropdownMenu.Item onSelect={() => void run("正在导出", async () => {
+                                    saveAs(await exportLayersPsd(copy(historyRef.current.document), assets.current), `${baseName}.psd`);
+                                })}><Layers />导出分层 PSD</DropdownMenu.Item>
+                                {doc.layers.some(item => item.svg) && <DropdownMenu.Item onSelect={() => void run("正在导出", async () => {
+                                    const result = await exportLayerDocument(copy(historyRef.current.document), assets.current);
+                                    if (result.svg) saveAs(new Blob([result.svg], { type: "image/svg+xml" }), `${baseName}.svg`);
+                                })}><Download />导出 SVG</DropdownMenu.Item>}
+                            </DropdownMenu.Content>
+                        </DropdownMenu.Portal>
+                    </DropdownMenu.Root>
                     <button className="le-primary" disabled={!canChangeAll || Boolean(inlineText)} onClick={() => save(true)}>{busy ? <LoaderCircle className="le-spin" /> : <Save />}{busy || "保存"}</button>
                 </div></footer>
                 <CanvasDialog title="拆分图层" open={Boolean(splitting)} onClose={() => setSplitting(null)} width={460} zIndex={1200}>
