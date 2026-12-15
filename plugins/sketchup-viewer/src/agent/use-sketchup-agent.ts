@@ -301,7 +301,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
             const input: RunTextAgentInput = {
                 prompt: `${text}${formatAgentTextReferences(textReferences)}${attachmentText}${modelSourceText}${task.describe()}`,
                 model: runModel,
-                system,
+                system: delegated ? `${system}\n这是画布主 Agent 委派的执行任务。户型三维还原先读取上游 DXF 原件，核实单位、图层、墙体轮廓和门窗位置。依据已知高度建模并预留洞口，检查尺寸和空间关系。缺少必要高度时暂停并集中列出缺项，未经允许不得估算。不要把平面线稿转换当成三维还原。按计划导入、验收并保存 GLB 和视角预览。` : system,
                 history: contextMessages(),
                 context: { summary: storedContext?.summary, tokens: storedContext?.tokens },
                 references: attachmentImageReferences(turnReferences),
@@ -391,7 +391,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         caller.throwIfAborted();
         const state = tasks.current.get(history.activeId()!)?.snapshot();
         if (state?.retrySave) return { status: "save_failed", summary: state.reason || "GLB 已验收，保存未完成。" };
-        if (state && !state.done) return { status: "paused", summary: state.reason || summary };
+        if (state && !state.done) return { status: "paused", summary: [state.reason, summary].filter(Boolean).join("\n") };
         if (!state || state === before) return { status: "answered", summary };
         const file = savedModel(ctx.getNode(ctx.node.id) ?? undefined);
         return file ? { status: "saved", summary, fileName: file.name } : { status: "failed", summary: "未找到已保存的 GLB 原件。" };

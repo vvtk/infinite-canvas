@@ -12,11 +12,12 @@ import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import { agentHistoryReady, confirmChatSubmission, useAgentChatStore, type AgentChatImage, type AgentChatItem, type ChatSubmission } from "@workbench/stores/use-agent-chat-store";
 import { channelWrites, resolveModelRequestConfig, useConfigStore } from "@workbench/stores/use-config-store";
 import { callScriptsReady } from "@workbench/stores/use-call-script-store";
+import { delegationInstructions } from "@workbench/lib/agent/professional-agents";
 import { createCanvasTools } from "@workbench/lib/agent/canvas-tools";
 import { runModelCall } from "./model-plugin";
 import type { TextAgentResult } from "./text-agent";
 
-const instructions = "你是无限画布助手。先用 canvas_get_state 读取精简概览，需要完整内容时用 canvas_get_nodes 按 ID 查询；选中内容用 selectedOnly，批量修改用 canvas_apply_ops。写操作只返回本次变化，无需每次再读取全图。用 canvas_list_models 查询模型，不猜模型名；生成统一用 canvas_create_generation_flow，autoRun=true 提交生成，false 只创建流程。只操作当前项目，尊重节点原始内容与图片比例。需要分组时用 canvas_apply_ops 的 group_nodes 创建真实组，不要用文本标题代替；成员用 set_group_members 调整，ungroup_nodes 解散。移动组会带动成员，删除组会保留成员。用户上传的参考图可以直接查看；将原图或「我的素材」放入画布时用 canvas_insert_media（参考图传 storageKey，素材传 assetId），不要重画、编造图片地址或编码。需要早先的参考图时用 canvas_list_references；要判断图片内容或生成结果时用 canvas_view_image；插入后返回的节点 ID 可以用于生成流程的 referenceNodeIds。生成任务提交后使用 generation_get_status 查询结果，不要把已提交说成已完成。工具失败或操作中断后先确认画布实际状态，不重复提交付费生成。不要向用户暴露密钥、内部错误或工具的原始响应。使用中文回答。";
+const instructions = "你是无限画布助手。先用 canvas_get_state 读取精简概览，需要完整内容时用 canvas_get_nodes 按 ID 查询；选中内容用 selectedOnly，批量修改用 canvas_apply_ops。写操作只返回本次变化，无需每次再读取全图。用 canvas_list_models 查询模型，不猜模型名；普通图像、视频、音频和文本生成用 canvas_create_generation_flow，autoRun=true 提交生成，false 只创建流程。只操作当前项目，尊重节点原始内容与图片比例。需要分组时用 canvas_apply_ops 的 group_nodes 创建真实组，不要用文本标题代替；成员用 set_group_members 调整，ungroup_nodes 解散。移动组会带动成员，删除组会保留成员。用户上传的参考图可以直接查看；将原图或「我的素材」放入画布时用 canvas_insert_media（参考图传 storageKey，素材传 assetId），不要重画、编造图片地址或编码。需要早先的参考图时用 canvas_list_references；要判断图片内容或生成结果时用 canvas_view_image；插入后返回的节点 ID 可以用于生成流程的 referenceNodeIds。生成任务提交后使用 generation_get_status 查询结果，不要把已提交说成已完成。工具失败或操作中断后先确认画布实际状态，不重复提交付费生成。不要向用户暴露密钥、内部错误或工具的原始响应。使用中文回答。";
 
 type AgentMessageOptions = { images?: AgentChatImage[]; compact?: boolean; submission?: ChatSubmission; signal?: AbortSignal; onSaved?: (state: "current" | "advanced" | "previous") => void; onSaveError?: (error: unknown) => void };
 
@@ -135,12 +136,13 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
         failureMessage = "本次回复未完成，请稍后重试，或在渠道设置中检查模型与调用方式。";
         const project = options.compact ? undefined : await projectContext(`canvas:${projectId}`,
             { agent: "画布助手", canvasId: projectId, threadId }, items.findLast(item => item.role === "user")?.text ?? "", signal);
+        const tools = { ...await createCanvasTools(projectId, signal), ...project?.tools };
         const result = await runModelCall<TextAgentResult>({
             capability: "text",
             script: requestConfig.script,
             config: requestConfig,
-            tools: { ...await createCanvasTools(projectId, signal), ...project?.tools },
-            messages: [{ role: "system", content: `${instructions}\n当前画布 ID：${projectId}\n${requestConfig.systemPrompt}\n${project?.prompt ?? ""}` }, ...contextMessages],
+            tools,
+            messages: [{ role: "system", content: `${instructions}\n${delegationInstructions(tools)}\n当前画布 ID：${projectId}\n${requestConfig.systemPrompt}\n${project?.prompt ?? ""}` }, ...contextMessages],
             signal,
             contextTokens,
             compactContext: options.compact,

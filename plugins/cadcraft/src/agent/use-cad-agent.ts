@@ -170,7 +170,8 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
                     if (!ctx.models.runTextAgent) throw new Error("请更新画布以使用 CAD Agent 工具调用。");
                     const webSearch = ctx.models.getTextAgentSettings?.({ model: draft.selectedModel })?.webSearch;
                     const projectConversation = { nodeId, threadId: history.activeId()!, userText: delegated ? "" : text };
-                    const reply = await ctx.models.runTextAgent(traceCadTools({ ...input, projectConversation }, active, call => {
+                    const system = delegated ? `${input.system}\n这是画布主 Agent 委派的执行任务。直接使用节点上游附件，按任务实际绘图、校核并保存。户型描图以可识别尺寸定标为毫米，分层绘制墙体、门窗和阳台，核查重复线、断线与轮廓闭合。缺定标依据时向主 Agent 列出缺项，禁止猜测。只报告已验证的项目和剩余问题。` : input.system;
+                    const reply = await ctx.models.runTextAgent(traceCadTools({ ...input, system, projectConversation }, active, call => {
                         parts.onTool(call);
                         showParts();
                     }, webSearch));

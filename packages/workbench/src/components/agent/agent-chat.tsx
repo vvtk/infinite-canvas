@@ -17,6 +17,7 @@ import { useThemeStore } from "@workbench/stores/use-theme-store";
 import { findGroupModel, useConfigStore } from "@workbench/stores/use-config-store";
 import { useAgentStore } from "@workbench/stores/use-agent-store";
 import { holdChatDraft, useAgentChatStore, type ChatSubmission } from "@workbench/stores/use-agent-chat-store";
+import { delegationCard } from "@workbench/lib/agent/professional-agents";
 import { createChatSubmission, sendAgentMessage } from "@workbench/services/api/agent-chat";
 import { AgentChatSettings } from "./agent-chat-settings";
 import { AgentChatImages } from "./agent-chat-images";
@@ -109,26 +110,29 @@ export function AgentChat() {
                 <AgentEmptyChat title="描述你想在画布上完成的事情" prompts={starterPrompts} theme={theme} disabled={threadLocked} onSelect={setPrompt} />
             ) : <Conversation className="min-h-0 flex-1">
                 <ConversationContent className="gap-5 px-5 py-5">
-                    {items.map((item) => item.role === "tool" ? (
-                        <Tool key={item.id} className="mb-0" title={item.text}>
-                            <ToolHeader type={`tool-${item.toolName}`} state={item.status === "running" ? "input-available" : item.status === "failed" ? "output-error" : "output-available"} title={toolLabels[item.toolName!] ?? "画布操作"} />
-                            <ToolContent>
-                                {item.toolInput !== undefined && item.toolInput !== null ? <ToolInput input={item.toolInput} /> : null}
-                                <ToolOutput output={item.toolOutput} />
-                            </ToolContent>
-                        </Tool>
-                    ) : item.role === "user" ? (
-                        <Message key={item.id} from="user" className="max-w-[85%]">
-                            {item.images?.length ? <AgentChatImages key={`${projectId}:${threadId}`} images={item.images} activePreview={activeImagePreview} /> : null}
-                            {item.text ? <MessageContent className="whitespace-pre-wrap break-words leading-7">{item.text}</MessageContent> : null}
-                        </Message>
-                    ) : item.role === "error" || item.role === "notice" ? (
-                        <p key={item.id} role="status" className="text-sm leading-6" style={{ color: theme.node.muted }}>{item.text}</p>
-                    ) : item.text ? (
-                        <Message key={item.id} from="assistant" className="max-w-full">
-                            <MessageResponse className="agent-streamdown" isAnimating={item.status === "running"} lineNumbers={false} controls={{ code: { copy: true, download: false }, table: { copy: true, download: false, fullscreen: false } }} translations={{ copyCode: "复制代码", copied: "已复制", copyLink: "复制链接" }}>{item.text}</MessageResponse>
-                        </Message>
-                    ) : null)}
+                    {items.map((item) => {
+                        const card = item.role === "tool" ? delegationCard(item) : undefined;
+                        return item.role === "tool" ? (
+                            <Tool key={item.id} className="mb-0" title={item.text}>
+                                <ToolHeader type={`tool-${item.toolName}`} state={item.status === "running" ? "input-available" : item.status === "failed" ? "output-error" : "output-available"} paused={card?.paused} title={card?.title ?? toolLabels[item.toolName!] ?? "画布操作"} />
+                                <ToolContent>
+                                    {item.toolInput !== undefined && item.toolInput !== null ? <ToolInput input={item.toolInput} /> : null}
+                                    <ToolOutput output={item.toolOutput} />
+                                </ToolContent>
+                            </Tool>
+                        ) : item.role === "user" ? (
+                            <Message key={item.id} from="user" className="max-w-[85%]">
+                                {item.images?.length ? <AgentChatImages key={`${projectId}:${threadId}`} images={item.images} activePreview={activeImagePreview} /> : null}
+                                {item.text ? <MessageContent className="whitespace-pre-wrap break-words leading-7">{item.text}</MessageContent> : null}
+                            </Message>
+                        ) : item.role === "error" || item.role === "notice" ? (
+                            <p key={item.id} role="status" className="text-sm leading-6" style={{ color: theme.node.muted }}>{item.text}</p>
+                        ) : item.text ? (
+                            <Message key={item.id} from="assistant" className="max-w-full">
+                                <MessageResponse className="agent-streamdown" isAnimating={item.status === "running"} lineNumbers={false} controls={{ code: { copy: true, download: false }, table: { copy: true, download: false, fullscreen: false } }} translations={{ copyCode: "复制代码", copied: "已复制", copyLink: "复制链接" }}>{item.text}</MessageResponse>
+                            </Message>
+                        ) : null;
+                    })}
                     {thinking ? <div role="status" aria-live="polite"><Shimmer className="text-sm">{compacting ? "正在压缩上下文…" : "正在思考…"}</Shimmer></div> : null}
                 </ConversationContent>
                 <ConversationScrollButton aria-label="回到最新消息" />

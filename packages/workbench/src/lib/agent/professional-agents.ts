@@ -1,0 +1,54 @@
+import type { NodeAgentResult } from "@infinite-canvas/plugin-sdk";
+import type { AgentChatItem } from "@workbench/stores/use-agent-chat-store";
+import { usePluginStore } from "@workbench/stores/use-plugin-store";
+import { getNodeDefinition } from "@workbench/lib/canvas/node-registry";
+
+export const cadTool = "plugin_call_cadcraft_delegate";
+export const sketchupTool = "plugin_call_sketchup-viewer_delegate";
+const agents = [
+    { name: "CAD", type: "cadcraft:drawing", tool: cadTool, tasks: "户型描图、施工图、DXF 绘制、修改、校核和截图" },
+    { name: "SketchUp", type: "sketchup-viewer:model", tool: sketchupTool, tasks: "SU 建模、户型三维还原、DXF 转三维、修改模型、检查和截图，生成 GLB" },
+];
+
+export function delegationInstructions(tools: Record<string, unknown>) {
+    const { plugins, states } = usePluginStore.getState();
+    const capabilities = agents.map(({ name, type, tool, tasks }) => {
+        const registered = getNodeDefinition(type);
+        if (tools[tool] && registered) return `${name} 可用。${tasks}使用 ${type} 节点，调用 ${tool}。`;
+        const id = type.split(":")[0];
+        const plugin = plugins.find(item => item.package.infiniteCanvas.id === id);
+        if (registered || plugin?.enabled || states[id]?.status === "active") return `${name} 当前委派接口不可用，请检查插件加载状态或版本。`;
+        return `${name} 插件${plugin ? "未启用" : "未安装"}。`;
+    });
+    return [
+        "专业子 Agent 调度（以本轮工具和节点类型为准，不沿用历史能力判断）",
+        ...capabilities,
+        "仅执行用户要求的阶段。专业任务使用上述委派工具，优先于通用生成流程。缺少插件才提示安装或启用。工具不可用时说明受阻阶段，不假装执行。",
+        "先读取选中项、参考图和连线。canvas_get_state 的 pluginNodeTypes 是可创建类型，nodes 是已有实例，按 type 而非标题识别。不要把步骤文本当作插件节点，也不要删除说明或让用户手动建节点、打开编辑器或重复上传。",
+        '新任务在 canvas_apply_ops 中用 {"type":"add_node","nodeType":"完整插件类型","referenceNodeIds":["上游节点ID"]} 自动建节点并连线，保留旧版。修改或继续使用明确指定的原节点，缺线用 connect_nodes 补齐。等写入成功后用 createdNodeIds 中的真实 ID 委派。',
+        "传 nodeId 和完整 prompt，交代目标、参考依据、已知尺寸、约束、验收和交付。只将相关资料连入节点。要求先绘图再建模时，先委派 CAD，收到 saved 和 DXF 文件名后才创建 SU 节点并连接该 CAD 节点，再委派 SU 读取原件建模。已有 DXF 直接接入 SU。默认保存 DXF、GLB 及节点预览，不自动下载。",
+        "先做有依据的部分。缺少定标、墙高等关键数据时在主对话集中追问，不编造尺寸。子 Agent 的继续或重试操作由你代为执行，不让用户切到插件编辑器。paused 等待用户补充后在原节点传 resume=true，save_failed 重试交付也传 resume=true。answered 仅表示已答复，未登记计划的追问补齐信息后在原节点正常委派。",
+        "按实际回执汇报，只有 saved 表示保存成功。草稿、仅下载、暂停、失败或中断都不能启动依赖未保存成果的下一阶段。保留已有成果，核实状态后再行动，不重复生成。",
+    ].join("\n");
+}
+
+const results: Record<NodeAgentResult["status"], string> = {
+    saved: "已保存", answered: "已答复", draft: "已保留草稿", downloaded: "已下载",
+    paused: "等待补充", save_failed: "保存未完成", failed: "执行未完成",
+};
+
+export function delegationCard(item: Pick<AgentChatItem, "toolName" | "toolInput" | "toolOutput" | "status">) {
+    const result = (item.toolOutput as { result?: NodeAgentResult } | undefined)?.result;
+    const agent = agents.find(entry => entry.tool === item.toolName);
+    if (agent) {
+        const status = result?.status;
+        const label = status ? results[status] : item.status === "running" ? "正在执行" : "执行未完成";
+        return { title: `${agent.name} 子 Agent · ${label}${status === "saved" && result?.fileName ? ` ${result.fileName}` : ""}`, paused: status === "paused" };
+    }
+    if (item.toolName !== "canvas_apply_ops") return;
+    const ops = (item.toolInput as { ops?: { type: string; nodeType?: string; referenceNodeIds?: string[] }[] } | undefined)?.ops;
+    if (!Array.isArray(ops)) return;
+    const added = ops.filter(op => op?.type === "add_node");
+    const names = agents.filter(entry => added.some(op => op.nodeType === entry.type)).map(entry => entry.name);
+    if (names.length) return { paused: false, title: `创建 ${names.join("、")} 节点${added.some(op => op.referenceNodeIds?.length) ? "并连接参考" : ""}` };
+}

@@ -8,6 +8,7 @@ import { canvasToolError } from "@infinite-canvas/shared/canvas/tools/errors";
 import type { CanvasAgentOp } from "@infinite-canvas/shared/canvas/tools/types";
 import { isSiteTool, readViewImage, runSiteTool } from "./agent-site-tools";
 import { listNodeDefinitions } from "@workbench/lib/canvas/node-registry";
+import { cadTool, sketchupTool } from "./professional-agents";
 import { discoverAgentTools } from "./plugin-tools";
 import { pluginProjectBinding } from "@workbench/lib/plugins/runtime";
 
@@ -52,12 +53,28 @@ export async function createCanvasTools(projectId: string, signal?: AbortSignal)
             }
         },
     })]));
+    // 同一轮修改旧图失败时，不能把节点上上一版 DXF 当作新成果。
+    const waitingForCad = new Set<string>();
     const plugins = await discoverAgentTools(pluginProjectBinding?.projectId === projectId ? projectId : undefined, signal);
     return { ...builtins, ...Object.fromEntries(plugins.map(({ descriptor, inputSchema, execute }) => [descriptor.name, tool({
         description: descriptor.description, inputSchema: zodSchema(inputSchema),
         execute: async (input, { abortSignal }) => {
-            try { return { ok: true, result: await execute(input, abortSignal) }; }
-            catch (error) { return { ok: false, error: canvasToolError(error) }; }
+            const { name } = descriptor;
+            const nodeId = (input as { nodeId: string }).nodeId;
+            if (name === cadTool) waitingForCad.add(nodeId);
+            try {
+                const active = signal && abortSignal ? AbortSignal.any([signal, abortSignal]) : signal ?? abortSignal;
+                active?.throwIfAborted();
+                if (name === sketchupTool && useAgentStore.getState().canvasContext?.snapshot.connections.some(edge =>
+                    edge.toNodeId === nodeId && waitingForCad.has(edge.fromNodeId))) {
+                    return { ok: false, error: { message: "上游 CAD 本轮未保存 DXF，请先完成交付。" } };
+                }
+                const result = await execute(input, active);
+                const status = (result as { status?: string } | null)?.status;
+                if (name === cadTool && status === "saved") waitingForCad.delete(nodeId);
+                const failed = (name === cadTool || name === sketchupTool) && (status === "failed" || status === "save_failed");
+                return { ok: !failed, result };
+            } catch (error) { return { ok: false, error: canvasToolError(error) }; }
         },
     })])) };
 }

@@ -341,7 +341,7 @@ export async function runCadTask(
     };
     const pause = (reason: string): CadAgentResult => {
         progress(state.finalized ? "delivery" : "paused", reason);
-        return { status: "answered", summary: `任务暂停（已通过 ${state.completed}/${state.plan!.steps.length} 步）。${reason} 请在当前 CAD 编辑器${state.finalized ? "重试交付" : "继续任务"}。` };
+        return { status: "answered", summary: `任务暂停（已通过 ${state.completed}/${state.plan!.steps.length} 步）。${reason} 请在原节点${state.finalized ? "重试交付" : "继续任务"}。` };
     };
     const receipt = (mode: CadDelivery, summary: string, checks: string, { space, counts }: CadCandidate["loaded"]) => {
         const readback = `CAD 试开回读（${space}）：单行文字 ${counts.Text ?? 0} 个，多行文字 ${counts.MText ?? 0} 个。字形显示需在画布中核对。`;
@@ -1036,8 +1036,9 @@ export async function runCadTask(
                 state.summary = output.text.trim();
                 return await deliverPlan(state.summary);
             }
-            return pause(pauseReason ?? rejection ?? (state.completed === state.plan.steps.length
-                ? "全部步骤已通过，仍需最终复验。" : `待完成「${state.plan.steps[state.completed].title}」。`));
+            const reason = pauseReason ?? rejection ?? (state.completed === state.plan.steps.length
+                ? "全部步骤已通过，仍需最终复验。" : `待完成「${state.plan.steps[state.completed].title}」。`);
+            return pause([reason, output.text.trim()].filter(Boolean).join("\n"));
         }
         if (!accepted) {
             if (rejection) throw new Error(rejection);

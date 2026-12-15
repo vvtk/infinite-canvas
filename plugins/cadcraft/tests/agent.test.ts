@@ -457,7 +457,7 @@ test("已有图停止后从最新草稿续做，保存失败后只重试交付",
     io.deliverDraft = async () => { throw new Error("节点写入失败"); };
     const paused = await runCadTask({ prompt: "继续" }, io, signal, state);
     assert.equal(paused.status, "answered");
-    assert.match(paused.summary, /节点写入失败.*重试交付/);
+    assert.match(paused.summary, /节点写入失败.*原节点重试交付/);
     io.runAgent = async () => { assert.fail("重试保存不应调用模型"); };
     io.prepare = async () => assert.fail("重试保存应复用已显示的草稿");
     io.deliverDraft = deliverDraft;

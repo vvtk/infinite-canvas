@@ -258,3 +258,55 @@ test("画布委派由原项目的插件命令启动后台节点，切换后中�
     assert.equal(active.aborted, true);
     await assert.rejects(running);
 });
+
+test("画布主 Agent 只提示可用委派，CAD 暂停后阻止 SU 使用旧图，续做保存后再建模", async t => {
+    const { createCanvasTools } = await import("../src/lib/agent/canvas-tools");
+    const { cadTool, sketchupTool, delegationInstructions, delegationCard } = await import("../src/lib/agent/professional-agents");
+    const { useAgentStore } = await import("../src/stores/use-agent-store");
+    const { nodes, agentTools, imageNodeDefaultSize } = await import("@infinite-canvas/plugin-sdk/builtin");
+    const { executeCanvasAgentOps } = await import("../src/lib/canvas/canvas-agent-ops");
+    const { cadDelegateCommand, cadDelegateTool } = await import("../../../plugins/cadcraft/src/commands/delegate");
+    const { sketchupDelegateCommand, sketchupDelegateTool } = await import("../../../plugins/sketchup-viewer/src/commands/delegate");
+    const { inlineAgentHosts } = await import("../src/lib/plugins/runtime");
+    const { session } = await fixture();
+    const projectId = session.projectId;
+    t.after(async () => {
+        useAgentStore.getState().setCanvasContext(null);
+        setPluginCanvas(null);
+        await Promise.all([deactivatePlugin("cadcraft"), deactivatePlugin("sketchup-viewer"), session.close()]);
+    });
+    const applyOps = (ops: Parameters<typeof executeCanvasAgentOps>[2] = []) => executeCanvasAgentOps(session, "户型图", ops);
+    useAgentStore.getState().setCanvasContext({ signal: session.signal, snapshot: await applyOps([]), applyOps });
+    assert.doesNotMatch(delegationInstructions({}), /plugin_call_/);
+    for (const [type, command, tool] of [["cadcraft:drawing", cadDelegateCommand, cadDelegateTool], ["sketchup-viewer:model", sketchupDelegateCommand, sketchupDelegateTool]] as const) {
+        const id = type.split(":")[0];
+        await activatePlugin({ name: `canvas-plugin-${id}`, version: "1.0.0", infiniteCanvas: { id, name: id, client: "client.js" } });
+        const ctx = getPluginContext(id)!;
+        ctx.extensions.contribute(nodes, { id: type, value: { type, title: id, icon: null, defaultSize: imageNodeDefaultSize } });
+        ctx.extensions.contribute(commands, { id: command.command.id, value: command });
+        ctx.extensions.contribute(agentTools, { id: command.command.id, value: tool });
+    }
+    const tools = await createCanvasTools(projectId);
+    const instructions = delegationInstructions(tools);
+    assert.ok(instructions.includes(cadTool) && instructions.includes(sketchupTool));
+    const calls: string[] = [];
+    inlineAgentHosts.set(session.signal, async ({ nodeId, resume }) => {
+        calls.push(nodeId);
+        if (nodeId === "cad" && !resume) return { status: "paused", summary: "请补充尺寸" };
+        return { status: "saved", summary: "保存成功", fileName: nodeId === "cad" ? "底图.dxf" : "模型.glb" };
+    });
+    const run = (name: string, input: object) => tools[name].execute!(input, { toolCallId: name, messages: [] }) as Promise<{ ok: boolean; result: { status: string; fileName?: string } }>;
+    assert.ok((await run("canvas_apply_ops", { ops: [
+        { type: "add_node", nodeType: "cadcraft:drawing", id: "cad", referenceNodeIds: ["one"] },
+        { type: "add_node", nodeType: "sketchup-viewer:model", id: "su", referenceNodeIds: ["cad"] },
+    ] })).ok);
+    const paused = await run(cadTool, { nodeId: "cad", prompt: "绘图" });
+    assert.ok(delegationCard({ toolName: cadTool, toolOutput: paused })?.paused);
+    const model = { nodeId: "su", prompt: "建模" };
+    assert.equal((await run(sketchupTool, model)).ok, false);
+    assert.deepEqual(calls, ["cad"]);
+    const saved = await run(cadTool, { nodeId: "cad", prompt: "开间 3600 mm", resume: true });
+    assert.equal(saved.result.fileName, "底图.dxf");
+    assert.equal((await run(sketchupTool, model)).result.fileName, "模型.glb");
+    assert.deepEqual(calls, ["cad", "cad", "su"]);
+});
