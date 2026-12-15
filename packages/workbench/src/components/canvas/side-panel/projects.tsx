@@ -1,12 +1,13 @@
-import { useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type MouseEventHandler } from "react";
 import { useNavigate } from "react-router-dom";
-import { ChevronRight, Ellipsis, Folder, FolderInput, FolderOpen, FolderOutput, LayoutGrid, LoaderCircle, Pencil, Pin, Plus, Trash2 } from "lucide-react";
+import { ChevronRight, Ellipsis, Folder, FolderInput, FolderOpen, FolderOutput, LayoutGrid, LoaderCircle, Pencil, Pin, Plus, SquarePen, Trash2 } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import type { PluginCanvasSideTab } from "@infinite-canvas/plugin-sdk";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { CanvasDialog } from "../canvas-dialog";
+import { ProjectDialog } from "@workbench/components/layout/creative-projects";
 import type { CreativeProject } from "@infinite-canvas/shared/creative-project";
 import { assignProject, loadProjects, ownerOf, useCreativeProjects, useProjectRuns } from "@workbench/stores/use-creative-project-store";
 import { useCanvasSidePanelStore } from "@workbench/stores/use-canvas-side-panel-store";
@@ -18,6 +19,19 @@ import { useThemeStore } from "@workbench/stores/use-theme-store";
 const archiveKey = "section:archived";
 const rowClass = "flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm transition hover:bg-black/5 dark:hover:bg-white/10";
 const headingClass = "flex w-full items-center justify-between px-2 py-2 text-xs opacity-60";
+const actionClass = "grid size-7 shrink-0 place-items-center rounded-md transition hover:bg-black/5 focus-visible:outline dark:hover:bg-white/10";
+const rowActionClass = `${actionClass} any-pointer-fine:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 data-[state=open]:opacity-100`;
+
+function SectionHeading({ title, count, label, onCreate, disabled }: {
+    title: string; count: number; label: string; onCreate: MouseEventHandler<HTMLButtonElement>; disabled?: boolean;
+}) {
+    return <div className="flex h-8 items-center gap-1 pl-2 pr-1 text-xs not-first:mt-3">
+        <span className="mr-auto opacity-60">{title}</span><span className="opacity-60">{count}</span>
+        <button type="button" title={label} aria-label={label} className={`${actionClass} disabled:opacity-40`} disabled={disabled} onClick={onCreate}>
+            <Plus className="size-4 opacity-75" />
+        </button>
+    </div>;
+}
 
 function toggleFolder(id: string) {
     useCanvasSidePanelStore.setState(({ openProjectFolders: ids }) => ({
@@ -52,7 +66,7 @@ function CanvasRowMenu({ canvas, projects, onRename, onMove, onDelete }: {
     return <DropdownMenu.Root modal={false}>
         <DropdownMenu.Trigger asChild>
             <button ref={trigger} type="button" title="更多操作" aria-label={`更多操作：${canvas.title || "未命名画布"}`} disabled={deletion === "pending"}
-                className="grid size-7 shrink-0 place-items-center rounded-md transition hover:bg-black/5 focus-visible:outline dark:hover:bg-white/10 any-pointer-fine:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 data-[state=open]:opacity-100">
+                className={rowActionClass}>
                 <Ellipsis className="size-4" />
             </button>
         </DropdownMenu.Trigger>
@@ -109,6 +123,7 @@ export function CanvasProjectsTab({ ctx }: ComponentProps<PluginCanvasSideTab["C
     }, [panelOpen, projectId, owner?.id, owner?.archived]);
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const { scope, createProject, renameProject, deleteProjects, creating } = useCanvasProjectActions(`sidebar:${projectId}`, ctx.scope.signal);
+    const [projectTrigger, setProjectTrigger] = useState<HTMLButtonElement | null>(null);
     const [editing, setEditing] = useState<{ id: string; title: string } | null>(null);
     const [deleteId, setDeleteId] = useState<string | null>(null);
     const [moving, setMoving] = useState<{ id: string; title: string; target?: CreativeProject } | null>(null);
@@ -116,10 +131,10 @@ export function CanvasProjectsTab({ ctx }: ComponentProps<PluginCanvasSideTab["C
     const moveBlocked = useProjectRuns(s => Boolean(moving && s[`canvas:${moving.id}`]));
     const [pending, setPending] = useState(false);
     const busy = useRef(false);
-    const create = async () => {
-        if (!ready || owner?.archived) return;
-        const title = owner ? `${owner.name} ${(groups.get(owner.id)?.length ?? 0) + 1}` : `无限画布 ${canvases.length + 1}`;
-        const id = await createProject(title, owner?.id);
+    const create = async (target?: CreativeProject) => {
+        if (!ready || target?.archived) return;
+        const title = target ? `${target.name} ${(groups.get(target.id)?.length ?? 0) + 1}` : `无限画布 ${canvases.length + 1}`;
+        const id = await createProject(title, target?.id);
         if (id && scope && !scope.signal.aborted) navigate(`/canvas/${id}`);
     };
     const saveTitle = async () => {
@@ -171,10 +186,16 @@ export function CanvasProjectsTab({ ctx }: ComponentProps<PluginCanvasSideTab["C
         const Icon = open ? FolderOpen : Folder;
         const children = groups.get(project.id) ?? [];
         return <div key={project.id}>
-            <button type="button" className={rowClass} title={project.name} aria-expanded={open} onClick={() => toggleFolder(project.id)}>
-                <Icon className="size-4 shrink-0" /><span className="truncate">{project.name}</span>
-                {project.pinned && <Pin className="size-3 shrink-0 opacity-60" />}
-            </button>
+            <div className="group flex items-center rounded-md pr-1 hover:bg-black/5 dark:hover:bg-white/10">
+                <button type="button" className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-sm" title={project.name} aria-expanded={open} onClick={() => toggleFolder(project.id)}>
+                    <Icon className="size-4 shrink-0" /><span className="truncate">{project.name}</span>
+                    {project.pinned && <Pin className="size-3 shrink-0 opacity-60" />}
+                </button>
+                {!project.archived && <button type="button" className={rowActionClass} title="新建画布" aria-label={`在「${project.name}」新建画布`}
+                    disabled={creating || !scope} onClick={() => void create(project)}>
+                    <SquarePen className="size-3.5 opacity-75" />
+                </button>}
+            </div>
             {open && <div role="group" aria-label={`${project.name}的画布`} className="space-y-0.5 pl-4">
                 {children.length ? children.map(renderCanvas) : <p className="px-2 py-1.5 text-xs opacity-60">暂无画布</p>}
             </div>}
@@ -183,12 +204,12 @@ export function CanvasProjectsTab({ ctx }: ComponentProps<PluginCanvasSideTab["C
     const archiveOpen = openFolders.includes(archiveKey);
     return <div className="flex h-full flex-col">
         <button type="button" disabled={creating || !scope || !ready || owner?.archived} aria-busy={creating}
-            title={owner?.archived ? "请先恢复已归档项目" : owner ? `在「${owner.name}」新建画布` : "新建未分组画布"} onClick={() => void create()} className="m-2.5 flex h-11 shrink-0 items-center justify-center gap-2 rounded-lg text-sm transition hover:bg-black/5 disabled:opacity-40 dark:hover:bg-white/10">{creating ? <LoaderCircle className="size-4 animate-spin" /> : <Plus className="size-4" />}新建画布</button>
+            title={owner?.archived ? "请先恢复已归档项目" : owner ? `在「${owner.name}」新建画布` : "新建未分组画布"} onClick={() => void create(owner)} className="m-2.5 flex h-11 shrink-0 items-center justify-center gap-2 rounded-lg text-sm transition hover:bg-black/5 disabled:opacity-40 dark:hover:bg-white/10">{creating ? <LoaderCircle className="size-4 animate-spin" /> : <Plus className="size-4" />}新建画布</button>
         {owner?.archived && <p className="px-3 pb-2 text-center text-xs opacity-70">请先恢复已归档项目再新建画布</p>}
         <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-2 pb-3">
             {error ? <button type="button" className={rowClass} onClick={() => void loadProjects().catch(() => {})}>项目读取失败，点击重试</button>
                 : !ready ? <p className={headingClass}>加载中…</p> : <>
-                    <div className={headingClass}><span>我的项目</span><span>{active.length}</span></div>
+                    <SectionHeading title="我的项目" count={active.length} label="新建项目" onCreate={event => setProjectTrigger(event.currentTarget)} />
                     {active.length ? active.map(renderFolder) : <p className="px-2 py-1 text-xs opacity-60">暂无项目</p>}
                     {archived.length > 0 && <>
                         <button type="button" aria-expanded={archiveOpen} className={`${headingClass} mt-3 rounded-md hover:bg-black/5 dark:hover:bg-white/10`} onClick={() => toggleFolder(archiveKey)}>
@@ -196,12 +217,14 @@ export function CanvasProjectsTab({ ctx }: ComponentProps<PluginCanvasSideTab["C
                         </button>
                         {archiveOpen && archived.map(renderFolder)}
                     </>}
-                    {ungrouped.length > 0 && <>
-                        <div className={`${headingClass} mt-3`}><span>未分组画布</span><span>{ungrouped.length}</span></div>
-                        {ungrouped.map(renderCanvas)}
-                    </>}
+                    <SectionHeading title="未分组画布" count={ungrouped.length} label="新建未分组画布" disabled={creating || !scope} onCreate={() => void create()} />
+                    {ungrouped.map(renderCanvas)}
                 </>}
         </div>
+        {projectTrigger && <ProjectDialog created={toggleFolder} close={() => {
+            setProjectTrigger(null);
+            requestAnimationFrame(() => projectTrigger.focus({ preventScroll: true }));
+        }} />}
         <CanvasDialog title={moving?.target ? "移动画布" : "移出项目"} open={Boolean(moving)} closeDisabled={pending} onClose={() => setMoving(null)}
             description={`将画布「${moving?.title}」从「${movingOwner?.name || "未分组"}」移动到「${moving?.target?.name || "未分组"}」？画布和内部会话将一起移动，后续使用新归属的项目记忆。原项目的记忆和资产文件夹保持不变。`}>
             {moveBlocked && <p role="status" className="mt-2 text-sm">请先停止当前任务。</p>}
