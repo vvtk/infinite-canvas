@@ -1,3 +1,4 @@
+import "@infinite-canvas/workbench/startup/polyfills";
 import { importBrowserChannel, selectBrowserDataNamespace, startBrowser, takeChannelImportFromUrl } from "@infinite-canvas/workbench/startup/browser";
 
 import { privateChannelsRestricted, startSiteSettings, useSiteSettings } from "@infinite-canvas/workbench/services/site-settings";

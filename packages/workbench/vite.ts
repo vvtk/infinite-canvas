@@ -62,6 +62,7 @@ export function workbenchViteConfig(rootUrl: URL) {
     const root = fileURLToPath(rootUrl);
     return defineConfig({
         root,
+        build: { target: ["chrome107", "edge107", "firefox101", "safari16"] },
         publicDir: resolve(workbenchDir, "public"),
         css: { postcss: { plugins: [tailwindcss()] } },
         base: process.env.VITE_BASE || "/",

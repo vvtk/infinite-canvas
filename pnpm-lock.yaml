@@ -631,6 +631,9 @@ importers:
       copy-to-clipboard:
         specifier: ^4.0.2
         version: 4.0.2
+      core-js:
+        specifier: 3.51.0
+        version: 3.51.0
       dayjs:
         specifier: ^1.11.20
         version: 1.11.23
@@ -4327,6 +4330,9 @@ packages:
 
   copy-to-clipboard@4.0.2:
     resolution: {integrity: sha512-gklSft7IuhriZKHKpuoA1fpJSLPNgvUMWMo5BlnzAJm0zNKnznoSv23IjtNqclx8eKi6ZcdvFFzYEER/+U1LoQ==}
+
+  core-js@3.51.0:
+    resolution: {integrity: sha512-7bDKx/5jm5MxzsXxc93g6Z2+4ZsuT/MddrfRmTDJNAkWsYWHU8EVNEsBiIEWnMAMCHMmRfUEjkuo3jeNBOIHRw==}
 
   cors@2.8.6:
     resolution: {integrity: sha512-tJtZBBHA6vjIAaF6EnIaq6laBBP9aq/Y3ouVJjEfoHbRBcHBAHYcMh/w8LDrk2PvIMMq8gmopa5D4V8RmbrxGw==}
@@ -11484,6 +11490,8 @@ snapshots:
   cookie@1.1.1: {}
 
   copy-to-clipboard@4.0.2: {}
+
+  core-js@3.51.0: {}
 
   cors@2.8.6:
     dependencies:
