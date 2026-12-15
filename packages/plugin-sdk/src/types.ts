@@ -1,3 +1,4 @@
+import type { NodeAgentDelegation, NodeAgentRun } from "./node-agent";
 import type { AgentPromptReference } from "./agent-prompt-references";
 import type { AgentTokenUsage } from "./agent-usage";
 import type { z } from "zod";
@@ -311,6 +312,7 @@ export type CanvasAgentPromptInputProps = {
     onSend(): void;
 };
 export type CanvasInlinePanel = {
+    delegation?: NodeAgentDelegation;
     /** 保存参考素材并连接到本节点，供画布与全屏面板共用。 */
     uploadReferences?(files: File[]): Promise<CanvasSnapshot>;
     PromptInput?: ComponentType<CanvasAgentPromptInputProps>;
@@ -401,6 +403,8 @@ export type CanvasPluginHost = {
 };
 
 export type PluginCanvas = {
+    /** 仅供节点所属插件的项目命令在当前画布发起委派。 */
+    runNodeAgent: NodeAgentRun;
     readonly scope: ScopeBinding;
     /**
      * 仅订阅当前画布；切换项目或停用插件时自动注销。

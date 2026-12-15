@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { agentCanvasAttachmentAccept, attachmentDraftKey, disconnectAgentAttachment, attachmentImageReferences, attachmentMimeType, buildAgentPromptSources, decodeDxfText, formatAgentTextReferences, formatAttachmentContext, getAgentUsage, markAgentAttachments, resolveAgentPrompt, retainAgentAttachmentVisibility,
     historicalFileAttachments, isFileAttachment, resolveAttachment, savedAttachments, upstreamAttachments,
-    type AgentAttachment, type AgentAttachmentVisibility, type AgentTextReference, type CanvasInlinePanel, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult, type TextAgentToolResult } from "@infinite-canvas/plugin-sdk";
+    type AgentAttachment, type AgentAttachmentVisibility, type AgentTextReference, type CanvasInlinePanel, type NodeAgentRun, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult, type TextAgentToolResult } from "@infinite-canvas/plugin-sdk";
 import { z } from "zod";
 import type { Axis, DisplayState } from "../session";
 import type { ViewerBridge } from "./viewer-bridge";
+import { missingCadOriginal } from "../commands/delegate";
 import { savedModel } from "../nodes/model-resource";
 import { readDxf, summarizeDxf } from "./dxf";
 import { useSketchupHistory, type SketchupTurn } from "./history";
@@ -246,7 +247,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         }
     }
 
-    async function start(text: string, caller: AbortSignal, draftReferences: AgentAttachment[], runModel: string, textReferences: AgentTextReference[], retry = false) {
+    async function start(text: string, caller: AbortSignal, draftReferences: AgentAttachment[], runModel: string, textReferences: AgentTextReference[], retry = false, delegated = false) {
         if (!options.ready) throw new Error("SketchUp 查看器尚未就绪");
         if (!ctx.models.runTextAgent || running.current || settingsSaving || uploading || !history.canWrite() || !history.canSend) throw new Error("SketchUp Agent 当前不可用");
         const controller = new AbortController();
@@ -272,7 +273,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
             entry.attachments = turnReferences;
             if (!await history.record(entry, "submit")) throw new Error("SketchUp Agent 消息尚未保存");
             accepted = true;
-            if (!retry) {
+            if (!retry && !delegated) {
                 setPrompt("");
                 const sentUploads = new Set(draftReferences.filter(item => item.source === "upload").map(item => item.id));
                 setUploads(list => list.filter(item => !sentUploads.has(item.id)));
@@ -310,7 +311,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
                 },
             };
             const webSearch = ctx.models.getTextAgentSettings?.({ model: runModel })?.webSearch;
-            const projectConversation = { nodeId: ctx.node.id, threadId, userText: text };
+            const projectConversation = { nodeId: ctx.node.id, threadId, userText: delegated ? "" : text };
             const result = await ctx.models.runTextAgent(traceSketchupTools({ ...input, projectConversation }, active, call => { parts.onTool(call); showParts(); }, webSearch));
             active.throwIfAborted();
             modelText = result.text;
@@ -360,12 +361,12 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         }
     }
 
-    async function retrySave() {
+    async function retrySave(caller = signal) {
         if (!currentTask?.snapshot()?.retrySave || !options.ready || running.current || signal.aborted) return;
         const controller = new AbortController();
         running.current = controller;
         setStatus("正在保存到节点");
-        try { await currentTask.saveFinal(AbortSignal.any([signal, controller.signal])); }
+        try { await currentTask.saveFinal(AbortSignal.any([signal, caller, controller.signal])); }
         catch { /* 保存状态由任务回执更新 */ }
         finally {
             running.current = null;
@@ -373,12 +374,35 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         }
     }
 
+    const delegate: NodeAgentRun = async ({ prompt, resume }, caller) => {
+        const before = currentTask?.snapshot();
+        if (before && !before.done && !resume) return { status: "paused", summary: "当前节点有未完成的 SketchUp 任务，请确认后继续。" };
+        if (resume && (!before || before.done)) return { status: "failed", summary: "原 SketchUp 任务已结束或失效，请核对节点成果。" };
+        if (running.current || uploading || settingsSaving) return { status: "failed", summary: "SketchUp 正在执行其他操作。" };
+        let summary = "GLB 已重新保存到节点。";
+        if (before?.retrySave) await retrySave(caller);
+        else {
+            if (missingCadOriginal(upstream, defaultReferences)) return { status: "failed", summary: "上游 CAD 节点尚未保存 DXF 原件，请先完成 CAD 交付。" };
+            const texts = upstream.flatMap(node => node.type === "text" && node.metadata?.content
+                ? [{ id: node.id, title: node.title, text: node.metadata.content }] : []);
+            const result = await start(prompt, caller, defaultReferences, selectedModel, texts, false, true);
+            summary = result.text;
+        }
+        caller.throwIfAborted();
+        const state = tasks.current.get(history.activeId()!)?.snapshot();
+        if (state?.retrySave) return { status: "save_failed", summary: state.reason || "GLB 已验收，保存未完成。" };
+        if (state && !state.done) return { status: "paused", summary: state.reason || summary };
+        if (!state || state === before) return { status: "answered", summary };
+        const file = savedModel(ctx.getNode(ctx.node.id) ?? undefined);
+        return file ? { status: "saved", summary, fileName: file.name } : { status: "failed", summary: "未找到已保存的 GLB 原件。" };
+    };
+
     function sendDraft(draft: NonNullable<ReturnType<typeof snapshotDraft>>, caller: AbortSignal) {
         return start(draft.text, caller, draft.attachments, draft.selectedModel, draft.textReferences);
     }
 
     return {
-        task: currentTask?.snapshot(), retryImport, retrySave,
+        task: currentTask?.snapshot(), retryImport, retrySave, delegate,
         continueTask() {
             if (running.current || !currentTask?.snapshot() || currentTask.snapshot()?.retrySave) return;
             const draft = snapshotDraft();

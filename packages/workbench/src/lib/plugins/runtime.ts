@@ -6,7 +6,7 @@ import * as jsxDevRuntime from "react/jsx-dev-runtime";
 import * as radix from "radix-ui";
 import { PluginScope } from "@infinite-canvas/plugin-sdk/scope";
 import { readonlySnapshot } from "@infinite-canvas/plugin-sdk/readonly-snapshot";
-import type { CanvasChangeSource, CanvasNodeDefinition, CanvasPlugin, CanvasSession, CanvasSessionCapability, ModelsCapability, NetworkCapability, PluginAppearance, PluginCanvas, PluginCanvasEvents, PluginCommand, PluginContext, PluginEvents } from "@infinite-canvas/plugin-sdk";
+import type { NodeAgentRun, CanvasChangeSource, CanvasNodeDefinition, CanvasPlugin, CanvasSession, CanvasSessionCapability, ModelsCapability, NetworkCapability, PluginAppearance, PluginCanvas, PluginCanvasEvents, PluginCommand, PluginContext, PluginEvents } from "@infinite-canvas/plugin-sdk";
 import { assertBinding, type CapabilityCallContext, type ExtensionPoint, type RegistryInstance, type RegisteredContribution, type ScopeBinding } from "@infinite-canvas/plugin-sdk/runtime";
 import { layouts, themes, nodes, commands, models, projectData, canvasSession, canvasApply, canvasUndo, canvasRedo, canvasSelect, canvasViewport, resources, tasks, network as networkCapability } from "@infinite-canvas/plugin-sdk/builtin";
 import { PluginError, type InstalledPlugin, type PluginErrorCode, type PluginPackage, type PluginRuntimeStatus } from "@infinite-canvas/shared/plugins";
@@ -28,6 +28,7 @@ import { usePluginStore } from "@workbench/stores/use-plugin-store";
 
 type Instance = { pkg: PluginPackage; scope: PluginScope; ctx: PluginContext; registrations: RegistryInstance; starting?: Promise<void>; stopping?: Promise<void>; lateCleanup?: () => void | Promise<void> };
 type Handler = (payload: never) => void | Promise<void>;
+export const inlineAgentHosts = new WeakMap<AbortSignal, NodeAgentRun>();
 const instances = new Map<string, Instance>();
 const listeners = new Map<string, Set<Handler>>();
 let currentCanvas: WorkbenchCanvasSession | null = null;
@@ -194,6 +195,15 @@ export function canvasFor(scope: PluginScope, source: CanvasChangeSource, canvas
             const close = () => { signal.removeEventListener("abort", close); unsubscribe(); void release(); };
             signal.addEventListener("abort", close, { once: true });
             return close;
+        },
+        runNodeAgent: (input, caller) => {
+            assertCurrent();
+            const node = canvas.getSnapshot().nodes.find(item => item.id === input.nodeId);
+            const inline = inlineAgentHosts.get(canvas.signal);
+            if (!inline || !producer || !node?.type.startsWith(`${producer.pluginId}:`)) {
+                throw new PluginError("PLUGIN_NOT_FOUND");
+            }
+            return inline(input, AbortSignal.any([signal, caller]));
         },
         getNodes: () => { assertReadable(); return canvas.getSnapshot().nodes; },
         getConnections: () => { assertReadable(); return canvas.getSnapshot().connections; },

@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
 import { attachmentDraftKey, attachmentImageReferences, formatAttachmentContext, historicalFileAttachments, isFileAttachment, readAttachmentImage, resolveAttachment, savedAttachments, upstreamAttachments } from "@infinite-canvas/plugin-sdk";
 import type { AgentAttachment } from "@infinite-canvas/plugin-sdk";
+import { missingCadOriginal, sketchupDelegateCommand } from "../commands/delegate";
 import type { SketchupTurn } from "./history";
 
 const drawing: AgentAttachment = { id: "upload:drawing", name: "cinema-seat-row.dxf", mimeType: "application/dxf", source: "upload", storageKey: "drawing-file" };
@@ -126,6 +127,10 @@ test("SketchUp Agent 通过上游节点读取原始 DXF、SKP 和 GLB 文件引�
         mediaKind: "image", storageKey: "image:cad-preview", cadSlot: "drawing", cadName: "plan.dxf",
         attachments: [{ slot: "drawing", storageKey: "file:dxf" }],
     });
+    const empty = { ...cad, metadata: { ...cad.metadata, attachments: [] } };
+    assert.equal(missingCadOriginal([empty], upstreamAttachments([empty])), true);
+    assert.equal(missingCadOriginal([cad], upstreamAttachments([cad])), false);
+    assert.equal(sketchupDelegateCommand.command.id, "sketchup-viewer:delegate");
     const models = ["skp", "glb"].map(extension => node(extension, "sketchup-viewer:model", "SketchUp 模型", {
         mediaKind: "image", storageKey: "image:model-preview", sketchupView: { slot: "model", name: `seat.${extension}` },
         attachments: [{ slot: "model", storageKey: `file:${extension}` }],

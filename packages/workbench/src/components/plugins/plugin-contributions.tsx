@@ -11,7 +11,7 @@ import { pluginRegistry, workspaceBinding } from "@workbench/lib/plugins/registr
 import { usePluginViewScope } from "@workbench/hooks/use-plugin-view-scope";
 import { usePluginStore } from "@workbench/stores/use-plugin-store";
 
-type BoundaryProps = { children: ReactNode; resetKey: unknown; remountOnReset?: boolean; pluginId: string; contributionId: string; callbackName: string; fallback?: ReactNode };
+type BoundaryProps = { children: ReactNode; resetKey: unknown; remountOnReset?: boolean; pluginId: string; contributionId: string; callbackName: string; fallback?: ReactNode; onFailure?: () => void };
 type BoundaryState = { failed: boolean; resetKey: unknown; generation: number };
 
 export class PluginBoundary extends Component<BoundaryProps, BoundaryState> {
@@ -22,6 +22,7 @@ export class PluginBoundary extends Component<BoundaryProps, BoundaryState> {
     }
     static getDerivedStateFromError() { return { failed: true }; }
     componentDidCatch(error: Error, info: ErrorInfo) {
+        this.props.onFailure?.();
         const { pluginId, contributionId, callbackName } = this.props;
         console.error(`[plugins] ${pluginId} ${contributionId} ${callbackName}`, error, info.componentStack);
     }

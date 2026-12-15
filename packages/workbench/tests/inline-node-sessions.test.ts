@@ -53,3 +53,61 @@ test("结束、删除或替换的会话取消，旧回执不能关闭新会话",
     sessions.update("new", definition, { active: true });
     assert.equal(sessions.getSnapshot().has("new"), false);
 });
+
+test("无锚点的委派后台激活，只发送一次，等待回执后在原会话续做", async () => {
+    const project = new AbortController();
+    const sessions = createInlineNodeSessions(project.signal);
+    const input = { nodeId: "cad", prompt: "描图" };
+    const pending = sessions.delegate(definition, input, project.signal);
+    const record = sessions.getSnapshot().get("cad")!;
+    assert.equal(record.active, true);
+    assert.equal(record.target, null);
+    assert.equal((await sessions.delegate(definition, input, project.signal)).status, "failed");
+    let calls = 0;
+    record.delegation!.start(async request => {
+        assert.deepEqual(request, input);
+        calls++;
+        return { status: "paused", summary: "缺少定标尺寸" };
+    });
+    record.delegation!.start(async () => { calls++; return { status: "answered", summary: "重复" }; });
+    assert.equal((await pending).status, "paused");
+    assert.equal(calls, 1);
+    const resume = sessions.delegate(definition, { ...input, resume: true, prompt: "宽 6400 毫米" }, project.signal);
+    const next = sessions.getSnapshot().get("cad")!;
+    assert.equal(next.signal, record.signal);
+    next.delegation!.start(async request => {
+        assert.equal(request.resume, true);
+        return { status: "saved", summary: request.prompt, fileName: "平面.dxf" };
+    });
+    assert.equal((await resume).fileName, "平面.dxf");
+    assert.equal(sessions.getSnapshot().get("cad")?.delegation, undefined);
+});
+
+test("加载时停止、加载失败、删除节点和切换项目均解除委派等待", async () => {
+    const project = new AbortController();
+    const sessions = createInlineNodeSessions(project.signal);
+    const input = { nodeId: "model", prompt: "建模" };
+    const caller = new AbortController();
+    const cancelled = sessions.delegate(definition, input, caller.signal);
+    const old = sessions.getSnapshot().get("model")!.delegation!;
+    caller.abort();
+    await assert.rejects(cancelled, { name: "AbortError" });
+    const failed = sessions.delegate(definition, input, project.signal);
+    old.start(async () => assert.fail("已取消的委派不应执行"));
+    sessions.getSnapshot().get("model")!.delegation!.fail("查看器加载失败");
+    assert.equal((await failed).status, "failed");
+    for (const remove of [true, false]) {
+        const pending = sessions.delegate(definition, input, project.signal);
+        const record = sessions.getSnapshot().get("model")!;
+        let active: AbortSignal | undefined;
+        record.delegation!.start(async (_, signal) => {
+            active = signal;
+            await new Promise(resolve => signal.addEventListener("abort", resolve));
+            return { status: "saved", summary: "迟到的回执" };
+        });
+        if (remove) sessions.remove("model", record.signal);
+        else project.abort();
+        await assert.rejects(pending, { name: "AbortError" });
+        assert.ok(active?.aborted);
+    }
+});

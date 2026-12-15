@@ -11,6 +11,7 @@ import { canvasThemes } from "@workbench/lib/canvas-theme";
 import type { CanvasNodeDefinition, CanvasNodeToolbarItem, CanvasPluginHost } from "@infinite-canvas/plugin-sdk";
 import type { CanvasNodeData } from "@infinite-canvas/shared/canvas/schema/canvas";
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
+import { inlineAgentHosts } from "@workbench/lib/plugins/runtime";
 import { createInlineNodeSessions } from "./inline-node-sessions";
 import { InlineNodeEditor } from "./inline-node-editor";
 import { CanvasNodePromptPanel } from "@workbench/components/canvas/canvas-node-prompt-panel";
@@ -70,6 +71,15 @@ export function usePluginHost({ session, nodesById, onMinimizeInline, theme, dia
         closePanel: (nodeId) => setDialogNodeId((current) => current === nodeId ? null : current),
     }), [session, setDialogNodeId, isGenerating, expandedNodeIds, setExpandedNodeIds]);
     const inline = useMemo(() => createInlineNodeSessions(session.signal), [session]);
+    useLayoutEffect(() => {
+        inlineAgentHosts.set(session.signal, (input, signal) => {
+            const node = session.getSnapshot().nodes.find(item => item.id === input.nodeId);
+            const definition = node && getNodeDefinition(node.type);
+            if (!definition?.inlinePanel || !definition.Panel) throw new Error("节点不支持后台委派");
+            return inline.delegate(definition, input, signal);
+        });
+        return () => { inlineAgentHosts.delete(session.signal); };
+    }, [inline, session]);
     const records = useSyncExternalStore(inline.subscribe, inline.getSnapshot);
     const foreground = dialogPanel && nodesById.get(dialogPanel.nodeId);
     const foregroundDefinition = foreground && getNodeDefinition(foreground.type);
@@ -102,7 +112,7 @@ export function usePluginHost({ session, nodesById, onMinimizeInline, theme, dia
             inline.remove(node.id, record.signal);
             if (target?.isConnected) inline.update(node.id, record.definition, { target });
         };
-        return <PluginBoundary key={`${record.id}:${record.version}`} remountOnReset resetKey={record.definition}
+        return <PluginBoundary key={`${record.id}:${record.version}`} remountOnReset resetKey={record.definition} onFailure={() => inline.remove(node.id, record.signal)}
             pluginId={getNodePluginId(node.type)} contributionId={node.type} callbackName="Panel">
             <InlineNodeEditor node={node} record={record} visible={visible} host={pluginHost} theme={theme}
                 activate={() => { if (ownsSession()) inline.update(node.id, record.definition, { active: true }); }} minimize={minimize} end={end} />

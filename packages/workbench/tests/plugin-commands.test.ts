@@ -227,3 +227,34 @@ test("Agent 按注册类型创建插件节点、避让并连接参考，停用�
     await assert.rejects(executeCanvasAgentOps(session, "画布", ops), /PLUGIN_NODE_UNAVAILABLE/);
     assert.equal(session.getSnapshot().nodes.length, 3);
 });
+
+test("画布委派由原项目的插件命令启动后台节点，切换后中止执行", async t => {
+    const { defineNodeAgentCommand } = await import("@infinite-canvas/plugin-sdk");
+    const { agentTools, nodes, imageNodeDefaultSize } = await import("@infinite-canvas/plugin-sdk/builtin");
+    const { inlineAgentHosts } = await import("../src/lib/plugins/runtime");
+    const { discoverAgentTools } = await import("../src/lib/agent/plugin-tools");
+    const { session } = await fixture();
+    t.after(async () => { await deactivatePlugin("command-fixture"); setPluginCanvas(null); await session.close(); });
+    const ctx = await activate("export default {};");
+    const type = "command-fixture:model";
+    ctx.extensions.contribute(nodes, { id: type, value: { type, title: "模型", icon: null, defaultSize: imageNodeDefaultSize } });
+    session.transact([{ type: "add_node", node: { ...node("su"), type } }], { source: { kind: "ui" } });
+    const command = defineNodeAgentCommand("command-fixture:delegate");
+    ctx.extensions.contribute(commands, { id: command.id, value: { command, title: "委派", async run(input, context) {
+        return { ...await context.canvas!.runNodeAgent(input, context.signal), nodeId: input.nodeId };
+    } } });
+    ctx.extensions.contribute(agentTools, { id: command.id, value: { command, description: "委派" } });
+    const tool = (await discoverAgentTools(session.projectId)).find(item => item.descriptor.name === "plugin_call_command-fixture_delegate")!;
+    const started = Promise.withResolvers<AbortSignal>();
+    inlineAgentHosts.set(session.signal, async (input, signal) => {
+        assert.equal(input.nodeId, "su");
+        started.resolve(signal);
+        await new Promise(resolve => signal.addEventListener("abort", resolve));
+        return { status: "answered", summary: "已切换" };
+    });
+    const running = tool.execute({ nodeId: "su", prompt: "建模" });
+    const active = await started.promise;
+    setPluginCanvas(null);
+    assert.equal(active.aborted, true);
+    await assert.rejects(running);
+});

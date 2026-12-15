@@ -1,8 +1,8 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { agentCanvasAttachmentAccept, attachmentImageReferences, disconnectAgentAttachment, buildAgentPromptSources, formatAgentTextReferences, formatAttachmentContext, resolveAgentPrompt, getAgentUsage, historicalFileAttachments, savedAttachments, upstreamAttachments, type AgentAttachment, type AgentTextReference, type CanvasInlinePanel, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult } from "@infinite-canvas/plugin-sdk";
+import { useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { agentCanvasAttachmentAccept, attachmentImageReferences, disconnectAgentAttachment, buildAgentPromptSources, formatAgentTextReferences, formatAttachmentContext, resolveAgentPrompt, getAgentUsage, historicalFileAttachments, savedAttachments, upstreamAttachments, type AgentAttachment, type AgentTextReference, type CanvasInlinePanel, type NodeAgentRun, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult } from "@infinite-canvas/plugin-sdk";
 import { network as networkCapability } from "@infinite-canvas/plugin-sdk/builtin";
 import { errorText } from "../editor/protocol";
-import { attachCadSession, rejectPendingCadSession } from "./session";
+import { savedCad } from "../nodes/drawing";
 import { createEzdxfRuntime } from "./generate-dxf";
 import { runCadTask, type CadFileSession, type CadTaskProgress, type CadTaskState } from "./task";
 import { createMaterialLibrary } from "./material-library";
@@ -14,12 +14,11 @@ import { readCadAttachments, snapshotAttachments } from "./attachments";
 
 export function useCadAgent(ctx: CanvasNodeContext, options: {
     ready: boolean;
-    loadError: string;
     canStart(): boolean;
     openSession(): CadFileSession;
     uploadReferences?: CanvasInlinePanel["uploadReferences"];
 }) {
-    const { projectId, signal } = ctx.scope;
+    const { signal } = ctx.scope;
     const nodeId = ctx.node.id;
     const history = useCadHistory(ctx);
     const turns = history.active?.turns ?? [];
@@ -105,16 +104,6 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         }
     }
 
-    useEffect(() => {
-        const failure = options.loadError || (!history.ready && history.error);
-        if (failure) rejectPendingCadSession(projectId, nodeId, new Error(failure));
-    }, [nodeId, options.loadError, projectId, history.ready, history.error]);
-    useEffect(() => {
-        const close = () => rejectPendingCadSession(projectId, nodeId, new Error("CAD 编辑器已关闭"));
-        signal.addEventListener("abort", close, { once: true });
-        return () => signal.removeEventListener("abort", close);
-    }, [nodeId, projectId, signal]);
-
     async function start(text: string, delegated: boolean, caller: AbortSignal, resume = false, draft = snapshotDraft("")) {
         if (!draft) throw new Error("CAD 任务的参考内容不可用");
         if (!options.ready) throw new Error("CAD 图纸尚未就绪");
@@ -147,9 +136,11 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             if (!await history.record(entry, "submit")) throw new Error("CAD 消息尚未保存");
             accepted = true;
             if (!delegated && !currentTask?.state.pendingSave && !currentTask?.state.finalized) setPrompt("");
-            const sentIds = new Set(draft.attachments.map(item => item.id));
-            setUploads(list => list.filter(item => !sentIds.has(item.id)));
-            setReferenceError("");
+            if (!delegated) {
+                const sentIds = new Set(draft.attachments.map(item => item.id));
+                setUploads(list => list.filter(item => !sentIds.has(item.id)));
+                setReferenceError("");
+            }
             active.throwIfAborted();
             currentTask ??= { state: { completed: 0 }, session: options.openSession(), text, textReferences: draft.textReferences, supplements: [] };
             task.current = currentTask;
@@ -238,12 +229,22 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         }
     }
 
-    const startRef = useRef(start);
-    useLayoutEffect(() => { startRef.current = start; });
     const ready = options.ready && history.ready;
-    useEffect(() => {
-        if (ready) return attachCadSession(ctx, (text, caller) => startRef.current(text, true, caller));
-    }, [nodeId, projectId, ready, signal]);
+    const delegate: NodeAgentRun = async ({ prompt, resume }, caller) => {
+        if (running.current || uploading || savingSettings.current || !options.canStart()) return { status: "failed", summary: "CAD 正在执行其他操作。" };
+        const pending = task.current?.state;
+        if (pending && !resume) return { status: "paused", summary: "当前节点有未完成的 CAD 任务，请确认后继续。" };
+        if (resume && !pending) return { status: "failed", summary: "原 CAD 任务已结束或失效，请核对节点成果。" };
+        const result = await start(prompt, true, caller, resume, {
+            text: prompt, attachments: defaults, textReferences, selectedModel, resume: Boolean(resume),
+        });
+        const state = task.current?.state;
+        if (state?.pendingSave || state?.finalized) return { status: "save_failed", summary: result.summary };
+        if (state?.plan) return { status: "paused", summary: result.summary };
+        if (result.status !== "saved") return result;
+        const file = savedCad(ctx.getNode(nodeId));
+        return file ? { ...result, fileName: file.name } : { status: "failed", summary: "未找到已保存的 DXF 原件。" };
+    };
 
     async function addFiles(files: File[]) {
         if (!files.length || uploadInFlight.current || running.current) return;
@@ -302,7 +303,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             setCompactNotice("");
             return true;
         },
-        snapshotDraft,
+        snapshotDraft, delegate,
         sendDraft: (draft: NonNullable<ReturnType<typeof snapshotDraft>>, caller: AbortSignal) => start(draft.text, false, caller, draft.resume, draft),
         isRunning: () => Boolean(running.current),
         stop: () => running.current?.abort(new Error("用户停止了 CAD 任务")),

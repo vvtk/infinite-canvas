@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { CanvasNodePanelProps } from "@infinite-canvas/plugin-sdk";
 import { canvasImportMedia } from "@infinite-canvas/plugin-sdk/builtin";
 import { savingNodeStatus, useNodeAgentStatus } from "@infinite-canvas/plugin-sdk/ui/node-agent-status";
-import { NodeAgentPanel, useInlineAgentRun } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
+import { NodeAgentPanel, useInlineAgentRun, useNodeAgentDelegation } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
 import type { SavedView, ViewerAction } from "../session";
 import { takeModelImport } from "./model-import";
 import "../viewer/viewer.css";
@@ -83,6 +83,8 @@ export default function ViewerPanel({ ctx, onClose, inline }: CanvasNodePanelPro
     }, []);
     const agent = useSketchupAgent(ctx, { bridge, ready: viewerReady, uploadReferences: inline?.uploadReferences });
     const queue = useInlineAgentRun({ ready: viewerReady && !busy, error: loadError, send: agent.sendDraft, signal: ctx.scope.signal });
+    useNodeAgentDelegation(inline?.delegation, viewerReady && !busy && agent.history.ready,
+        loadError || (!agent.history.ready ? agent.history.error : ""), agent.delegate);
     const agentStatus = agent.status || (queue.pending ? "正在加载 SketchUp 查看器…" : "");
     const lastTurn = agent.turns.at(-1);
     const continuing = Boolean(agent.task && !agent.task.done);

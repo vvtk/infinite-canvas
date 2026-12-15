@@ -2,12 +2,12 @@ import type { MaterialLibrary, ResolvedMaterialPlacement } from "../src/agent/ma
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { unzipSync } from "fflate";
-import { historicalFileAttachments, upstreamAttachments, type CanvasNodeContext, type ReadonlyCanvasNode, type RunTextAgentInput } from "@infinite-canvas/plugin-sdk";
+import { historicalFileAttachments, upstreamAttachments, type CommandContext, type ReadonlyCanvasNode, type RunTextAgentInput } from "@infinite-canvas/plugin-sdk";
 import { runCadTask, type CadCandidate, type CadDelivery, type CadTaskState } from "../src/agent/task";
 import type { CadView, CadViewInput } from "../src/editor/view";
 import { readCadAttachments, snapshotAttachments } from "../src/agent/attachments";
 import { encodeDxf, readDxfText } from "../src/agent/dxf";
-import { attachCadSession, delegateCad, registerCadPanel } from "../src/agent/session";
+import { cadDelegateCommand } from "../src/commands/delegate";
 
 const signal = new AbortController().signal;
 const text = ["0", "SECTION", "2", "ENTITIES", "0", "LINE", "8", "0", "10", "0", "20", "0", "11", "100", "21", "0", "0", "ENDSEC", "0", "EOF", ""].join("\n");
@@ -273,42 +273,20 @@ test("二进制 DXF 可读摘要，只读答复不创建候选文件", async () 
     assert.deepEqual(io.calls, []);
 });
 
-test("画布委派仅唤起相同项目的 CAD 节点并等待结果", async () => {
-    const owner = new AbortController();
-    const scope = { kind: "project", projectId: "project-1", signal: owner.signal } as const;
-    const other = attachCadSession({ node: { id: "cad-a" }, scope: { ...scope, projectId: "project-2" } } as CanvasNodeContext,
-        async () => { throw new Error("不应调用其他画布"); });
-    let release: (() => void) | undefined;
-    const unregister = registerCadPanel(async (nodeId, binding) => {
-        assert.equal(nodeId, "cad-a");
-        assert.equal(binding.projectId, "project-1");
-        release = attachCadSession({ node: { id: nodeId }, scope } as CanvasNodeContext, async prompt => ({ status: "answered", summary: prompt }));
-    });
-    try {
-        assert.deepEqual(await delegateCad("cad-a", "读取图纸", scope, owner.signal), { status: "answered", summary: "读取图纸" });
-    } finally { other(); release?.(); unregister(); owner.abort(); }
+test("CAD 委派仅接受真实 CAD 节点，传递续做和取消信号并返回交付信息", async () => {
+    const input = { nodeId: "cad-a", prompt: "补充尺寸", resume: true };
+    const context = { signal, canvas: {
+        getNodes: () => [{ id: "cad-a", type: "cadcraft:drawing" }, { id: "note", type: "text", title: "CAD" }],
+        async runNodeAgent(request: unknown, caller: AbortSignal) {
+            assert.deepEqual(request, input);
+            assert.equal(caller, signal);
+            return { status: "saved", fileName: "平面图.dxf", summary: "已保存" };
+        },
+    } } as unknown as CommandContext;
+    assert.equal((await cadDelegateCommand.run({ ...input, nodeId: "note" }, context)).status, "failed");
+    const receipt = await cadDelegateCommand.run(input, context);
+    assert.deepEqual(cadDelegateCommand.command.output.parse(receipt), { nodeId: "cad-a", status: "saved", fileName: "平面图.dxf", summary: "已保存" });
 });
-
-test("打开图纸期间取消委派可清除等待，并允许重新委派", async () => {
-    const project = new AbortController();
-    const caller = new AbortController();
-    const scope = { kind: "project", projectId: "project-cancel", signal: project.signal } as const;
-    let launches = 0;
-    let release: (() => void) | undefined;
-    const unregister = registerCadPanel(async nodeId => {
-        if (++launches === 2) {
-            release = attachCadSession({ node: { id: nodeId }, scope } as CanvasNodeContext,
-                async prompt => ({ status: "answered", summary: prompt }));
-        }
-    });
-    try {
-        const pending = delegateCad("cad-a", "首次委派", scope, caller.signal);
-        caller.abort(new Error("已停止委派"));
-        await assert.rejects(pending, /已停止委派/);
-        assert.equal((await delegateCad("cad-a", "重新委派", scope, project.signal)).summary, "重新委派");
-    } finally { release?.(); unregister(); project.abort(); }
-});
-
 
 test("CAD Agent 按行完整读取已下载素材，素材与当前草稿各自独立", async () => {
     const first = "  0\r\nSECTION\n  2\rENTITIES\n  0\nENDSEC\n  0\nEOF";

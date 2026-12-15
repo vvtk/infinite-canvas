@@ -1,6 +1,7 @@
 // 客户端插件公开入口；Node 入口单独从 /host 导入。
 export * from "./types";
 export * from "./agent-usage";
+export * from "./node-agent";
 export * from "./agent-attachments";
 export * from "./agent-prompt-references";
 export { decodeDxfText, type DecodedDxf } from "./dxf-text";

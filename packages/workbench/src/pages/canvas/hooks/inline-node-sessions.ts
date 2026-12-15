@@ -1,4 +1,4 @@
-import type { CanvasNodeDefinition } from "@infinite-canvas/plugin-sdk";
+import type { CanvasNodeDefinition, NodeAgentDelegation, NodeAgentInput, NodeAgentResult } from "@infinite-canvas/plugin-sdk";
 
 export type InlineNodeSession = {
     id: string;
@@ -8,6 +8,7 @@ export type InlineNodeSession = {
     signal: AbortSignal;
     target: HTMLElement | null;
     active: boolean;
+    delegation?: NodeAgentDelegation;
 };
 
 export function createInlineNodeSessions(projectSignal: AbortSignal) {
@@ -33,6 +34,46 @@ export function createInlineNodeSessions(projectSignal: AbortSignal) {
             }));
         }
     }
+    async function delegate(definition: CanvasNodeDefinition, input: NodeAgentInput, caller: AbortSignal): Promise<NodeAgentResult> {
+        const id = input.nodeId;
+        caller.throwIfAborted();
+        projectSignal.throwIfAborted();
+        update(id, definition, { active: true });
+        const record = sessions.get(id)!;
+        if (record.delegation) return { status: "failed", summary: "该节点正在执行委派任务。" };
+        const signal = AbortSignal.any([record.signal, caller]);
+        signal.throwIfAborted();
+        let started = false;
+        let abort: () => void;
+        let job: NodeAgentDelegation;
+        return new Promise<NodeAgentResult>((resolve, reject) => {
+            abort = () => reject(signal.reason);
+            signal.addEventListener("abort", abort, { once: true });
+            job = {
+                start(run) {
+                    if (started || signal.aborted || sessions.get(id)?.delegation !== job) return;
+                    started = true;
+                    void run(input, signal).then(resolve, error => {
+                        if (signal.aborted) reject(signal.reason);
+                        else {
+                            console.error("[plugins] node agent", definition.type, error);
+                            resolve({ status: "failed", summary: `${definition.title} 子 Agent 执行未完成，请查看节点任务记录。` });
+                        }
+                    });
+                },
+                fail(summary) {
+                    if (started) return;
+                    started = true;
+                    resolve({ status: "failed", summary });
+                },
+            };
+            publish(new Map(sessions).set(id, { ...record, delegation: job }));
+        }).finally(() => {
+            signal.removeEventListener("abort", abort);
+            const current = sessions.get(id);
+            if (current?.delegation === job) publish(new Map(sessions).set(id, { ...current, delegation: undefined }));
+        });
+    }
     function remove(id: string, owner: AbortSignal) {
         const record = sessions.get(id);
         if (record?.signal !== owner) return;
@@ -42,7 +83,7 @@ export function createInlineNodeSessions(projectSignal: AbortSignal) {
         publish(next);
     }
     return {
-        update, remove,
+        update, remove, delegate,
         subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
         getSnapshot: () => sessions,
     };

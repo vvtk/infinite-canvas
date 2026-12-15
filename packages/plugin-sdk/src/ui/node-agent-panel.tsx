@@ -1,6 +1,7 @@
 import { LoaderCircle, Maximize2, Pin, PinOff, Play, Plus, Square } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
+import type { NodeAgentRun } from "../node-agent";
 import type { AgentAttachment } from "../agent-attachments";
 import type { CanvasAgentPromptInputProps, CanvasInlinePanel, CanvasNodeContext } from "../types";
 import { AttachmentCard } from "./agent-attachment";
@@ -9,6 +10,13 @@ import { AgentModelSettingsPopover } from "./agent-model-settings";
 import { Button } from "./button";
 import { ModelPickerControl, modelOptionDisplay } from "./model-picker";
 import { PopoverClose } from "./popover";
+
+export function useNodeAgentDelegation(job: CanvasInlinePanel["delegation"], ready: boolean, error: string, run: NodeAgentRun) {
+    useEffect(() => {
+        if (error) job?.fail(error);
+        else if (ready) job?.start(run);
+    }, [job, ready, error, run]);
+}
 
 export function useInlineAgentRun<Draft>({ ready, error, send, signal }: {
     ready: boolean;

@@ -4,10 +4,8 @@ import { cadDrawing, downloadDrawing, editDrawing, importDrawingTool } from "./n
 import { cadResource } from "./nodes/drawing";
 import { cadDelegate } from "./api/delegate";
 import { cadDelegateCommand, cadDelegateTool } from "./commands/delegate";
-import { setup } from "./setup";
 
 export default definePlugin({
-    setup,
     contributions: [
         contribute(commands, { id: cadDelegate.id, value: cadDelegateCommand }),
         contribute(agentTools, { id: cadDelegate.id, value: cadDelegateTool }),

@@ -2,7 +2,7 @@ import { Download, FilePlus, ImagePlus, LoaderCircle, PanelLeft, PanelRightOpen,
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CanvasNodePanelProps } from "@infinite-canvas/plugin-sdk";
 import { savingNodeStatus, useNodeAgentStatus } from "@infinite-canvas/plugin-sdk/ui/node-agent-status";
-import { NodeAgentPanel, useInlineAgentRun } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
+import { NodeAgentPanel, useInlineAgentRun, useNodeAgentDelegation } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@infinite-canvas/plugin-sdk/ui/alert-dialog";
 import { CadFrame, type EditorEvent } from "./cad-frame";
@@ -67,13 +67,15 @@ export default function Editor({ ctx, onClose, inline }: CanvasNodePanelProps) {
     }, [request, signal]);
 
     const agent = useCadAgent(ctx, {
-        ready: ready && !!request, loadError,
+        ready: ready && !!request,
         canStart: () => !currentAction.current && !confirm,
         openSession: () => openFileSession(request!),
         uploadReferences: inline?.uploadReferences,
     });
 
     const queue = useInlineAgentRun({ ready: ready && Boolean(request) && !busy && !confirm, error: loadError, send: agent.sendDraft, signal });
+    useNodeAgentDelegation(inline?.delegation, ready && Boolean(request) && agent.history.ready,
+        loadError || (!agent.history.ready ? agent.history.error : ""), agent.delegate);
     const agentStatus = agent.status || (queue.pending ? "正在加载 CAD 编辑器…" : "");
     const lastTurn = agent.turns.at(-1);
     const taskProgress = agent.taskProgress;
