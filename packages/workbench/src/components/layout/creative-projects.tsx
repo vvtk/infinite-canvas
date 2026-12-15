@@ -1,13 +1,13 @@
 import { useState, type ReactNode } from "react";
 import { Link, useMatch, useNavigate } from "react-router-dom";
-import { Ellipsis, Folder, FolderOpen, Pin, Plus, SquarePen } from "lucide-react";
+import { Ellipsis, Folder, FolderOpen, Pin, SquarePen } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { toast } from "sonner";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@infinite-canvas/plugin-sdk/ui/dialog";
 import type { CreativeProject } from "@infinite-canvas/shared/creative-project";
-import { deleteProject, loadProjects, saveProject, useCreativeProjects } from "@workbench/stores/use-creative-project-store";
+import { deleteProject, saveProject } from "@workbench/stores/use-creative-project-store";
 
 export function ProjectDialog({ project, initialName, close, created, remove }: {
     project?: CreativeProject; initialName?: string; close: () => void; created?: (id: string) => void; remove?: boolean;
@@ -73,11 +73,11 @@ export function ProjectMenu({ project, sidebar }: { project: CreativeProject; si
     </>;
 }
 
-function ProjectFolder({ project, current, children }: { project: CreativeProject; current: boolean; children: (id: string) => ReactNode }) {
+export function ProjectFolder({ project, current, children }: { project: CreativeProject; current: boolean; children: (id: string) => ReactNode }) {
     const [open, setOpen] = useState(false);
     const Icon = open ? FolderOpen : Folder;
     const { id, name } = project;
-    return <div>
+    return <div className="text-sm">
         <div className="group flex items-center rounded-md pr-1 hover:bg-foreground/5 has-[[aria-current]]:bg-foreground/5">
             <button type="button" className="flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2"
                 aria-expanded={open} aria-current={current ? "page" : undefined} title={name} onClick={() => setOpen(value => !value)}>
@@ -93,21 +93,4 @@ function ProjectFolder({ project, current, children }: { project: CreativeProjec
         </div>
         {open && <div role="group" aria-label={`${name}的创作对话和画布`} className="space-y-0.5 pl-4">{children(id)}</div>}
     </div>;
-}
-
-export function ProjectSidebar({ children }: { children: (id: string) => ReactNode }) {
-    const [create, setCreate] = useState(false);
-    const id = useMatch("/projects/:id")?.params.id;
-    const projects = useCreativeProjects(s => s.projects);
-    const error = useCreativeProjects(s => s.error);
-    return <section className="mt-4 text-sm">
-        <div className="flex h-8 items-center justify-between px-2 text-muted-foreground">
-            <h2 className="mr-auto text-[11px] font-medium tracking-wide">项目</h2>
-            <Link className="rounded px-1.5 py-0.5 text-[11px] hover:bg-foreground/5 hover:text-foreground" aria-label="查看全部项目" to="/projects">全部</Link>
-            <Button size="icon-xs" variant="ghost" aria-label="新建项目" onClick={() => setCreate(true)}><Plus /></Button>
-        </div>
-        {error && <button onClick={() => void loadProjects().catch(() => {})}>读取失败，重试</button>}
-        {projects.filter(p => !p.archived).map(p => <ProjectFolder key={p.id} project={p} current={id === p.id}>{children}</ProjectFolder>)}
-        {create && <ProjectDialog close={() => setCreate(false)} />}
-    </section>;
 }

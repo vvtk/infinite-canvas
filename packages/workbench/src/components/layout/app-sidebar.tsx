@@ -1,6 +1,6 @@
-import { ProjectSidebar } from "./creative-projects";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { ProjectDialog, ProjectFolder } from "./creative-projects";
+import { useEffect, useMemo, useState, type MouseEventHandler, type ReactNode } from "react";
+import { Link, useLocation, useMatch, useNavigate } from "react-router-dom";
 import { motion } from "motion/react";
 import { Ellipsis, Folder, LayoutGrid, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus } from "lucide-react";
 import type { PluginLayoutProps } from "@infinite-canvas/plugin-sdk";
@@ -11,7 +11,7 @@ import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import type { CreateSession } from "@workbench/services/create/logs";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
-import { useCreativeProjects } from "@workbench/stores/use-creative-project-store";
+import { loadProjects, useCreativeProjects } from "@workbench/stores/use-creative-project-store";
 import { useCanvasStore, type CanvasProject } from "@workbench/stores/canvas/use-canvas-store";
 import { useCreateSessionStore } from "@workbench/stores/use-create-session-store";
 
@@ -185,10 +185,10 @@ function AppSidebarContent({ items, collapsed, folded }: Pick<PluginLayoutProps,
                 {id => !hydrated || !projectsHydrated ? <Empty>加载中…</Empty> :
                     <ProjectHistory entries={projectHistory.get(id) ?? []}>{renderHistoryItem}</ProjectHistory>}
             </ProjectSidebar>
-            <Section title="创作对话" allTo="/create/history" createTo="/create" createLabel="进入创作">
+            <Section title="创作对话" allTo="/create/history" create="/create" createLabel="进入创作">
                 {!hydrated ? <Empty>加载中…</Empty> : sessions.length ? sessions.slice(0, RECENT_LIMIT).map(renderHistoryItem) : <Empty>暂无对话</Empty>}
             </Section>
-            <Section title="画布历史" allTo="/canvas" createTo="/canvas?mode=new" createLabel="新建画布">
+            <Section title="画布历史" allTo="/canvas" create="/canvas?mode=new" createLabel="新建画布">
                 {!projectsHydrated ? <Empty>加载中…</Empty> : projects.length ? projects.slice(0, RECENT_LIMIT).map(renderHistoryItem) : <Empty>暂无画布</Empty>}
             </Section>
         </div>
@@ -224,13 +224,35 @@ function AppSidebarContent({ items, collapsed, folded }: Pick<PluginLayoutProps,
     </>;
 }
 
-function Section({ title, allTo, createTo, createLabel, children }: { title: string; allTo: string; createTo?: string; createLabel?: string; children: ReactNode }) {
+function ProjectSidebar({ children }: { children: (id: string) => ReactNode }) {
+    const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
+    const id = useMatch("/projects/:id")?.params.id;
+    const projects = useCreativeProjects(s => s.projects);
+    const ready = useCreativeProjects(s => s.ready);
+    const error = useCreativeProjects(s => s.error);
+    const active = projects.filter(p => !p.archived);
+    return <Section title="项目" allTo="/projects" create={event => setTrigger(event.currentTarget)} createLabel="新建项目">
+        {error ? <button type="button" className="text-sm" onClick={() => void loadProjects().catch(() => {})}>读取失败，重试</button>
+            : !ready ? <Empty>加载中…</Empty>
+            : active.length ? active.map(p => <ProjectFolder key={p.id} project={p} current={id === p.id}>{children}</ProjectFolder>)
+            : <Empty>暂无项目</Empty>}
+        {trigger && <ProjectDialog close={() => { setTrigger(null); trigger.focus(); }} />}
+    </Section>;
+}
+
+function Section({ title, allTo, create, createLabel, children }: { title: string; allTo: string; create: string | MouseEventHandler<HTMLButtonElement>; createLabel: string; children: ReactNode }) {
+    const createProps = {
+        "aria-label": createLabel,
+        title: createLabel,
+        className: "grid size-6 cursor-pointer place-items-center rounded text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground",
+    };
+    const icon = <Plus className="size-3.5" />;
     return <section className="mt-4">
         <div className="flex h-8 items-center justify-between px-2">
             <h2 className="text-[11px] font-medium tracking-wide text-muted-foreground">{title}</h2>
             <div className="flex items-center gap-1">
                 <Link to={allTo} aria-label={`查看全部${title}`} className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground">全部</Link>
-                {createTo ? <Link to={createTo} aria-label={createLabel} title={createLabel} className="grid size-6 place-items-center rounded text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground"><Plus className="size-3.5" /></Link> : null}
+                {typeof create === "string" ? <Link to={create} {...createProps}>{icon}</Link> : <button type="button" onClick={create} {...createProps}>{icon}</button>}
             </div>
         </div>
         <div className="space-y-0.5">{children}</div>
