@@ -19,15 +19,14 @@ import { useThemeStore } from "@workbench/stores/use-theme-store";
 const archiveKey = "section:archived";
 const rowClass = "flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm transition hover:bg-black/5 dark:hover:bg-white/10";
 const headingClass = "flex w-full items-center justify-between px-2 py-2 text-xs opacity-60";
-const actionClass = "grid size-7 shrink-0 place-items-center rounded-md transition hover:bg-black/5 focus-visible:outline dark:hover:bg-white/10";
-const rowActionClass = `${actionClass} any-pointer-fine:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 data-[state=open]:opacity-100`;
+const rowActionClass = "grid size-7 shrink-0 place-items-center rounded-md transition hover:bg-black/5 focus-visible:outline dark:hover:bg-white/10 any-pointer-fine:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 data-[state=open]:opacity-100 disabled:[&_svg]:opacity-40";
 
 function SectionHeading({ title, count, label, onCreate, disabled }: {
     title: string; count: number; label: string; onCreate: MouseEventHandler<HTMLButtonElement>; disabled?: boolean;
 }) {
-    return <div className="flex h-8 items-center gap-1 pl-2 pr-1 text-xs not-first:mt-3">
+    return <div className="group flex h-8 items-center gap-1 pl-2 pr-1 text-xs not-first:mt-3">
         <span className="mr-auto opacity-60">{title}</span><span className="opacity-60">{count}</span>
-        <button type="button" title={label} aria-label={label} className={`${actionClass} disabled:opacity-40`} disabled={disabled} onClick={onCreate}>
+        <button type="button" title={label} aria-label={label} className={rowActionClass} disabled={disabled} onClick={onCreate}>
             <Plus className="size-4 opacity-75" />
         </button>
     </div>;
