@@ -21,11 +21,11 @@ const rowClass = "flex h-8 w-full items-center gap-2 rounded-md px-2 text-left t
 const headingClass = "flex w-full items-center justify-between px-2 py-2 text-xs opacity-60";
 const rowActionClass = "grid size-7 shrink-0 place-items-center rounded-md transition hover:bg-black/5 focus-visible:outline dark:hover:bg-white/10 any-pointer-fine:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 data-[state=open]:opacity-100 disabled:[&_svg]:opacity-40";
 
-function SectionHeading({ title, count, label, onCreate, disabled }: {
-    title: string; count: number; label: string; onCreate: MouseEventHandler<HTMLButtonElement>; disabled?: boolean;
+function SectionHeading({ title, label, onCreate, disabled }: {
+    title: string; label: string; onCreate: MouseEventHandler<HTMLButtonElement>; disabled?: boolean;
 }) {
     return <div className="group flex h-8 items-center gap-1 pl-2 pr-1 text-xs not-first:mt-3">
-        <span className="mr-auto opacity-60">{title}</span><span className="opacity-60">{count}</span>
+        <span className="mr-auto opacity-60">{title}</span>
         <button type="button" title={label} aria-label={label} className={rowActionClass} disabled={disabled} onClick={onCreate}>
             <Plus className="size-4 opacity-75" />
         </button>
@@ -208,15 +208,15 @@ export function CanvasProjectsTab({ ctx }: ComponentProps<PluginCanvasSideTab["C
         <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-2 pb-3">
             {error ? <button type="button" className={rowClass} onClick={() => void loadProjects().catch(() => {})}>项目读取失败，点击重试</button>
                 : !ready ? <p className={headingClass}>加载中…</p> : <>
-                    <SectionHeading title="我的项目" count={active.length} label="新建项目" onCreate={event => setProjectTrigger(event.currentTarget)} />
+                    <SectionHeading title="我的项目" label="新建项目" onCreate={event => setProjectTrigger(event.currentTarget)} />
                     {active.length ? active.map(renderFolder) : <p className="px-2 py-1 text-xs opacity-60">暂无项目</p>}
                     {archived.length > 0 && <>
                         <button type="button" aria-expanded={archiveOpen} className={`${headingClass} mt-3 rounded-md hover:bg-black/5 dark:hover:bg-white/10`} onClick={() => toggleFolder(archiveKey)}>
-                            <span className="flex items-center gap-1"><ChevronRight className={`size-3 ${archiveOpen ? "rotate-90" : ""}`} />已归档项目</span>{archived.length}
+                            <span className="flex items-center gap-1"><ChevronRight className={`size-3 ${archiveOpen ? "rotate-90" : ""}`} />已归档项目</span>
                         </button>
                         {archiveOpen && archived.map(renderFolder)}
                     </>}
-                    <SectionHeading title="未分组画布" count={ungrouped.length} label="新建未分组画布" disabled={creating || !scope} onCreate={() => void create()} />
+                    <SectionHeading title="未分组画布" label="新建未分组画布" disabled={creating || !scope} onCreate={() => void create()} />
                     {ungrouped.map(renderCanvas)}
                 </>}
         </div>
