@@ -84,7 +84,7 @@ export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClos
                 <span className="shrink-0 text-muted-foreground" role="status">{agent.task.done ? "任务完成" : agent.task.paused ? "等待补充" : agent.task.running ? "执行中" : "任务进度"} · {Object.keys(agent.task.completed).length}/{agent.task.steps.length}</span>
                 <ChevronDown className="size-3.5 shrink-0 text-muted-foreground group-data-[state=open]:rotate-180" aria-hidden />
             </CollapsibleTrigger>
-            <CollapsibleContent className="max-h-[min(23dvh,13rem)] space-y-2 overflow-y-auto px-3 pb-2 text-xs">
+            <CollapsibleContent className="sketchup-agent-steps space-y-2 px-3 pb-2 text-xs" role="region" aria-label="SketchUp 任务步骤" tabIndex={0}>
                 <ol className="m-0 list-decimal space-y-2 pl-4">
                     {agent.task.steps.map(({ id, title, expected }) => {
                         const completed = Object.hasOwn(agent.task!.completed, id);

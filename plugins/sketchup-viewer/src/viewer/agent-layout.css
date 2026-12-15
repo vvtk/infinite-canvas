@@ -1,6 +1,7 @@
 .sketchup-workspace { display: flex; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; }
 .sketchup-viewer { flex: 1; min-width: 0; min-height: 0; }
 .sketchup-agent { position: relative; width: var(--sketchup-agent-width); max-width: 60%; flex-shrink: 0; border-left-width: 1px; }
+.sketchup-agent-steps { max-height: min(23dvh, 13rem); overflow-y: auto; overscroll-behavior-y: contain; }
 .sketchup-agent-resize { position: absolute; z-index: 10; top: 0; bottom: 0; left: -4px; width: 8px; cursor: col-resize; touch-action: none; }
 .sketchup-agent-resize:hover, .sketchup-agent-resize:focus-visible { background: color-mix(in srgb, currentColor 12%, transparent); outline: none; }
 .sketchup-viewer header { display: flex; }
