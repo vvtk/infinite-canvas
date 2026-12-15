@@ -429,6 +429,8 @@ export const countTool: PluginAgentTool = {
 
 `run` 的第二个参数提供 `scope`、`signal` 和当前画布 `canvas`（`scope` 为 `project` 的命令才有画布）。在 `plugin.ts` 中分别 `contribute(commands, { id: countNodes.id, value: countCommand })` 和 `contribute(agentTools, { id: countNodes.id, value: countTool })`。完整示例见 `plugins/director-desk`。`description` 会交给模型阅读，写清楚工具做什么、需要先调用什么。
 
+节点子 Agent 可用 `defineNodeAgentCommand` 声明项目命令，接收 `nodeId`、`prompt` 和可选的 `resume`。命令核对目标节点类型后调用 `canvas.runNodeAgent(input, signal)`，将返回结果和 `nodeId` 一起交回。宿主激活当前画布中该插件自己的内联会话，面板通过 `useNodeAgentDelegation` 在编辑器及对话历史就绪后接收任务。执行和写入都要传递取消信号。仅在原件写入成功后返回 `saved` 和 `fileName`，用 `summary` 说明实际结果。暂停用 `paused`，交付失败用 `save_failed`，在同一会话传 `resume=true` 继续。示例见 CAD 与 SketchUp 查看器的 `delegate` 命令。
+
 ## 开放自己的扩展点
 
 插件可以让其他插件扩展自己，例如导演台开放「镜头布局」：
