@@ -9,7 +9,7 @@ export type CanvasSnapshot = { projectId: string; title: string; nodes: CanvasNo
 export type CanvasPresence = Pick<CanvasSnapshot, "projectId" | "title">;
 
 export type CanvasAgentOp =
-    | { type: "add_node"; id?: string; nodeType?: CanvasNodeTypeId; title?: string; position?: { x: number; y: number }; x?: number; y?: number; width?: number; height?: number; metadata?: CanvasNodeMetadata }
+    | { type: "add_node"; id?: string; nodeType?: CanvasNodeTypeId; referenceNodeIds?: string[]; title?: string; position?: { x: number; y: number }; x?: number; y?: number; width?: number; height?: number; metadata?: CanvasNodeMetadata }
     | { type: "update_node"; id: string; patch?: Partial<CanvasNodeData>; metadata?: CanvasNodeMetadata }
     | { type: "move_nodes"; items: Array<{ id: string; x?: number; y?: number; dx?: number; dy?: number }> }
     | { type: "group_nodes"; ids: string[]; id?: string; title?: string }

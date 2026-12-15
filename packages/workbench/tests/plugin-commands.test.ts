@@ -200,3 +200,30 @@ test("Agent 发现只绑定原项目和原命令，换代与停用不能交付�
     gate.resolve(); await Promise.all([running, stop]);
     assert.equal(count, 2);
 });
+
+test("Agent 按注册类型创建插件节点、避让并连接参考，停用后拒绝创建", async t => {
+    const { nodes, imageNodeDefaultSize } = await import("@infinite-canvas/plugin-sdk/builtin");
+    const { parseToolInput, compactCanvasState } = await import("@infinite-canvas/shared/canvas/tools/tools");
+    const { executeCanvasAgentOps } = await import("../src/lib/canvas/canvas-agent-ops");
+    const { session } = await fixture();
+    t.after(async () => { await deactivatePlugin("command-fixture"); setPluginCanvas(null); await session.close(); });
+    const ctx = await activate("export default {};");
+    const type = "command-fixture:drawing";
+    const release = ctx.extensions.contribute(nodes, { id: type, value: { type, title: "CAD", icon: null, defaultSize: imageNodeDefaultSize } });
+    const ops = [{ type: "add_node" as const, nodeType: type, referenceNodeIds: ["one"], width: 1 }];
+    assert.deepEqual(parseToolInput("canvas_apply_ops", { ops }), { ops });
+    const filter = { types: [type] };
+    assert.deepEqual(parseToolInput("canvas_get_state", filter), filter);
+    await executeCanvasAgentOps(session, "画布", ops);
+    const state = await executeCanvasAgentOps(session, "画布", ops);
+    const [first, second] = compactCanvasState(state, filter).nodes;
+    assert.equal(first.title, "CAD");
+    assert.deepEqual([first.width, first.height], [400, 282]);
+    assert.ok(first.position.x > 100 && second.position.x >= first.position.x + first.width);
+    assert.deepEqual(state.connections.map(c => [c.fromNodeId, c.toNodeId]), [["one", first.id], ["one", second.id]]);
+    assert.equal(session.getHistory().past.length, 2);
+    await assert.rejects(executeCanvasAgentOps(session, "画布", [{ ...ops[0], referenceNodeIds: ["missing"] }]), /NODE_NOT_FOUND/);
+    release();
+    await assert.rejects(executeCanvasAgentOps(session, "画布", ops), /PLUGIN_NODE_UNAVAILABLE/);
+    assert.equal(session.getSnapshot().nodes.length, 3);
+});

@@ -7,6 +7,7 @@ const messages: Record<string, string> = {
     TOOL_CANCELLED: "本次工具调用已停止。",
     INVALID_ARGUMENTS: "参数不符合工具要求，请按工具说明修改。",
     INVALID_PATH: "请提供本站页面路径。",
+    PLUGIN_NODE_UNAVAILABLE: "此插件节点类型未注册或未启用，请检查当前画布可用的插件。",
     NODE_NOT_FOUND: "部分节点已不存在，请重新读取画布并使用现有节点 ID。",
     STORAGE_UNAVAILABLE: "画布尚未保存，请确认保存位置可用后重试。",
     CONNECTION_ID_EXISTS: "连线 ID 已存在，请使用新的 ID。",

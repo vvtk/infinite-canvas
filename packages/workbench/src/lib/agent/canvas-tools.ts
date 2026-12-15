@@ -7,6 +7,7 @@ import { toolDescriptions, toolInputSchemas, toolNames, type ToolName } from "@i
 import { canvasToolError } from "@infinite-canvas/shared/canvas/tools/errors";
 import type { CanvasAgentOp } from "@infinite-canvas/shared/canvas/tools/types";
 import { isSiteTool, readViewImage, runSiteTool } from "./agent-site-tools";
+import { listNodeDefinitions } from "@workbench/lib/canvas/node-registry";
 import { discoverAgentTools } from "./plugin-tools";
 import { pluginProjectBinding } from "@workbench/lib/plugins/runtime";
 
@@ -16,7 +17,10 @@ export async function executeCanvasTool(name: ToolName, input: unknown, projectI
     if (context?.snapshot.projectId !== projectId) throw new Error("CANVAS_CHANGED");
     const args = parseToolInput(name, input) as Record<string, unknown>;
     const { snapshot } = context;
-    if (name === "canvas_get_state") return compactCanvasState(snapshot, args);
+    if (name === "canvas_get_state") return {
+        ...compactCanvasState(snapshot, args),
+        pluginNodeTypes: listNodeDefinitions().filter(node => node.type.includes(":")).map(({ type, title }) => ({ type, title })),
+    };
     if (name === "canvas_get_nodes") return readCanvasNodes(snapshot, (args as { ids: string[] }).ids);
     if (isSiteTool(name)) return runSiteTool(name, args, { canvasSnapshot: snapshot, signal });
     const request = buildCanvasToolRequest(name, args, snapshot, nanoid);

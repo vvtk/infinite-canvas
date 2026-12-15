@@ -46,11 +46,30 @@ export function prepareCanvasAgentOps(snapshot: CanvasAgentSnapshot, ops: Canvas
         let documentOp: CanvasDocumentOp;
         if (op.type === "add_node") {
             const type = op.nodeType ?? CanvasNodeType.Text;
+            const plugin = type.includes(":");
+            if (plugin && !getNodeDefinition(type)) throw new Error("PLUGIN_NODE_UNAVAILABLE");
             const spec = getNodeSpec(type);
-            const node: CanvasNodeData = { id: op.id ?? nanoid(), type, title: op.title ?? spec.title, position: op.position ?? { x: op.x ?? index * 36, y: op.y ?? index * 36 }, width: op.width ?? spec.width, height: op.height ?? spec.height, metadata: { ...spec.metadata, ...op.metadata } };
+            const refs = [...new Set(op.referenceNodeIds)].map(id => {
+                const source = graph.nodes.find(node => node.id === id);
+                if (!source) throw new Error("NODE_NOT_FOUND");
+                return source;
+            });
+            const position = refs.length ? { x: Math.max(...refs.map(n => n.position.x + n.width)) + NODE_GAP, y: refs[0].position.y } : undefined;
+            const node: CanvasNodeData = {
+                id: op.id ?? nanoid(), type, title: op.title ?? spec.title,
+                position: position ?? op.position ?? { x: op.x ?? index * 36, y: op.y ?? index * 36 },
+                width: plugin ? spec.width : op.width ?? spec.width, height: plugin ? spec.height : op.height ?? spec.height,
+                metadata: { ...spec.metadata, ...(!plugin && op.metadata) },
+            };
             if (node.type !== CanvasNodeType.Group) avoidOverlap(node, graph.nodes);
-            documentOp = { type: "add_node", node };
+            const additions: CanvasDocumentOp[] = [
+                { type: "add_node", node },
+                ...refs.map(source => ({ type: "connect_nodes" as const, connection: { id: nanoid(), fromNodeId: source.id, toNodeId: node.id } })),
+            ];
+            graph = applyOps(graph, additions);
+            documentOps.push(...additions);
             selectedNodeIds = [node.id];
+            continue;
         } else if (op.type === "group_nodes") {
             documentOp = { ...op, id: op.id ?? nanoid(), title: op.title ?? "组" };
             selectedNodeIds = [documentOp.id];
