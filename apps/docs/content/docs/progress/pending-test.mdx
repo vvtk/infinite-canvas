@@ -10,6 +10,7 @@ description: 已实现、仍需人工确认的关键场景
 ## 旧版浏览器兼容
 
 - 在 Firefox 101 打开 Web 和 CLI 工作台，确认插件初始化、进入画布、切换深色主题、打开历史对话和导入素材时没有 `AbortSignal.any`、`findLast`、`findLastIndex` 或 `toReversed` 报错。
+- 在开发模式和发布包分别打开工作台，检查首屏无 `TransformStream` 或 `performance.measure` 异常。使用真实模型验证流式对话的中文分段显示和中途停止。
 - 在 Firefox 101 和新版浏览器分别停止任务、切换画布和卸载插件，确认取消生效且不会写入迟到的结果。
 
 ## 画布 Agent 委派 CAD 与 SketchUp
