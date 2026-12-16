@@ -2,7 +2,7 @@ import { createWriteStream } from 'node:fs';
 import { mkdir, rename, rm, stat } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { matches, sources } from './manifest.mjs';
+import { downloadUrls, matches, sources } from './manifest.mjs';
 
 export async function request(url, offset, signal) {
     const visited = new Set();
@@ -26,9 +26,10 @@ export async function download(file, path, signal, send) {
     await mkdir(dirname(path), { recursive: true });
     const partial = `${path}.${file.sha256}.part`;
     const sites = Object.keys(sources).slice(-file.mirrors.length);
+    if (file.cdn) sites.unshift('Cloudflare CDN');
     let reset = false;
     try {
-        for (const [index, url] of file.mirrors.entries()) {
+        for (const [index, url] of downloadUrls(file).entries()) {
             signal.throwIfAborted();
             const controller = new AbortController();
             const active = AbortSignal.any([signal, controller.signal]);

@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { openAsBlob, readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { request } from '../update/download.mjs';
-import { digest, mirrors, official, repo, sources, validate } from '../update/manifest.mjs';
+import { digest, downloadUrls, mirrors, official, repo, sources, validate } from '../update/manifest.mjs';
 
 export const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 export const source = 'vvtk/infinite-canvas';
@@ -79,13 +79,23 @@ export async function checkFile(url, file) {
     if (response.status !== 200 || !response.url.startsWith('https://')) throw Error(`${url} HTTP ${response.status}`);
     const info = await digest(response.body);
     if (info.size !== file.size || info.sha256 !== file.sha256) throw Error(`${url} 匿名下载摘要不符`);
+    if (url === file.cdn) {
+        const range = await request(url, file.size - 1);
+        const expected = `bytes ${file.size - 1}-${file.size - 1}/${file.size}`;
+        if (range.status !== 206 || range.headers.get('content-range') !== expected) {
+            await range.body?.cancel();
+            throw Error(`${url} 不支持断点续传`);
+        }
+        if ((await range.arrayBuffer()).byteLength !== 1) throw Error(`${url} Range 长度异常`);
+        console.log('CDN Range 206，缓存状态', range.headers.get('cf-cache-status') ?? '未知');
+    }
     console.log(`${info.size} 字节，校验通过 ${url}`);
 }
 export async function verifyAssets(doc) {
     const data = validate(doc);
     for (const platform of Object.keys(data.platforms)) {
         const file = data.platforms[platform];
-        for (const url of file.mirrors) await checkFile(url, file);
+        for (const url of downloadUrls(file)) await checkFile(url, file);
     }
 }
 export async function verifyOnline(expected) {
@@ -100,7 +110,7 @@ export async function verifyOnline(expected) {
             const data = validate(doc);
             signature ??= doc.signature;
             if (signature !== doc.signature) throw Error('各源清单不一致');
-            if (!expected) for (const file of Object.values(data.platforms)) for (const url of file.mirrors) urls.set(url, file);
+            if (!expected) for (const file of Object.values(data.platforms)) for (const url of downloadUrls(file)) urls.set(url, file);
             console.log(base, data.version);
         } catch (e) { errors.push(`${base} ${e.message}`); }
     }
