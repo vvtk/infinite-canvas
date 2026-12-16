@@ -6,6 +6,8 @@ import { nanoid } from "nanoid";
 import type { ModelMessage } from "ai";
 import { formatChatImagePrompt } from "@infinite-canvas/shared/chat";
 import { PluginError } from "@infinite-canvas/shared/plugins";
+import { ModelExecutionError } from "@infinite-canvas/shared/model-http";
+import { toModelError } from "@infinite-canvas/model-runtime/execute";
 
 import { useAgentStore } from "@workbench/stores/use-agent-store";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
@@ -229,6 +231,8 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
         signal.throwIfAborted();
         if (!result.text) throw new Error("TEXT_EMPTY");
     } catch (error) {
+        const modelError = toModelError(error);
+        if (modelError instanceof ModelExecutionError && (modelError.code !== "MODEL_FAILED" || modelError.detail)) failureMessage = modelError.message;
         if (error instanceof Error && error.message === "TEXT_PROXY_FAILED") failureMessage = "使用本地代理的请求未能完成，请确认代理已启动，并在设置的「本地代理」中测试连接。";
         if (error instanceof Error && error.message === "TEXT_NETWORK_FAILED") failureMessage = "无法连接所选渠道，请检查网络与渠道地址；如果服务不允许网页直接访问，可在设置中配置本地代理后重试。";
         if (error instanceof Error && error.message === "CHAT_COMPACTION_FAILED") failureMessage = "上下文压缩未完成，本次发送已停止。原有内容仍保留，请重试压缩后继续。";
