@@ -8,6 +8,9 @@ import { audioMetadata, getCanvasNodeCreationSpec, imageMetadata, videoMetadata 
 import { fitNodeSize } from "./canvas-node-size";
 import { commitHostTransaction } from "./host-transaction";
 import { uploadMediaFile } from "@workbench/services/file-storage";
+import { videoReferenceLimitMessage } from "./video-reference-limit";
+import { toast } from "sonner";
+import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 
 /** 原件先持久化，再用一个事务写入参考节点及连线；项目切换或目标删除时不写入。 */
 export async function uploadCanvasReferences(nodeId: string, files: readonly File[], context: CommandContext, allowModelFiles = false) {
@@ -25,6 +28,9 @@ export async function uploadCanvasReferences(nodeId: string, files: readonly Fil
         return [{ file, kind }];
     });
     if (!references.length) return canvas.getSnapshot();
+    const imageCount = references.filter(reference => reference.kind === CanvasNodeType.Image).length;
+    const limitMessage = videoReferenceLimitMessage(canvas.getSnapshot(), nodeId, imageCount, context.scope);
+    if (limitMessage) { toast.warning(limitMessage, workbenchMessageOptions.warning); return canvas.getSnapshot(); }
     const nodes: Omit<CanvasNodeData, "position">[] = [];
     const { width, height, metadata: imageDefaults } = getCanvasNodeCreationSpec(CanvasNodeType.Image);
     for (const { file, kind } of references) {
@@ -51,6 +57,8 @@ export async function uploadCanvasReferences(nodeId: string, files: readonly Fil
     const snapshot = canvas.getSnapshot();
     const current = snapshot.nodes.find(node => node.id === nodeId && node.type === target.type);
     if (!current) throw new PluginError("PLUGIN_NOT_FOUND");
+    const currentLimitMessage = videoReferenceLimitMessage(snapshot, nodeId, imageCount, context.scope);
+    if (currentLimitMessage) { toast.warning(currentLimitMessage, workbenchMessageOptions.warning); return snapshot; }
     const existing = new Set(snapshot.connections.filter(edge => edge.toNodeId === nodeId && edge.uploadedReference).map(edge => edge.fromNodeId));
     let y = snapshot.nodes.reduce((bottom, node) => existing.has(node.id) && node.position.x < current.position.x
         ? Math.max(bottom, node.position.y + node.height + 24) : bottom, current.position.y);

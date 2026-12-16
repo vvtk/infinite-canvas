@@ -111,7 +111,10 @@ export function CreateAgentGenerationCard({ item, config, log, actions, running,
     const model = values[meta.modelKey] || config[meta.modelKey];
     const modelDefaults = model === config[meta.modelKey] ? config : generationDefaults(localConfig, model, kind);
     const draftConfig = { ...modelDefaults, ...values, model };
-    const panelConfig = kind === "video" ? resolveVideoSettings(draftConfig).config : draftConfig;
+    const video = kind === "video" ? resolveVideoSettings(draftConfig) : undefined;
+    const panelConfig = video?.config ?? draftConfig;
+    const maxImages = video?.settings.maxImages;
+    const tooManyImages = maxImages !== undefined && (item.references?.length ?? 0) > maxImages;
     const savedPrompt = readPrompt(item.input);
     const prompt = draft ?? savedPrompt;
     // 有生成记录时以记录状态为准，避免旧会话快照把已生成的卡片显示成「失败」或一直「生成中」。
@@ -162,6 +165,7 @@ export function CreateAgentGenerationCard({ item, config, log, actions, running,
                             }} />}
                     </div>}
                 {kind !== "audio" && (item.references?.length || editableReferences) ? <CreateAgentCardReferences
+                    maxImages={maxImages}
                     frames={kind === "video" && panelConfig.videoMode !== "reference"} onPreview={actions.onPreviewReference}
                     references={item.references ?? []} images={images} editable={editableReferences} compact={compact} onChange={references => onChange({ references })} /> : null}
                 {compact ? (item.status === "rejected" ? <p className="text-xs text-muted-foreground">已拒绝这张生成卡片，等 Agent 调整后续操作。</p> : null) : <>
@@ -184,7 +188,7 @@ export function CreateAgentGenerationCard({ item, config, log, actions, running,
                     </Popover>
                     <div className="ml-auto flex items-center gap-2">
                         <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={() => { if (!busy) onReject(); }}>拒绝</Button>
-                        <Button type="button" size="sm" disabled={disabled || !prompt.trim()} aria-busy={busy || item.status === "generating"} onClick={async () => {
+                        <Button type="button" size="sm" disabled={disabled || !prompt.trim() || tooManyImages} title={tooManyImages ? `最多 ${maxImages} 张参考图，请移除多余图片` : undefined} aria-busy={busy || item.status === "generating"} onClick={async () => {
                             if (busy) return;
                             setBusy(true);
                             const { quality, size, count, background, videoSize, vquality, videoSeconds, videoGenerateAudio, videoWatermark, videoMode, audioVoice, audioFormat, audioSpeed, audioInstructions } = panelConfig;

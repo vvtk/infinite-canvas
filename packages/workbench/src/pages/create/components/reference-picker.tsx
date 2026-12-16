@@ -15,14 +15,17 @@ import { assetReference, referenceSource, type CreateAgentImage } from "../creat
 import { useReferenceUploads } from "../use-reference-uploads";
 import { ReferenceOrder } from "./reference-order";
 import { ReferenceThumbnail } from "./reference-thumbnail";
+import { toast } from "sonner";
+import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 
 const sources = { session: "当前会话", project: "项目资产", library: "全部资产" } as const;
 type Source = keyof typeof sources;
 
-export function ReferencePicker({ images, initial, frames, confirm }: {
+export function ReferencePicker({ images, initial, frames, maxImages, confirm }: {
     images: CreateAgentImage[];
     initial: ReferenceImage[];
     frames: boolean;
+    maxImages?: number;
     confirm: (next: ReferenceImage[]) => void;
 }) {
     const [params] = useSearchParams();
@@ -35,7 +38,13 @@ export function ReferencePicker({ images, initial, frames, confirm }: {
     const [source, setSource] = useState<Source>(images.length ? "session" : project ? "project" : "library");
     const [folder, setFolder] = useState(allAssetsFolderId);
     const [search, setSearch] = useState("");
-    const [selected, setSelected] = useState(initial);
+    const [selected, displaySelected] = useState(initial);
+    const selection = useRef(selected);
+    const limit = useRef(maxImages);
+    limit.current = maxImages;
+    const fits = (count: number) => limit.current === undefined || count <= limit.current;
+    const warnLimit = () => toast.warning(`此调用脚本最多支持 ${limit.current} 张参考图，请先移除多余图片。`, workbenchMessageOptions.warning);
+    const setSelected = (next: ReferenceImage[]) => { selection.current = next; displaySelected(next); };
     const { preview, open } = useGroupedImagePreview();
     const input = useRef<HTMLInputElement>(null);
     const { stage, save, busy, uploads } = useReferenceUploads();
@@ -90,13 +99,13 @@ export function ReferencePicker({ images, initial, frames, confirm }: {
             <input hidden ref={input} type="file" accept="image/*" multiple onChange={event => {
                 const files = Array.from(event.currentTarget.files ?? []);
                 event.currentTarget.value = "";
+                if (!fits(selection.current.length + files.length)) { warnLimit(); return; }
                 void stage(files, refs => {
                     switchSource("session");
-                    setSelected(current => {
-                        const unique = new Map(current.map(ref => [referenceSource(ref), ref]));
-                        for (const ref of refs) if (!unique.has(referenceSource(ref))) unique.set(referenceSource(ref), ref);
-                        return [...unique.values()];
-                    });
+                    const unique = new Map(selection.current.map(ref => [referenceSource(ref), ref]));
+                    for (const ref of refs) if (!unique.has(referenceSource(ref))) unique.set(referenceSource(ref), ref);
+                    if (!fits(unique.size)) { warnLimit(); return; }
+                    setSelected([...unique.values()]);
                 });
             }} />
             <Button className="ml-auto" size="sm" variant="outline" title="本地上传" aria-label="本地上传" onClick={() => input.current?.click()}>
@@ -123,7 +132,10 @@ export function ReferencePicker({ images, initial, frames, confirm }: {
                     return <div key={reference.id} className="group relative min-w-0">
                         <button type="button" className="block w-full cursor-pointer rounded-lg text-left outline-offset-2" title={title}
                             aria-label={title} aria-pressed={index !== undefined} disabled={!referenceSource(reference)}
-                            onClick={() => setSelected(index === undefined ? [...selected, reference] : selected.filter((_, i) => i !== index))}>
+                            onClick={() => {
+                                if (index === undefined && !fits(selected.length + 1)) { warnLimit(); return; }
+                                setSelected(index === undefined ? [...selected, reference] : selected.filter((_, i) => i !== index));
+                            }}>
                             <span className={`relative block aspect-[4/3] overflow-hidden rounded-lg bg-muted ${index === undefined ? "" : "ring-2 ring-primary"}`}>
                                 <ReferenceThumbnail reference={reference} />
                                 {index !== undefined && <span className="absolute top-2 left-2 flex items-center gap-1 rounded-full bg-primary px-2 py-1 text-xs text-primary-foreground"><Check className="size-3" />{index + 1}</span>}
@@ -137,10 +149,13 @@ export function ReferencePicker({ images, initial, frames, confirm }: {
             </div>
         </div>
         <div className="flex flex-wrap items-center gap-2 border-t pt-3">
-            <span className="text-sm text-muted-foreground">已选择 {selected.length} 张</span>
+            <span className="text-sm text-muted-foreground">已选择 {selected.length}{maxImages === undefined ? "" : `/${maxImages}`} 张</span>
             {selected.length > 0 && <div className="order-last w-full sm:order-none sm:w-auto sm:min-w-0 sm:flex-1"><ReferenceOrder strip frames={frames} onPreview={zoom} references={selected} onChange={setSelected} /></div>}
             <DialogClose asChild><Button className="ml-auto" variant="ghost">取消</Button></DialogClose>
-            <Button disabled={Boolean(busy)} onClick={() => void save(selected, project, confirm)}>{busy || "确认添加"}</Button>
+            <Button disabled={Boolean(busy) || !fits(selected.length)} onClick={() => void save(selected, project, next => {
+                if (!fits(next.length)) { warnLimit(); return; }
+                confirm(next);
+            })}>{busy || "确认添加"}</Button>
         </div>
         {preview && <Dialog open onOpenChange={value => { if (!value) preview.close(); }}>
             <DialogContent className="sm:max-w-[90vw]"><DialogTitle className="truncate pr-8">{preview.items[0].alt}</DialogTitle>

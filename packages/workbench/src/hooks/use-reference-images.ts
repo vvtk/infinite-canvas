@@ -9,6 +9,10 @@ import { registerProjectAsset } from "@workbench/services/projects/assets";
 export function useReferenceImages(limit?: number, options?: { registerAssets?: boolean; creativeProjectId?: string }) {
     const [references, display] = useState<ReferenceImage[]>([]);
     const current = useRef(references);
+    const maxImages = useRef(limit);
+    maxImages.current = limit;
+    const fits = (count: number) => maxImages.current === undefined || count <= maxImages.current;
+    const warnLimit = () => toast.warning(`此调用脚本最多支持 ${maxImages.current} 张参考图，请先移除多余图片。`, workbenchMessageOptions.warning);
     const history = useRef<AbortController | null>(null);
     useEffect(() => () => history.current?.abort(), []);
     const setReferences = useCallback((update: SetStateAction<ReferenceImage[]>) => {
@@ -44,18 +48,18 @@ export function useReferenceImages(limit?: number, options?: { registerAssets?: 
             signal = AbortSignal.any([signal, history.current.signal]);
         }
         const before = current.current;
-        const fits = () => limit === undefined || (mode === "append" ? current.current.length : 0) + items.length <= limit;
+        const fitsSelection = () => fits((mode === "append" ? current.current.length : 0) + items.length);
         try {
-            if (fits()) {
+            if (fitsSelection()) {
                 const saved = await saveReferences(items, signal);
                 const valid = !signal.aborted && (mode !== "replace" || before === current.current);
-                if (valid && fits()) {
+                if (valid && fitsSelection()) {
                     setReferences(mode === "append" ? [...current.current, ...saved] : saved);
                     return true;
                 }
                 if (!valid) return false;
             }
-            toast.warning("参考图数量已达上限，请先移除参考图。", workbenchMessageOptions.warning);
+            warnLimit();
         } catch (error) {
             if (!signal.aborted) {
                 console.error("[references] accept images", error);
@@ -67,8 +71,9 @@ export function useReferenceImages(limit?: number, options?: { registerAssets?: 
 
     async function add(files: File[], signal: AbortSignal) {
         signal.throwIfAborted();
-        const room = () => limit === undefined ? files.length : Math.max(0, limit - current.current.length);
-        const saved = (await saveReferences(files.slice(0, room()), signal)).slice(0, room());
+        if (!fits(current.current.length + files.length)) { warnLimit(); return 0; }
+        const saved = await saveReferences(files, signal);
+        if (!fits(current.current.length + saved.length)) { warnLimit(); return 0; }
         if (saved.length) setReferences([...current.current, ...saved]);
         return saved.length;
     }
@@ -88,7 +93,7 @@ export function useReferenceImages(limit?: number, options?: { registerAssets?: 
             if (!blobs.length) { toast.error("剪切板里的图片无法读取，请点击 + 添加图片", workbenchMessageOptions.error); return; }
             const files = blobs.map((blob, index) => new File([blob], `clipboard-${index + 1}.png`, { type: blob.type }));
             const count = await add(files, signal);
-            if (!signal.aborted) toast.success(options?.registerAssets ? `已读取 ${count} 张参考图，可在「我的资产」查看` : `已读取 ${count} 张参考图`, workbenchMessageOptions.success);
+            if (count && !signal.aborted) toast.success(options?.registerAssets ? `已读取 ${count} 张参考图，可在「我的资产」查看` : `已读取 ${count} 张参考图`, workbenchMessageOptions.success);
         } catch (error) { if (!signal.aborted) toast.error("剪切板图片未能添加，请确认可以读取并保存文件。", workbenchMessageOptions.error); }
     }
     return { references, setReferences, acceptReferences, addReferenceFiles, pasteReferenceImages, readReference };

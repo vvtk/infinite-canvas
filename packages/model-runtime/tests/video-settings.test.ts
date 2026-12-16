@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { executeModel } from "../src/execute.ts";
-import { matchVideoScriptRatio, normalizeVideoScriptOptions, readVideoScriptSettings } from "../src/video-settings.ts";
+import { assertVideoImageCount, matchVideoScriptRatio, normalizeVideoScriptOptions, readVideoScriptSettings } from "../src/video-settings.ts";
 
 const source = '// @videoSettings {"resolutions":["720p","1080p"],"ratios":["16:9","9:16"],"maxSeconds":15,"modes":["reference"]}\nasync function main(params) { return { id: JSON.stringify(params.options) }; }';
 const options = { seconds: "30", resolution: "480p", ratio: "1:1", size: "500x500", mode: "frames", generateAudio: true, watermark: false };
@@ -40,6 +40,38 @@ test("自定义输入可显式开放，未声明时保持原选项", () => {
     const automatic = normalizeVideoScriptOptions(options, '// @videoSettings {"ratios":["auto"]}');
     assert.equal(automatic.ratio, "auto");
     assert.equal(automatic.size, null);
+});
+
+test("脚本可声明参考图上限，未声明不限制，非法数量忽略声明", () => {
+    const source = '// @videoSettings {"maxImages":6}';
+    assert.deepEqual(readVideoScriptSettings(source), { maxImages: 6 });
+    assert.doesNotThrow(() => assertVideoImageCount(6, source));
+    assert.throws(() => assertVideoImageCount(7, source), /最多支持 6 张参考图，当前 7 张/);
+    assert.doesNotThrow(() => assertVideoImageCount(7, ""));
+    assert.doesNotThrow(() => assertVideoImageCount(0, '// @videoSettings {"maxImages":0}'));
+    assert.throws(() => assertVideoImageCount(1, '// @videoSettings {"maxImages":0}'), /最多支持 0 张参考图/);
+    for (const value of [-1, 1.5, "6"]) {
+        assert.equal(readVideoScriptSettings(`// @videoSettings ${JSON.stringify({ maxImages: value })}`).maxImages, undefined);
+    }
+});
+
+test("共用执行入口拦截超量图片，自定义脚本与查询遵循同一声明", async () => {
+    const source = '// @videoSettings {"maxImages":6}\nasync function main(params) { return params.taskId ? { status: "pending" } : { id: String(params.images.length) }; }';
+    const script = { id: "image-limit", name: "参考图上限", description: "", capability: "video" as const, source };
+    const run = {
+        call: { scriptId: script.id, script: source },
+        config: { model: "test", baseUrl: "https://provider.example", apiKey: "test", systemPrompt: "", reasoningEffort: "auto" as const },
+        scripts: { scripts: [script], removedBuiltinIds: [], pluginScripts: [] },
+    };
+    const host = {
+        mapUrl: (url: string) => url,
+        toBlob: async () => new Blob(),
+        toDataUrl: async () => "",
+        toPublicUrl: async () => "",
+    };
+    assert.deepEqual(await executeModel({ ...run, action: "video", inputs: async () => ({ images: Array(6).fill("image") }) }, host), { id: "6" });
+    await assert.rejects(executeModel({ ...run, action: "video", inputs: async () => ({ images: Array(7).fill("image") }) }, host), /最多支持 6 张参考图/);
+    assert.deepEqual(await executeModel({ ...run, action: "video-query", taskId: "task", inputs: async () => ({ images: Array(7).fill("image") }) }, host), { status: "pending" });
 });
 
 test("共用执行入口将脚本声明应用到实际 main 参数，查询任务不受限制", async () => {

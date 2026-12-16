@@ -40,6 +40,7 @@ import type { GenerationCardPatch } from "./components/create-agent-generation-c
 import { CreateComposer } from "./components/create-composer";
 import { CreateEntry, type CreateEntryActions } from "./components/create-entry";
 import { CreateHistory } from "./components/create-history";
+import { useVideoSettings } from "@workbench/hooks/use-video-settings";
 
 const PRESET_PROMPTS = [
     "画一张赛博朋克城市夜景海报，霓虹灯与雨后街道",
@@ -80,9 +81,7 @@ export default function CreatePage() {
     const touched = useRef(false);
     const pageSignal = useRef(new AbortController());
     const pageAbort = () => pageSignal.current.signal;
-    const { references, setReferences, acceptReferences, addReferenceFiles, pasteReferenceImages, readReference } = useReferenceImages(undefined, { registerAssets: true, creativeProjectId: savedProject?.id ?? draftProject });
     const { preview, open: openPreview } = useGroupedImagePreview();
-    useReferencePaste((files) => void addReferenceFiles(files, pageAbort()), () => void pasteReferenceImages(pageAbort()));
 
     const upsert = useCallback((log: CreateLog) => setLogs((items) => [log, ...items.filter((item) => item.id !== log.id)]), []);
     const update = useCallback((id: string, updater: (log: CreateLog) => CreateLog) => setLogs((items) => items.map((item) => item.id === id ? updater(item) : item)), []);
@@ -98,6 +97,9 @@ export default function CreatePage() {
         }
         return { ...config, ...runtimeOptions[runtimeModel] };
     }, [effectiveConfig, runtimeOptions, runtimeModel, systemPreferences]);
+    const { settings } = useVideoSettings({ ...generationConfig, model: generationConfig.videoModel || generationConfig.model });
+    const { references, setReferences, acceptReferences, addReferenceFiles, pasteReferenceImages, readReference } = useReferenceImages(type === "video" ? settings.maxImages : undefined, { registerAssets: true, creativeProjectId: savedProject?.id ?? draftProject });
+    useReferencePaste((files) => void addReferenceFiles(files, pageAbort()), () => void pasteReferenceImages(pageAbort()));
     const updateCreateConfig = useCallback(<K extends Exclude<keyof AiConfig, "channels">>(key: K, value: AiConfig[K]) => {
         if (isRuntimeOptionKey(key)) setRuntimeOptions((current) => ({ ...current, [runtimeModel]: { ...current[runtimeModel], [key]: value } }));
         else updateConfig(key, value);
@@ -505,8 +507,9 @@ export default function CreatePage() {
                 toast.info("这张图片已在参考图中");
                 return;
             }
-            setReferences(items => items.some(duplicate) ? items : [...items, reference]);
-            toast.success("已加入参考图", workbenchMessageOptions.success);
+            void acceptReferences([reference], pageAbort(), "append", references).then(accepted => {
+                if (accepted) toast.success("已加入参考图", workbenchMessageOptions.success);
+            });
         },
         onDownloadReference: async reference => {
             const signal = pageAbort();

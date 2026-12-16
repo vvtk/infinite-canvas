@@ -1,4 +1,4 @@
-// @videoSettings {"maxSeconds":15,"modes":["reference"]}
+// @videoSettings {"maxSeconds":15,"maxImages":6,"modes":["reference"]}
 /**
  * Gemini Omni 1.2 Flash 视频调用脚本。
  * 渠道使用 Gemini API 服务地址，API Key 从渠道配置读取。
@@ -43,6 +43,11 @@ async function main(params) {
 
     if (videos.length || audios.length) {
         const message = "此调用脚本支持图片参考，请移除视频和音频参考后重新生成";
+        throw new Error(message, { cause: { data: { message } } });
+    }
+
+    if (images.length > 6) {
+        const message = "此调用脚本最多支持 6 张参考图，请移除多余图片后重新生成";
         throw new Error(message, { cause: { data: { message } } });
     }
 

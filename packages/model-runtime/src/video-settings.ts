@@ -1,5 +1,13 @@
 import { videoScriptSettingsSchema, type VideoScriptSettings } from "@infinite-canvas/shared/video-settings";
 import { limitModelVideoSeconds, readVideoScriptMaxSeconds } from "./video-duration.js";
+import { ModelExecutionError } from "@infinite-canvas/shared/model-http";
+
+export function assertVideoImageCount(count: number, source: string) {
+    const { maxImages } = readVideoScriptSettings(source);
+    if (maxImages !== undefined && count > maxImages) {
+        throw new ModelExecutionError("MODEL_REFERENCE_MISSING", `此调用脚本最多支持 ${maxImages} 张参考图，当前 ${count} 张，请移除多余图片。`);
+    }
+}
 
 export function readVideoScriptSettings(source: string): VideoScriptSettings {
     const firstLine = source.trimStart().split(/\r?\n/, 1)[0].trimEnd();

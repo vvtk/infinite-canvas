@@ -81,6 +81,7 @@ import { registerCanvasClear } from "@workbench/lib/canvas/canvas-clear";
 import { registerCanvasViewCommands } from "@workbench/lib/canvas/canvas-view-commands";
 import { getGroupResourceNodes, getNodeMediaResource, isCanvasReferenceNode } from "@workbench/lib/canvas/canvas-resource-references";
 import { canvasNeighbors } from "@workbench/lib/canvas/graph-index";
+import { videoReferenceLimitMessage } from "@workbench/lib/canvas/video-reference-limit";
 import { canGroupSelectedNodes, canUngroupSelectedNodes, findContainingGroupId, findGroupDropTarget, snapNodesIntoGroup } from "@infinite-canvas/shared/canvas/ops/groups";
 import { getConnectionTargetAnchor, normalizeConnection } from "@workbench/lib/canvas/canvas-node-geometry";
 import {
@@ -642,8 +643,12 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
         if (!referencePickerNodeId || referenceConnectedNodeIds?.has(fromNodeId)) return;
         const source = nodesRef.current.find((node) => node.id === fromNodeId);
         if (!source || !isCanvasReferenceNode(source, nodesRef.current)) return;
-        void commitCanvas([{ type: "connect_nodes", connection: { id: nanoid(), fromNodeId, toNodeId: referencePickerNodeId } }]);
-    }, [commitCanvas, nodesRef, referenceConnectedNodeIds, referencePickerNodeId]);
+        const connection = { id: nanoid(), fromNodeId, toNodeId: referencePickerNodeId };
+        const snapshot = session.getSnapshot();
+        const message = videoReferenceLimitMessage({ ...snapshot, connections: [...snapshot.connections, connection] }, referencePickerNodeId, 0, commandOptions.scope);
+        if (message) { toast.warning(message, workbenchMessageOptions.warning); return; }
+        void commitCanvas([{ type: "connect_nodes", connection }]);
+    }, [commitCanvas, nodesRef, referenceConnectedNodeIds, referencePickerNodeId, session, commandOptions.scope]);
 
     useEffect(() => {
         if (!referencePickerNodeId) return;

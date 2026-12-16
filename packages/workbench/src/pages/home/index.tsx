@@ -20,6 +20,7 @@ import { ImagePreviewGroup } from "@workbench/components/ui/image-preview-group"
 import { useCopyText } from "@workbench/hooks/use-copy-text";
 import { useGroupedImagePreview } from "@workbench/hooks/use-grouped-image-preview";
 import { useReferenceImages } from "@workbench/hooks/use-reference-images";
+import { useVideoSettings } from "@workbench/hooks/use-video-settings";
 import { useReferencePaste } from "@workbench/hooks/use-reference-paste";
 import { ALL_PROMPTS_OPTION, type Prompt } from "@workbench/services/api/prompts";
 import { savePromptAssets } from "@workbench/services/prompt-assets";
@@ -53,7 +54,8 @@ export default function HomePage() {
     const copyText = useCopyText();
     const pageSignal = useRef(new AbortController());
     const pageAbort = () => pageSignal.current.signal;
-    const { references, setReferences, acceptReferences, addReferenceFiles, pasteReferenceImages, readReference } = useReferenceImages(undefined, { registerAssets: true, creativeProjectId });
+    const { settings } = useVideoSettings({ ...config, model: config.videoModel || config.model });
+    const { references, setReferences, acceptReferences, addReferenceFiles, pasteReferenceImages, readReference } = useReferenceImages(type === "video" ? settings.maxImages : undefined, { registerAssets: true, creativeProjectId });
     const { preview, open: openPreview } = useGroupedImagePreview();
     useReferencePaste((files) => void addReferenceFiles(files, pageAbort()), () => void pasteReferenceImages(pageAbort()));
 

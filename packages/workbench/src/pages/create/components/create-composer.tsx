@@ -50,8 +50,9 @@ export function CreateComposer({ projectId, sessionId, onProjectChange, blocked,
 }) {
     const fileInput = useRef<HTMLInputElement>(null);
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
-    const videoConfig = useVideoSettings({ ...config, model: config.videoModel || config.model }).config;
-    const disabled = !prompt || running || blocked;
+    const { config: videoConfig, settings } = useVideoSettings({ ...config, model: config.videoModel || config.model });
+    const maxImages = type === "video" ? settings.maxImages : undefined;
+    const disabled = !prompt || running || blocked || (maxImages !== undefined && references.length > maxImages);
     const summary = type === "agent" ? "" : type === "image"
         ? `${imageSizeLabel(config.size).replace(/^(\d+)k/i, "$1K")} · ${Math.max(1, Math.min(10, Number(config.count) || 1))} 张`
         : type === "video"
@@ -72,11 +73,14 @@ export function CreateComposer({ projectId, sessionId, onProjectChange, blocked,
                     <button
                         type="button"
                         className="grid h-[72px] w-14 shrink-0 -rotate-6 place-items-center rounded-sm border border-dashed bg-muted/60 text-muted-foreground transition hover:rotate-0 hover:bg-muted hover:text-foreground"
+                        disabled={maxImages !== undefined && references.length >= maxImages}
+                        title={maxImages === undefined ? "添加参考图" : `最多 ${maxImages} 张参考图，当前 ${references.length} 张`}
                         onClick={() => fileInput.current?.click()}
                     >
                         <Plus className="size-5" />
                         <span className="sr-only">添加参考图</span>
                     </button>
+                    {maxImages !== undefined && <span className="shrink-0 text-xs text-muted-foreground">参考图 {references.length}/{maxImages}</span>}
                     <TooltipProvider delayDuration={120}>
                         {references.map((item, index) => (
                             <Tooltip key={item.id}>

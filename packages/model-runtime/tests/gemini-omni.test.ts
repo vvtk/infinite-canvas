@@ -14,7 +14,7 @@ const defaults = {
 for (const [name, source] of [["内置脚本", geminiOmniVideoScript.source], ["独立示例", example]]) {
     const run = new Function(`${source}\nreturn main;`)();
     test(`Gemini Omni ${name} 最多 15 秒，所有图片按全能参考提交`, async () => {
-        assert.deepEqual(readVideoScriptSettings(source), { maxSeconds: 15, modes: ["reference"] });
+        assert.deepEqual(readVideoScriptSettings(source), { maxSeconds: 15, maxImages: 6, modes: ["reference"] });
         for (const [seconds, expected] of [["30", "15s"], ["15", "15s"], ["12", "12s"], [undefined, "6s"]]) {
             const calls: unknown[] = [];
             const result = await run({ ...defaults, options: { ...defaults.options, seconds }, utils: {
@@ -62,5 +62,24 @@ for (const [name, source] of [["内置脚本", geminiOmniVideoScript.source], ["
         for (const media of [{ videos: ["video"] }, { audios: ["audio"] }]) {
             await assert.rejects(run({ ...defaults, ...media, utils: {} }), /请移除视频和音频参考/);
         }
+    });
+
+    test(`Gemini Omni ${name} 接受六张图片，七张在读取和请求之前拒绝`, async () => {
+        let reads = 0;
+        let requests = 0;
+        const utils = {
+            toDataUrl: async () => { reads++; return "data:image/png;base64,AA=="; },
+            request: async (request: { data: { input: { type: string }[] } }) => {
+                requests++;
+                assert.equal(request.data.input.filter(part => part.type === "image").length, 6);
+                return { id: "six-images" };
+            },
+        };
+        assert.deepEqual(await run({ ...defaults, images: Array(6).fill("image"), utils }), { id: "six-images" });
+        assert.equal(reads, 6);
+        assert.equal(requests, 1);
+        await assert.rejects(run({ ...defaults, images: Array(7).fill("image"), utils }), /最多支持 6 张参考图/);
+        assert.equal(reads, 6);
+        assert.equal(requests, 1);
     });
 }

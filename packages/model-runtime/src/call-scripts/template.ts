@@ -10,7 +10,7 @@ const optionDocs: Record<ModelCapability, string[]> = {
         "@param {string|undefined} params.options.background transparent 表示透明背景",
     ],
     video: [
-        "视频脚本可在源码首行添加 // @videoSettings {\"maxSeconds\":15,\"modes\":[\"reference\"]}，声明面板选项与请求约束。",
+        "视频脚本可在源码首行添加 // @videoSettings {\"maxSeconds\":15,\"maxImages\":6,\"modes\":[\"reference\"]}，声明面板选项、参考图片数量上限与请求约束。",
         "@param {string} params.options.mode frames 首尾帧；reference 多素材参考",
         "@param {string} params.options.seconds 视频时长，单位秒",
         "@param {string|null} params.options.size 视频像素尺寸；自动时为 null",

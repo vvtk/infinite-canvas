@@ -4,10 +4,10 @@ import { createCallScriptSource } from "./template.js";
 export const geminiOmniVideoScript: CallScript = {
     id: "gemini-omni-video",
     name: "Gemini Omni 协议视频",
-    description: "创建：POST /v1beta/interactions\n查询：GET /v1beta/interactions/{id}\n支持文生视频和多张图片全能参考，最长 15 秒。",
+    description: "创建：POST /v1beta/interactions\n查询：GET /v1beta/interactions/{id}\n支持文生视频和最多 6 张图片全能参考，最长 15 秒。",
     logo: "/icons/gemini.svg",
     capability: "video",
-    source: '// @videoSettings {"maxSeconds":15,"modes":["reference"]}\n' + createCallScriptSource("video", String.raw`const { model, baseUrl, apiKey, prompt, images, videos, audios, taskId, options, utils } = params;
+    source: '// @videoSettings {"maxSeconds":15,"maxImages":6,"modes":["reference"]}\n' + createCallScriptSource("video", String.raw`const { model, baseUrl, apiKey, prompt, images, videos, audios, taskId, options, utils } = params;
 const root = baseUrl.replace(/\/+$/, "").replace(/\/v1(?:beta)?$/, "");
 const endpoint = root + "/v1beta/interactions";
 const headers = {
@@ -45,6 +45,11 @@ if (taskId) {
 
 if (videos.length || audios.length) {
     const message = "此调用脚本支持图片参考，请移除视频和音频参考后重新生成";
+    throw new Error(message, { cause: { data: { message } } });
+}
+
+if (images.length > 6) {
+    const message = "此调用脚本最多支持 6 张参考图，请移除多余图片后重新生成";
     throw new Error(message, { cause: { data: { message } } });
 }
 

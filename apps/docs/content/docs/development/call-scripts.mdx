@@ -29,7 +29,7 @@ description: 从零写一个调用脚本，把任意模型服务接入无限画�
 需要控制更多视频选项时，在脚本首行声明单行 JSON：
 
 ```js
-// @videoSettings {"resolutions":["720p","1080p"],"ratios":["16:9","9:16"],"maxSeconds":15,"modes":["reference"]}
+// @videoSettings {"resolutions":["720p","1080p"],"ratios":["16:9","9:16"],"maxSeconds":15,"maxImages":6,"modes":["reference"]}
 ```
 
 | 字段 | 作用 |
@@ -37,6 +37,7 @@ description: 从零写一个调用脚本，把任意模型服务接入无限画�
 | `resolutions` | 清晰度选项，使用 `720p` 这样的正整数加 `p`；声明后替换原有预设，并默认关闭自定义清晰度输入。 |
 | `ratios` | 比例选项，使用 `16:9` 这样的正整数比例或 `auto`；声明后替换原有预设，并默认关闭自定义宽高输入。 |
 | `maxSeconds` | 秒数上限，使用 4–30 之间的整数；未设置时保留 30 秒上限。默认时长仍为 6 秒，超过上限时按上限提交。 |
+| `maxImages` | 参考图片数量上限，使用非负整数；`6` 表示最多 6 张，`0` 表示不接受图片，未声明时不额外限制数量。上传、粘贴、资产及画布选择遵循上限；超量整批拒绝并提示，不自动截断图片，提交请求时再次检查。 |
 | `modes` | 模式选项：`frames` 为首尾帧，`reference` 为全能参考。 |
 | `customResolution` | 是否允许自定义清晰度，可显式设为 `true` 或 `false`。 |
 | `customSize` | 是否允许自定义宽高，可显式设为 `true` 或 `false`。关闭时按有效清晰度和比例计算尺寸。 |
