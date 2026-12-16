@@ -5,7 +5,7 @@ import type { ModelExecutionConfig } from "@infinite-canvas/shared/model-executi
 import { builtinCallScripts } from "./call-scripts/builtin.js";
 import { normalizePluginImages, runScript, type ScriptArgs, type ScriptHost } from "./script.js";
 import { audioPluginBlob, videoPluginResult, type VideoScriptResult } from "./media.js";
-import { assertVideoImageCount, normalizeVideoScriptOptions } from "./video-settings.js";
+import { assertVideoReferenceCount, normalizeVideoScriptOptions } from "./video-settings.js";
 
 export type ModelAction = "image" | "audio" | "text" | "video" | "video-query";
 export type SavedCallScripts = { scripts: CallScript[]; removedBuiltinIds: string[]; pluginScripts: CallScript[] };
@@ -89,7 +89,7 @@ export async function executeModel<A extends ModelAction>(run: ModelRun & { acti
     const onDelta = run.onDelta && ((text: string) => { signal?.throwIfAborted(); run.onDelta!(text); });
     let result: unknown;
     try {
-        if (action === "video") assertVideoImageCount(inputs?.images?.length ?? 0, run.call.script);
+        if (action === "video") assertVideoReferenceCount(inputs?.images?.length ?? 0, inputs?.videos?.length ?? 0, run.call.script);
         result = await runScript({
             ...inputs,
             capability,

@@ -1,6 +1,6 @@
 import { generationSystemPrompt } from "@workbench/features/llmroam/system-channel";
 import { nanoid } from "nanoid";
-import { assertVideoImageCount, matchVideoScriptRatio, normalizeVideoScriptOptions, readVideoScriptSettings } from "@infinite-canvas/model-runtime/video-settings";
+import { assertVideoReferenceCount, matchVideoScriptRatio, normalizeVideoScriptOptions, readVideoScriptSettings } from "@infinite-canvas/model-runtime/video-settings";
 import { modelAssetUrl, type ModelAsset, ModelExecutionError } from "@infinite-canvas/shared/model-http";
 import { modelConnectionFingerprint } from "@infinite-canvas/shared/channels";
 
@@ -56,7 +56,7 @@ export async function createVideoGenerationTask(config: AiConfig, prompt: string
     await Promise.all([callScriptsReady, channelWrites.flush()]);
     const model = config.model || config.videoModel;
     const requestConfig = resolveModelRequestConfig(config, model);
-    assertVideoImageCount(references.length, requestConfig.script);
+    assertVideoReferenceCount(references.length, options?.videos?.length ?? 0, requestConfig.script);
     requestConfig.systemPrompt = generationSystemPrompt(config, model, "video");
     const resolution = normalizeVideoResolution(config.vquality);
     const ratio = matchVideoScriptRatio(config.size, resolution, readVideoScriptSettings(requestConfig.script)) ?? inferVideoRatio(config.size);

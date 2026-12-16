@@ -29,7 +29,8 @@ export async function uploadCanvasReferences(nodeId: string, files: readonly Fil
     });
     if (!references.length) return canvas.getSnapshot();
     const imageCount = references.filter(reference => reference.kind === CanvasNodeType.Image).length;
-    const limitMessage = videoReferenceLimitMessage(canvas.getSnapshot(), nodeId, imageCount, context.scope);
+    const videoCount = references.filter(reference => reference.kind === CanvasNodeType.Video).length;
+    const limitMessage = videoReferenceLimitMessage(canvas.getSnapshot(), nodeId, imageCount, context.scope, videoCount);
     if (limitMessage) { toast.warning(limitMessage, workbenchMessageOptions.warning); return canvas.getSnapshot(); }
     const nodes: Omit<CanvasNodeData, "position">[] = [];
     const { width, height, metadata: imageDefaults } = getCanvasNodeCreationSpec(CanvasNodeType.Image);
@@ -57,7 +58,7 @@ export async function uploadCanvasReferences(nodeId: string, files: readonly Fil
     const snapshot = canvas.getSnapshot();
     const current = snapshot.nodes.find(node => node.id === nodeId && node.type === target.type);
     if (!current) throw new PluginError("PLUGIN_NOT_FOUND");
-    const currentLimitMessage = videoReferenceLimitMessage(snapshot, nodeId, imageCount, context.scope);
+    const currentLimitMessage = videoReferenceLimitMessage(snapshot, nodeId, imageCount, context.scope, videoCount);
     if (currentLimitMessage) { toast.warning(currentLimitMessage, workbenchMessageOptions.warning); return snapshot; }
     const existing = new Set(snapshot.connections.filter(edge => edge.toNodeId === nodeId && edge.uploadedReference).map(edge => edge.fromNodeId));
     let y = snapshot.nodes.reduce((bottom, node) => existing.has(node.id) && node.position.x < current.position.x

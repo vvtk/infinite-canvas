@@ -9,6 +9,14 @@ export function assertVideoImageCount(count: number, source: string) {
     }
 }
 
+export function assertVideoReferenceCount(images: number, videos: number, source: string) {
+    assertVideoImageCount(images, source);
+    const { maxVideos } = readVideoScriptSettings(source);
+    if (maxVideos !== undefined && videos > maxVideos) {
+        throw new ModelExecutionError("MODEL_REFERENCE_MISSING", `此调用脚本最多支持 ${maxVideos} 段参考视频，当前 ${videos} 段，请移除多余视频。`);
+    }
+}
+
 export function readVideoScriptSettings(source: string): VideoScriptSettings {
     const firstLine = source.trimStart().split(/\r?\n/, 1)[0].trimEnd();
     const match = /^\/\/[ \t]+@videoSettings[ \t]+(.+)$/.exec(firstLine);
