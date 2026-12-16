@@ -36,6 +36,7 @@ async function openWorkbench(origin) {
         webPreferences: { preload: join(app.getAppPath(), "preload.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
     const contents = window.webContents;
+    if (!app.isPackaged) contents.once("did-finish-load", () => contents.openDevTools({ mode: "detach", activate: false }));
     // 模型 SDK 会将浏览器标识写入请求头，应用名必须使用 ASCII。
     contents.setUserAgent(contents.getUserAgent().replace(app.name, "InfiniteCanvas"));
     const local = (url) => URL.canParse(url) && new URL(url).origin === origin;
