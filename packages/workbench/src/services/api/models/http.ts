@@ -212,8 +212,11 @@ export function createHttpModels(): ModelAdapter {
     return observeModels({
         tasks,
         async generateImages(request, options) {
-            const images = await Promise.all(request.images.map((image) => source(image, "images", options?.signal)));
-            return (await execute<ModelAsset[]>("image", request.call, { prompt: request.prompt, images, options: request.options }, options)).map(modelAssetUrl);
+            const [images, videos] = await Promise.all([
+                Promise.all(request.images.map((image) => source(image, "images", options?.signal))),
+                Promise.all((request.videos ?? []).map((video) => source(video, "media", options?.signal))),
+            ]);
+            return (await execute<ModelAsset[]>("image", request.call, { prompt: request.prompt, images, videos, options: request.options }, options)).map(modelAssetUrl);
         },
         async generateAudio(request, options) {
             return modelAssetUrl(await execute<ModelAsset>("audio", request.call, { prompt: request.prompt, options: request.options }, options));

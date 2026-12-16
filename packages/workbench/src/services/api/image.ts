@@ -9,6 +9,7 @@ import type { AiTextMessage } from "@infinite-canvas/shared/model-execution";
 import { buildImageReferencePromptText } from "@workbench/lib/image-reference-prompt";
 import { imageSizePresets } from "@workbench/lib/media-size";
 import type { ReferenceImage } from "@workbench/types/image";
+import type { ReferenceVideo } from "@workbench/types/media";
 
 const DEFAULT_IMAGE_SHORT_SIDE = 1024;
 const IMAGE_SIZE_STEP = 16;
@@ -60,7 +61,7 @@ function resolveRequestSize(size: string) {
     throw new Error("图像尺寸格式不支持，请使用 auto、9:16 或 1024x1024");
 }
 
-type ImageRequestOptions = ModelRequestOptions & { savedSystemPrompt?: string };
+type ImageRequestOptions = ModelRequestOptions & { savedSystemPrompt?: string; referenceVideos?: ReferenceVideo[] };
 
 export async function requestEdit(config: AiConfig, prompt: string, references: ReferenceImage[], options?: ImageRequestOptions) {
     return requestGeneration(config, buildImageReferencePromptText(prompt, references), options, references);
@@ -77,6 +78,7 @@ export async function requestGeneration(config: AiConfig, prompt: string, option
         call: requestConfig,
         prompt: requestConfig.systemPrompt ? `${requestConfig.systemPrompt}\n\n${prompt}` : prompt,
         images: references.map((image) => ({ url: image.url || image.dataUrl, storageKey: image.storageKey })),
+        videos: options?.referenceVideos?.map((video) => ({ url: video.url, storageKey: video.storageKey })),
         options: {
             size: resolveRequestSize(config.size),
             ratio,

@@ -1192,6 +1192,7 @@ test("媒体资源采用正式贡献并精确选择槽位，提供者退出或�
         assert.ok(Object.isFrozen(node));
         assert.ok(Object.isFrozen(node.metadata!.images![0]));
         calls.push(`${node.id}:${slotId ?? "main"}`);
+        if (node.id === "video-reference") return { kind: "video" as const, storageKey: "media:reference-video" };
         if (slotId !== undefined) return slotId === "ready" ? { kind: "image" as const, storageKey: "image:formal-slot" } : null;
         return { kind: "image" as const, url: "https://media.example/contribution.png", attachment };
     } };
@@ -1228,6 +1229,14 @@ test("媒体资源采用正式贡献并精确选择槽位，提供者退出或�
         const grouped = buildNodeGenerationContext("config", groupedNodes, groupedEdges, prompt, binding);
         assert.deepEqual(grouped.referenceImages.map(image => image.id), [kept.id]);
     }
+    const video = { ...kept, id: "video-reference", metadata: { ...kept.metadata, mimeType: "video/webm" } };
+    for (const prompt of ["提取视频里的猫，显示三视图", "@[node:group]", "@[node:video-reference]"]) {
+        const grouped = buildNodeGenerationContext("config", [...groupedNodes, video], groupedEdges, prompt, binding);
+        assert.deepEqual(grouped.referenceVideos.map(item => item.storageKey), ["media:reference-video"]);
+    }
+    const config = { ...node, id: "config", type: "config", metadata: { generationMode: "image" as const } };
+    const withTextMention = buildNodeGenerationContext(config.id, [...groupedNodes, video, config], groupedEdges, "@[node:kept] 提取视频里的猫", binding);
+    assert.deepEqual(withTextMention.referenceVideos.map(item => item.id), [video.id]);
     const { buildNodeMentionReferences } = await import("../src/lib/canvas/canvas-resource-references");
     assert.deepEqual(buildNodeMentionReferences({ ...node, id: "config" }, groupedNodes, groupedEdges, binding).map(reference => reference.nodeId), [kept.id]);
     const callsBeforeRelease = calls.length;

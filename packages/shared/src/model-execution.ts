@@ -66,6 +66,7 @@ export type ImageModelRequest = {
     call: ModelCall;
     prompt: string;
     images: ModelMediaInput[];
+    videos?: ModelMediaInput[];
     options: { size?: string; ratio?: string; resolution?: string; quality?: string; count: number; background?: string };
 };
 

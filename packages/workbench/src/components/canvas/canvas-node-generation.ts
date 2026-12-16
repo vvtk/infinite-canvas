@@ -72,8 +72,8 @@ export function buildNodeGenerationContext(nodeId: string, nodes: readonly Reado
     };
 }
 
-function buildComposerGenerationContext(inputs: NodeGenerationInput[], tokens: ReturnType<typeof parseComposerTokens>, uploadedReferenceIds: ReadonlySet<string>, useConnectedImages: boolean): NodeGenerationContext {
-    const inputByNodeId = new Map(inputs.map((input) => [input.nodeId, input]));
+function buildComposerGenerationContext(inputs: NodeGenerationInput[], tokens: ReturnType<typeof parseComposerTokens>, uploadedReferenceIds: ReadonlySet<string>, useConnectedMedia: boolean): NodeGenerationContext {
+    const inputByNodeId = new Map<string, NodeGenerationInput>([...inputs, ...flattenGenerationInputs(inputs)].map((input) => [input.nodeId, input]));
     const selectedInputs: NodeGenerationResourceInput[] = [];
     const labelByNodeId = new Map<string, string>();
     const textBlocks: string[] = [];
@@ -106,10 +106,11 @@ function buildComposerGenerationContext(inputs: NodeGenerationInput[], tokens: R
     if (textBlocks.length) nextPrompt = `${nextPrompt}\n\n${textBlocks.join("\n\n")}`;
     const resourceInputs = flattenGenerationInputs(inputs);
     const mediaInputs = [...selectedInputs, ...resourceInputs.filter(input => uploadedReferenceIds.has(input.nodeId) && !labelByNodeId.has(input.nodeId) && input.type !== "text")];
-    const imageInputs = useConnectedImages && counts.image === 0 ? resourceInputs : mediaInputs;
-    signals.push(...mediaInputs.map(input => input.signal), ...imageInputs.filter(input => input.image).map(input => input.signal));
+    const imageInputs = useConnectedMedia && counts.image === 0 ? resourceInputs : mediaInputs;
+    const videoInputs = useConnectedMedia && counts.video === 0 ? resourceInputs : mediaInputs;
+    signals.push(...mediaInputs.map(input => input.signal), ...imageInputs.filter(input => input.image).map(input => input.signal), ...videoInputs.filter(input => input.video).map(input => input.signal));
     const referenceImages = imageInputs.map((input) => input.image).filter((image): image is ReferenceImage => Boolean(image));
-    const referenceVideos = mediaInputs.map((input) => input.video).filter((video): video is ReferenceVideo => Boolean(video));
+    const referenceVideos = videoInputs.map((input) => input.video).filter((video): video is ReferenceVideo => Boolean(video));
     const referenceAudios = mediaInputs.map((input) => input.audio).filter((audio): audio is ReferenceAudio => Boolean(audio));
 
     return {

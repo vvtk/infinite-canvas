@@ -55,10 +55,19 @@ export function createBrowserModels(): ModelAdapter {
                 throw new Error(target === url ? "TEXT_NETWORK_FAILED" : "TEXT_PROXY_FAILED", { cause: error });
             }
         },
-        async generateImages({ call, images, ...request }, options) {
-            return executeModel({ ...browserRun(call, options), ...request, action: "image", inputs: async (signal) => ({
-                images: await readReferences(images.map((media) => ({ media, kind: "image" as const })), signal),
-            }) }, createBrowserScriptHost(options?.signal));
+        async generateImages({ call, images, videos, ...request }, options) {
+            const temporaryUrls = new Map<string, Blob>();
+            try {
+                return await executeModel({ ...browserRun(call, options), ...request, action: "image", inputs: async (signal) => {
+                    const sources = await readReferences([
+                        ...images.map((media) => ({ media, kind: "image" as const })),
+                        ...(videos ?? []).map((media) => ({ media, kind: "media" as const, temporaryUrls })),
+                    ], signal);
+                    return { images: sources.slice(0, images.length), videos: sources.slice(images.length) };
+                } }, createBrowserScriptHost(options?.signal));
+            } finally {
+                for (const url of temporaryUrls.keys()) URL.revokeObjectURL(url);
+            }
         },
         async generateText({ call, messages }, { signal, onEvent, onUsage }) {
             const temporaryUrls = new Map<string, Blob>();

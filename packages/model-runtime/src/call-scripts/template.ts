@@ -2,6 +2,7 @@ import type { ModelCapability } from "@infinite-canvas/shared/models";
 
 const optionDocs: Record<ModelCapability, string[]> = {
     image: [
+        "视频参考通过 params.videos 传入；脚本应按协议发送，不支持时明确报错，不能忽略素材继续生成。",
         "@param {string|undefined} params.options.size 图片像素尺寸，如 1024x1024；自动时未设置",
         "@param {string|undefined} params.options.ratio 原始图片比例，如 16:9 或 1024:768；协议支持的比例由脚本转换",
         "@param {string|undefined} params.options.resolution 图片预设分辨率档位，如 1K、2K、4K；自定义尺寸未设置，由脚本按需推导",
@@ -40,7 +41,7 @@ const results: Record<ModelCapability, string> = {
 };
 
 const destructuring: Record<ModelCapability, string> = {
-    image: `const { model, prompt, images, options, utils } = params;
+    image: `const { model, prompt, images, videos, options, utils } = params;
 const {
     size,
     ratio,

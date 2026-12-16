@@ -9,7 +9,10 @@ export const openaiScripts: CallScript[] = [
         logo: "/icons/openai.svg",
         invertInDark: true,
         capability: "image",
-        source: createCallScriptSource("image", String.raw`const { model, prompt, images, apiKey, options, utils } = params;
+        source: createCallScriptSource("image", String.raw`const { model, prompt, images, videos = [], apiKey, options, utils } = params;
+if (videos.length) {
+    throw new Error("SCRIPT_IMAGE_VIDEO_UNSUPPORTED");
+}
 // 图片生成与编辑；参考图存在时使用编辑请求。
 const { size, count } = options;
 const quality = ["low", "medium", "high", "xhigh", "max"].includes(options.quality) ? options.quality : undefined;
@@ -376,11 +379,11 @@ return await utils.http.post(
     {
         id: "openai-chat-image",
         name: "Chat Completions 协议生图",
-        description: "POST /v1/chat/completions\n需支持聊天生图。",
+        description: "POST /v1/chat/completions\n需支持聊天生图，视频参考需渠道与所选模型支持。",
         logo: "/icons/openai.svg",
         invertInDark: true,
         capability: "image",
-        source: createCallScriptSource("image", String.raw`const { model, prompt, images, apiKey, options, utils } = params;
+        source: createCallScriptSource("image", String.raw`const { model, prompt, images, videos = [], apiKey, options, utils } = params;
 const content = [
     {
         type: "text",
@@ -390,6 +393,12 @@ const content = [
         images.map(async (url) => ({
             type: "image_url",
             image_url: { url: url.startsWith("blob:") ? await utils.toDataUrl(url) : url },
+        })),
+    )),
+    ...(await Promise.all(
+        videos.map(async (url) => ({
+            type: "video_url",
+            video_url: { url: url.startsWith("blob:") ? await utils.toDataUrl(url) : url },
         })),
     )),
 ];
@@ -419,7 +428,7 @@ const results = await Promise.all(
             },
         });
         if (response.error) {
-            throw new Error("image request failed");
+            throw new Error("image request failed", { cause: { data: response } });
         }
         const urls = [];
         for (const choice of response.choices) {
@@ -464,7 +473,10 @@ return results.flat();`),
         logo: "/icons/openai.svg",
         invertInDark: true,
         capability: "image",
-        source: createCallScriptSource("image", String.raw`const { model, prompt, images, apiKey, options, utils } = params;
+        source: createCallScriptSource("image", String.raw`const { model, prompt, images, videos = [], apiKey, options, utils } = params;
+if (videos.length) {
+    throw new Error("SCRIPT_IMAGE_VIDEO_UNSUPPORTED");
+}
 const { size, count } = options;
 const quality = ["low", "medium", "high", "xhigh", "max"].includes(options.quality) ? options.quality : undefined;
 const background = options.background === "transparent" ? "transparent" : undefined;

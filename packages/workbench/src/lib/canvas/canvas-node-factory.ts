@@ -6,6 +6,7 @@ import type { AiConfig } from "@workbench/stores/use-config-store";
 import type { UploadedImage } from "@workbench/services/image-storage";
 import type { UploadedFile } from "@workbench/services/file-storage";
 import type { ReferenceImage } from "@workbench/types/image";
+import type { ReferenceVideo } from "@workbench/types/media";
 import { CanvasNodeType, type CanvasImageGenerationType, type CanvasMediaReference, type CanvasNodeData, type CanvasNodeMetadata, type CanvasNodeTypeId, type Position } from "@infinite-canvas/shared/canvas/schema/canvas";
 
 export function getCanvasNodeCreationSpec(type: CanvasNodeTypeId) {
@@ -58,7 +59,7 @@ export function canvasMediaReferences(kind: CanvasMediaReference["kind"], items:
     return references;
 }
 
-export function buildImageGenerationMetadata(type: CanvasImageGenerationType, config: AiConfig, count: number, references: ReferenceImage[]): CanvasNodeMetadata {
+export function buildImageGenerationMetadata(type: CanvasImageGenerationType, config: AiConfig, count: number, references: ReferenceImage[], videos: ReferenceVideo[] = []): CanvasNodeMetadata {
     return {
         generationType: type,
         model: config.model,
@@ -67,7 +68,7 @@ export function buildImageGenerationMetadata(type: CanvasImageGenerationType, co
         systemPrompt: config.systemPrompt,
         ...(config.background ? { background: config.background } : {}),
         count,
-        references: canvasMediaReferences("image", references),
+        references: [...canvasMediaReferences("image", references), ...canvasMediaReferences("video", videos)],
     };
 }
 

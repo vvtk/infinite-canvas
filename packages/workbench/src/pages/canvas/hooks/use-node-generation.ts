@@ -475,7 +475,7 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
                     if (write) await session.flush();
                     controller.signal.throwIfAborted();
                     const refs = context.referenceImages;
-                    const options = task.options(nodeId, nodeId, controller.signal);
+                    const options = { ...task.options(nodeId, nodeId, controller.signal), referenceVideos: context.referenceVideos };
                     const image = refs.length
                         ? await requestEdit({ ...imageConfig, count: "1" }, context.prompt, refs, options).then((items) => items[0])
                         : await requestGeneration({ ...imageConfig, count: "1" }, context.prompt, options).then((items) => items[0]);
@@ -545,12 +545,14 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
                     const count = getGenerationCount(generationConfig.count);
                     const sourceReference = sourceResource?.kind === "image" && (sourceResource.storageKey || sourceResource.url)
                         ? [{ id: sourceNode.id, name: `${sourceNode.title || sourceNode.id}.png`, type: sourceNode.metadata?.mimeType || "image/png", dataUrl: sourceResource.url, storageKey: sourceResource.storageKey }] : [];
+                    const savedReferences = imageRetry ? resolveMetadataReferences(imageRetry.references) : undefined;
                     const referenceImages = splitSource ? [{ id: splitSource.id, name: "原图", type: splitSource.mimeType, storageKey: splitSource.storageKey, dataUrl: splitSource.content }]
-                        : imageRetry ? resolveMetadataReferences(imageRetry.references).images
+                        : savedReferences ? savedReferences.images
                         : generationContext.referenceImages.length ? generationContext.referenceImages : sourceReference;
+                    const referenceVideos = splitSource ? [] : savedReferences?.videos ?? generationContext.referenceVideos;
                     if (imageRetry?.generationType === "edit" && !referenceImages.length) throw new Error("参考图片已丢失，无法继续重试");
                     const generationType = referenceImages.length ? ("edit" as const) : ("generation" as const);
-                    const generationMetadata = buildImageGenerationMetadata(generationType, generationConfig, count, referenceImages);
+                    const generationMetadata = buildImageGenerationMetadata(generationType, generationConfig, count, referenceImages, referenceVideos);
                     const imageConfig = NODE_DEFAULT_SIZE[CanvasNodeType.Image];
                     const imageIds = Array.from({ length: count }, () => nanoid());
                     pendingImageIds = imageIds;
@@ -593,7 +595,7 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
                         imageIds.map(async (imageId, index) => {
                             const write = writes[index];
                             const slot = new AbortController();
-                            const options = task.options(rootId, nodeId, controller.signal, imageId, slot);
+                            const options = { ...task.options(rootId, nodeId, controller.signal, imageId, slot), referenceVideos };
                             const signal = options.signal!;
                             const check = () => {
                                 if (!session.getSnapshot().nodes.find((item) => item.id === rootId)?.metadata?.images?.some((image) => image.id === imageId)) slot.abort(new PluginError("PLUGIN_INACTIVE"));
@@ -860,8 +862,9 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
             if (node.type === CanvasNodeType.Image) {
                 const saved = hasSavedImageMetadata ? resolveMetadataReferences(savedImageMetadata?.references ?? []) : undefined;
                 const references = saved?.images ?? (useReferenceImages ? context?.referenceImages.length ? context.referenceImages : sourceNodeReferenceImages(node, commandContext.scope) : []);
+                const videos = saved?.videos ?? context?.referenceVideos ?? [];
                 if (useReferenceImages && !references.length) throw new Error("参考图片已丢失，无法继续重试");
-                const metadata = buildImageGenerationMetadata(useReferenceImages ? "edit" : "generation", generationConfig, 1, references);
+                const metadata = buildImageGenerationMetadata(useReferenceImages ? "edit" : "generation", generationConfig, 1, references, videos);
                 await handleGenerateNode(node.id, "image", prompt, commandContext, false, {
                     generationType: useReferenceImages ? "edit" : "generation", prompt, model: generationConfig.model,
                     size: generationConfig.size, quality: generationConfig.quality, background: generationConfig.background,
@@ -931,7 +934,8 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
                     return;
                 }
 
-                const generationMetadata = buildImageGenerationMetadata(useReferenceImages ? "edit" : "generation", generationConfig, 1, retryImages);
+                const retryVideos = saved?.videos ?? context?.referenceVideos ?? [];
+                const generationMetadata = buildImageGenerationMetadata(useReferenceImages ? "edit" : "generation", generationConfig, 1, retryImages, retryVideos);
                 const generation = { generationType: useReferenceImages ? "edit" as const : "generation" as const, prompt, model: generationConfig.model,
                     size: generationConfig.size, quality: generationConfig.quality, background: generationConfig.background,
                     systemPrompt: generationConfig.systemPrompt, references: generationMetadata.references || [] };
@@ -941,6 +945,7 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
                 const options = {
                     ...task.options(node.id, node.id, controller.signal, imageId),
                     savedSystemPrompt: hasSavedImageMetadata ? savedImageMetadata?.systemPrompt : undefined,
+                    referenceVideos: retryVideos,
                 };
                 const images = useReferenceImages
                     ? await requestEdit(generationConfig, prompt, retryImages, options)

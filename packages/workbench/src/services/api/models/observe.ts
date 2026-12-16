@@ -99,7 +99,7 @@ export function observeModels(adapter: ModelAdapter): ModelAdapter {
     return {
         ...adapter,
         generateImages: (request, options) => run("image", request.call, options?.signal,
-            { prompt: request.prompt, images: request.images.length, options: { ...request.options } },
+            { prompt: request.prompt, images: request.images.length, videos: request.videos?.length, options: { ...request.options } },
             (images) => ({ images: images.length }),
             (onUpstream) => adapter.generateImages(request, { ...options, onUpstream })),
         generateText: (request, options) => run("text", request.call, options.signal,

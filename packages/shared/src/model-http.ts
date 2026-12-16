@@ -46,6 +46,7 @@ export const modelErrorMessages = {
     SCRIPT_NOT_IMPLEMENTED: "脚本尚未填写调用内容，请先编辑完成后重试。",
     SCRIPT_TEXT_INCOMPLETE: "文本尚未生成完整，请缩短内容要求后重试。",
     SCRIPT_TEXT_VIDEO_UNSUPPORTED: "此文本调用方式不支持视频输入，请更换支持视频理解的模型和调用方式。",
+    SCRIPT_IMAGE_VIDEO_UNSUPPORTED: "此生图调用方式不支持视频输入，请更换支持视频参考的模型和调用方式，或先截帧后作为图片参考。",
 } as const;
 export type ModelErrorCode = keyof typeof modelErrorMessages;
 

@@ -5,16 +5,16 @@ export const geminiScripts: CallScript[] = [
     {
         id: "gemini-image",
         name: "Gemini 协议生图",
-        description: "POST /v1beta/models/{model}:generateContent",
+        description: "POST /v1beta/models/{model}:generateContent\n视频参考需渠道与所选模型支持。",
         logo: "/icons/gemini.svg",
         capability: "image",
-        source: createCallScriptSource("image", String.raw`const { model, prompt, images, baseUrl, apiKey, options, utils } = params;
+        source: createCallScriptSource("image", String.raw`const { model, prompt, images, videos = [], baseUrl, apiKey, options, utils } = params;
 const root = baseUrl.replace(/\/+$/, "").replace(/\/v1(?:beta)?$/, "") + "/v1beta";
 const parts = [
     { text: prompt },
     ...(await Promise.all(
-        images.map(async (image) => {
-            const [header, data] = (await utils.toDataUrl(image)).split(",");
+        [...images, ...videos].map(async (source) => {
+            const [header, data] = (await utils.toDataUrl(source)).split(",");
             return {
                 inlineData: {
                     mimeType: header.slice(5, -7),
@@ -69,7 +69,7 @@ const results = await Promise.all(
             },
         });
         if (data.error || data.promptFeedback?.blockReason) {
-            throw new Error("image request failed");
+            throw new Error("image request failed", { cause: { data } });
         }
         return data.candidates
             .flatMap((candidate) => candidate.content.parts)

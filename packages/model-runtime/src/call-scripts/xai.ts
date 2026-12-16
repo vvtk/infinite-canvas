@@ -10,7 +10,10 @@ const imageScript: CallScript = {
     logo: "/icons/grok.svg",
     invertInDark: true,
     capability: "image",
-    source: createCallScriptSource("image", String.raw`const { model, prompt, images, options, utils } = params;
+    source: createCallScriptSource("image", String.raw`const { model, prompt, images, videos = [], options, utils } = params;
+if (videos.length) {
+    throw new Error("SCRIPT_IMAGE_VIDEO_UNSUPPORTED");
+}
 const data = {
     model,
     prompt,

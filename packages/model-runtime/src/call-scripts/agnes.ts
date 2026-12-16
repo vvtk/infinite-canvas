@@ -8,7 +8,10 @@ export const agnesScripts: CallScript[] = [
         description: "生图 / 参考图：POST /v1/images/generations",
         logo: "/icons/agnes.png",
         capability: "image",
-        source: createCallScriptSource("image", String.raw`const { model, prompt, images, options, utils } = params;
+        source: createCallScriptSource("image", String.raw`const { model, prompt, images, videos = [], options, utils } = params;
+if (videos.length) {
+    throw new Error("SCRIPT_IMAGE_VIDEO_UNSUPPORTED");
+}
 if (!options.size) {
     throw new Error("SCRIPT_IMAGE_SIZE_REQUIRED");
 }
