@@ -1,3 +1,4 @@
+import { toast } from "sonner";
 import { create } from "zustand";
 import { cloudRequest, CloudError } from "./api";
 import { getSession, rotateSession, updateSessionRole, restoreGuestRequests } from "./session-context";
@@ -53,7 +54,21 @@ export function initializeAccountSession() {
     })().finally(() => { initializing = undefined; });
     return initializing;
 }
+declare global {
+    interface Window { canvasDesktop?: { login(): Promise<string> } }
+}
+
 export function loginAccount(returnTo = window.location.pathname + window.location.search) {
+    if (window.canvasDesktop) {
+        toast.info("请在系统浏览器完成登录，15 分钟内有效。");
+        void window.canvasDesktop.login().then(async error => {
+            if (error) return toast.error(error);
+            await initializeAccountSession();
+            if (getSession().userId) toast.success("已登录");
+            else toast.error("暂时无法读取账号，请重试连接。");
+        }).catch(() => toast.error("无法打开登录，请重试。"));
+        return;
+    }
     const target = returnTo.startsWith("/") && !returnTo.startsWith("//") ? returnTo : "/account";
     window.location.assign(`/api/auth/login?returnTo=${encodeURIComponent(target)}`);
 }

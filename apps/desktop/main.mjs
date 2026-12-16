@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, shell } from "electron";
+import { connectDesktopCloud } from "./cloud.mjs";
 import { fork } from "node:child_process";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -18,10 +19,10 @@ app.on("will-quit", (event) => {
     if (host.connected) host.disconnect();
 });
 
-function openWorkbench(origin) {
+async function openWorkbench(origin) {
     window = new BrowserWindow({
         title: "无限画布", width: 1280, height: 840, show: false,
-        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+        webPreferences: { preload: join(app.getAppPath(), "preload.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
     const contents = window.webContents;
     const local = (url) => URL.canParse(url) && new URL(url).origin === origin;
@@ -46,6 +47,7 @@ function openWorkbench(origin) {
     });
     window.once("ready-to-show", () => window.show());
     window.once("closed", () => { window = undefined; });
+    await connectDesktopCloud(window, host, origin);
     return window.loadURL(origin);
 }
 

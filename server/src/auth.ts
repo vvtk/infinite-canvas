@@ -132,24 +132,50 @@ export function authService(app: FastifyInstance, pool: Pool, config: Config) {
         if (!response.ok) fail(response.status === 429 ? 429 : response.status === 401 ? 401 : response.status === 403 ? 403 : 502, response.status === 429 ? "LLMRoam 请求过于频繁，请稍后重试" : response.status === 401 ? "授权凭据已失效，请重新登录" : "LLMRoam 授权请求失败");
         return response;
     }
-    app.get("/api/auth/login", async (request, reply) => {
+    const desktopToken = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+    const desktopParams = z.object({ port: z.coerce.number().int().min(1).max(65535), state: desktopToken, challenge: desktopToken });
+    const desktopCallbacks = new WeakMap<FastifyRequest, URL>();
+    function desktopReturn(request: FastifyRequest, reply: FastifyReply, name: string, value: string) {
+        const target = desktopCallbacks.get(request)!;
+        target.searchParams.set(name, value);
+        return reply.header("Referrer-Policy", "no-referrer").redirect(target.href);
+    }
+    app.post("/api/auth/desktop/exchange", async (request, reply) => {
+        const { code, verifier } = z.object({ code: desktopToken, verifier: desktopToken }).parse(request.body);
+        const raw = randomToken();
+        await transaction(pool, async db => {
+            const result = await db.query(`DELETE FROM canvas_desktop_grants g USING canvas_users u
+                WHERE g.code_hash=$1 AND g.challenge=$2 AND g.expires_at>now() AND g.user_id=u.id
+                AND u.enabled AND u.oauth_credentials IS NOT NULL RETURNING g.user_id`, [digest(code), challenge(verifier)]);
+            if (!result.rowCount) fail(400, "桌面授权已失效，请重新登录");
+            await db.query("INSERT INTO canvas_sessions(id_hash,user_id,expires_at) VALUES($1,$2,$3)", [digest(raw), result.rows[0].user_id, new Date(Date.now() + config.SESSION_SECONDS * 1000)]);
+        });
+        reply.header("Cache-Control", "no-store");
+        return { session: raw };
+    });
+    async function login(request: FastifyRequest, reply: FastifyReply, desktop?: z.infer<typeof desktopParams>) {
         const query = request.query as Record<string, unknown>;
         const state = randomToken();
         const verifier = randomToken();
+        const lifetime = desktop ? 15 * 60 : config.OAUTH_FLOW_SECONDS;
+        if (desktop) await pool.query("DELETE FROM canvas_desktop_grants WHERE expires_at<=now()");
         await pool.query("DELETE FROM canvas_oauth_flows WHERE expires_at<=now()");
-        await pool.query("INSERT INTO canvas_oauth_flows VALUES ($1,$2,$3,$4)", [digest(state), encrypt(verifier, config.ENCRYPTION_KEY), localReturnPath(query.returnTo), new Date(Date.now() + config.OAUTH_FLOW_SECONDS * 1000)]);
-        reply.setCookie(flowCookie, state, { ...cookie, maxAge: config.OAUTH_FLOW_SECONDS });
+        await pool.query("INSERT INTO canvas_oauth_flows VALUES ($1,$2,$3,$4)", [digest(state), encrypt(desktop ? { verifier, desktop } : verifier, config.ENCRYPTION_KEY), localReturnPath(query.returnTo), new Date(Date.now() + lifetime * 1000)]);
+        reply.setCookie(flowCookie, state, { ...cookie, maxAge: lifetime });
         const url = new URL(config.OAUTH_AUTHORIZE_URL);
         url.search = new URLSearchParams({ response_type: "code", client_id: config.OAUTH_CLIENT_ID, redirect_uri: redirectUri, scope: oauthScope, state, code_challenge: challenge(verifier), code_challenge_method: "S256" }).toString();
         reply.header("Cache-Control", "no-store");
         return reply.redirect(url.href);
-    });
+    }
+    app.get("/api/auth/login", (request, reply) => login(request, reply));
+    app.get("/api/auth/desktop/login", (request, reply) => login(request, reply, desktopParams.parse(request.query)));
     app.get("/api/auth/callback", { errorHandler(error, request, reply) {
         const status = error instanceof z.ZodError ? 400 : (error as { statusCode?: number }).statusCode || 500;
         const code = (error as { code?: string }).code;
         const reason = code === "OAUTH_PROVIDER_INCOMPATIBLE" ? "provider_incompatible" : status === 401 ? "invalid_grant" : status === 429 ? "rate_limited" : status >= 500 ? "service_unavailable" : "callback_failed";
         console.warn("Canvas OAuth callback failed", { stage: callbackStages.get(request) || "callback", status, reason, code: typeof code === "string" && /^[A-Z0-9_]+$/.test(code) ? code : undefined });
         reply.clearCookie(flowCookie, cookie).header("Cache-Control", "no-store").header("Referrer-Policy", "no-referrer");
+        if (desktopCallbacks.has(request)) return desktopReturn(request, reply, "error", reason);
         return reply.redirect(`/?auth_error=${reason}`);
     } }, async (request, reply) => {
         callbackStages.set(request, "flow_validation");
@@ -158,13 +184,21 @@ export function authService(app: FastifyInstance, pool: Pool, config: Config) {
         if (query.state !== request.cookies[flowCookie]) fail(400, "登录状态校验失败，请重新登录");
         const flow = await pool.query("DELETE FROM canvas_oauth_flows WHERE state_hash=$1 AND expires_at>now() RETURNING *", [digest(query.state)]);
         if (!flow.rowCount) fail(400, "授权流程已过期或已使用");
+        const storedFlow = decrypt<string | { verifier: string; desktop: z.infer<typeof desktopParams> }>(flow.rows[0].verifier, config.ENCRYPTION_KEY);
+        const desktop = typeof storedFlow === "string" ? undefined : storedFlow.desktop;
+        if (desktop) {
+            const url = new URL(`http://127.0.0.1:${desktop.port}/desktop/callback`);
+            url.searchParams.set("state", desktop.state);
+            desktopCallbacks.set(request, url);
+        }
         if (query.error || !query.code) {
+            if (desktop) return desktopReturn(request, reply, "error", "access_denied");
             const target = new URL(flow.rows[0].return_path, config.PUBLIC_URL);
             target.searchParams.set("auth_error", query.error || "access_denied");
             return reply.redirect(`${target.pathname}${target.search}`);
         }
         callbackStages.set(request, "token_exchange");
-        const exchanged = await tokenRequest(new URLSearchParams({ grant_type: "authorization_code", code: query.code, redirect_uri: redirectUri, code_verifier: decrypt<string>(flow.rows[0].verifier, config.ENCRYPTION_KEY), reuse_authorization: "true" }));
+        const exchanged = await tokenRequest(new URLSearchParams({ grant_type: "authorization_code", code: query.code, redirect_uri: redirectUri, code_verifier: typeof storedFlow === "string" ? storedFlow : storedFlow.verifier, reuse_authorization: "true" }));
         const userId = digest(`${new URL(config.ACCOUNT_ID_ORIGIN).origin}\n${exchanged.sub}`);
         const raw = randomToken();
         let callbackFailure: unknown;
@@ -197,10 +231,15 @@ export function authService(app: FastifyInstance, pool: Pool, config: Config) {
             callbackStages.set(request, "session_storage");
             const { profile, balance } = account;
             await db.query("UPDATE canvas_users SET profile=$2,last_login_at=now(),profile_updated_at=now() WHERE id=$1", [userId, { id: userId, displayId: profile.sub, username: profile.username, displayName: profile.display_name, avatarUrl: profile.avatar_url || "", role: profile.role, ...balance }]);
+            if (desktop) {
+                await db.query("INSERT INTO canvas_desktop_grants(code_hash,challenge,user_id,expires_at) VALUES($1,$2,$3,$4)", [digest(raw), desktop.challenge, userId, flow.rows[0].expires_at]);
+                return;
+            }
             if (request.cookies[cookieName]) await db.query("DELETE FROM canvas_sessions WHERE id_hash=$1", [digest(request.cookies[cookieName]!)]);
             await db.query("INSERT INTO canvas_sessions(id_hash,user_id,expires_at) VALUES($1,$2,$3)", [digest(raw), userId, new Date(Date.now() + config.SESSION_SECONDS * 1000)]);
         });
         if (callbackFailure) throw callbackFailure;
+        if (desktop) return desktopReturn(request, reply, "code", raw);
         reply.setCookie(cookieName, raw, { ...cookie, maxAge: config.SESSION_SECONDS });
         return reply.redirect(flow.rows[0].return_path);
     });

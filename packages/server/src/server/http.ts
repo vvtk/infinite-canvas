@@ -7,6 +7,7 @@ import { WebSocketServer } from "ws";
 import { StorageError } from "@infinite-canvas/shared/storage-data";
 import type { FsStorage } from "../storage/fs-storage.js";
 import { mountStorage, watchStorage } from "./storage.js";
+import { mountDesktopCloud } from "./desktop-cloud.js";
 import { mountModels } from "./models.js";
 import { requestSignal } from "./request-signal.js";
 import { mountNetwork } from "./network.js";
@@ -44,6 +45,7 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
     if (options) mountNetwork(app);
     app.use(["/api/models", "/api/channels", "/api/workspace-config"], express.json({ limit: Infinity }));
     app.use(express.json({ limit: "30mb" }));
+    if (options && process.env.INFINITE_CANVAS_DESKTOP_HOST === "1" && process.send) mountDesktopCloud(app, options.storage);
     if (options?.plugins) mountPlugins(app, options.plugins);
     if (options) mountModels(app, options.storage, options.tasks ?? new ModelTasks(options.storage));
     if (options) mountWorkspaceConfig(app, options.storage);
