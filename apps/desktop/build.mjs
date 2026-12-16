@@ -31,6 +31,8 @@ async function installer() {
     const artifactName = filename(version, platform);
     const signed = Boolean(mac ? process.env.CSC_LINK : process.env.WIN_CSC_LINK || process.env.CSC_LINK || process.env.WIN_CERT_SHA1);
     if (!signed) process.env.CSC_IDENTITY_AUTO_DISCOVERY = 'false';
+    if (mac && !signed) delete process.env.CSC_LINK;
+    let macApp;
     await build({
         projectDir: temporary, publish: 'never',
         targets: Platform.current().createTarget([mac ? 'dmg' : 'nsis'], archFromString(process.arch)),
@@ -39,12 +41,22 @@ async function installer() {
             asar: false, npmRebuild: false, forceCodeSigning: signed,
             win: { executableName: productName, signtoolOptions: { certificateSha1: process.env.WIN_CERT_SHA1 } },
             nsis: { oneClick: false, perMachine: false, deleteAppDataOnUninstall: false },
-            mac: { identity: signed ? undefined : null, notarize: signed, hardenedRuntime: signed },
-            afterPack: ({ appOutDir }) => copyRuntime(join(appOutDir, mac ? `${productName}.app/Contents/Resources` : 'resources', 'app')),
+            mac: { identity: signed ? undefined : '-', notarize: signed, hardenedRuntime: signed },
+            afterPack: ({ appOutDir }) => {
+                macApp = join(appOutDir, `${productName}.app`);
+                return copyRuntime(mac ? join(macApp, 'Contents/Resources/app') : join(appOutDir, 'resources/app'));
+            },
         },
     });
     const path = join(output, artifactName);
-    if (mac && signed) execFileSync('spctl', ['--assess', '--type', 'execute', join(output, process.arch === 'arm64' ? 'mac-arm64' : 'mac', `${productName}.app`)]);
+    if (mac) {
+        execFileSync('codesign', ['--verify', '--deep', '--strict', macApp]);
+        if (signed) execFileSync('spctl', ['--assess', '--type', 'execute', macApp]);
+    } else if (signed) {
+        execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+            'if ((Get-AuthenticodeSignature -LiteralPath $env:CANVAS_INSTALLER).Status -ne "Valid") { exit 1 }'],
+            { env: { ...process.env, CANVAS_INSTALLER: path }, windowsHide: true });
+    }
     const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
     const info = { version, platform, commit, signed, ...await digest(createReadStream(path)) };
     await writeFile(`${path}.json`, JSON.stringify(info));

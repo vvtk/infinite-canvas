@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { openAsBlob, readFileSync } from 'node:fs';
 import { basename } from 'node:path';
+import { request } from '../update/download.mjs';
 import { digest, mirrors, official, repo, sources, validate } from '../update/manifest.mjs';
 
 export const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
@@ -48,7 +49,8 @@ export async function api(path, { method = 'GET', data, upload, optional, artifa
         return result.body;
     }
     if (!response.ok) throw Error(`${method} ${path} HTTP ${response.status}`);
-    return response.status === 204 ? null : response.json();
+    if (response.status === 204 || response.headers.get('content-length') === '0') return null;
+    return response.json();
 }
 export async function preflight() {
     if (git('remote', 'get-url', '--push', 'origin').replace(/\.git$/, '') !== `https://github.com/${source}`) throw Error('请核实 origin 推送地址');
@@ -64,14 +66,27 @@ export async function preflight() {
     ]);
     const errors = checks.filter(r => r.status === 'rejected').map(r => r.reason.message);
     if (errors.length) throw Error(errors.join('\n'));
+    const win = process.env.WIN_CSC_LINK || process.env.CSC_LINK || process.env.WIN_CERT_SHA1;
+    console.log('Windows 系统签名', win ? '已配置，安装包生成后验证' : '未配置，需手动打开');
+    const { secrets } = await api(`${source}/actions/secrets`).catch(() => ({}));
+    const names = new Set(secrets?.map(item => item.name));
+    if (names.has('MAC_CSC_LINK') && !['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID'].every(key => names.has(key))) throw Error('已配置 Mac 证书，请补齐公证配置');
+    console.log('Mac 系统签名', !secrets ? '无法读取配置状态' : names.has('MAC_CSC_LINK') ? '已配置，构建后验证' : '未配置，需手动打开');
     console.log('构建仓库、Actions、发行仓库及官方目录检查通过');
 }
 export async function checkFile(url, file) {
-    const response = await fetch(url, { headers: { 'Accept-Encoding': 'identity' } });
+    const response = await request(url, 0);
     if (response.status !== 200 || !response.url.startsWith('https://')) throw Error(`${url} HTTP ${response.status}`);
     const info = await digest(response.body);
     if (info.size !== file.size || info.sha256 !== file.sha256) throw Error(`${url} 匿名下载摘要不符`);
     console.log(`${info.size} 字节，校验通过 ${url}`);
+}
+export async function verifyAssets(doc) {
+    const data = validate(doc);
+    for (const platform of Object.keys(data.platforms)) {
+        const file = data.platforms[platform];
+        for (const url of file.mirrors) await checkFile(url, file);
+    }
 }
 export async function verifyOnline(expected) {
     let signature = expected?.signature;
@@ -85,7 +100,7 @@ export async function verifyOnline(expected) {
             const data = validate(doc);
             signature ??= doc.signature;
             if (signature !== doc.signature) throw Error('各源清单不一致');
-            for (const file of Object.values(data.platforms)) for (const url of file.mirrors) urls.set(url, file);
+            if (!expected) for (const file of Object.values(data.platforms)) for (const url of file.mirrors) urls.set(url, file);
             console.log(base, data.version);
         } catch (e) { errors.push(`${base} ${e.message}`); }
     }
@@ -96,7 +111,10 @@ function remoteCopy(file, dest, immutable) {
     if (!/^(?:versions\/|v\d+\.\d+\.\d+\/)?[\w.-]+$/.test(dest) || dest.includes('..')) throw Error('发行路径无效');
     const tmp = `${dest}.upload`;
     if (dest.includes('/')) ssh(`mkdir -p ${dest.split('/')[0]}`);
-    if (immutable && ssh(`if test -f ${dest}; then echo yes; fi`)) return;
+    if (immutable && ssh(`if test -f ${dest}; then echo yes; fi`)) {
+        if (dest.startsWith('versions/') && ssh(`cat ${dest}`) !== readFileSync(file, 'utf8')) throw Error(`${dest} 已发布，不能覆盖`);
+        return;
+    }
     execFileSync('scp', ['-o', 'BatchMode=yes', file, `canvas:${directory}/${tmp}`], { stdio: 'inherit' });
     ssh(`chmod 644 ${tmp} && mv ${immutable ? '-n' : '-f'} ${tmp} ${dest}`);
 }

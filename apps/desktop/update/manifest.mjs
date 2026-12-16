@@ -25,6 +25,7 @@ export function validate({ signature, ...data }) {
     const { version, publishedAt, changelog } = data;
     if (!semver.valid(version) || version !== `v${semver.valid(version)}` || semver.prerelease(version) || !Number.isFinite(Date.parse(publishedAt)) ||
         !Array.isArray(changelog) || !changelog.every(item => typeof item.type === 'string' && typeof item.content === 'string')) throw Error('版本信息无效');
+    if (Object.keys(data.platforms).length !== platforms.length) throw Error('安装包平台无效');
     for (const platform of platforms) {
         const file = data.platforms[platform];
         const expected = mirrors(version, platform);

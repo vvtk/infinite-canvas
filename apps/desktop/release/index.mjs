@@ -8,7 +8,7 @@ import extract from '@electron-internal/extract-zip';
 import semver from 'semver';
 import { loadSigner } from '../../../scripts/desktop/sign.mjs';
 import { filename, platforms, matches, sources, validate } from '../update/manifest.mjs';
-import { api, git, source, preflight, publishAsset, publishText, verifyOnline } from './sources.mjs';
+import { api, git, source, preflight, publishAsset, publishText, verifyAssets, verifyOnline } from './sources.mjs';
 
 const [command = 'publish', target] = process.argv.slice(2);
 const output = join(process.cwd(), 'apps/desktop/dist');
@@ -21,8 +21,7 @@ const save = state => {
     renameSync(`${record}.tmp`, record);
 };
 function clean() {
-    const dirty = git('status', '--porcelain', '-uall', '--', '.', ':(exclude)artifacts/**').split('\n')
-        .filter(line => line && !/^\?\? [^/]*codex-git-credential-[\w-]+$/.test(line));
+    const dirty = git('status', '--porcelain', '--', '.', ':(exclude)artifacts/**', ':(exclude)*codex-git-credential-*').split('\n').filter(Boolean);
     if (dirty.length) throw Error(`请先处理未提交的改动\n${dirty.join('\n')}`);
 }
 function prepare() {
@@ -134,17 +133,18 @@ async function main() {
         if (target !== `v${semver.valid(target)}` || !semver.valid(target)) throw Error('请指定要恢复的版本号');
         const doc = await (await fetch(`${sources.官方服务器}/versions/${target}.json`)).json();
         if (validate(doc).version !== target) throw Error('历史版本不匹配');
+        await verifyAssets(doc);
         writeFileSync(latest, JSON.stringify(doc));
         await publishText('latest.json', latest);
         return verifyOnline(doc);
     }
     const state = command === 'resume' ? json(record) : prepare();
-    if (state.completed) return verifyOnline(state.manifest);
+    if (state.completed) return verifyOnline();
     if (!state.manifest) {
         const files = await artifacts(state);
         state.manifest = sign({ version: state.version, publishedAt: new Date().toISOString(), changelog: state.changelog, platforms: files });
         save(state);
-    }
+    } else await verifyAssets(state.manifest);
     const doc = state.manifest;
     validate(doc);
     writeFileSync(latest, JSON.stringify(doc));

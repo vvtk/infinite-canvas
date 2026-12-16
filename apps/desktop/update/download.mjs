@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { matches, sources } from './manifest.mjs';
 
-async function request(url, offset, signal) {
+export async function request(url, offset, signal) {
     const visited = new Set();
     const headers = { 'Accept-Encoding': 'identity' };
     if (offset) headers.Range = `bytes=${offset}-`;
