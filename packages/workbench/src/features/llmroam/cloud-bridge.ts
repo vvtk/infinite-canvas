@@ -1,9 +1,23 @@
 import { cloudRequest } from "./api";
 import { initializeAccountSession, useUserStore } from "./session";
 import { getSession, subscribe, cancelSessionRequests } from "./session-context";
-import { clearAccountCredential } from "./credentials";
+import { accountChannelPrefix, clearAccountCredential } from "./credentials";
 import { initializeSystemChannel, observeSystemPreferences, refreshSystemChannel, flushSystemPreferences } from "./system-channel";
+import { useConfigStore } from "@workbench/stores/use-config-store";
 export { initializeAccountSession } from "./session";
+
+export async function refreshDesktopAccount() {
+    const { key, userId } = getSession();
+    await initializeAccountSession();
+    if (!userId || key !== getSession().key || useUserStore.getState().error) return;
+    try {
+        const configured = useConfigStore.getState().config.channels.some(channel => channel.id === accountChannelPrefix + userId);
+        if (configured) await refreshSystemChannel();
+        else await initializeSystemChannel();
+    } catch (error) {
+        if (key === getSession().key) useUserStore.setState({ error: error instanceof Error ? error.message : "账号渠道加载失败" });
+    }
+}
 export const accountCloudAdapter = { request: cloudRequest, getSession, subscribe, systemChannelChanged };
 /** Admin mutations call this after the API write succeeds. */
 export function systemChannelChanged() {

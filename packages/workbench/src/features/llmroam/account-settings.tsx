@@ -147,7 +147,7 @@ function SignedInAccount({ user }: { user: LocalUser }) {
             </section>
             <section data-account-section="authorization" tabIndex={-1} className={`${panelClass} scroll-mt-4 space-y-2 focus-visible:ring-2 focus-visible:ring-ring`}>
                 <h3 className="text-sm font-semibold">模型授权</h3>
-                <p className="text-xs text-muted-foreground">撤销账号模型凭据并移除本机账号渠道。再次使用系统渠道时重新获取授权。</p>
+                <p className="text-xs text-muted-foreground">{window.canvasDesktop ? "撤销模型凭据后将退出桌面账号。本机作品和私人渠道会保留。" : "撤销账号模型凭据并移除本机账号渠道。再次使用系统渠道时重新获取授权。"}</p>
                 {confirmRevoke ? <div className="flex flex-wrap items-center gap-2 text-sm">
                     <span>确认撤销账号模型凭据？</span>
                     <Button type="button" size="sm" disabled={revoking} variant="destructive" onClick={() => void revoke()}>确认撤销</Button>

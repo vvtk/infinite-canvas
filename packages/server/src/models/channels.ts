@@ -4,7 +4,7 @@ import { StorageError } from "@infinite-canvas/shared/storage-data";
 import type { FsStorage } from "../storage/fs-storage.js";
 
 type SystemModel = { name: string; capability: ModelCapability; script?: string };
-export type DesktopChannel = { userId: string; baseUrl?: string; apiKey?: string; models?: SystemModel[]; signal: AbortSignal };
+export type DesktopChannel = { userId: string; authorizationId: number; baseUrl?: string; apiKey?: string; models?: SystemModel[]; signal: AbortSignal };
 export const desktopChannels = new WeakMap<FsStorage, DesktopChannel>();
 
 export function publicChannels(channels: ModelChannel[]): ModelChannel[] {

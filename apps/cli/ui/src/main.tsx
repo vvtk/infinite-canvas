@@ -6,7 +6,7 @@ async function start() {
     const channelImport = cloud?.takeChannelImportFromUrl();
     await startLocal(!cloud);
     if (cloud) {
-        const { accountCloudAdapter, bootstrapAccount, initializeAccountSession } = await import("@infinite-canvas/workbench/llmroam");
+        const { accountCloudAdapter, bootstrapAccount, initializeAccountSession, refreshDesktopAccount } = await import("@infinite-canvas/workbench/llmroam");
         const [{ connectCloudLibrary }, { configureCloudData }, { router }] = await Promise.all([
             import("@infinite-canvas/workbench/services/cloud-library-actions"),
             import("@infinite-canvas/workbench/components/account-data"), import("./router"),
@@ -39,7 +39,7 @@ async function start() {
             void disposeData?.();
         }, { once: true });
         void bootstrapAccount().catch(() => console.error("账号连接失败，请重试"));
-        for (const event of ["focus", "online"]) window.addEventListener(event, () => void initializeAccountSession());
+        for (const event of ["focus", "online"]) window.addEventListener(event, () => void refreshDesktopAccount(), { signal: lifetime.signal });
     }
     await import("./bootstrap");
 }

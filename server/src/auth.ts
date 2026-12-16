@@ -32,6 +32,7 @@ export function authService(app: FastifyInstance, pool: Pool, config: Config) {
     const cookieName = cookie.secure ? "__Host-canvas-session" : "canvas-session";
     const flowCookie = cookie.secure ? "__Host-canvas-flow" : "canvas-flow";
     const accountUsers = new Map<string, { expiresAt: number; value: ReturnType<typeof loadAccountUser> }>();
+    const desktopCallbacks = new WeakMap<FastifyRequest, URL>();
     const callbackStages = new WeakMap<FastifyRequest, string>();
     async function endSession(request: FastifyRequest, reply: FastifyReply) {
         const raw = request.cookies[cookieName];
@@ -43,7 +44,7 @@ export function authService(app: FastifyInstance, pool: Pool, config: Config) {
         reply.clearCookie(cookieName, cookie);
     }
     app.addHook("onError", async (request, reply, error) => {
-        if (error.statusCode === 401) await endSession(request, reply);
+        if (error.statusCode === 401 && !desktopCallbacks.has(request)) await endSession(request, reply);
     });
     async function loadAccountUser(current: Session) {
         const { data } = accountProfileSchema.parse(await (await authorized(current, "/api/user/self")).json());
@@ -134,7 +135,6 @@ export function authService(app: FastifyInstance, pool: Pool, config: Config) {
     }
     const desktopToken = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
     const desktopParams = z.object({ port: z.coerce.number().int().min(1).max(65535), state: desktopToken, challenge: desktopToken });
-    const desktopCallbacks = new WeakMap<FastifyRequest, URL>();
     function desktopReturn(request: FastifyRequest, reply: FastifyReply, name: string, value: string) {
         const target = desktopCallbacks.get(request)!;
         target.searchParams.set(name, value);

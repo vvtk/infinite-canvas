@@ -86,12 +86,19 @@ export function mountDesktopCloud(app: Express, storage: FsStorage) {
                 await pipeline(Readable.fromWeb(response.body), res, { signal });
                 return;
             }
+            if (response.status === 401) {
+                expire();
+                return void res.status(401).json({ message: "登录已失效，请重新登录" });
+            }
             const data = await response.json();
             signal.throwIfAborted();
-            if (response.status === 401 || response.ok && path === "/api/auth/session" && !data.user) expire();
+            if (response.ok && path === "/api/auth/session" && !data.user) expire();
             if (response.ok && path === "/api/auth/session" && data.user) {
                 const previous = desktopChannels.get(storage);
-                if (previous?.userId !== data.user.id) desktopChannels.set(storage, { userId: data.user.id, signal: lifetime.signal });
+                if (!previous || previous.userId !== data.user.id || previous.authorizationId !== data.user.authorizationId) {
+                    if (previous) rotate(current);
+                    desktopChannels.set(storage, { userId: data.user.id, authorizationId: data.user.authorizationId, signal: lifetime.signal });
+                }
             }
             if (response.ok && path === "/api/media/uploads" && !data.ready) {
                 const target = new URL(data.upload.url);

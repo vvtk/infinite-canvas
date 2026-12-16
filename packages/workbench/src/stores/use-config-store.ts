@@ -361,7 +361,7 @@ export async function importChannelCredentials({ baseUrl, apiKey }: ChannelImpor
     if (signal?.aborted || privateChannelsRestricted()) return;
     if (apiKey) toast.warning("温馨提示：您的密钥出现在了网页地址中，建议使用完后轮换密钥，避免泄漏。", { ...workbenchMessageOptions.warning, duration: 15000 });
     const current = useConfigStore.getState().config.channels;
-    const existing = current.find((item) => item.baseUrl.replace(/\/+$/, "") === baseUrl);
+    const existing = current.find((item) => !item.id.startsWith(accountChannelPrefix) && item.baseUrl.replace(/\/+$/, "") === baseUrl);
     const sameKey = existing?.groups.find((item) => item.apiKey === apiKey);
     if (existing && (!apiKey || sameKey)) {
         useConfigStore.setState({ isConfigOpen: true, configSelection: { tab: "builtin:channels", channelId: existing.id, groupId: sameKey?.id ?? existing.groups[0]?.id } });

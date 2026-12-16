@@ -11,7 +11,7 @@ import { ChartNoAxesColumn, Cloud, KeyRound, LogOut, RefreshCw, ShieldCheck, Use
 import { useConfigStore, type AccountSettingsSection, defaultConfig } from "@workbench/stores/use-config-store";
 import { fetchAccountOverview, type AccountOverview } from "./api";
 import { loginAccount, initializeAccountSession, useUserStore } from "./session";
-import { logoutAccount } from "./cloud-bridge";
+import { logoutAccount, refreshDesktopAccount } from "./cloud-bridge";
 import { getSession } from "./session-context";
 import { activateSystemChannel, refreshSystemChannel, useSystemChannelStore, updateSystemGenerationOptions, updateSystemPreference, resetSystemPreferences } from "./system-channel";
 import { pruneSystemModels } from "../../../../../shared/system-channel";
@@ -136,7 +136,7 @@ export function AccountActions({ style }: { style?: CSSProperties }) {
                 </Dialog.Content>
             </Dialog.Portal>
         </Dialog.Root>}
-        {error && <button type="button" title={error} aria-label={`重试账号连接：${error}`} className={triggerClass} disabled={busy} onClick={() => void initializeAccountSession()}><RefreshCw className="size-4" /><span className="sr-only">重试连接</span></button>}
+        {error && <button type="button" title={error} aria-label={`重试账号连接：${error}`} className={triggerClass} disabled={busy} onClick={() => void (window.canvasDesktop ? refreshDesktopAccount() : initializeAccountSession())}><RefreshCw className="size-4" /><span className="sr-only">重试连接</span></button>}
     </div>;
 }
 
