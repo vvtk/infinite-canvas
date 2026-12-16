@@ -19,7 +19,7 @@ import { DesktopUpdate, type UpdateState } from "./desktop-update";
 declare global {
     interface Window {
         canvasDesktop?: {
-            update(action: "check" | "recheck" | "skip" | "close" | "download" | "cancel" | "install"): void;
+            update(action: "check" | "recheck" | "skip" | "close" | "download" | "cancel" | "install" | "show"): void;
             onUpdate(callback: (state: UpdateState) => void): () => void;
             login(): Promise<string>;
             tray?: {

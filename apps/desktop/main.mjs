@@ -92,10 +92,13 @@ async function openWorkbench(origin) {
         else pendingInstall = undefined;
     });
     window.once("ready-to-show", () => window.show());
-    window.once("closed", () => { window = undefined; });
-    connectUpdates(window, local, tray, install => {
+    const installOnExit = connectUpdates(window, local, tray, install => {
         pendingInstall = install;
         window.close();
+    });
+    window.once("closed", () => {
+        if (host) pendingInstall ??= installOnExit();
+        window = undefined;
     });
     await connectDesktopCloud(window, host, origin);
     return window.loadURL(origin);
@@ -104,7 +107,7 @@ async function openWorkbench(origin) {
 void app.whenReady().then(() => {
     const { values } = parseArgs({
         args: process.argv.slice(process.defaultApp ? 2 : 1), strict: false, allowPositionals: true,
-        options: { "data-dir": { type: "string" }, port: { type: "string" }, "skip-plugins": { type: "boolean" } },
+        options: { updated: { type: "boolean" }, "data-dir": { type: "string" }, port: { type: "string" }, "skip-plugins": { type: "boolean" } },
     });
     const args = ["serve"];
     for (const key of ["data-dir", "port"]) if (values[key] !== undefined) args.push(`--${key}`, values[key]);

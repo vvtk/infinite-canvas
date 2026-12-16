@@ -67,7 +67,7 @@ export async function preflight() {
     const errors = checks.filter(r => r.status === 'rejected').map(r => r.reason.message);
     if (errors.length) throw Error(errors.join('\n'));
     const win = process.env.WIN_CSC_LINK || process.env.CSC_LINK || process.env.WIN_CERT_SHA1;
-    console.log('Windows 系统签名', win ? '已配置，安装包生成后验证' : '未配置，需手动打开');
+    console.log('Windows 系统签名', win ? '已配置，安装包生成后验证' : '未配置，Windows 可能提示确认');
     const { secrets } = await api(`${source}/actions/secrets`).catch(() => ({}));
     const names = new Set(secrets?.map(item => item.name));
     if (names.has('MAC_CSC_LINK') && !['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID'].every(key => names.has(key))) throw Error('已配置 Mac 证书，请补齐公证配置');
