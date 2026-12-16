@@ -8,6 +8,13 @@ if (process.isMainFrame) contextBridge.exposeInMainWorld("canvasDesktop", {
             return () => { ipcRenderer.off("canvas:tray-navigate", listener); };
         },
     } : undefined,
+    update: action => ipcRenderer.send("canvas:update", action),
+    onUpdate(callback) {
+        const listener = (_, state) => callback(state);
+        ipcRenderer.on("canvas:update-state", listener);
+        ipcRenderer.send("canvas:update", "subscribe");
+        return () => { ipcRenderer.off("canvas:update-state", listener); };
+    },
     login: () => ipcRenderer.invoke("canvas:login"),
     titleBar: (action, value) => ipcRenderer.send("canvas:titlebar", action, value),
 });

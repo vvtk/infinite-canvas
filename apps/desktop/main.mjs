@@ -1,5 +1,6 @@
 import { app, BrowserWindow, dialog, shell } from "electron";
 import { createWorkbenchTray } from "./workbench.mjs";
+import { connectUpdates } from "./update/controller.mjs";
 import { connectDesktopCloud } from "./cloud.mjs";
 import { fork } from "node:child_process";
 import { createRequire } from "node:module";
@@ -69,6 +70,7 @@ async function openWorkbench(origin) {
     });
     window.once("ready-to-show", () => window.show());
     window.once("closed", () => { window = undefined; });
+    connectUpdates(window, local);
     await connectDesktopCloud(window, host, origin);
     return window.loadURL(origin);
 }

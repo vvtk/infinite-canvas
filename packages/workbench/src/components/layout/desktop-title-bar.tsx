@@ -14,9 +14,13 @@ import { useCreateSessionStore } from "@workbench/stores/use-create-session-stor
 import { ownerOf, useCreativeProjects } from "@workbench/stores/use-creative-project-store";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 
+import { DesktopUpdate, type UpdateState } from "./desktop-update";
+
 declare global {
     interface Window {
         canvasDesktop?: {
+            update(action: "check" | "skip" | "close"): void;
+            onUpdate(callback: (state: UpdateState) => void): () => void;
             login(): Promise<string>;
             tray?: {
                 recent(entries: { kind: "canvas" | "session"; id: string; label: string }[]): void;
@@ -103,7 +107,7 @@ export function DesktopTitleBar({ canvas, collapsed, onToggle }: { canvas: boole
         帮助: [
             { label: "使用文档", run: () => toast.info("使用文档开发中", workbenchMessageOptions.info) },
             "separator",
-            { label: "检测更新…", run: () => toast.info("桌面版更新检测尚未开放", workbenchMessageOptions.info) },
+            { label: "检测更新…", run: () => window.canvasDesktop!.update("check") },
             { label: "关于无限画布", run: () => setAboutOpen(true) },
         ],
     };
@@ -129,6 +133,7 @@ export function DesktopTitleBar({ canvas, collapsed, onToggle }: { canvas: boole
                     </Menubar.Portal>
                 </Menubar.Menu>)}
             </Menubar.Root>
+            <DesktopUpdate returnFocus={() => helpTrigger.current?.focus()} />
             <Dialog open={aboutOpen} onOpenChange={setAboutOpen}>
                 <DialogContent className="justify-items-center gap-2 py-8 sm:max-w-xs [-webkit-app-region:no-drag]"
                     onCloseAutoFocus={event => { event.preventDefault(); helpTrigger.current?.focus(); }}>
