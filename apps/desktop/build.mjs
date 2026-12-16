@@ -1,31 +1,66 @@
-import { packager } from "@electron/packager";
-import { execFileSync } from "node:child_process";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { execFileSync } from 'node:child_process';
+import { createReadStream } from 'node:fs';
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { resolveInstalledBinary } from 'pnpm/native-binary.mjs';
+import { digest, filename, platforms } from './update/manifest.mjs';
 
-const pkg = JSON.parse(await readFile(new URL("package.json", import.meta.url), "utf8"));
-const version = (await readFile(new URL("../../VERSION", import.meta.url), "utf8")).trim().replace(/^v/, "");
-if (pkg.version !== version) throw Error("请先统一桌面版与 VERSION 版本号");
-const temporary = await mkdtemp(join(tmpdir(), "infinite-canvas-desktop-"));
-try {
-    const pnpm = await import("pnpm/native-binary.mjs");
-    for (const file of ["main.mjs", "cloud.mjs", "workbench.mjs", "tray.png", "preload.cjs"]) await cp(new URL(file, import.meta.url), join(temporary, file));
-    await cp(new URL("update/", import.meta.url), join(temporary, "update"), { recursive: true });
-    await cp(new URL("node_modules/semver/", import.meta.url), join(temporary, "node_modules/semver"), { recursive: true, dereference: true });
-    await writeFile(join(temporary, "package.json"), JSON.stringify({ name: "infinite-canvas", productName: pkg.productName, version: pkg.version, type: "module", main: "main.mjs" }));
-    await packager({
-        dir: temporary, out: fileURLToPath(new URL("dist/", import.meta.url)), name: pkg.productName,
-        appBundleId: "com.infinitecanvas.desktop", electronVersion: pkg.devDependencies.electron,
-        asar: false, prune: false, overwrite: true,
-        afterCopy: [async ({ buildPath }) => {
-            // The packaged directory moves. Windows junctions from the isolated linker keep absolute targets.
-            execFileSync(pnpm.resolveInstalledBinary(), ["--filter", "@basketikun/infinite-canvas", "deploy", "--prod", "--ignore-scripts", "--node-linker=hoisted", join(buildPath, "cli")], {
-                cwd: fileURLToPath(new URL("../../", import.meta.url)), stdio: "inherit",
-            });
-        }],
+const root = fileURLToPath(new URL('../../', import.meta.url));
+const pkg = JSON.parse(await readFile(new URL('package.json', import.meta.url), 'utf8'));
+const version = (await readFile(join(root, 'VERSION'), 'utf8')).trim();
+if (`v${pkg.version}` !== version) throw Error('请先统一桌面版与 VERSION 版本号');
+const temporary = await mkdtemp(join(tmpdir(), 'infinite-canvas-desktop-'));
+const output = fileURLToPath(new URL('dist/', import.meta.url));
+const appId = 'com.infinitecanvas.desktop';
+const electronVersion = pkg.devDependencies.electron;
+const productName = pkg.productName;
+
+async function copyRuntime(path) {
+    await cp(new URL('node_modules/semver/', import.meta.url), join(path, 'node_modules/semver'), { recursive: true, dereference: true });
+    // Windows 工作区的 pnpm 链接含绝对路径，发行目录需要可移动的独立依赖。
+    execFileSync(resolveInstalledBinary(), ['--filter', '@basketikun/infinite-canvas', 'deploy', '--prod', '--ignore-scripts', '--node-linker=hoisted', join(path, 'cli')], { cwd: root, stdio: 'inherit' });
+}
+
+async function installer() {
+    const { build, Platform, archFromString } = await import('electron-builder');
+    const platform = `${process.platform}-${process.arch}`;
+    if (!platforms.includes(platform)) throw Error(`不支持 ${platform}`);
+    const mac = process.platform === 'darwin';
+    const artifactName = filename(version, platform);
+    const signed = Boolean(mac ? process.env.CSC_LINK : process.env.WIN_CSC_LINK || process.env.CSC_LINK || process.env.WIN_CERT_SHA1);
+    if (!signed) process.env.CSC_IDENTITY_AUTO_DISCOVERY = 'false';
+    await build({
+        projectDir: temporary, publish: 'never',
+        targets: Platform.current().createTarget([mac ? 'dmg' : 'nsis'], archFromString(process.arch)),
+        config: {
+            appId, productName, electronVersion, artifactName, directories: { output },
+            asar: false, npmRebuild: false, forceCodeSigning: signed,
+            win: { executableName: productName, signtoolOptions: { certificateSha1: process.env.WIN_CERT_SHA1 } },
+            nsis: { oneClick: false, perMachine: false, deleteAppDataOnUninstall: false },
+            mac: { identity: signed ? undefined : null, notarize: signed, hardenedRuntime: signed },
+            afterPack: ({ appOutDir }) => copyRuntime(join(appOutDir, mac ? `${productName}.app/Contents/Resources` : 'resources', 'app')),
+        },
     });
+    const path = join(output, artifactName);
+    if (mac && signed) execFileSync('spctl', ['--assess', '--type', 'execute', join(output, process.arch === 'arm64' ? 'mac-arm64' : 'mac', `${productName}.app`)]);
+    const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+    const info = { version, platform, commit, signed, ...await digest(createReadStream(path)) };
+    await writeFile(`${path}.json`, JSON.stringify(info));
+}
+
+try {
+    for (const file of ['main.mjs', 'cloud.mjs', 'workbench.mjs', 'tray.png', 'preload.cjs', 'update']) {
+        await cp(new URL(file, import.meta.url), join(temporary, file), { recursive: true });
+    }
+    await writeFile(join(temporary, 'package.json'), JSON.stringify({ name: 'infinite-canvas', productName, version: pkg.version, type: 'module', main: 'main.mjs', author: 'LLMRoam', description: '无限画布桌面工作台' }));
+    if (process.argv.includes('--installer')) await installer();
+    else {
+        const { packager } = await import('@electron/packager');
+        await packager({ dir: temporary, out: output, name: productName, appBundleId: appId, electronVersion,
+            asar: false, prune: false, overwrite: true, afterCopy: [({ buildPath }) => copyRuntime(buildPath)] });
+    }
 } finally {
     await rm(temporary, { recursive: true, force: true });
 }
