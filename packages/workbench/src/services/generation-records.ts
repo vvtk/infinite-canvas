@@ -1,7 +1,7 @@
 import { ModelExecutionError, videoChannelFingerprintSchema, type ModelTask } from "@infinite-canvas/shared/model-http";
 import { models } from "./api/models/runtime";
 import { storage } from "./storage/runtime";
-import { recordExplicitCloudDeletion } from "@workbench/features/cloud-data/deletions";
+import { prepareCloudDeletion } from "@workbench/features/cloud-data/deletions";
 import { assertCloudRecordEditable, isCloudRecordApplying } from "@workbench/features/cloud-data/apply-lifecycle";
 import { notifyCreateSessionsChanged } from "@workbench/lib/create-sessions-events";
 
@@ -56,9 +56,10 @@ export class GenerationRecordDeletion {
         const store = recordStore(this.kind);
         const results = await Promise.allSettled(Array.from(this.remaining, async (id) => {
             const key = `${this.kind}:${id}`;
+            const recordDeletion = this.kind === "audio" ? undefined : prepareCloudDeletion(storage, this.kind === "image" ? "image-workbench" : "video-workbench", id);
             const removal = (recordWrites.get(key) ?? Promise.resolve()).catch(() => {}).then(async () => {
                 signal.throwIfAborted();
-                if (this.kind !== "audio") await recordExplicitCloudDeletion(storage.preferences, this.kind === "image" ? "image-workbench" : "video-workbench", id);
+                await recordDeletion?.();
                 await store.removeItem(id);
                 this.remaining.delete(id);
             });

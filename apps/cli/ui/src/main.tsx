@@ -7,27 +7,37 @@ async function start() {
     await startLocal(!cloud);
     if (cloud) {
         const { accountCloudAdapter, bootstrapAccount, initializeAccountSession } = await import("@infinite-canvas/workbench/llmroam");
-        const [{ connectCloudLibrary }, { router }] = await Promise.all([
-            import("@infinite-canvas/workbench/services/cloud-library-actions"), import("./router"),
+        const [{ connectCloudLibrary }, { configureCloudData }, { router }] = await Promise.all([
+            import("@infinite-canvas/workbench/services/cloud-library-actions"),
+            import("@infinite-canvas/workbench/components/account-data"), import("./router"),
         ]);
         const lifetime = new AbortController();
         cloud.startCloudSettings(accountCloudAdapter, lifetime.signal);
         if (channelImport) void initializeAccountSession().then(() => cloud.consumeChannelImport(channelImport, lifetime.signal));
         let library: AbortController | undefined;
+        let disposeData: (() => Promise<void>) | undefined;
         let key: string | undefined;
         function connect() {
             const session = accountCloudAdapter.getSession();
             if (key === session.key) return;
             key = session.key;
             library?.abort();
+            void disposeData?.();
+            disposeData = configureCloudData(accountCloudAdapter, session);
             library = new AbortController();
             connectCloudLibrary({ mode: "desktop", ...accountCloudAdapter }, path => { void router.navigate(path); }, library.signal);
         }
         connect();
-        accountCloudAdapter.subscribe(() => {
+        const unsubscribe = accountCloudAdapter.subscribe(() => {
             connect();
             window.dispatchEvent(new Event("canvas:site-settings-changed"));
         });
+        window.addEventListener("pagehide", () => {
+            lifetime.abort();
+            unsubscribe();
+            library?.abort();
+            void disposeData?.();
+        }, { once: true });
         void bootstrapAccount().catch(() => console.error("账号连接失败，请重试"));
         for (const event of ["focus", "online"]) window.addEventListener(event, () => void initializeAccountSession());
     }

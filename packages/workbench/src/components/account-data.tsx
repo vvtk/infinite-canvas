@@ -1,10 +1,12 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { openAccountSettings } from "@infinite-canvas/workbench/llmroam/ui";
+import { openAccountSettings } from "@workbench/features/llmroam/ui";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
-import { LegacyImportPanel } from "@infinite-canvas/workbench/components/cloud-data";
-import { createCloudData, createWorkbenchCloudDataBindings, MissingCloudMediaError, type CloudConflict, type CloudSyncReceipt, type DataAccountAdapter, type DataSession } from "@infinite-canvas/workbench/services/cloud-data";
-import { pauseCloudStorageIfDisabled, useSiteSettings } from "@infinite-canvas/workbench/services/site-settings";
-import { storage } from "@infinite-canvas/workbench/services/storage/runtime";
+import { LegacyImportPanel } from "@workbench/components/cloud-data";
+import { createCloudData, createWorkbenchCloudDataBindings, MissingCloudMediaError, type CloudConflict, type CloudSyncReceipt, type DataAccountAdapter, type DataSession } from "@workbench/services/cloud-data";
+import { pauseCloudStorageIfDisabled, useSiteSettings } from "@workbench/services/site-settings";
+import { storage } from "@workbench/services/storage/runtime";
+import { useCloudSession } from "@workbench/services/cloud/runtime";
+import { useUserStore } from "@workbench/features/llmroam/session";
 
 type SyncClient = ReturnType<typeof createCloudData>;
 let active: ReturnType<typeof createCloudDataContext> | undefined;
@@ -54,7 +56,8 @@ function createCloudDataContext(account: DataAccountAdapter, session: DataSessio
             namespace,
             ...bindings,
             async downloadMedia(id, signal) {
-                const response = await fetch(`/api/media/${encodeURIComponent(id)}/content`, { credentials: "same-origin", cache: "no-store", signal });
+                const response = await fetch(`/api/media/${encodeURIComponent(id)}/content`, { credentials: "same-origin", cache: "no-store", signal, headers: storage.cloudSync ? { "X-Canvas-Account": encodeURIComponent(session.userId!) } : undefined });
+                if (response.status === 401 && !signal.aborted && session.key === account.getSession().key) useUserStore.getState().clearSession();
                 if (response.status === 403) {
                     const body: unknown = await response.json().catch(() => undefined);
                     if (!signal.aborted) pauseCloudStorageIfDisabled(body);
@@ -139,6 +142,7 @@ function CloudSyncControls({ sync }: { sync: SyncClient }) {
 }
 
 function AccountData({ context }: { context: NonNullable<typeof active> }) {
+    const user = useUserStore(state => state.user);
     const sync = useSyncExternalStore(context.subscribe, context.getSync);
     const enabled = useSiteSettings((state) => state.cloudStorageEnabled);
     const settingsError = useSiteSettings((state) => state.error);
@@ -148,9 +152,10 @@ function AccountData({ context }: { context: NonNullable<typeof active> }) {
         <div className="mx-auto max-w-3xl space-y-6">
             <button type="button" className="cursor-pointer text-sm underline" onClick={() => openAccountSettings()}>返回个人中心</button>
             <h1 className="text-2xl font-semibold">数据管理</h1>
-            <LegacyImportPanel account={context.account} namespace={context.namespace} flushLocal={context.bindings.flushLocal} onImported={context.bindings.onImported} />
+            {storage.kind === "browser" && <LegacyImportPanel account={context.account} namespace={context.namespace} flushLocal={context.bindings.flushLocal} onImported={context.bindings.onImported} />}
             <section aria-label="云同步" className="space-y-3 border-t pt-4">
                 <h2 className="text-lg font-medium">云同步</h2>
+                {storage.cloudSync && user && <p className="text-sm">同步到 {user.displayName || user.username}（{user.displayId || user.username}）。当前工作区的画布、资产、图片和视频生成记录及原件都会参与同步，包括其他账号下载到本机的作品。</p>}
                 {sync ? <CloudSyncControls key={sync.generation} sync={sync.client} /> : <p role="status" className="text-sm text-muted-foreground">{message}</p>}
             </section>
         </div>
@@ -158,5 +163,6 @@ function AccountData({ context }: { context: NonNullable<typeof active> }) {
 }
 
 export function AccountDataPage() {
-    return active ? <AccountData context={active} /> : null;
+    useCloudSession();
+    return active ? <AccountData key={active.namespace.key} context={active} /> : null;
 }

@@ -45,6 +45,8 @@ export interface StorageAdapter {
         compareSync(expected: WorkSyncRecord | null, next: WorkSyncRecord): Promise<boolean>;
     };
     readonly preferences: StorageCollection;
+    /** 桌面工作区内的账号同步进度，独立于设备偏好。 */
+    readonly cloudSync?: StorageCollection;
     /** 图片原件；缩略图按同一键保存在 previews。 */
     readonly images: StorageCollection;
     readonly previews: StorageCollection;

@@ -20,7 +20,7 @@ import PromptsPage from "@infinite-canvas/workbench/pages/prompts";
 import { CloudAdminFeature, CloudPublicFeature } from "@infinite-canvas/workbench/pages/cloud";
 import { useSiteLayout } from "@infinite-canvas/workbench/components/layout/use-site-layout";
 import { openAccountSettings, parseAccountSettingsSection } from "@infinite-canvas/workbench/llmroam/ui";
-import { AccountDataPage } from "./cloud-data";
+import { AccountDataPage } from "@infinite-canvas/workbench/components/account-data";
 import { NavigationContext } from "@infinite-canvas/workbench/constant/navigation-tools";
 import { siteNavigationTools } from "./navigation";
 import { CANVAS_CLOUD_ENABLED } from "./constant/runtime-config";

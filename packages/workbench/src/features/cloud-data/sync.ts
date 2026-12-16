@@ -2,7 +2,7 @@ import { z } from "zod";
 import { blobSha256 } from "@infinite-canvas/shared/utils/sha256";
 import { archiveResourceId, archiveResourceSchema, type ArchiveResource } from "@infinite-canvas/shared/work-archive";
 import { assertDataOwner, type DataAccountAdapter, type DataNamespace } from "./contracts";
-import { acknowledgeCloudDeletion, readCloudDeletions, stageCloudDeletion } from "./deletions";
+import { cloudMetadata, acknowledgeCloudDeletion, readCloudDeletions, stageCloudDeletion } from "./deletions";
 import { applyCloudRecord, cloudRecordSchema, portableRecord, readCloudRecords, recordHash, recordKey, recordResources, resourceStore, type CloudDomain, type CloudRecord } from "./records";
 
 const baselineSchema = z.object({ revision: z.number().int().nonnegative(), hash: z.string() });
@@ -14,7 +14,6 @@ const stateSchema = z.object({
 type SyncState = z.infer<typeof stateSchema>;
 export type CloudConflict = z.infer<typeof conflictSchema>;
 export type CloudSyncReceipt = { pulled: number; pushed: number; conflicts: string[]; cursor: number };
-const stateKey = "cloud-data:v1";
 const changesSchema = z.object({ cursor: z.number().int().nonnegative(), records: z.array(cloudRecordSchema) });
 const uploadSchema = z.object({ id: z.string().min(1), ready: z.boolean(), upload: z.object({ url: z.string().url(), fields: z.record(z.string()) }).optional() });
 const mediaSchema = z.object({ storageKey: z.string().min(1), mimeType: z.string(), url: z.string() });
@@ -39,6 +38,7 @@ export function createCloudData(options: {
 }) {
     const { account, namespace } = options;
     const storage = namespace.storage;
+    const metadata = cloudMetadata(storage, namespace.userId);
     const controller = new AbortController();
     const signal = controller.signal;
     const checkpoint = () => assertDataOwner(account, namespace, signal);
@@ -54,10 +54,10 @@ export function createCloudData(options: {
     }
     async function load(): Promise<SyncState> {
         checkpoint();
-        const saved = await storage.preferences.getItem(stateKey);
+        const saved = await metadata.preferences.getItem(metadata.stateKey);
         return saved === null ? { version: 1, cursor: 0, baselines: {}, conflicts: {}, deletions: {} } : stateSchema.parse(saved);
     }
-    async function save(state: SyncState) { checkpoint(); await storage.preferences.setItem(stateKey, stateSchema.parse(state)); }
+    async function save(state: SyncState) { checkpoint(); await metadata.preferences.setItem(metadata.stateKey, stateSchema.parse(state)); }
     async function request<T>(path: string, body?: unknown, method = "GET") {
         checkpoint();
         const result = await account.request<T>(path, body, method, signal);
@@ -70,7 +70,7 @@ export function createCloudData(options: {
         const records = new Map((await readCloudRecords(storage)).map((record) => [recordKey(record), record]));
         checkpoint();
         for (const [key, deletion] of Object.entries(state.deletions)) records.set(key, deletion);
-        for (const [key, intent] of await readCloudDeletions(storage.preferences)) records.set(key, intent.record);
+        for (const [key, intent] of await readCloudDeletions(metadata)) records.set(key, intent.record);
         return records;
     }
     async function ensureMedia(record: CloudRecord) {
@@ -118,7 +118,10 @@ export function createCloudData(options: {
             for (const [key, value] of Object.entries(result.upload.fields)) body.append(key, value);
             body.append("file", blob);
             checkpoint();
-            const response = await fetch(url, { method: "POST", body, signal, credentials: "omit", referrerPolicy: "no-referrer" });
+            const response = await fetch(url, {
+                method: "POST", body, signal, credentials: "omit", referrerPolicy: "no-referrer",
+                headers: storage.cloudSync ? { "X-Canvas-Account": encodeURIComponent(namespace.userId!) } : undefined,
+            });
             if (!response.ok) throw new Error("媒体上传失败，原件已保留");
             await request(`/media/${encodeURIComponent(result.id)}/complete`, {}, "POST");
         }
@@ -137,7 +140,7 @@ export function createCloudData(options: {
             const base = state.baselines[key];
             if (base && base.revision >= remote.revision) continue;
             const local = (await current(state)).get(key) ?? null;
-            const deletion = (await readCloudDeletions(storage.preferences)).get(key);
+            const deletion = (await readCloudDeletions(metadata)).get(key);
             if (state.conflicts[key] || (local && recordHash(local) !== hash && (!base || recordHash(local) !== base.hash))) {
                 state.conflicts[key] = { local, remote };
             } else {
@@ -149,7 +152,7 @@ export function createCloudData(options: {
                     checkpoint();
                     await applyCloudRecord(storage, remote);
                     delete state.deletions[key];
-                    if (deletion) await acknowledgeCloudDeletion(storage.preferences, key, deletion.operationId);
+                    if (deletion) await acknowledgeCloudDeletion(metadata, key, deletion.operationId);
                     checkpoint();
                     await options.onApplied?.(remote);
                     return true;
@@ -168,11 +171,11 @@ export function createCloudData(options: {
         for (const [key, record] of await current(state)) {
             if (state.conflicts[key]) continue;
             const base = state.baselines[key], hash = recordHash(record);
-            const deletion = (await readCloudDeletions(storage.preferences)).get(key);
+            const deletion = (await readCloudDeletions(metadata)).get(key);
             // 删除意图可能已落盘而本地删除失败；不能确认云删除后又上传残留旧记录。
             if (record.deleted && (await readCloudRecords(storage)).some((local) => recordKey(local) === key)) throw new Error("本地删除尚未完成，请重试该记录的删除后同步");
             if (base?.hash === hash) {
-                if (record.deleted && deletion) await acknowledgeCloudDeletion(storage.preferences, key, deletion.operationId);
+                if (record.deleted && deletion) await acknowledgeCloudDeletion(metadata, key, deletion.operationId);
                 continue;
             }
             const media: string[] = [];
@@ -184,7 +187,7 @@ export function createCloudData(options: {
                 const result = z.object({ revision: z.number().int().positive() }).parse(await request("/sync/records", { ...record, media, baseRevision: base?.revision ?? 0 }, "POST"));
                 state.baselines[key] = { revision: result.revision, hash };
                 if (record.deleted) delete state.deletions[key];
-                if (record.deleted && deletion) await acknowledgeCloudDeletion(storage.preferences, key, deletion.operationId);
+                if (record.deleted && deletion) await acknowledgeCloudDeletion(metadata, key, deletion.operationId);
                 await save(state);
                 receipt.pushed++;
             } catch (error) {
@@ -210,7 +213,7 @@ export function createCloudData(options: {
                 const record = portableRecord({ domain, id, revision: 0, deleted: true, data: null, media: [] });
                 const apply = async () => {
                     checkpoint();
-                    await stageCloudDeletion(storage.preferences, domain, id);
+                    await stageCloudDeletion(metadata, domain, id);
                     await applyCloudRecord(storage, record);
                     checkpoint();
                     await options.onApplied?.(record);
@@ -226,7 +229,7 @@ export function createCloudData(options: {
                 const state = await load(), conflict = state.conflicts[key];
                 if (!conflict) throw new Error("冲突已处理，请重新加载");
                 if (choice === "remote") {
-                    const deletion = (await readCloudDeletions(storage.preferences)).get(key);
+                    const deletion = (await readCloudDeletions(metadata)).get(key);
                     // 比较当前值，用户解决冲突期间的新编辑必须重新确认。
                     const before = (await current(state)).get(key) ?? null;
                     if ((before ? recordHash(before) : null) !== (conflict.local ? recordHash(conflict.local) : null)) throw new Error("本地内容已编辑，请重新同步后确认冲突");
@@ -239,7 +242,7 @@ export function createCloudData(options: {
                         checkpoint();
                         await options.onApplied?.(conflict.remote);
                         delete state.deletions[key];
-                        if (deletion) await acknowledgeCloudDeletion(storage.preferences, key, deletion.operationId);
+                        if (deletion) await acknowledgeCloudDeletion(metadata, key, deletion.operationId);
                         return true;
                     };
                     const applied = options.withApply ? await options.withApply(conflict.remote, apply) : await apply();

@@ -7,11 +7,14 @@ export class CloudError extends Error {
 }
 export async function cloudRequest<T>(path: string, body?: unknown, method = body === undefined ? "GET" : "POST", signal?: AbortSignal | null): Promise<T> {
     if (!path.startsWith("/") || path.startsWith("//") || path.includes("\\") || path.split(/[?#]/)[0].split("/").some(part => part === "." || part === ".." || part.includes("%"))) throw new Error("无效的云服务路径");
-    const key = getSession().key;
+    const { key, userId } = getSession();
     const requestSignal = signal === null ? undefined : signal ? AbortSignal.any([getSessionSignal(), signal]) : getSessionSignal();
     const response = await fetch(`/api${path}`, {
         method, signal: requestSignal, credentials: "same-origin", cache: "no-store",
-        headers: body === undefined ? {} : { "Content-Type": "application/json" },
+        headers: {
+            ...(body !== undefined && { "Content-Type": "application/json" }),
+            ...(window.canvasDesktop && userId && { "X-Canvas-Account": encodeURIComponent(userId) }),
+        },
         body: body === undefined ? undefined : JSON.stringify(body),
     });
     requestSignal?.throwIfAborted();

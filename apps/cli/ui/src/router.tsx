@@ -17,6 +17,7 @@ import HomePage from "@infinite-canvas/workbench/pages/home";
 import NotFound from "@infinite-canvas/workbench/pages/not-found";
 import PromptsPage from "@infinite-canvas/workbench/pages/prompts";
 
+const AccountData = lazy(async () => ({ default: (await import("@infinite-canvas/workbench/components/account-data")).AccountDataPage }));
 const PublicLibrary = lazy(async () => ({ default: (await import("@infinite-canvas/workbench/pages/cloud")).CloudPublicFeature }));
 
 function LocalLayout() {
@@ -41,6 +42,7 @@ export const router = createBrowserRouter([
             { path: "/canvas", element: <CanvasPage /> },
             { path: "/canvas/:id", element: <CanvasProjectPage /> },
             ...(window.canvasDesktop ? [
+                { path: "/account/data", element: <Suspense><AccountData /></Suspense> },
                 { path: "/library/*", element: <div className="h-full overflow-auto"><Suspense fallback={<p role="status">正在打开公共库…</p>}><PublicLibrary /></Suspense></div> },
             ] : []),
             { path: "*", element: <NotFound /> },

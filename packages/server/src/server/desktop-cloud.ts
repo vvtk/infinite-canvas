@@ -7,15 +7,17 @@ import { accountChannelPrefix } from "@infinite-canvas/shared/models";
 import { requestSignal } from "./request-signal.js";
 
 const site = "https://canvas.llmroam.com";
-const getPaths = /^\/api\/(?:auth\/session|account\/(?:overview|usage)|system-channel|library\/(?:settings|prompt-sources|media\/[\w-]+|(?:prompts|tutorials|assets|skills)(?:\/[\w-]+)?))$/;
-const postPaths = /^\/api\/(?:auth\/(?:logout|credentials|revoke-credentials)|ai-events)$/;
+const getPaths = /^\/api\/(?:auth\/session|sync\/changes|media\/[\w-]+\/(?:url|content)|account\/(?:overview|usage)|system-channel|library\/(?:settings|prompt-sources|media\/[\w-]+|(?:prompts|tutorials|assets|skills)(?:\/[\w-]+)?))$/;
+const postPaths = /^\/api\/(?:auth\/(?:logout|credentials|revoke-credentials)|ai-events|sync\/records|media\/(?:uploads|[\w-]+\/(?:complete|upload)))$/;
 
 /** Only the Electron workbench receives the per-launch header. Never forward local request headers. */
 export function mountDesktopCloud(app: Express, storage: FsStorage) {
     let secret: string | undefined;
     let session: string | null = null;
+    const uploads = new Map<string, URL>();
     let lifetime = new AbortController();
     function rotate(next: string | null) {
+        uploads.clear();
         desktopChannels.delete(storage);
         lifetime.abort();
         lifetime = new AbortController();
@@ -34,7 +36,12 @@ export function mountDesktopCloud(app: Express, storage: FsStorage) {
         if (path.startsWith("/api/models/") && typeof groupId === "string" && groupId.startsWith(accountChannelPrefix) && (!secret || req.get("x-canvas-desktop") !== secret)) return void res.sendStatus(403);
         if (!(req.method === "GET" && getPaths.test(path) || req.method === "POST" && postPaths.test(path))) return next();
         if (!secret || req.get("x-canvas-desktop") !== secret || req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) return void res.sendStatus(403);
+        res.setHeader("Cache-Control", "no-store");
         const current = session;
+        if (path.startsWith("/api/sync/") || path.startsWith("/api/media/")) {
+            const owner = desktopChannels.get(storage)?.userId;
+            if (!owner || req.get("x-canvas-account") !== encodeURIComponent(owner)) return void res.status(409).json({ message: "账号已变化，请重新同步" });
+        }
         const signal = AbortSignal.any([requestSignal(res), lifetime.signal]);
         function expire() {
             if (!current || current !== session) return;
@@ -49,13 +56,27 @@ export function mountDesktopCloud(app: Express, storage: FsStorage) {
         }
         if (!current && path === "/api/auth/session") return void res.json({ user: null });
         try {
+            if (path.endsWith("/upload")) {
+                const id = path.split("/")[3];
+                const target = uploads.get(id);
+                const type = req.get("content-type"), length = req.get("content-length");
+                if (!target || !type?.startsWith("multipart/form-data;") || !length) return void res.sendStatus(400);
+                uploads.delete(id);
+                // 只向官方接口签发的上传地址转发本次表单，不携带账号或本地服务凭据。
+                const result = await fetch(target, {
+                    method: "POST", redirect: "error", signal, duplex: "half", body: Readable.toWeb(req),
+                    headers: { "Content-Type": type, "Content-Length": length },
+                } as RequestInit);
+                await result.body?.cancel();
+                return void res.sendStatus(result.ok ? 204 : 502);
+            }
             const url = new URL(site + path);
             url.search = new URL(req.originalUrl, site).search;
             const response = await fetch(url, {
                 method: req.method, headers: { ...headers, "Content-Type": "application/json" },
                 body: req.method === "POST" ? JSON.stringify(req.body) : undefined, redirect: "error", signal,
             });
-            if (response.ok && path.startsWith("/api/library/media/") && response.body) {
+            if (response.ok && (path.startsWith("/api/library/media/") || path.endsWith("/content")) && response.body) {
                 res.setHeader("Content-Type", response.headers.get("content-type") || "application/octet-stream");
                 res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
                 const length = response.headers.get("content-length");
@@ -70,6 +91,13 @@ export function mountDesktopCloud(app: Express, storage: FsStorage) {
                 const previous = desktopChannels.get(storage);
                 if (previous?.userId !== data.user.id) desktopChannels.set(storage, { userId: data.user.id, signal: lifetime.signal });
             }
+            if (response.ok && path === "/api/media/uploads" && !data.ready) {
+                const target = new URL(data.upload.url);
+                if (target.protocol !== "https:" || target.username || target.password || !/^[\w-]+$/.test(data.id)) return void res.sendStatus(502);
+                uploads.set(data.id, target);
+                data.upload.url = `http://127.0.0.1:${req.socket.localPort}/api/media/${data.id}/upload`;
+            }
+            if (response.ok && path.endsWith("/url")) data.url = path.replace(/\/url$/, "/content");
             const channel = desktopChannels.get(storage);
             if (path === "/api/auth/credentials") {
                 if (!response.ok || !channel || typeof data.apiKey !== "string" || !data.apiKey || typeof data.baseUrl !== "string") {

@@ -166,6 +166,7 @@ export function createHttpStorage(): StorageAdapter {
             },
         },
         preferences,
+        cloudSync: window.canvasDesktop ? collection("preferences") : undefined,
         images: collection("images"), previews: collection("previews"), media: collection("media"),
         creative: {
             creativeProjects: collection("creativeProjects"),

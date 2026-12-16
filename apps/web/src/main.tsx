@@ -36,7 +36,7 @@ async function start() {
     if (switching) return;
     consumeChannelImport(channelImport, lifetime.signal);
     const [{ configureCloudData }, { connectCloudLibrary }, { router }] = await Promise.all([
-        import("./cloud-data"),
+        import("@infinite-canvas/workbench/components/account-data"),
         import("@infinite-canvas/workbench/services/cloud-library-actions"), import("./router"),
     ]);
     if (switching) return;
