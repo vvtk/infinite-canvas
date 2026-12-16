@@ -46,7 +46,15 @@ function isAbort(error: unknown) {
 export function toModelError(error: unknown, proxied?: ScriptHost["proxied"]) {
     if (error instanceof ModelExecutionError || isAbort(error)) return error;
     if (axios.isAxiosError(error) && !error.response && error.code === "ERR_NETWORK" && error.config?.url && proxied?.(error.config.url)) return new ModelExecutionError("MODEL_PROXY");
-    const response = axios.isAxiosError(error) ? error.response : error instanceof Error ? error.cause as { status?: number; data?: unknown } | undefined : undefined;
+    const apiError = error instanceof Error && error.name === "AI_APICallError"
+        ? error as Error & { statusCode?: number; responseBody?: string }
+        : undefined;
+    let apiData: unknown = apiError?.responseBody;
+    if (typeof apiData === "string") {
+        try { apiData = JSON.parse(apiData); } catch { /* 保留纯文本错误响应。 */ }
+    }
+    const response = apiError ? { status: apiError.statusCode, data: apiData }
+        : axios.isAxiosError(error) ? error.response : error instanceof Error ? error.cause as { status?: number; data?: unknown } | undefined : undefined;
     const status = response?.status;
     const networkCode = axios.isAxiosError(error) ? error.code : undefined;
     console.warn("Model call failed", { status, code: networkCode, name: error instanceof Error ? error.name : "Error" });
