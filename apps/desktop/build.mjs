@@ -9,7 +9,7 @@ const pkg = JSON.parse(await readFile(new URL("package.json", import.meta.url), 
 const temporary = await mkdtemp(join(tmpdir(), "infinite-canvas-desktop-"));
 try {
     const pnpm = await import("pnpm/native-binary.mjs");
-    for (const file of ["main.mjs", "cloud.mjs", "preload.cjs"]) await cp(new URL(file, import.meta.url), join(temporary, file));
+    for (const file of ["main.mjs", "cloud.mjs", "workbench.mjs", "tray.png", "preload.cjs"]) await cp(new URL(file, import.meta.url), join(temporary, file));
     await writeFile(join(temporary, "package.json"), JSON.stringify({ name: "infinite-canvas", productName: pkg.productName, version: pkg.version, type: "module", main: "main.mjs" }));
     await packager({
         dir: temporary, out: fileURLToPath(new URL("dist/", import.meta.url)), name: pkg.productName,

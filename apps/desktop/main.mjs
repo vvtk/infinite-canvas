@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, shell } from "electron";
+import { createWorkbenchTray } from "./workbench.mjs";
 import { connectDesktopCloud } from "./cloud.mjs";
 import { fork } from "node:child_process";
 import { createRequire } from "node:module";
@@ -28,12 +29,15 @@ async function openWorkbench(origin) {
     const contents = window.webContents;
     const local = (url) => URL.canParse(url) && new URL(url).origin === origin;
     if (process.platform !== "darwin") window.removeMenu();
+    if (process.platform === "win32") createWorkbenchTray(window, local);
     contents.ipc.on("canvas:titlebar", (event, action, value) => {
         if (event.senderFrame !== contents.mainFrame || !local(contents.getURL())) return;
         if (action === "theme" && process.platform !== "darwin" && typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value)) {
             window.setTitleBarOverlay({ symbolColor: value });
         } else if (action === "fullscreen") {
             window.setFullScreen(!window.isFullScreen());
+        } else if (action === "hide" && process.platform === "win32") {
+            window.hide();
         } else if (action === "close") {
             window.close();
         } else if (action === "edit" && ["Z", "Y", "X", "C", "V", "A"].includes(value)) {

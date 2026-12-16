@@ -1,19 +1,25 @@
 import { ArrowLeft, ArrowRight, PanelLeft } from "lucide-react";
 import { Menubar } from "radix-ui";
-import { useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { APP_VERSION, DOCS_URL } from "@workbench/constant/env";
 import { useCanvasProjectActions } from "@workbench/hooks/use-canvas-project-actions";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import { useCanvasSidePanelStore } from "@workbench/stores/use-canvas-side-panel-store";
 import { useConfigStore } from "@workbench/stores/use-config-store";
+import { useCreateSessionStore } from "@workbench/stores/use-create-session-store";
+import { ownerOf, useCreativeProjects } from "@workbench/stores/use-creative-project-store";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 
 declare global {
     interface Window {
         canvasDesktop?: {
             login(): Promise<string>;
-            titleBar(action: "theme" | "fullscreen" | "close" | "edit", value?: string): void;
+            tray?: {
+                recent(entries: { kind: "canvas" | "session"; id: string; label: string }[]): void;
+                onNavigate(callback: (path: string) => void): () => void;
+            };
+            titleBar(action: "hide" | "theme" | "fullscreen" | "close" | "edit", value?: string): void;
         };
     }
 }
@@ -24,7 +30,7 @@ const edits = [["撤销", "Z"], ["重做", "Y"], ["剪切", "X"], ["复制", "C"
 type Item = { label: string; run?: () => void; disabled?: boolean };
 
 export function DesktopTitleBar({ canvas, collapsed, onToggle }: { canvas: boolean; collapsed: boolean; onToggle?: () => void }) {
-    const { titleBar } = window.canvasDesktop!;
+    const { titleBar, tray } = window.canvasDesktop!;
     const { navigation } = window as Window & { navigation: { canGoBack: boolean; canGoForward: boolean } };
     const navigate = useNavigate();
     const theme = useThemeStore(state => state.theme);
@@ -40,6 +46,34 @@ export function DesktopTitleBar({ canvas, collapsed, onToggle }: { canvas: boole
         titleBar("theme", custom && /^#[0-9a-f]{6}$/i.test(custom.text) ? custom.text : theme === "dark" ? "#ededed" : "#25282a");
     }, [custom, theme, titleBar]);
 
+    useEffect(() => {
+        if (!tray) return;
+        const caption = (text: string) => text.replace(/\s+/g, " ").trim().replace(/^(.{22}).+$/u, "$1…");
+        const sessions = useCreateSessionStore.getState();
+        if (!sessions.hydrated) void sessions.load();
+        let previous = "";
+        const syncRecent = () => {
+            const entries = [...useCanvasStore.getState().projects, ...useCreateSessionStore.getState().sessions];
+            const time = (entry: typeof entries[number]) => typeof entry.updatedAt === "number" ? entry.updatedAt : Date.parse(entry.updatedAt);
+            const recent = entries.sort((a, b) => time(b) - time(a)).slice(0, 8).map(entry => {
+                const kind: "canvas" | "session" = "nodes" in entry ? "canvas" : "session";
+                const type = kind === "canvas" ? "画布" : "对话";
+                const project = ownerOf(`${kind}:${entry.id}`);
+                return { kind, id: entry.id, label: `${caption(entry.title) || "未命名" + type}    ${caption(project?.name || type)}` };
+            });
+            const key = JSON.stringify(recent);
+            if (previous !== key) tray.recent(recent);
+            previous = key;
+        };
+        syncRecent();
+        const stop = [
+            tray.onNavigate(path => void navigate(path)),
+            useCanvasStore.subscribe((next, prev) => { if (next.projects !== prev.projects) syncRecent(); }),
+            useCreateSessionStore.subscribe(syncRecent), useCreativeProjects.subscribe(syncRecent),
+        ];
+        return () => stop.forEach(unsubscribe => unsubscribe());
+    }, [navigate, tray]);
+
     const menus: Record<string, Item[]> = {
         文件: [
             { label: "新建画布", disabled: !scope || creating, run: async () => {
@@ -48,6 +82,7 @@ export function DesktopTitleBar({ canvas, collapsed, onToggle }: { canvas: boole
             } },
             { label: "画布库", run: () => navigate("/canvas") },
             { label: "设置", run: () => useConfigStore.getState().openConfigDialog(false, "builtin:account") },
+            ...(tray ? [{ label: "隐藏到托盘", run: () => titleBar("hide") }] : []),
             { label: "关闭窗口", run: () => titleBar("close") },
         ],
         编辑: edits.map(([label, key]) => ({ label, run: () => {

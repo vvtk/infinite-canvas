@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { readFile, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { showWorkbench } from "./workbench.mjs";
 
 const site = "https://canvas.llmroam.com";
 const token = () => randomBytes(32).toString("base64url");
@@ -125,14 +126,7 @@ export async function connectDesktopCloud(window, host, origin) {
         } finally {
             if (pending === attempt && !window.isDestroyed()) {
                 pending = undefined;
-                // Windows 下仅调用 focus() 时，Electron 可能已聚焦，但浏览器仍是系统前台窗口。
-                if (authorized && process.platform === "win32" && !window.isFocused() && !window.isMinimized()) {
-                    window.minimize();
-                }
-                if (window.isMinimized()) window.restore();
-                window.show();
-                window.moveTop();
-                window.focus();
+                showWorkbench(window, authorized);
             }
         }
     });
