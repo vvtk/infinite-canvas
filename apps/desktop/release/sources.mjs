@@ -94,7 +94,7 @@ export async function verifyOnline(expected) {
     const errors = [];
     for (const base of Object.values(sources)) {
         try {
-            const r = await fetch(`${base}/latest.json`, { signal: AbortSignal.timeout(8000), cache: 'no-store' });
+            const r = await request(`${base}/latest.json`, 0, AbortSignal.timeout(8000));
             if (!r.ok) throw Error(`HTTP ${r.status}`);
             const doc = await r.json();
             const data = validate(doc);
@@ -144,7 +144,9 @@ export async function publishText(dest, path) {
     remoteCopy(path, dest, immutable);
     for (const base of [repo, 'gitee:']) {
         const url = `${base}/contents/${dest}`;
-        const old = await api(url, { optional: true });
+        const result = await api(url, { optional: true });
+        // Gitee 查询不存在的文件时可能返回空目录列表。
+        const old = Array.isArray(result) && !result.length ? null : result;
         if (old?.content?.replace(/\s/g, '') === content) continue;
         if (old && immutable) throw Error(`${dest} 已发布，不能覆盖`);
         await api(url, { method: old || base === repo ? 'PUT' : 'POST', data: {

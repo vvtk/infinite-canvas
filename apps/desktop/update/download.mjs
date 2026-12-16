@@ -12,7 +12,7 @@ export async function request(url, offset, signal) {
         new URL(url).hostname === 'gitee.com' ? ['gitee.com', 'gitee.cn', 'giteeusercontent.com'] : [];
     while (!visited.has(url)) {
         visited.add(url);
-        const response = await fetch(url, { headers, signal, redirect: 'manual' });
+        const response = await fetch(url, { headers, signal, redirect: 'manual', cache: 'no-store' });
         if (![301, 302, 303, 307, 308].includes(response.status)) return response;
         await response.body?.cancel();
         const next = new URL(response.headers.get('location'), url);

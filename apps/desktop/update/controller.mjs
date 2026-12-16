@@ -2,7 +2,7 @@ import { app, shell } from 'electron';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import semver from 'semver';
-import { download } from './download.mjs';
+import { download, request } from './download.mjs';
 import { filename, matches, sources, validate } from './manifest.mjs';
 
 const platform = `${process.platform}-${process.arch}`;
@@ -10,7 +10,7 @@ async function latest() {
     let missing = 0;
     for (const base of Object.values(sources)) {
         try {
-            const response = await fetch(`${base}/latest.json`, { redirect: 'error', signal: AbortSignal.timeout(8000), cache: 'no-store' });
+            const response = await request(`${base}/latest.json`, 0, AbortSignal.timeout(8000));
             if (response.ok) return validate(await response.json());
             if (response.status === 404) missing++;
             await response.body?.cancel();
