@@ -5,7 +5,7 @@ import { accountChannelPrefix } from "@infinite-canvas/shared/models";
 import { requestSignal } from "./request-signal.js";
 
 const site = "https://canvas.llmroam.com";
-const getPaths = /^\/api\/(?:auth\/session|account\/(?:overview|usage)|system-channel)$/;
+const getPaths = /^\/api\/(?:auth\/session|account\/(?:overview|usage)|system-channel|library\/settings)$/;
 const postPaths = /^\/api\/(?:auth\/(?:logout|credentials|revoke-credentials)|ai-events)$/;
 
 /** Only the Electron workbench receives the per-launch header. Never forward local request headers. */

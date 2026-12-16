@@ -1,4 +1,5 @@
 import { PluginPageView } from "@infinite-canvas/workbench/components/plugins/plugin-contributions";
+import { useSiteLayout } from "@infinite-canvas/workbench/components/layout/use-site-layout";
 import { createBrowserRouter, Outlet } from "react-router-dom";
 
 import UserLayout from "@infinite-canvas/workbench/layouts/user-layout";
@@ -12,13 +13,14 @@ import HomePage from "@infinite-canvas/workbench/pages/home";
 import NotFound from "@infinite-canvas/workbench/pages/not-found";
 import PromptsPage from "@infinite-canvas/workbench/pages/prompts";
 
+function LocalLayout() {
+    const { options } = useSiteLayout();
+    return <UserLayout {...options}><Outlet /></UserLayout>;
+}
+
 export const router = createBrowserRouter([
     {
-        element: (
-            <UserLayout>
-                <Outlet />
-            </UserLayout>
-        ),
+        element: <LocalLayout />,
         children: [
             { path: "/extensions/:pageId", element: <PluginPageView /> },
             { path: "/", element: <HomePage /> },

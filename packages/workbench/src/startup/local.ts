@@ -12,7 +12,7 @@ import { loadWorkspaceConfig } from "../stores/use-workspace-config-store";
 import { initializeStorageInspection } from "../services/storage-inspection/runtime";
 import { createHttpStorageInspection } from "../services/storage-inspection/http";
 
-export async function startLocal() {
+export async function startLocal(importChannelUrl = true) {
     const response = await fetch("/api/storage/projects");
     if (!response.ok) throw new Error("WORKSPACE_UNAVAILABLE");
     const storage = createHttpStorage();
@@ -23,7 +23,7 @@ export async function startLocal() {
     initializeNetwork(createLocalNetwork(location.origin));
     initializeChannels(createHttpChannels());
     const { loadChannelConfig } = await import("../stores/use-config-store");
-    await loadChannelConfig();
+    await loadChannelConfig(importChannelUrl);
     const { createHttpModels } = await import("../services/api/models/http");
     initializeModels(createHttpModels());
     const { createHttpPlugins } = await import("../services/plugins/http");

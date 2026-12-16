@@ -1,7 +1,7 @@
 import "@infinite-canvas/workbench/startup/polyfills";
-import { importBrowserChannel, selectBrowserDataNamespace, startBrowser, takeChannelImportFromUrl } from "@infinite-canvas/workbench/startup/browser";
+import { selectBrowserDataNamespace, startBrowser } from "@infinite-canvas/workbench/startup/browser";
 
-import { privateChannelsRestricted, startSiteSettings, useSiteSettings } from "@infinite-canvas/workbench/services/site-settings";
+import { consumeChannelImport, startCloudSettings, takeChannelImportFromUrl } from "@infinite-canvas/workbench/startup/cloud";
 import { CANVAS_CLOUD_ENABLED } from "./constant/runtime-config";
 
 async function start() {
@@ -11,7 +11,7 @@ async function start() {
         return;
     }
 
-    let channelImport = takeChannelImportFromUrl();
+    const channelImport = takeChannelImportFromUrl();
     const { getSession, initializeAccountSession, subscribe } = await import("@infinite-canvas/workbench/llmroam/session");
     await initializeAccountSession();
     const session = getSession();
@@ -31,23 +31,10 @@ async function start() {
     if (switching) return;
     const { accountCloudAdapter, bootstrapAccount } = await import("@infinite-canvas/workbench/llmroam");
     if (switching) return;
-    startSiteSettings((signal) => accountCloudAdapter.request("/library/settings", undefined, "GET", signal), lifetime.signal);
+    startCloudSettings(accountCloudAdapter, lifetime.signal);
     await bootstrapAccount();
     if (switching) return;
-    if (channelImport) {
-        const consume = () => {
-            if (lifetime.signal.aborted || !channelImport || (!getSession().admin && !useSiteSettings.getState().settings)) return;
-            const credentials = channelImport;
-            channelImport = undefined;
-            stopPolicy();
-            stopRole();
-            if (!privateChannelsRestricted()) void importBrowserChannel(credentials, lifetime.signal);
-        };
-        const stopPolicy = useSiteSettings.subscribe(consume);
-        const stopRole = subscribe(consume);
-        lifetime.signal.addEventListener("abort", () => { stopPolicy(); stopRole(); channelImport = undefined; }, { once: true });
-        consume();
-    }
+    consumeChannelImport(channelImport, lifetime.signal);
     const [{ configureCloudData }, { initializeCloudWeb }, { cloudLibraryActions }, { router }] = await Promise.all([
         import("./cloud-data"), import("@infinite-canvas/workbench/pages/cloud"),
         import("@infinite-canvas/workbench/services/cloud-library-actions"), import("./router"),

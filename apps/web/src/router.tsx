@@ -1,6 +1,6 @@
 import { PluginPageView } from "@infinite-canvas/workbench/components/plugins/plugin-contributions";
 import { useEffect } from "react";
-import { createBrowserRouter, Link, Navigate, Outlet, useLocation, useMatch, useNavigate, useOutletContext } from "react-router-dom";
+import { createBrowserRouter, Navigate, Outlet, useLocation, useMatch, useNavigate, useOutletContext } from "react-router-dom";
 import { toast } from "sonner";
 
 import { AnalyticsTracker } from "@/components/layout/analytics-tracker";
@@ -18,8 +18,7 @@ import NotFound from "@infinite-canvas/workbench/pages/not-found";
 import PromptsPage from "@infinite-canvas/workbench/pages/prompts";
 
 import { CloudAdminFeature, CloudPublicFeature } from "@infinite-canvas/workbench/pages/cloud";
-import { useCloudSession } from "@infinite-canvas/workbench/services/cloud/runtime";
-import { privateChannelsRestricted, useSiteSettings } from "@infinite-canvas/workbench/services/site-settings";
+import { useSiteLayout } from "@infinite-canvas/workbench/components/layout/use-site-layout";
 import { openAccountSettings, parseAccountSettingsSection } from "@infinite-canvas/workbench/llmroam/ui";
 import { AccountDataPage } from "./cloud-data";
 import { NavigationContext } from "@infinite-canvas/workbench/constant/navigation-tools";
@@ -42,9 +41,7 @@ function WebLayout() {
     const adminRoute = useMatch("/admin/*");
     const workflowRoute = useMatch("/canvas/workflow/:id");
     const navigate = useNavigate();
-    const session = useCloudSession();
-    const settings = useSiteSettings((state) => state.settings);
-    const hidePrivateChannels = useSiteSettings((state) => privateChannelsRestricted(state, session?.admin));
+    const { settings, options } = useSiteLayout();
     useEffect(() => {
         if (!CANVAS_CLOUD_ENABLED || pathname === "/account") return;
         const params = new URLSearchParams(search);
@@ -54,19 +51,9 @@ function WebLayout() {
         void navigate({ pathname, search: params.toString(), hash }, { replace: true, state });
         toast.error(loginErrors.get(error) ?? "授权未完成，请重试", { ...workbenchMessageOptions.error, id: "llmroam-login-error" });
     }, [pathname, search, hash, state, navigate]);
-    const siteName = settings?.siteName?.trim() || "无限画布";
-    useEffect(() => { if (CANVAS_CLOUD_ENABLED) document.title = siteName; }, [siteName]);
-    const logo = settings?.logoUrl;
-    const brand = settings && <Link to="/" className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-base font-medium tracking-tight">
-        {logo && (/^https?:\/\//i.test(logo) || /^\/api\/library\/media\/[\w-]+$/.test(logo)) ? <img src={logo} alt="" className="size-5 object-contain" /> : <span className="size-5 bg-current" style={{ mask: "url(/logo.svg) center / contain no-repeat" }} />}{siteName}
-    </Link>;
-    const options: SiteOptions = {
-        brand, notice: settings?.announcement,
-        hidePrivateChannels,
-    };
     const content = <><AnalyticsTracker /><Outlet context={options} /></>;
     return <NavigationContext.Provider value={siteNavigationTools(settings?.publicLibraryNavigationVisible === true)}>
-        {CANVAS_CLOUD_ENABLED && (adminRoute || workflowRoute) ? content : <UserLayout brand={brand} notice={options.notice} hidePrivateChannels={options.hidePrivateChannels}>{content}</UserLayout>}
+        {CANVAS_CLOUD_ENABLED && (adminRoute || workflowRoute) ? content : <UserLayout {...options}>{content}</UserLayout>}
     </NavigationContext.Provider>;
 }
 

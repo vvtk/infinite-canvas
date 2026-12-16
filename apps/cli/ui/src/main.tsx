@@ -2,10 +2,16 @@ import "@infinite-canvas/workbench/startup/polyfills";
 import { startLocal } from "@infinite-canvas/workbench/startup/local";
 
 async function start() {
-    await startLocal();
-    if (window.canvasDesktop) {
+    const cloud = window.canvasDesktop ? await import("@infinite-canvas/workbench/startup/cloud") : undefined;
+    const channelImport = cloud?.takeChannelImportFromUrl();
+    await startLocal(!cloud);
+    if (cloud) {
         const { accountCloudAdapter, bootstrapAccount, initializeAccountSession } = await import("@infinite-canvas/workbench/llmroam");
         const { initializeCloudWeb } = await import("@infinite-canvas/workbench/services/cloud/runtime");
+        const lifetime = new AbortController();
+        cloud.startCloudSettings(accountCloudAdapter, lifetime.signal);
+        if (channelImport) void initializeAccountSession().then(() => cloud.consumeChannelImport(channelImport, lifetime.signal));
+        accountCloudAdapter.subscribe(() => window.dispatchEvent(new Event("canvas:site-settings-changed")));
         initializeCloudWeb({ mode: "desktop", ...accountCloudAdapter });
         void bootstrapAccount().catch(() => console.error("账号连接失败，请重试"));
         for (const event of ["focus", "online"]) window.addEventListener(event, () => void initializeAccountSession());
