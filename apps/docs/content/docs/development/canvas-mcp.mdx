@@ -67,11 +67,13 @@ Codex / ZCode 插件启动本地服务后打开 `<打开地址>/canvas?mode=new`
 
 ## 精简读取与操作回执
 
-工具清单精简为 13 个，只面向当前画布，不保留重复入口；增删改、移动、分组、连线、视口与提交生成统一由 `canvas_apply_ops` 完成。`canvas_get_state` 一次最多返回 200 个节点，用 `offset` 翻页；`canvas_get_nodes` 最多 50 个 ID。`canvas_get_state` 默认返回布局、状态、组成员、带截断标记的文本预览、选区、视口及连线，支持按 `ids`、`types`、`selectedOnly`、`groupId`、`keyword` 组合筛选；`includeConnections: false` 可省略连线。`canvas_get_nodes` 按明确 ID 返回完整文本与生成参数，并列出 `missingIds`。两者都只输出允许字段，不返回媒体编码、临时 URL、原始错误、执行脚本或整份 metadata。
+内置工具共 15 个，画布操作面向当前画布；增删改、移动、分组、连线、视口与提交生成统一由 `canvas_apply_ops` 完成。`canvas_get_state` 一次最多返回 200 个节点，用 `offset` 翻页；`canvas_get_nodes` 最多 50 个 ID。`canvas_get_state` 默认返回布局、状态、组成员、带截断标记的文本预览、选区、视口及连线，支持按 `ids`、`types`、`selectedOnly`、`groupId`、`keyword` 组合筛选；`includeConnections: false` 可省略连线。`canvas_get_nodes` 按明确 ID 返回完整文本与生成参数，并列出 `missingIds`。两者都只输出允许字段，不返回媒体编码、临时 URL、原始错误、执行脚本或整份 metadata。
 
 写操作只返回项目 ID 和有变化的字段：`createdNodeIds`、变化节点 `nodes`、`deletedNodeIds`、`addedConnections`、`deletedConnectionIds`、选区、视口及 `submittedNodeIds`。未返回的原有节点不代表删除；提交生成也不代表成功，应按节点查询 `generation_get_status`。组成员归属变化会同时反映在相关组摘要中。
 
 `canvas_list_models` 按用途和关键字查询模型，只返回可调用 ID、用途、标签与默认选择，不包含密钥或渠道地址。素材列表默认返回摘要，按 ID 传 `includeContent: true` 才返回文本原文或图片存储标识和尺寸。生成状态省略重复提示词和原始错误；聊天图片引用按存储标识去重。
+
+`canvas_list_plugins` 查询当前运行模式的已安装插件及插件源目录，支持 `keyword`，返回准确包名、安装状态和最新兼容版本；插件源离线时仍返回已安装列表与 `marketError`。`canvas_install_plugin` 用 `name` 安装并启用插件，等待加载成功后返回实际版本、状态及节点类型。省略 `version` 复用已有版本，尚未安装时选择最新兼容版；显式传版本或 `latest` 可更新。它们复用宿主插件管理器，不接受任意下载源或插件代码；安装影响浏览器或工作区中的插件，并非单个画布。内置聊天在每一步刷新插件工具和专业 Agent 提示；外部 MCP 安装后需重新读取工具列表，再从 `canvas_get_state` 确认可用节点类型。
 
 ## 组节点协议
 

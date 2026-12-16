@@ -286,7 +286,8 @@ test("画布主 Agent 只提示可用委派，CAD 暂停后阻止 SU 使用旧�
         ctx.extensions.contribute(commands, { id: command.command.id, value: command });
         ctx.extensions.contribute(agentTools, { id: command.command.id, value: tool });
     }
-    const tools = await createCanvasTools(projectId);
+    const waitingForCad = new Set<string>();
+    let tools = await createCanvasTools(projectId, undefined, waitingForCad);
     const instructions = delegationInstructions(tools);
     assert.ok(instructions.includes(cadTool) && instructions.includes(sketchupTool));
     const calls: string[] = [];
@@ -302,6 +303,7 @@ test("画布主 Agent 只提示可用委派，CAD 暂停后阻止 SU 使用旧�
     ] })).ok);
     const paused = await run(cadTool, { nodeId: "cad", prompt: "绘图" });
     assert.ok(delegationCard({ toolName: cadTool, toolOutput: paused })?.paused);
+    tools = await createCanvasTools(projectId, undefined, waitingForCad);
     const model = { nodeId: "su", prompt: "建模" };
     assert.equal((await run(sketchupTool, model)).ok, false);
     assert.deepEqual(calls, ["cad"]);

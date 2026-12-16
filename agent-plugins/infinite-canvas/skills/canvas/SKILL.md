@@ -13,6 +13,7 @@ description: 操作 Infinite Canvas 当前网页画布，读取节点、选区�
 - 操作前先用 `canvas_get_state` 读取当前画布；如果用户明确提到选中内容、当前节点或“这个”，传 `selectedOnly: true`。完整文本与生成参数用 `canvas_get_nodes` 按 ID 读取。
 - 创建一个或多个文本用 `canvas_create_text_nodes`，内容放在 `items` 中。
 - 用 `canvas_list_models` 查询模型；统一用 `canvas_create_generation_flow`，通过 `mode` 指定用途，`autoRun: true` 提交生成，省略或 false 只创建流程。
+- 需要画布插件时，先用 `canvas_list_plugins` 查询准确包名，再用 `canvas_install_plugin` 安装并启用；省略版本复用已有版本，显式指定版本或 `latest` 可更新。成功后重新读取 MCP 工具列表，并从 `canvas_get_state` 确认可用插件节点类型再继续。
 - 写操作只返回本次变化，不必每次重读全图；原有节点未出现在返回值中不代表被删除。
 - 增删改、移动、分组、连接节点、设置视口和提交已有节点生成，都使用 `canvas_apply_ops`。
 - 提示词库用 `prompts_search`，素材用 `assets_list` 和 `assets_add`；把素材或聊天参考图放入画布用 `canvas_insert_media`；判断图片内容或生成结果用 `canvas_view_image`。

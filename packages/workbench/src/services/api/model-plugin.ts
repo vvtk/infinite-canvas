@@ -22,6 +22,7 @@ export type RunPluginArgs = {
     audios?: string[];
     messages?: unknown[];
     tools?: ToolSet;
+    prepareAgentTools?: (tools: ToolSet) => Promise<void>;
     stopWhen?: StopCondition<any, any>;
     mapAgentStepMessages?: (messages: ModelMessage[], includeAttachments: boolean) => ModelMessage[];
     onAgentStepStart?: () => void;

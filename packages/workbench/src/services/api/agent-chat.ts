@@ -136,13 +136,22 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
         failureMessage = "本次回复未完成，请稍后重试，或在渠道设置中检查模型与调用方式。";
         const project = options.compact ? undefined : await projectContext(`canvas:${projectId}`,
             { agent: "画布助手", canvasId: projectId, threadId }, items.findLast(item => item.role === "user")?.text ?? "", signal);
-        const tools = { ...await createCanvasTools(projectId, signal), ...project?.tools };
+        const waitingForCad = new Set<string>();
+        let tools = { ...await createCanvasTools(projectId, signal, waitingForCad), ...project?.tools };
+        const systemPrompt = () => `${instructions}\n${delegationInstructions(tools)}\n当前画布 ID：${projectId}\n${requestConfig.systemPrompt}\n${project?.prompt ?? ""}`;
         const result = await runModelCall<TextAgentResult>({
             capability: "text",
             script: requestConfig.script,
             config: requestConfig,
             tools,
-            messages: [{ role: "system", content: `${instructions}\n${delegationInstructions(tools)}\n当前画布 ID：${projectId}\n${requestConfig.systemPrompt}\n${project?.prompt ?? ""}` }, ...contextMessages],
+            prepareAgentTools: async (activeTools) => {
+                const refreshed = await createCanvasTools(projectId, signal, waitingForCad);
+                for (const name of Object.keys(activeTools)) if (name.startsWith("plugin_")) delete activeTools[name];
+                Object.assign(activeTools, refreshed);
+                tools = activeTools;
+            },
+            messages: [{ role: "system", content: systemPrompt() }, ...contextMessages],
+            mapAgentStepMessages: (messages) => [{ role: "system", content: systemPrompt() }, ...messages.slice(1)],
             signal,
             contextTokens,
             compactContext: options.compact,

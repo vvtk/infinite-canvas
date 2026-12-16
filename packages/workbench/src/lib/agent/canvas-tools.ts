@@ -11,6 +11,7 @@ import { listNodeDefinitions } from "@workbench/lib/canvas/node-registry";
 import { cadTool, sketchupTool } from "./professional-agents";
 import { discoverAgentTools } from "./plugin-tools";
 import { pluginProjectBinding } from "@workbench/lib/plugins/runtime";
+import { runPluginInstallTool } from "./plugin-install-tools";
 
 export async function executeCanvasTool(name: ToolName, input: unknown, projectId: string, signal?: AbortSignal) {
     signal?.throwIfAborted();
@@ -18,6 +19,13 @@ export async function executeCanvasTool(name: ToolName, input: unknown, projectI
     if (context?.snapshot.projectId !== projectId) throw new Error("CANVAS_CHANGED");
     const args = parseToolInput(name, input) as Record<string, unknown>;
     const { snapshot } = context;
+    if (name === "canvas_list_plugins" || name === "canvas_install_plugin") {
+        const active = signal ? AbortSignal.any([context.signal, signal]) : context.signal;
+        const result = await runPluginInstallTool(name, args, active);
+        active.throwIfAborted();
+        if (useAgentStore.getState().canvasContext?.applyOps !== context.applyOps) throw new Error("CANVAS_CHANGED");
+        return result;
+    }
     if (name === "canvas_get_state") return {
         ...compactCanvasState(snapshot, args),
         pluginNodeTypes: listNodeDefinitions().filter(node => node.type.includes(":")).map(({ type, title }) => ({ type, title })),
@@ -33,7 +41,8 @@ export async function executeCanvasTool(name: ToolName, input: unknown, projectI
     return summarizeCanvasChanges(snapshot, next, ops);
 }
 
-export async function createCanvasTools(projectId: string, signal?: AbortSignal): Promise<ToolSet> {
+// 本轮共享等待集合，刷新工具不能让 SketchUp 使用尚未保存的旧 DXF。
+export async function createCanvasTools(projectId: string, signal?: AbortSignal, waitingForCad = new Set<string>()): Promise<ToolSet> {
     const builtins = Object.fromEntries(toolNames.map((name) => [name, tool({
         description: toolDescriptions[name],
         inputSchema: zodSchema(toolInputSchemas[name]),
@@ -47,14 +56,13 @@ export async function createCanvasTools(projectId: string, signal?: AbortSignal)
         }),
         execute: async (input, { abortSignal }) => {
             try {
-                return { ok: true, result: await executeCanvasTool(name, input, projectId, abortSignal) };
+                const active = signal && abortSignal ? AbortSignal.any([signal, abortSignal]) : signal ?? abortSignal;
+                return { ok: true, result: await executeCanvasTool(name, input, projectId, active) };
             } catch (error) {
                 return { ok: false, error: canvasToolError(error) };
             }
         },
     })]));
-    // 同一轮修改旧图失败时，不能把节点上上一版 DXF 当作新成果。
-    const waitingForCad = new Set<string>();
     const plugins = await discoverAgentTools(pluginProjectBinding?.projectId === projectId ? projectId : undefined, signal);
     return { ...builtins, ...Object.fromEntries(plugins.map(({ descriptor, inputSchema, execute }) => [descriptor.name, tool({
         description: descriptor.description, inputSchema: zodSchema(inputSchema),

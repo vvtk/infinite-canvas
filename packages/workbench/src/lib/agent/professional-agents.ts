@@ -23,7 +23,7 @@ export function delegationInstructions(tools: Record<string, unknown>) {
     return [
         "专业子 Agent 调度（以本轮工具和节点类型为准，不沿用历史能力判断）",
         ...capabilities,
-        "仅执行用户要求的阶段。专业任务使用上述委派工具，优先于通用生成流程。缺少插件才提示安装或启用。工具不可用时说明受阻阶段，不假装执行。",
+        "仅执行用户要求的阶段。专业任务使用上述委派工具，优先于通用生成流程。缺少插件时先用 canvas_list_plugins 查询准确包名，再用 canvas_install_plugin 安装或启用，成功后根据最新工具列表和节点类型继续任务。工具不可用时说明受阻阶段，不假装执行。",
         "先读取选中项、参考图和连线。canvas_get_state 的 pluginNodeTypes 是可创建类型，nodes 是已有实例，按 type 而非标题识别。不要把步骤文本当作插件节点，也不要删除说明或让用户手动建节点、打开编辑器或重复上传。",
         '新任务在 canvas_apply_ops 中用 {"type":"add_node","nodeType":"完整插件类型","referenceNodeIds":["上游节点ID"]} 自动建节点并连线，保留旧版。修改或继续使用明确指定的原节点，缺线用 connect_nodes 补齐。等写入成功后用 createdNodeIds 中的真实 ID 委派。',
         "传 nodeId 和完整 prompt，交代目标、参考依据、已知尺寸、约束、验收和交付。只将相关资料连入节点。要求先绘图再建模时，先委派 CAD，收到 saved 和 DXF 文件名后才创建 SU 节点并连接该 CAD 节点，再委派 SU 读取原件建模。已有 DXF 直接接入 SU。默认保存 DXF、GLB 及节点预览，不自动下载。",

@@ -140,6 +140,8 @@ export async function runTextAgent(protocol: TextAgentProtocol, args: RunPluginA
         maxOutputTokens: settings.maxOutputTokens,
         prepareStep: async ({ messages, steps }) => {
             signal?.throwIfAborted();
+            if (tools) await args.prepareAgentTools?.(tools);
+            signal?.throwIfAborted();
             const usage = steps.at(-1)?.usage;
             const contextTokens = steps.length ? usage?.inputTokens !== undefined && usage.outputTokens !== undefined ? usage.inputTokens + usage.outputTokens : undefined : args.contextTokens;
             if (config.agentSettings?.contextWindow && config.agentSettings.autoCompact !== false && contextTokens !== undefined && contextTokens >= config.agentSettings.contextWindow * 0.8) {
