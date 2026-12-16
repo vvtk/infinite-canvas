@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { agentCanvasAttachmentAccept, attachmentDraftKey, disconnectAgentAttachment, attachmentImageReferences, attachmentMimeType, buildAgentPromptSources, decodeDxfText, formatAgentTextReferences, formatAttachmentContext, getAgentUsage, markAgentAttachments, resolveAgentPrompt, retainAgentAttachmentVisibility,
+import { agentCanvasAttachmentAccept, attachmentDraftKey, disconnectAgentAttachment, attachmentImageReferences, attachmentMimeType, buildAgentPromptSources, decodeDxfText, formatAgentTextReferences, formatAttachmentContext, getAgentReferenceNodes, getAgentUsage, markAgentAttachments, resolveAgentPrompt, retainAgentAttachmentVisibility,
     historicalFileAttachments, isFileAttachment, resolveAttachment, savedAttachments, upstreamAttachments,
     type AgentAttachment, type AgentAttachmentVisibility, type AgentTextReference, type CanvasInlinePanel, type NodeAgentRun, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult, type TextAgentToolResult } from "@infinite-canvas/plugin-sdk";
 import { z } from "zod";
@@ -79,17 +79,20 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
     const settings = ctx.models.getTextAgentSettings?.({ model: selectedModel });
     const storedContext = history.active?.context;
     const upstream = useMemo(() => ctx.getUpstream(), [ctx, snapshot.nodes, snapshot.connections]);
+    const referenceNodes = useMemo(() => getAgentReferenceNodes(upstream, snapshot.nodes, ctx.node.id), [upstream, snapshot.nodes, ctx.node.id]);
+    const textReferences = referenceNodes.flatMap(node => node.type === "text" && node.metadata?.content
+        ? [{ id: node.id, title: node.title, text: node.metadata.content }] : []);
     const promptSources = useMemo(() => buildAgentPromptSources(upstream, snapshot.nodes, ctx.node.id), [upstream, snapshot.nodes, ctx.node.id]);
     const defaultReferences = useMemo(() => {
         const model = savedModel(ctx.getNode(ctx.node.id) ?? undefined);
-        const connectedAttachments = upstreamAttachments(upstream);
+        const connectedAttachments = upstreamAttachments(referenceNodes);
         if (!model) return connectedAttachments;
         const name = model.name ?? ctx.node.title;
         return [{
             id: attachmentId("current", ctx.node.id), source: "current" as const, nodeId: ctx.node.id,
             name, storageKey: model.storageKey, mimeType: attachmentMimeType(name),
         }, ...connectedAttachments];
-    }, [ctx, snapshot.nodes, upstream]);
+    }, [ctx, snapshot.nodes, referenceNodes]);
     useEffect(() => setHiddenDefaults(current => retainAgentAttachmentVisibility(current, defaultReferences)), [defaultReferences]);
     const references = [
         ...defaultReferences.filter(reference => !hiddenDefaults.has(attachmentDraftKey(reference))),
@@ -239,7 +242,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
     function snapshotDraft() {
         const task = currentTask?.snapshot();
         try {
-            const draft = resolveAgentPrompt(prompt.trim() || (task && !task.done ? "继续任务" : ""), promptSources, references, [], id => ctx.getNode(id)?.title);
+            const draft = resolveAgentPrompt(prompt.trim() || (task && !task.done ? "继续任务" : ""), promptSources, references, textReferences, id => ctx.getNode(id)?.title);
             return { ...draft, selectedModel };
         } catch (error) {
             setReferenceError(errorText(error));
@@ -382,10 +385,8 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         let summary = "GLB 已重新保存到节点。";
         if (before?.retrySave) await retrySave(caller);
         else {
-            if (missingCadOriginal(upstream, defaultReferences)) return { status: "failed", summary: "上游 CAD 节点尚未保存 DXF 原件，请先完成 CAD 交付。" };
-            const texts = upstream.flatMap(node => node.type === "text" && node.metadata?.content
-                ? [{ id: node.id, title: node.title, text: node.metadata.content }] : []);
-            const result = await start(prompt, caller, defaultReferences, selectedModel, texts, false, true);
+            if (missingCadOriginal(referenceNodes, defaultReferences)) return { status: "failed", summary: "上游 CAD 节点尚未保存 DXF 原件，请先完成 CAD 交付。" };
+            const result = await start(prompt, caller, defaultReferences, selectedModel, textReferences, false, true);
             summary = result.text;
         }
         caller.throwIfAborted();

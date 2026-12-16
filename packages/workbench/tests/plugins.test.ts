@@ -130,7 +130,7 @@ test("Agent 移除附件只断开当前入边，历史保留原件且撤销恢�
     setPluginCanvas(session);
     t.after(async () => { setPluginCanvas(null); await session.close(); });
     const canvas = hostContext(session).canvas!;
-    const ctx = { node: cad, getConnections: canvas.getConnections, transact: canvas.transact };
+    const ctx = { node: cad, getNode: (id: string) => canvas.getNodes().find(node => node.id === id) ?? null, getConnections: canvas.getConnections, transact: canvas.transact };
     await ctx.transact([cad, other].map(node => ({ type: "connect_nodes", connection: { id: `edge-${node.id}`, fromNodeId: file.id, toNodeId: node.id } })));
     function upstream() {
         const { nodes, connections } = session.getSnapshot();

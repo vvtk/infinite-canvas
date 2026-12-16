@@ -2,11 +2,13 @@ import type { CanvasNodeContext, PluginContext, ReadonlyCanvasNode, RunTextAgent
 
 export const agentCanvasAttachmentAccept = "image/*,video/*,audio/*,.dxf,.skp,.glb";
 
-export async function disconnectAgentAttachment(ctx: Pick<CanvasNodeContext, "node" | "getConnections" | "transact">, sourceNodeId: string) {
+export async function disconnectAgentAttachment(ctx: Pick<CanvasNodeContext, "node" | "getNode" | "getConnections" | "transact">, sourceNodeId: string) {
     const targetNodeId = ctx.node.id;
     if (sourceNodeId === targetNodeId) return;
+    const groupId = ctx.getNode(sourceNodeId)?.metadata?.groupId;
+    const group = groupId && ctx.getNode(groupId)?.type === "group" ? groupId : undefined;
     const ids = ctx.getConnections()
-        .filter(edge => edge.fromNodeId === sourceNodeId && edge.toNodeId === targetNodeId)
+        .filter(edge => (edge.fromNodeId === sourceNodeId || edge.fromNodeId === group) && edge.toNodeId === targetNodeId)
         .map(edge => edge.id);
     if (ids.length) await ctx.transact([{ type: "delete_connections", ids }]);
 }

@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { agentCanvasAttachmentAccept, attachmentImageReferences, disconnectAgentAttachment, buildAgentPromptSources, formatAgentTextReferences, formatAttachmentContext, resolveAgentPrompt, getAgentUsage, historicalFileAttachments, savedAttachments, upstreamAttachments, type AgentAttachment, type AgentTextReference, type CanvasInlinePanel, type NodeAgentRun, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult } from "@infinite-canvas/plugin-sdk";
+import { agentCanvasAttachmentAccept, attachmentImageReferences, disconnectAgentAttachment, buildAgentPromptSources, formatAgentTextReferences, formatAttachmentContext, resolveAgentPrompt, getAgentReferenceNodes, getAgentUsage, historicalFileAttachments, savedAttachments, upstreamAttachments, type AgentAttachment, type AgentTextReference, type CanvasInlinePanel, type NodeAgentRun, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult } from "@infinite-canvas/plugin-sdk";
 import { network as networkCapability } from "@infinite-canvas/plugin-sdk/builtin";
 import { errorText } from "../editor/protocol";
 import { savedCad } from "../nodes/drawing";
@@ -46,10 +46,11 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     }
     const snapshot = useSyncExternalStore(ctx.subscribe, ctx.getSnapshot);
     const upstream = useMemo(() => ctx.getUpstream(), [ctx, snapshot.nodes, snapshot.connections]);
-    const defaults = useMemo(() => upstreamAttachments(upstream), [upstream]);
+    const referenceNodes = useMemo(() => getAgentReferenceNodes(upstream, snapshot.nodes, nodeId), [upstream, snapshot.nodes, nodeId]);
+    const defaults = useMemo(() => upstreamAttachments(referenceNodes), [referenceNodes]);
     const attachments = [...defaults, ...uploads];
     const promptSources = useMemo(() => buildAgentPromptSources(upstream, snapshot.nodes, nodeId), [upstream, snapshot.nodes, nodeId]);
-    const textReferences = upstream.flatMap(node => node.type === "text" && node.metadata?.content
+    const textReferences = referenceNodes.flatMap(node => node.type === "text" && node.metadata?.content
         ? [{ id: node.id, title: node.title, text: node.metadata.content }]
         : []);
     const models = ctx.models.listModels({ capability: "text" });

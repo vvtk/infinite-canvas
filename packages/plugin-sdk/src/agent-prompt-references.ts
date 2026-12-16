@@ -32,6 +32,12 @@ export function retainAgentAttachmentVisibility(state: AgentAttachmentVisibility
     return next.size === state.size ? state : next;
 }
 
+export function getAgentReferenceNodes(upstream: readonly ReadonlyCanvasNode[], nodes: readonly ReadonlyCanvasNode[], nodeId: string) {
+    const materials = upstream.flatMap(node => node.type === "group"
+        ? nodes.filter(child => child.metadata?.groupId === node.id) : [node]);
+    return [...new Map(materials.filter(node => node.id !== nodeId).map(node => [node.id, node])).values()];
+}
+
 export function buildAgentPromptSources(upstream: readonly ReadonlyCanvasNode[], nodes: readonly ReadonlyCanvasNode[], nodeId: string, visibility?: AgentAttachmentVisibility) {
     const read = (node: ReadonlyCanvasNode) => {
         const attachments = upstreamAttachments([node]).filter(file => visibility?.get(attachmentDraftKey(file)) !== "removed");
@@ -44,7 +50,7 @@ export function buildAgentPromptSources(upstream: readonly ReadonlyCanvasNode[],
     for (const node of upstream) {
         if (node.id === nodeId) continue;
         const group = node.type === "group";
-        const children = group ? nodes.filter(child => child.id !== nodeId && child.metadata?.groupId === node.id) : [node];
+        const children = getAgentReferenceNodes([node], nodes, nodeId);
         const materials = children.map(read);
         const attachments = materials.flatMap(material => material.attachments);
         const texts = materials.flatMap(material => material.texts);

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { formatConfigReference } from "@infinite-canvas/shared/canvas/config-references";
 import { formatAttachmentContext, savedAttachments, upstreamAttachments } from "../src/agent-attachments";
-import { buildAgentPromptSources, resolveAgentPrompt } from "../src/agent-prompt-references";
+import { buildAgentPromptSources, getAgentReferenceNodes, resolveAgentPrompt } from "../src/agent-prompt-references";
 import type { ReadonlyCanvasNode } from "../src/types";
 
 function modelNode(id: string, type: "cadcraft:drawing" | "sketchup-viewer:model", title: string, name: string): ReadonlyCanvasNode {
@@ -67,4 +67,31 @@ test("替换节点文件更新草稿引用，历史仍保存发送时的文件�
     assert.equal(resolve([after]).text, "@新图.dxf");
     assert.deepEqual(savedAttachments(record).map(({ name, storageKey }) => [name, storageKey]), [["旧图.dxf", "file:cad:旧图.dxf"]]);
     assert.throws(() => resolve([], [after]), /引用「CAD」已断开/);
+});
+
+test("组引用自动展开文本、图片与原件，排除自身和组外节点，直连与 @ 不重复发送", () => {
+    const node = (id: string, type: string, metadata: ReadonlyCanvasNode["metadata"] = {}) => ({
+        id, type, title: id, width: 400, height: 282, position: { x: 0, y: 0 }, metadata,
+    });
+    const group = node("group", "group");
+    const notes = node("notes", "text", { groupId: group.id, content: "墙高 3 米" });
+    const image = node("image", "image", { groupId: group.id, storageKey: "photo" });
+    const cad = modelNode("cad", "cadcraft:drawing", "CAD", "平面.dxf");
+    const drawing = { ...cad, metadata: { ...cad.metadata, groupId: group.id } };
+    const self = node(targetId, "sketchup-viewer:model", { groupId: group.id, storageKey: "self-preview", mediaKind: "image" });
+    const nodes = [group, notes, image, drawing, self, node("outside", "text", { content: "不得引用" })];
+    const upstream = [group, notes, image];
+    const materials = getAgentReferenceNodes(upstream, nodes, targetId);
+    assert.deepEqual(materials.map(node => node.id), [notes.id, image.id, drawing.id]);
+    const sources = buildAgentPromptSources(upstream, nodes, targetId);
+    const attachments = upstreamAttachments(materials);
+    const texts = sources.get(group.id)!.texts;
+    const plain = resolveAgentPrompt("按资料建模", sources, attachments, texts, () => undefined);
+    assert.deepEqual(plain.textReferences, [{ id: notes.id, title: notes.title, text: "墙高 3 米" }]);
+    assert.deepEqual(plain.attachments.map(file => file.storageKey), ["photo", "file:cad:平面.dxf"]);
+    const mentioned = resolveAgentPrompt(sources.get(group.id)!.token, sources, attachments, texts, () => undefined);
+    assert.deepEqual(mentioned.attachments, plain.attachments);
+    assert.deepEqual(mentioned.textReferences, plain.textReferences);
+    assert.deepEqual(getAgentReferenceNodes([], nodes, targetId), []);
+    assert.deepEqual(getAgentReferenceNodes([group], nodes.filter(node => node.id !== image.id), targetId).map(node => node.id), [notes.id, drawing.id]);
 });

@@ -16,8 +16,9 @@ for (const type of ["cadcraft:drawing", "sketchup-viewer:model"]) {
         ];
         let finish!: () => void;
         const receipt = new Promise<void>(resolve => { finish = resolve; });
-        const ctx: Pick<CanvasNodeContext, "node" | "getConnections" | "transact"> = {
+        const ctx: Pick<CanvasNodeContext, "node" | "getNode" | "getConnections" | "transact"> = {
             node: { id: "target", type } as ReadonlyCanvasNode,
+            getNode: id => id === file.id ? file : null,
             getConnections: () => edges,
             async transact(ops) {
                 assert.deepEqual(ops, [{ type: "delete_connections", ids: ["input"] }]);
@@ -43,9 +44,31 @@ for (const type of ["cadcraft:drawing", "sketchup-viewer:model"]) {
 test("附件断线失败向调用方保留原始错误，不伪报成功", async () => {
     const failure = new Error("无法保存画布");
     const edges = [{ id: "input", fromNodeId: "source", toNodeId: "target" }];
-    const ctx = { node: { id: "target" }, getConnections: () => edges,
+    const ctx = { node: { id: "target" }, getNode: () => null, getConnections: () => edges,
         async transact() { throw failure; },
-    } as unknown as Pick<CanvasNodeContext, "node" | "getConnections" | "transact">;
+    } as unknown as Pick<CanvasNodeContext, "node" | "getNode" | "getConnections" | "transact">;
     await assert.rejects(disconnectAgentAttachment(ctx, "source"), error => error === failure);
     assert.equal(edges.length, 1);
+});
+
+test("移除组内附件断开当前目标的组引用和重复直连，保留组与成员", async () => {
+    const group = { id: "group", type: "group" } as ReadonlyCanvasNode;
+    const image = { id: "image", type: "image", metadata: { groupId: group.id } } as ReadonlyCanvasNode;
+    const nodes = [group, image];
+    const edges = [
+        { id: "group-input", fromNodeId: group.id, toNodeId: "target" },
+        { id: "direct-input", fromNodeId: image.id, toNodeId: "target" },
+        { id: "other-target", fromNodeId: group.id, toNodeId: "other" },
+    ];
+    await disconnectAgentAttachment({
+        node: { id: "target" } as ReadonlyCanvasNode,
+        getNode: id => nodes.find(node => node.id === id) ?? null,
+        getConnections: () => edges,
+        async transact(ops) {
+            assert.deepEqual(ops, [{ type: "delete_connections", ids: ["group-input", "direct-input"] }]);
+            return {} as Awaited<ReturnType<CanvasNodeContext["transact"]>>;
+        },
+    }, image.id);
+    assert.equal(nodes.length, 2);
+    assert.equal(image.metadata?.groupId, group.id);
 });
