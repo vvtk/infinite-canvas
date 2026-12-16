@@ -114,7 +114,7 @@ export function AccountActions({ style }: { style?: CSSProperties }) {
                     <DropdownMenu.Item className={itemClass} onSelect={() => selectAccountSection()}><UserRound className="size-4" />个人中心</DropdownMenu.Item>
                     <DropdownMenu.Item className={itemClass} onSelect={() => selectAccountSection("usage")}><ChartNoAxesColumn className="size-4" />账号用量</DropdownMenu.Item>
                     <DropdownMenu.Item asChild className={itemClass}><Link to="/account/data"><Cloud className="size-4" />云同步 / 数据管理</Link></DropdownMenu.Item>
-                    {getSession().admin && <DropdownMenu.Item asChild className={itemClass}><Link to="/admin"><ShieldCheck className="size-4" />管理后台</Link></DropdownMenu.Item>}
+                    {!window.canvasDesktop && getSession().admin && <DropdownMenu.Item asChild className={itemClass}><Link to="/admin"><ShieldCheck className="size-4" />管理后台</Link></DropdownMenu.Item>}
                     <DropdownMenu.Item className={itemClass} onSelect={() => selectAccountSection("authorization")}><KeyRound className="size-4" />撤销模型凭据</DropdownMenu.Item>
                     <DropdownMenu.Separator className="my-1 h-px bg-border" />
                     <DropdownMenu.Item disabled={busy} className={`${itemClass} text-destructive`} onSelect={() => void logout()}><LogOut className="size-4" />退出登录</DropdownMenu.Item>

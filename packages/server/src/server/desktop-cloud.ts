@@ -1,10 +1,12 @@
 import type { Express } from "express";
 import type { FsStorage } from "../storage/fs-storage.js";
+import { desktopChannels } from "../models/channels.js";
+import { accountChannelPrefix } from "@infinite-canvas/shared/models";
 import { requestSignal } from "./request-signal.js";
 
 const site = "https://canvas.llmroam.com";
-const getPaths = /^\/api\/(?:auth\/session|account\/(?:overview|usage))$/;
-const postPaths = /^\/api\/auth\/logout$/;
+const getPaths = /^\/api\/(?:auth\/session|account\/(?:overview|usage)|system-channel)$/;
+const postPaths = /^\/api\/(?:auth\/(?:logout|credentials|revoke-credentials)|ai-events)$/;
 
 /** Only the Electron workbench receives the per-launch header. Never forward local request headers. */
 export function mountDesktopCloud(app: Express, storage: FsStorage) {
@@ -12,6 +14,7 @@ export function mountDesktopCloud(app: Express, storage: FsStorage) {
     let session: string | null = null;
     let lifetime = new AbortController();
     function rotate(next: string | null) {
+        desktopChannels.delete(storage);
         lifetime.abort();
         lifetime = new AbortController();
         session = next;
@@ -25,6 +28,8 @@ export function mountDesktopCloud(app: Express, storage: FsStorage) {
     });
     app.use(async (req, res, next) => {
         const path = req.path;
+        const groupId = req.body?.groupId ?? req.body?.call?.groupId ?? req.body?.request?.call?.groupId;
+        if (path.startsWith("/api/models/") && typeof groupId === "string" && groupId.startsWith(accountChannelPrefix) && (!secret || req.get("x-canvas-desktop") !== secret)) return void res.sendStatus(403);
         if (!(req.method === "GET" && getPaths.test(path) || req.method === "POST" && postPaths.test(path))) return next();
         if (!secret || req.get("x-canvas-desktop") !== secret || req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) return void res.sendStatus(403);
         const current = session;
@@ -51,6 +56,21 @@ export function mountDesktopCloud(app: Express, storage: FsStorage) {
             const data = await response.json();
             signal.throwIfAborted();
             if (response.status === 401 || response.ok && path === "/api/auth/session" && !data.user) expire();
+            if (response.ok && path === "/api/auth/session" && data.user) {
+                const previous = desktopChannels.get(storage);
+                if (previous?.userId !== data.user.id) desktopChannels.set(storage, { userId: data.user.id, signal: lifetime.signal });
+            }
+            const channel = desktopChannels.get(storage);
+            if (path === "/api/auth/credentials") {
+                if (!response.ok || !channel || typeof data.apiKey !== "string" || !data.apiKey || typeof data.baseUrl !== "string") {
+                    return void res.status(response.ok ? 502 : response.status).json({ message: "账号渠道授权失败" });
+                }
+                channel.apiKey = data.apiKey;
+                channel.baseUrl = data.baseUrl;
+                return void res.json({ baseUrl: channel.baseUrl, hasApiKey: true });
+            }
+            if (channel && response.ok && path === "/api/system-channel") channel.models = data.data.models.filter((model: { name: string }) => data.data.enabledModels.includes(model.name));
+            if (response.ok && path === "/api/auth/revoke-credentials") expire();
             res.status(response.status).json(data);
         } catch {
             if (!res.destroyed) res.status(503).json({ message: "暂时无法连接云服务，本机作品已保留" });

@@ -141,7 +141,7 @@ function SignedInAccount({ user }: { user: LocalUser }) {
                 <h3 className="text-sm font-semibold">账号权限</h3>
                 <p className="text-xs text-muted-foreground">模型授权与云端数据访问由当前账号会话和站点权限决定。</p>
                 <div className="flex flex-wrap gap-3 text-xs font-medium">
-                    {admin && <Link to="/admin" onClick={() => closeSettings(false)} className="underline underline-offset-4">打开管理后台</Link>}
+                    {!window.canvasDesktop && admin && <Link to="/admin" onClick={() => closeSettings(false)} className="underline underline-offset-4">打开管理后台</Link>}
                     {!showStorage && <Link to="/account/data" onClick={() => closeSettings(false)} className="underline underline-offset-4">数据管理</Link>}
                 </div>
             </section>

@@ -1,10 +1,10 @@
 import { useSyncExternalStore } from "react";
 import type { LibraryItem } from "./admin";
 
-/** 由云 Web 启动入口绑定真实账号 store；CLI/Desktop 不初始化。 */
+/** 由 Web 和桌面入口绑定账号，独立 CLI 不初始化。 */
 export type CloudSession = { key: string; userId: string | null; admin: boolean };
 export interface CloudWebAdapter {
-    mode: "cloud-web";
+    mode: "cloud-web" | "desktop";
     request<T>(path: string, body?: unknown, method?: string, signal?: AbortSignal): Promise<T>;
     getSession(): CloudSession;
     subscribe(listener: () => void): () => void;
@@ -45,7 +45,7 @@ export function useCloudSession() {
     return adapter?.getSession();
 }
 export function assertCloudSession(expected?: string, admin = false): string {
-    if (!adapter || adapter.mode !== "cloud-web") throw new Error("此功能仅在云 Web 模式开放");
+    if (!adapter || admin && adapter.mode !== "cloud-web") throw new Error("此功能需要在网站中打开");
     const session = adapter.getSession();
     if (expected !== undefined && expected !== cloudSessionKey()) throw new Error("账号已变化，请重新操作");
     if (admin && (!session.userId || !session.admin)) throw new Error("需要管理员权限");

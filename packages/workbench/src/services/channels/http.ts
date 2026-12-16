@@ -1,3 +1,5 @@
+import { storage } from "../storage/runtime";
+import { accountChannelPrefix } from "@infinite-canvas/shared/models";
 import type { ChannelSnapshot } from "@infinite-canvas/shared/channels";
 import { ModelExecutionError, modelErrorMessages } from "@infinite-canvas/shared/model-http";
 import { StorageError } from "@infinite-canvas/shared/storage-data";
@@ -12,8 +14,13 @@ export function createHttpChannels(): ChannelAdapter {
             return result?.channels ?? null;
         },
         async save(channels) {
+            const account = channels.find(channel => channel.id.startsWith(accountChannelPrefix));
+            if (account) {
+                await storage.preferences.setItem(`agent:${account.id}`, account.groups[0].models);
+                channels = channels.filter(channel => channel !== account);
+            }
             const result = await (await requestStorage("/api/channels", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ channels, clientId }) })).json() as ChannelSnapshot;
-            return result.channels;
+            return account ? [...result.channels, account] : result.channels;
         },
         async listModels(channel, group, format, signal) {
             try {

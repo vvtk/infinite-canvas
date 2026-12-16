@@ -15,7 +15,8 @@ type TaskOptions = { taskId?: string; remote?: RemoteVideo; onUpstream?: (entry:
 
 export async function executeModel(storage: FsStorage, request: LocalModelRequest, signal: AbortSignal, onText: (text: string) => void, { taskId, remote, onUpstream }: TaskOptions = {}): Promise<ModelAsset | ModelAsset[] | string | RemoteVideo | { pending: true }> {
     if (remote && (!taskId || !remote.channelFingerprint)) throw new ModelExecutionError("MODEL_LOCAL_VIDEO_CONNECTION_UNVERIFIED");
-    const { channel, group } = await findChannelGroup(storage, request.call.groupId);
+    const { channel, group, scripts: managed, signal: session } = await findChannelGroup(storage, request.call.groupId);
+    if (session) signal = AbortSignal.any([signal, session]);
     if (remote && remote.channelFingerprint !== await modelConnectionFingerprint(taskId!, channel, group)) throw new ModelExecutionError("MODEL_VIDEO_CONNECTION_CHANGED");
     const model = group.models.find((item) => item.name === request.call.model);
     if (!model || !group.apiKey || !channel.baseUrl) throw new ModelExecutionError("MODEL_CONFIG_MISSING");
@@ -76,7 +77,7 @@ export async function executeModel(storage: FsStorage, request: LocalModelReques
             return item.value;
         });
     };
-    const scripts = savedScripts?.value?.state ?? { scripts: [], removedBuiltinIds: [], pluginScripts: [] };
+    const scripts = managed ? { scripts: managed, removedBuiltinIds: [], pluginScripts: [] } : savedScripts?.value?.state ?? { scripts: [], removedBuiltinIds: [], pluginScripts: [] };
     // 文本只记录摘要，图片、音频与视频记录实际发给模型服务的请求。
     const run = { config, scripts, signal, onDelta: onText, onUpstream: request.action === "text" ? undefined : onUpstream };
     if (request.action === "video-query") {

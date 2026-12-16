@@ -1,4 +1,6 @@
-import type { ModelCapability } from "@infinite-canvas/shared/models";
+import { defaultCallScriptId, type ModelCapability } from "@infinite-canvas/shared/models";
+
+export { defaultCallScriptId };
 
 const VIDEO_KEYWORDS = ["video", "sora", "veo", "kling", "hailuo", "seedance", "vidu", "runway", "luma", "pixverse", "gemini-omni", "即梦", "可灵", "海螺"];
 const AUDIO_KEYWORDS = ["audio", "tts", "speech", "voice", "music", "sound", "suno", "lyria"];
@@ -14,18 +16,6 @@ export function guessCapability(name: string): ModelCapability {
     if (IMAGE_KEYWORDS.some((keyword) => value.includes(keyword))) return "image";
     if (/(?:^|[\/_-])wanx?\d/.test(value)) return "video";
     return "text";
-}
-
-/**
- * 新增模型或切换用途时，按名称和用途预选调用脚本。
- */
-export function defaultCallScriptId(name: string, capability: ModelCapability) {
-    if (capability === "image" && /gemini|nano[-_ ]?banana/i.test(name)) return "gemini-image";
-    if (capability === "image" && /grok.*image/i.test(name)) return "grok-image";
-    if (capability === "video" && /grok.*video/i.test(name)) return "grok-video-generations";
-    if (capability === "video" && name.toLowerCase() === "muse-video") return "openai-multimodal-video";
-    if (capability === "audio") return "openai-chat-audio";
-    return `openai-${capability}`;
 }
 
 /**

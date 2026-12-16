@@ -63,6 +63,7 @@ export function loginAccount(returnTo = window.location.pathname + window.locati
         toast.info("请在系统浏览器完成登录，15 分钟内有效。");
         void window.canvasDesktop.login().then(async error => {
             if (error) return toast.error(error);
+            await initializing;
             await initializeAccountSession();
             if (getSession().userId) toast.success("已登录");
             else toast.error("暂时无法读取账号，请重试连接。");

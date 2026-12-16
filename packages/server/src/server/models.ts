@@ -118,12 +118,13 @@ export function mountModels(app: Express, storage: FsStorage, tasks: ModelTasks)
         const signal = requestSignal(res);
         const { groupId, model, query } = input.data;
         try {
-            const { channel, group } = await findChannelGroup(storage, groupId);
+            const { channel, group, signal: session } = await findChannelGroup(storage, groupId);
+            const modelSignal = session ? AbortSignal.any([signal, session]) : signal;
             const system = groupId.startsWith(accountChannelPrefix);
             if (!group.apiKey || !channel.baseUrl || (!system && !group.models.some(item => item.name === model && item.capability === "text"))) {
                 throw new ModelExecutionError("MODEL_CONFIG_MISSING");
             }
-            const result = await searchWeb({ baseUrl: channel.baseUrl, apiKey: group.apiKey, groupId, model }, query, signal);
+            const result = await searchWeb({ baseUrl: channel.baseUrl, apiKey: group.apiKey, groupId, model }, query, modelSignal);
             if (!signal.aborted) res.json(result);
         } catch (error) {
             if (signal.aborted) return;
@@ -139,13 +140,14 @@ export function mountModels(app: Express, storage: FsStorage, tasks: ModelTasks)
         const { groupId, model, protocol, stream, body } = input.data;
         const failure = { error: { type: "api_error", code: "MODEL_FAILED", message: modelErrorMessages.MODEL_FAILED } };
         try {
-            const { channel, group } = await findChannelGroup(storage, groupId);
+            const { channel, group, signal: session } = await findChannelGroup(storage, groupId);
+            const modelSignal = session ? AbortSignal.any([signal, session]) : signal;
             if (!group.apiKey || !group.models.some((item) => item.name === model && item.capability === "text")) throw new ModelExecutionError("MODEL_CONFIG_MISSING");
             const base = channel.baseUrl.replace(/\/+$/, "");
             const googleRoot = /\/v1(?:beta)?$/.test(base) ? base : `${base}/v1beta`;
             const url = protocol === "gemini" ? `${googleRoot}/models/${encodeURIComponent(model)}:${stream ? "streamGenerateContent?alt=sse" : "generateContent"}` : buildModelApiUrl(base, protocol === "responses" ? "/responses" : protocol === "anthropic" ? "/messages" : "/chat/completions");
             const headers = protocol === "gemini" ? { "x-goog-api-key": group.apiKey } : protocol === "anthropic" ? { "x-api-key": group.apiKey, "anthropic-version": "2023-06-01" } : { Authorization: `Bearer ${group.apiKey}` };
-            const response = await fetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers, ...input.data.protocolHeaders }, body: JSON.stringify(protocol === "gemini" ? body : { ...body, model }), signal });
+            const response = await fetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers, ...input.data.protocolHeaders }, body: JSON.stringify(protocol === "gemini" ? body : { ...body, model }), signal: modelSignal });
             if (!response.ok) return void res.status(response.status).type(response.headers.get("content-type") ?? "application/json").send(await response.text());
             if (!response.headers.get("content-type")?.includes("text/event-stream")) {
                 const data = await response.json();

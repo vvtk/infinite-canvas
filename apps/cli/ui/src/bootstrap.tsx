@@ -3,6 +3,8 @@ import { createRoot } from "react-dom/client";
 import "@infinite-canvas/workbench/styles/app.css";
 import { RouterProvider } from "react-router-dom";
 
+import { StatusActionContext } from "@infinite-canvas/workbench/components/layout/user-status-actions";
+import { AccountActions } from "@infinite-canvas/workbench/llmroam/ui";
 import { AppProviders } from "@infinite-canvas/workbench/components/layout/app-providers";
 
 import { router } from "./router";
@@ -16,7 +18,9 @@ createRoot(document.getElementById("root")!).render(
     <React.StrictMode>
         <NavigationContext.Provider value={navigationTools}>
             <AppProviders>
-                <RouterProvider router={router} />
+                <StatusActionContext.Provider value={window.canvasDesktop ? AccountActions : null}>
+                    <RouterProvider router={router} />
+                </StatusActionContext.Provider>
             </AppProviders>
         </NavigationContext.Provider>
     </React.StrictMode>,

@@ -311,7 +311,7 @@ export function resolveVideoTaskRequestConfig(config: AiConfig, value: string, s
     const target = findVideoTaskModel(config, value);
     if (target?.group.id.startsWith(accountChannelPrefix)) {
         const { channel, group, model } = target;
-        if (!model || accountModels?.groupId !== group.id || !channel.baseUrl || !group.apiKey || !script.trim()) throw new ModelExecutionError("MODEL_CONFIG_MISSING");
+        if (!model || accountModels?.groupId !== group.id || !channel.baseUrl || (!group.apiKey && !group.hasApiKey) || !script.trim()) throw new ModelExecutionError("MODEL_CONFIG_MISSING");
         return buildModelCall(config, channel, group, model, scriptId, script);
     }
     return { ...resolveModelRequestConfig(config, value, scriptId), script };
