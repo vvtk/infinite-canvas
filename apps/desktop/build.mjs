@@ -25,7 +25,8 @@ async function copyRuntime(path) {
 
 async function installer() {
     const { build, Platform, archFromString } = await import('electron-builder');
-    const platform = `${process.platform}-${process.arch}`;
+    const arch = process.platform === 'darwin' ? process.env.TARGET_ARCH || process.arch : process.arch;
+    const platform = `${process.platform}-${arch}`;
     if (!platforms.includes(platform)) throw Error(`不支持 ${platform}`);
     const mac = process.platform === 'darwin';
     const artifactName = filename(version, platform);
@@ -35,7 +36,7 @@ async function installer() {
     let macApp;
     await build({
         projectDir: temporary, publish: 'never',
-        targets: Platform.current().createTarget([mac ? 'dmg' : 'nsis'], archFromString(process.arch)),
+        targets: Platform.current().createTarget([mac ? 'dmg' : 'nsis'], archFromString(arch)),
         config: {
             appId, productName, electronVersion, artifactName, directories: { output },
             asar: false, npmRebuild: false, forceCodeSigning: signed,
