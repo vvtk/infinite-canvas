@@ -111,18 +111,24 @@ export async function connectDesktopCloud(window, host, origin) {
         pending?.abort();
         const attempt = pending = new AbortController();
         const signal = AbortSignal.any([attempt.signal, AbortSignal.timeout(15 * 60 * 1000)]);
+        let authorized = false;
         try {
             await authorize(signal, async session => {
                 await writeFile(file, safeStorage.encryptString(session), { mode: 0o600 });
                 await install(session);
                 signal.throwIfAborted();
             });
+            authorized = true;
             return "";
         } catch {
             return attempt.signal.aborted ? "已取消登录" : signal.aborted ? "登录已超时，请重新登录。" : "授权未完成，请重新登录。";
         } finally {
             if (pending === attempt && !window.isDestroyed()) {
                 pending = undefined;
+                // Windows 下仅调用 focus() 时，Electron 可能已聚焦，但浏览器仍是系统前台窗口。
+                if (authorized && process.platform === "win32" && !window.isFocused() && !window.isMinimized()) {
+                    window.minimize();
+                }
                 if (window.isMinimized()) window.restore();
                 window.show();
                 window.moveTop();
