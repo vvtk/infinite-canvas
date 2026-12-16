@@ -30,7 +30,7 @@ async function openWorkbench(origin) {
     const contents = window.webContents;
     const local = (url) => URL.canParse(url) && new URL(url).origin === origin;
     if (process.platform !== "darwin") window.removeMenu();
-    if (process.platform === "win32") createWorkbenchTray(window, local);
+    const tray = process.platform === "win32" ? createWorkbenchTray(window, local) : undefined;
     contents.ipc.on("canvas:titlebar", (event, action, value) => {
         if (event.senderFrame !== contents.mainFrame || !local(contents.getURL())) return;
         if (action === "theme" && process.platform !== "darwin" && typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value)) {
@@ -70,7 +70,7 @@ async function openWorkbench(origin) {
     });
     window.once("ready-to-show", () => window.show());
     window.once("closed", () => { window = undefined; });
-    connectUpdates(window, local);
+    connectUpdates(window, local, tray);
     await connectDesktopCloud(window, host, origin);
     return window.loadURL(origin);
 }

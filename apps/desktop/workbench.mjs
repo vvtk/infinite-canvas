@@ -21,6 +21,7 @@ export function createWorkbenchTray(window, local) {
         if (local(contents.getURL())) contents.send("canvas:tray-navigate", path);
     } });
     let recent = [];
+    let updateItem;
     function update() {
         const more = recent.slice(3);
         tray.setContextMenu(Menu.buildFromTemplate([
@@ -31,6 +32,7 @@ export function createWorkbenchTray(window, local) {
                 item("全部对话", "/create/history"), item("画布库", "/canvas"), item("我的项目", "/projects"),
             ] },
             { type: "separator" },
+            ...(updateItem ? [updateItem, { type: "separator" }] : []),
             item("新建对话", "/create"),
             item("新建画布", "/canvas?mode=new"),
             { label: "意见反馈", click: () => {
@@ -58,4 +60,9 @@ export function createWorkbenchTray(window, local) {
     for (const event of ["show", "hide", "minimize", "restore"]) window.on(event, update);
     window.once("closed", () => tray.destroy());
     update();
+    return (label, open) => {
+        if (label === updateItem?.label) return;
+        updateItem = label ? { label, click() { show(); open(); } } : undefined;
+        update();
+    };
 }

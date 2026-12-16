@@ -2,7 +2,8 @@ import { app } from 'electron';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import semver from 'semver';
-import { sources, validate } from './manifest.mjs';
+import { download } from './download.mjs';
+import { filename, matches, sources, validate } from './manifest.mjs';
 
 const platform = `${process.platform}-${process.arch}`;
 async function latest() {
@@ -15,17 +16,26 @@ async function latest() {
     throw Error('无法获取可信的更新信息，请稍后重试。');
 }
 
-export function connectUpdates(window, local) {
+export function connectUpdates(window, local, tray) {
     const contents = window.webContents;
     const skipped = join(app.getPath('userData'), 'skipped-version');
+    let task;
+    const path = () => join(app.getPath('userData'), 'updates', filename(release.version, platform));
     let started = false;
     let release;
     let state = { status: 'idle', open: false, packaged: app.isPackaged, platform };
     function send(patch) {
         state = { ...state, ...patch };
-        if (!contents.isDestroyed() && local(contents.getURL())) contents.send('canvas:update-state', state);
+        if (contents.isDestroyed() || !local(contents.getURL())) return;
+        contents.send('canvas:update-state', state);
+        const progress = state.status === 'downloading' ? state.received / state.size : -1;
+        window.setProgressBar(progress);
+        tray?.(progress >= 0 ? `正在下载更新 ${Math.floor(progress * 100)}%` : ({
+            verifying: '正在校验安装包…', ready: '更新已准备就绪', failed: '更新下载失败',
+        })[state.status], () => send({ open: true }));
     }
     async function check(manual) {
+        if (task || ['ready', 'failed', 'verifying'].includes(state.status)) return send({ open: true });
         if (state.status === 'checking') return send({ open: manual || state.open });
         send({ status: 'checking', open: manual, version: undefined, error: undefined });
         release = await latest();
@@ -34,7 +44,8 @@ export function connectUpdates(window, local) {
         if (!file) throw Error('此版本暂未提供适用于当前设备的安装包。');
         const skip = await readFile(skipped, 'utf8').catch(() => '');
         const { version, changelog, publishedAt } = release;
-        send({ status: 'available', open: state.open || (!manual && skip !== version && !dismissed),
+        const ready = app.isPackaged && await matches(path(), file).catch(() => false);
+        send({ status: ready ? 'ready' : 'available', open: state.open || (!manual && skip !== version && !dismissed),
             version, publishedAt, changelog, size: file.size, signed: file.signed });
     }
     let dismissed = false;
@@ -50,6 +61,19 @@ export function connectUpdates(window, local) {
             return send({ open: false });
         }
         if (name === 'check') return check(true);
+        if (name === 'cancel') return task?.abort();
+        if (name === 'download' && app.isPackaged && !task && ['available', 'failed'].includes(state.status)) {
+            task = new AbortController();
+            send({ status: 'downloading', error: undefined, received: 0, speed: 0, waiting: false, reset: false });
+            try {
+                await download(release.platforms[platform], path(), task.signal, send);
+                send({ status: 'ready' });
+            } catch (error) {
+                if (task.signal.aborted) send({ status: 'available' });
+                else send({ status: 'failed', error: error.code === 'ENOSPC' ? '磁盘空间不足。' : '安装包下载或校验失败，请重试。' });
+            } finally { task = undefined; }
+            return;
+        }
         if (name === 'skip' && state.status === 'available') {
             await writeFile(skipped, release.version);
             send({ open: false });
