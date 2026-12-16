@@ -98,7 +98,7 @@ export function instantiateWorkflow(input: unknown, media: ReadonlyMap<string, W
         } else delete metadata.model;
         return node;
     });
-    const graph = { nodes: resetWorkflowDraftNodes(nodes), connections: flow.connections.map((edge) => ({ ...edge, id: newId(), fromNodeId: ids.get(edge.fromNodeId)!, toNodeId: ids.get(edge.toNodeId)! })) };
+    const graph = { nodes: resetWorkflowDraftNodes(nodes), connections: flow.connections.map((edge) => ({ ...edge, id: newId(), fromNodeId: ids.get(edge.fromNodeId)!, toNodeId: ids.get(edge.toNodeId)!, excludedNodeIds: edge.excludedNodeIds?.map(id => ids.get(id) ?? id) })) };
     return canvasGraphSchema.parse(graph);
 }
 

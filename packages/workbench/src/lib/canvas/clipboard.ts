@@ -76,6 +76,7 @@ export function registerCanvasClipboard(session: CanvasSession, onAvailable?: (a
             id: nanoid(),
             fromNodeId: ids.get(connection.fromNodeId) ?? connection.fromNodeId,
             toNodeId: ids.get(connection.toNodeId)!,
+            excludedNodeIds: connection.excludedNodeIds?.map(id => ids.get(id) ?? id),
         }));
         const result = await commitHostTransaction(getCanvas(context), [
             ...nodes.map((node) => ({ type: "add_node" as const, node })),
