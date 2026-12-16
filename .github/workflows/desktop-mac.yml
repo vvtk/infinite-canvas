@@ -7,16 +7,18 @@ permissions:
 jobs:
   package:
     strategy:
+      fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - runner: macos-26
             arch: arm64
-          - runner: macos-15-intel
+          - runner: macos-26-intel
             arch: x64
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: f288774b6497310cea8b469925491fcdf70080cd
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
