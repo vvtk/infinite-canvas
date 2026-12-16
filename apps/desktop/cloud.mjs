@@ -8,10 +8,26 @@ const site = "https://canvas.llmroam.com";
 const token = () => randomBytes(32).toString("base64url");
 const valid = value => typeof value === "string" && /^[\w-]{43}$/.test(value);
 
-async function authorize(signal) {
+function finishCallback(res, success) {
+    const nonce = token();
+    const message = success ? "已登录无限画布，可以关闭此标签页。" : "登录未完成，请返回无限画布重新登录。";
+    res.writeHead(200, {
+        "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", Connection: "close",
+        "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'`,
+    });
+    res.end(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="color-scheme" content="light dark">
+        <title>无限画布 · 桌面登录</title><script nonce="${nonce}">
+        history.replaceState(null, "", location.pathname);
+        ${success ? "window.close();" : ""}
+        </script><p>${message}</p></html>`);
+}
+
+async function authorize(signal, saveSession) {
     const state = token();
     const verifier = token();
     const server = createServer();
+    let callback;
+    let success = false;
     try {
         const code = await new Promise((resolve, reject) => {
             signal.addEventListener("abort", () => reject(signal.reason), { once: true });
@@ -20,13 +36,12 @@ async function authorize(signal) {
                 const { port } = server.address();
                 server.on("request", (req, res) => {
                     const url = URL.parse(req.url, `http://127.0.0.1:${port}`);
-                    if (req.method !== "GET" || req.headers.host !== `127.0.0.1:${port}` || url?.pathname !== "/desktop/callback" || url.searchParams.get("state") !== state) {
+                    if (callback || req.method !== "GET" || req.headers.host !== `127.0.0.1:${port}` || url?.pathname !== "/desktop/callback" || url.searchParams.get("state") !== state) {
                         res.writeHead(404).end();
                         return;
                     }
                     const code = url.searchParams.get("code");
-                    res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", Connection: "close" });
-                    res.end("请返回无限画布桌面版查看登录结果，可以关闭此页面。");
+                    callback = res;
                     if (valid(code)) resolve(code);
                     else reject(new Error("授权未完成，请重新登录"));
                 });
@@ -42,10 +57,15 @@ async function authorize(signal) {
         if (!response.ok) throw new Error("授权兑换失败");
         const { session } = await response.json();
         if (!valid(session)) throw new Error("会话无效");
-        return session;
+        signal.throwIfAborted();
+        await saveSession(session);
+        success = true;
     } finally {
         server.close();
-        server.closeAllConnections();
+        if (callback && !callback.destroyed) {
+            callback.once("close", () => server.closeAllConnections());
+            finishCallback(callback, success);
+        } else server.closeAllConnections();
     }
 }
 
@@ -92,10 +112,11 @@ export async function connectDesktopCloud(window, host, origin) {
         const attempt = pending = new AbortController();
         const signal = AbortSignal.any([attempt.signal, AbortSignal.timeout(15 * 60 * 1000)]);
         try {
-            const session = await authorize(signal);
-            signal.throwIfAborted();
-            await writeFile(file, safeStorage.encryptString(session), { mode: 0o600 });
-            await install(session);
+            await authorize(signal, async session => {
+                await writeFile(file, safeStorage.encryptString(session), { mode: 0o600 });
+                await install(session);
+                signal.throwIfAborted();
+            });
             return "";
         } catch {
             return attempt.signal.aborted ? "已取消登录" : signal.aborted ? "登录已超时，请重新登录。" : "授权未完成，请重新登录。";
@@ -103,6 +124,8 @@ export async function connectDesktopCloud(window, host, origin) {
             if (pending === attempt && !window.isDestroyed()) {
                 pending = undefined;
                 if (window.isMinimized()) window.restore();
+                window.show();
+                window.moveTop();
                 window.focus();
             }
         }
