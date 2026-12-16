@@ -9,7 +9,7 @@ export function readConfig(env = process.env) {
         S3_ENDPOINT: optional(z.url()), S3_PUBLIC_ENDPOINT: optional(z.url()), S3_REGION: optional(z.string().min(1)), S3_BUCKET: optional(z.string().min(1)),
         S3_ACCESS_KEY: optional(z.string().min(1)), S3_SECRET_KEY: optional(z.string().min(1)),
         MAX_MEDIA_BYTES: positive.default(536870912), USER_STORAGE_BYTES: positive.default(2147483648), SESSION_SECONDS: positive.default(2592000), MEDIA_URL_SECONDS: positive.default(600),
-        OAUTH_FLOW_SECONDS: positive.default(300),
+        OAUTH_FLOW_SECONDS: positive.default(15 * 60),
         PORT: positive.default(3001), HOST: z.string().default("127.0.0.1"),
     }).parse(env);
     const normalized = { ...config, ACCOUNT_ID_ORIGIN: config.ACCOUNT_ID_ORIGIN || config.LLMROAM_URL, OAUTH_AUTHORIZE_URL: config.OAUTH_AUTHORIZE_URL || new URL("/api/oauth-provider/authorize", config.LLMROAM_URL).href };
