@@ -12,13 +12,21 @@ let host;
 let window;
 let stopping = false;
 let startupError;
+let pendingInstall;
 
 app.on("window-all-closed", () => app.quit());
 app.on("will-quit", (event) => {
-    if (!host) return;
-    event.preventDefault();
-    stopping = true;
-    if (host.connected) host.disconnect();
+    if (host) {
+        event.preventDefault();
+        stopping = true;
+        if (host.connected) host.disconnect();
+    } else if (pendingInstall) {
+        // 仅在窗口确认离开、CLI 已退出并释放目录锁之后交给系统。
+        event.preventDefault();
+        const install = pendingInstall;
+        pendingInstall = undefined;
+        void install().catch(() => dialog.showErrorBox("无法安装更新", "请重新打开工作台，检测更新后重试。")).finally(() => app.quit());
+    }
 });
 
 async function openWorkbench(origin) {
@@ -67,10 +75,14 @@ async function openWorkbench(origin) {
             buttons: ["返回工作台", "放弃修改并离开"], defaultId: 0, cancelId: 0,
         });
         if (choice === 1) event.preventDefault();
+        else pendingInstall = undefined;
     });
     window.once("ready-to-show", () => window.show());
     window.once("closed", () => { window = undefined; });
-    connectUpdates(window, local, tray);
+    connectUpdates(window, local, tray, install => {
+        pendingInstall = install;
+        window.close();
+    });
     await connectDesktopCloud(window, host, origin);
     return window.loadURL(origin);
 }

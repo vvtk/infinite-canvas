@@ -85,12 +85,18 @@ export function DesktopUpdate({ returnFocus }: { returnFocus: () => void }) {
                     {state.reset && <p className="text-muted-foreground">无法续传，已从头下载。</p>}
                 </>}
             </div>}
+            {status === "ready" && <div className="space-y-2 text-sm leading-relaxed">
+                <p>安装包已通过完整性校验。安装更新需要关闭当前工作台。</p>
+                {!state.signed ? <p className="text-muted-foreground">此安装包没有系统代码签名。退出后请在文件夹中手动打开，系统可能显示安全提示。</p> :
+                    state.platform.startsWith("darwin") && <p className="text-muted-foreground">打开磁盘映像后，将无限画布拖到「应用程序」文件夹并替换原版本。</p>}
+            </div>}
             {state.error && <p role="alert" className="text-sm text-destructive">{state.error}</p>}
             <DialogFooter>
                 {status === "available" && <Button className="mr-auto" variant="ghost" onClick={() => update("skip")}>跳过此版本</Button>}
-                <Button variant="outline" onClick={close}>{downloading || status === "verifying" ? "后台下载" : status === "available" ? "稍后提醒" : "关闭"}</Button>
+                <Button variant="outline" onClick={close}>{downloading || status === "verifying" ? "后台下载" : status === "available" ? "稍后提醒" : status === "ready" ? "稍后安装" : "关闭"}</Button>
                 {downloading && <Button variant="ghost" onClick={() => update("cancel")}>取消下载</Button>}
                 {state.packaged && (status === "available" || status === "failed") && <Button onClick={() => update("download")}><Download />{status === "failed" ? "重试下载" : "立即下载"}</Button>}
+                {status === "ready" && state.packaged && <Button onClick={() => update("install")}>{state.signed ? "立即安装" : "退出并查看安装包"}</Button>}
                 {status === "error" && <Button onClick={() => update("check")}>重新检测</Button>}
             </DialogFooter>
         </DialogContent>

@@ -1,4 +1,4 @@
-import { app } from 'electron';
+import { app, shell } from 'electron';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import semver from 'semver';
@@ -16,7 +16,7 @@ async function latest() {
     throw Error('无法获取可信的更新信息，请稍后重试。');
 }
 
-export function connectUpdates(window, local, tray) {
+export function connectUpdates(window, local, tray, closeForInstall) {
     const contents = window.webContents;
     const skipped = join(app.getPath('userData'), 'skipped-version');
     let task;
@@ -61,7 +61,23 @@ export function connectUpdates(window, local, tray) {
             return send({ open: false });
         }
         if (name === 'check') return check(true);
-        if (name === 'cancel') return task?.abort();
+        if (name === 'cancel' && state.status === 'downloading') return task?.abort();
+        if (name === 'install' && state.status === 'ready' && app.isPackaged) {
+            const file = release.platforms[platform];
+            const installer = path();
+            send({ status: 'verifying' });
+            if (!await matches(installer, file).catch(() => false)) {
+                return send({ status: 'failed', error: '安装包已变化，请重新下载。' });
+            }
+            if (window.isDestroyed()) return;
+            send({ status: 'ready' });
+            closeForInstall(async () => {
+                if (!await matches(installer, file)) throw Error('安装包已变化');
+                if (!file.signed) return shell.showItemInFolder(installer);
+                if (await shell.openPath(installer)) throw Error('系统无法打开安装包');
+            });
+            return;
+        }
         if (name === 'download' && app.isPackaged && !task && ['available', 'failed'].includes(state.status)) {
             task = new AbortController();
             send({ status: 'downloading', error: undefined, received: 0, speed: 0, waiting: false, reset: false });
