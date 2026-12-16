@@ -21,4 +21,14 @@ Windows 右下角的系统托盘中，单击无限画布图标可唤起工作台
 
 启动受插件影响时，退出原进程后使用 `pnpm dev:desktop --skip-plugins` 打开原工作区，本次跳过第三方插件并保留数据和启用选择。进入插件设置后逐个重新启用；相关视频任务保持暂停，确认插件可用后再继续。
 
-运行 `pnpm build:desktop` 会先构建 CLI，再为当前系统和架构打包桌面应用到 `apps/desktop/dist/`。应用包含 CLI 的正式界面、服务及其运行依赖。首次开发启动或打包需要下载对应平台的 Electron。签名、安装程序和自动更新尚待发行阶段处理。
+运行 `pnpm build:desktop` 会先构建 CLI，再为当前系统和架构打包桌面应用到 `apps/desktop/dist/`。应用包含 CLI 的正式界面、服务及其运行依赖。首次开发启动或打包需要下载对应平台的 Electron。
+
+## 发行桌面版
+
+在 Windows x64 主仓库根目录执行 `pnpm release:desktop:check` 检查签名密钥、Git、GitHub Actions、两个发行仓库及官方站点。`pnpm release:desktop` 递增根 `VERSION` 的补丁号，整理 Unreleased，提交版本文件并创建本地标签，只推送 `desktop-build/v版本号` 构建分支。Mac 产物由 Actions 提供。Windows 在本机构建。
+
+Git 凭据管理器提供 vvtk 的 GitHub 和 Gitee 凭据，API 也可分别读取 `GITHUB_TOKEN` 和 `GITEE_TOKEN`。SSH 别名 `canvas` 对应官方站点。服务器在站点 server 中包含 `server/desktop-updates.conf`，静态目录为 `/opt/1panel/www/sites/canvas.llmroam.com/index/desktop-updates`，`health.txt` 内容为 `desktop-updates` 加换行。发行脚本保留已上传的同名安装包并核验摘要。
+
+更新清单的发布密钥由 Windows DPAPI 绑定当前用户，保存在 `%LOCALAPPDATA%/InfiniteCanvasRelease/signing.dpapi`。妥善保护该用户和密钥，已有客户端依赖原公钥。Windows 可设置 `WIN_CSC_LINK`、`WIN_CSC_KEY_PASSWORD` 或 `WIN_CERT_SHA1`。Mac 签名使用源码仓库 Actions secrets 中的 `MAC_CSC_LINK`、`MAC_CSC_KEY_PASSWORD`、`APPLE_ID`、`APPLE_APP_SPECIFIC_PASSWORD` 和 `APPLE_TEAM_ID`。没有配置系统证书的包需手动打开。
+
+失败后保留 `apps/desktop/dist/release.json` 和安装包，使用 `pnpm release:desktop:resume` 继续。`pnpm release:desktop:verify` 匿名读取三处清单并完整下载各线路安装包核对摘要，会产生下载流量。`pnpm release:desktop:rollback v主版本.次版本.补丁号` 恢复旧清单，已安装的新版仍需发布更高版本修复。

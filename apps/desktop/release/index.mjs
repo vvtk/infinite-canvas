@@ -22,7 +22,7 @@ const save = state => {
 };
 function clean() {
     const dirty = git('status', '--porcelain', '-uall', '--', '.', ':(exclude)artifacts/**').split('\n')
-        .filter(line => line && !line.startsWith('?? UsershaohaoAppDataLocalTempcodex-git-credential-'));
+        .filter(line => line && !/^\?\? [^/]*codex-git-credential-[\w-]+$/.test(line));
     if (dirty.length) throw Error(`请先处理未提交的改动\n${dirty.join('\n')}`);
 }
 function prepare() {
@@ -57,6 +57,7 @@ async function macBuild(state) {
     const endpoint = `${source}/actions/runs`;
     if (!state.run) {
         git('push', '--no-follow-tags', 'origin', `${state.commit}:refs/heads/${branch}`);
+        await wait(10000);
         const runs = await api(`${endpoint}?head_sha=${state.commit}&branch=${encodeURIComponent(branch)}`);
         const run = runs.workflow_runs.find(r => r.path === '.github/workflows/desktop-mac.yml' && r.head_branch === branch);
         if (!run) throw Error('尚未发现对应的 Mac 构建，请稍后续发');
@@ -87,6 +88,7 @@ async function macBuild(state) {
 }
 async function artifacts(state) {
     const tag = state.version;
+    if (!/^v\d+\.\d+\.\d+$/.test(tag) || !/^[0-9a-f]{40}$/.test(state.commit)) throw Error('本地发行记录无效');
     if (!git('tag', '--list', tag)) git('tag', tag, state.commit);
     if (git('rev-parse', `${tag}^{commit}`) !== state.commit || git('rev-parse', 'HEAD') !== state.commit || read('VERSION').trim() !== tag) throw Error('请切回本地发行提交');
     const path = platform => join(output, filename(tag, platform));
