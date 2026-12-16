@@ -19,6 +19,8 @@ import type { CreateLog } from "@workbench/services/create/logs";
 import { CreateEntry, type CreateEntryActions } from "./create-entry";
 import { CreateAgentCardReferences } from "./create-agent-card-references";
 import type { CreateAgentImage } from "../create-agent-images";
+import { resolveVideoSettings } from "@workbench/hooks/use-video-settings";
+import { useCallScriptStore } from "@workbench/stores/use-call-script-store";
 
 type GenerationKind = "image" | "video" | "audio";
 type ToolItem = Extract<CreateAgentItem, { role: "tool" }>;
@@ -103,11 +105,13 @@ export function CreateAgentGenerationCard({ item, config, log, actions, running,
     const [busy, setBusy] = useState(false);
     const [draft, setDraft] = useState<string | null>(null);
     const localConfig = useEffectiveConfig();
+    useCallScriptStore();
     if (!kind) return null;
     const meta = kindMeta[kind];
     const model = values[meta.modelKey] || config[meta.modelKey];
     const modelDefaults = model === config[meta.modelKey] ? config : generationDefaults(localConfig, model, kind);
-    const panelConfig = { ...modelDefaults, ...values, model };
+    const draftConfig = { ...modelDefaults, ...values, model };
+    const panelConfig = kind === "video" ? resolveVideoSettings(draftConfig).config : draftConfig;
     const savedPrompt = readPrompt(item.input);
     const prompt = draft ?? savedPrompt;
     // 有生成记录时以记录状态为准，避免旧会话快照把已生成的卡片显示成「失败」或一直「生成中」。

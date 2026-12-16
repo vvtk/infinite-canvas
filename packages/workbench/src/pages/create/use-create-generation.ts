@@ -21,6 +21,7 @@ import { sessionIdOf, buildAudioLog, buildImageLog, buildVideoLog, serializeLog,
 import { prepareImageResult } from "./image-result";
 import { prepareVideoResult, saveVideoChange, type VideoChange, type VideoDelivery } from "./video-result";
 import { prepareAudioResult, saveAudioChange } from "./audio-result";
+import { resolveVideoSettings } from "@workbench/hooks/use-video-settings";
 
 type RecordsApi = {
     upsert: (log: CreateLog) => void;
@@ -43,9 +44,10 @@ function applyImageOutcome(log: ImageLog, slotId: string, outcome: ImageOutcome,
 }
 
 function buildVideoConfig(config: AiConfig, model: string): AiConfig {
+    config = resolveVideoSettings({ ...config, model, videoSize: config.size }).config;
     return {
         ...config, model, videoModel: model,
-        size: normalizeVideoSizeValue(config.size),
+        size: normalizeVideoSizeValue(config.videoSize),
         videoSeconds: normalizeVideoSeconds(config.videoSeconds),
         vquality: normalizeResolution(config.vquality),
         videoGenerateAudio: String(boolConfig(config.videoGenerateAudio, true)),

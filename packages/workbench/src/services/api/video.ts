@@ -1,6 +1,6 @@
 import { generationSystemPrompt } from "@workbench/features/llmroam/system-channel";
 import { nanoid } from "nanoid";
-import { limitModelVideoSeconds } from "@infinite-canvas/model-runtime/video-duration";
+import { normalizeVideoScriptOptions } from "@infinite-canvas/model-runtime/video-settings";
 import { modelAssetUrl, type ModelAsset, ModelExecutionError } from "@infinite-canvas/shared/model-http";
 import { modelConnectionFingerprint } from "@infinite-canvas/shared/channels";
 
@@ -63,7 +63,15 @@ export async function createVideoGenerationTask(config: AiConfig, prompt: string
         images: references.map((image) => ({ url: image.url || image.dataUrl, storageKey: image.storageKey })),
         videos: options?.videos?.map((video) => ({ url: video.url, storageKey: video.storageKey })),
         audios: options?.audios?.map((audio) => ({ url: audio.url, storageKey: audio.storageKey })),
-        options: { seconds: limitModelVideoSeconds(clampVideoSeconds(config.videoSeconds), requestConfig.script), size: normalizeVideoSize(config.size, config.vquality), resolution: normalizeVideoResolution(config.vquality), ratio: ratio === "auto" ? "16:9" : ratio, generateAudio: boolConfig(config.videoGenerateAudio, true), watermark: boolConfig(config.videoWatermark, false), mode: resolveVideoMode(config.videoMode, references.length) },
+        options: normalizeVideoScriptOptions({
+            seconds: clampVideoSeconds(config.videoSeconds),
+            size: normalizeVideoSize(config.size, config.vquality),
+            resolution: normalizeVideoResolution(config.vquality),
+            ratio: ratio === "auto" ? "16:9" : ratio,
+            generateAudio: boolConfig(config.videoGenerateAudio, true),
+            watermark: boolConfig(config.videoWatermark, false),
+            mode: resolveVideoMode(config.videoMode, references.length),
+        }, requestConfig.script),
     }, options);
     const identity = { model: encodeGroupModel(requestConfig.groupId, requestConfig.model), scriptId: requestConfig.scriptId, script: requestConfig.script };
     return "id" in result ? { ...identity, id: result.id } : { ...identity, id: nanoid(), result: result.result };

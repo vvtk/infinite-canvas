@@ -1,0 +1,63 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { executeModel } from "../src/execute.ts";
+import { normalizeVideoScriptOptions, readVideoScriptSettings } from "../src/video-settings.ts";
+
+const source = '// @videoSettings {"resolutions":["720p","1080p"],"ratios":["16:9","9:16"],"maxSeconds":15,"modes":["reference"]}\nasync function main(params) { return { id: JSON.stringify(params.options) }; }';
+const options = { seconds: "30", resolution: "480p", ratio: "1:1", size: "500x500", mode: "frames", generateAudio: true, watermark: false };
+
+test("视频脚本读取首行 JSON 配置，不执行源码并保留现有时长声明", () => {
+    assert.deepEqual(readVideoScriptSettings(source), {
+        resolutions: ["720p", "1080p"], ratios: ["16:9", "9:16"], maxSeconds: 15, modes: ["reference"],
+    });
+    assert.equal(readVideoScriptSettings("\n // @videoMaxSeconds 10\r\nthrow new Error('不能执行')").maxSeconds, 10);
+    for (const declaration of ["{", "null", '{"maxSeconds":31}', '{"resolutions":[]}', '{"ratios":["0:1"]}', '{"modes":["unknown"]}', '{"customSize":"false"}']) {
+        assert.equal(readVideoScriptSettings(`// @videoSettings ${declaration}`).maxSeconds, undefined);
+    }
+    assert.equal(readVideoScriptSettings(`// header\n${source}`).maxSeconds, undefined);
+});
+
+test("声明的可选项统一约束请求，重算尺寸并且不修改原参数", () => {
+    const normalized = normalizeVideoScriptOptions(options, source);
+    assert.deepEqual(normalized, { ...options, seconds: "15", resolution: "720p", ratio: "16:9", size: "1280x720", mode: "reference" });
+    assert.equal(options.seconds, "30");
+    assert.deepEqual(normalizeVideoScriptOptions(normalized, source), normalized);
+    assert.deepEqual(normalizeVideoScriptOptions({ ...options, seconds: "12", resolution: "1080p", ratio: "9:16" }, source), {
+        ...options, seconds: "12", resolution: "1080p", ratio: "9:16", size: "1080x1920", mode: "reference",
+    });
+    assert.equal(normalizeVideoScriptOptions({ ...options, seconds: "2" }, source).seconds, "4");
+});
+
+test("自定义输入可显式开放，未声明时保持原选项", () => {
+    const custom = '// @videoSettings {"resolutions":["720p"],"ratios":["16:9"],"customResolution":true,"customSize":true}';
+    assert.deepEqual(normalizeVideoScriptOptions(options, custom), options);
+    assert.deepEqual(normalizeVideoScriptOptions(options, ""), options);
+    assert.equal(normalizeVideoScriptOptions(options, "// @videoMaxSeconds 10").seconds, "10");
+    const automatic = normalizeVideoScriptOptions(options, '// @videoSettings {"ratios":["auto"]}');
+    assert.equal(automatic.ratio, "auto");
+    assert.equal(automatic.size, null);
+});
+
+test("共用执行入口将脚本声明应用到实际 main 参数，查询任务不受限制", async () => {
+    const script = { id: "test-video-settings", name: "视频配置样例", description: "", capability: "video" as const, source };
+    const run = {
+        call: { scriptId: script.id, script: source },
+        config: { model: "test-model", baseUrl: "https://provider.example", apiKey: "test-key", systemPrompt: "", reasoningEffort: "auto" as const },
+        scripts: { scripts: [script], removedBuiltinIds: [], pluginScripts: [] },
+        options,
+    };
+    const host = {
+        mapUrl: (url: string) => url,
+        toBlob: async () => new Blob(),
+        toDataUrl: async () => "",
+        toPublicUrl: async () => "",
+    };
+    const result = await executeModel({ ...run, action: "video" }, host);
+    assert.ok("id" in result);
+    assert.deepEqual(JSON.parse(result.id), normalizeVideoScriptOptions(options, source));
+    const query = await executeModel({
+        ...run, action: "video-query", options: {}, taskId: "task-1",
+        call: { scriptId: script.id, script: source.split("\n")[0] + '\nasync function main(params) { if (Object.keys(params.options).length) throw new Error("查询参数被修改"); return { status: "pending" }; }' },
+    }, host);
+    assert.deepEqual(query, { status: "pending" });
+});

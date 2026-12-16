@@ -7,14 +7,13 @@ import { type CanvasTheme } from "@workbench/lib/canvas-theme";
 import { visibleOptions } from "@workbench/lib/generation-options";
 import { clampVideoSeconds, computeVideoSize, inferVideoRatio, parseAspectRatio, parseVideoResolution, readVideoDimensions, VIDEO_SECONDS_MAX, VIDEO_SECONDS_MIN, videoRatioOptions } from "@workbench/lib/media-size";
 import { ArrowLeftRight } from "lucide-react";
-import { getModelConfigIssue, resolveModelRequestConfig, type AiConfig } from "@workbench/stores/use-config-store";
-import { useCallScriptStore } from "@workbench/stores/use-call-script-store";
-import { readVideoScriptMaxSeconds } from "@infinite-canvas/model-runtime/video-duration";
+import type { AiConfig } from "@workbench/stores/use-config-store";
+import { useVideoSettings } from "@workbench/hooks/use-video-settings";
 
 const videoModeOptions = [
     { value: "frames", label: "首尾帧模式" },
     { value: "reference", label: "全能参考模式" },
-];
+] as const;
 const resolutionOptions = [
     { value: "480", label: "480p" },
     { value: "720", label: "720p" },
@@ -34,20 +33,27 @@ type VideoSettingsPanelProps = {
 };
 
 export function VideoSettingsPanel({ config, onConfigChange, theme, showTitle = true, className = "w-[320px] space-y-4 rounded-2xl px-1 py-0.5" }: VideoSettingsPanelProps) {
-    useCallScriptStore();
-    const model = config.model || config.videoModel;
-    const source = getModelConfigIssue(config, model) ? "" : resolveModelRequestConfig(config, model).script;
-    const maxSeconds = readVideoScriptMaxSeconds(source) ?? VIDEO_SECONDS_MAX;
-    const seconds = Math.min(maxSeconds, Number(clampVideoSeconds(config.videoSeconds || "6")));
+    const video = useVideoSettings(config);
+    config = video.config;
+    const { settings } = video;
+    const maxSeconds = settings.maxSeconds ?? VIDEO_SECONDS_MAX;
+    const seconds = Number(config.videoSeconds);
     const videoMode = normalizeVideoModeValue(config.videoMode);
     const resolution = parseVideoResolution(config.vquality);
     const selectedRatio = inferVideoRatio(config.videoSize || "auto");
     const dimensions = readVideoDimensions(config.videoSize || "auto", resolution, selectedRatio);
     const options = useGenerationOptions(config, config.model || config.videoModel);
-    const resolutionList = visibleOptions(options.videoResolution.filter((option) => option.enabled), resolution);
+    const resolutionList = settings.resolutions
+        ? settings.resolutions.map((value) => ({ value: value.replace(/p$/, ""), label: value }))
+        : visibleOptions(options.videoResolution.filter((option) => option.enabled), resolution);
     const ratioEntries = options.videoRatio.map((option) => ({ ...option, ...(parseAspectRatio(option.value) ?? { width: 0, height: 0 }) }));
-    const ratioList = visibleOptions(ratioEntries.filter((option) => option.enabled), selectedRatio)
+    const ratioList = (settings.ratios
+        ? settings.ratios.map((value) => ({ value, label: value === "auto" ? "自动" : value }))
+        : visibleOptions(ratioEntries.filter((option) => option.enabled), selectedRatio))
         .map((option) => ({ ...option, ...(parseAspectRatio(option.value) ?? { width: 0, height: 0 }) }));
+    const modeList = videoModeOptions.filter((option) => !settings.modes || settings.modes.includes(option.value));
+    const customResolution = settings.customResolution ?? !settings.resolutions;
+    const customSize = settings.customSize ?? !settings.ratios;
     const applySize = (nextResolution: string, ratio: string) => {
         onConfigChange("vquality", nextResolution);
         onConfigChange("videoSize", computeVideoSize(nextResolution, ratio));
@@ -67,16 +73,16 @@ export function VideoSettingsPanel({ config, onConfigChange, theme, showTitle = 
                             {item.label}
                         </OptionPill>
                     ))}
-                    <ResolutionInput value={resolution} theme={theme} onChange={selectResolution} />
+                    {customResolution && <ResolutionInput value={resolution} theme={theme} onChange={selectResolution} />}
                 </div>
             </SettingGroup>
-            <SettingGroup title="尺寸" color={theme.node.muted}>
+            {customSize && <SettingGroup title="尺寸" color={theme.node.muted}>
                 <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2.5">
                     <DimensionInput prefix="W" value={dimensions.width} disabled={selectedRatio === "auto"} theme={theme} onChange={(value) => updateDimension("width", value, dimensions, onConfigChange)} />
                     <ArrowLeftRight className="size-4 opacity-45" aria-hidden="true" />
                     <DimensionInput prefix="H" value={dimensions.height} disabled={selectedRatio === "auto"} theme={theme} onChange={(value) => updateDimension("height", value, dimensions, onConfigChange)} />
                 </div>
-            </SettingGroup>
+            </SettingGroup>}
             <SettingGroup title="比例" color={theme.node.muted}>
                 <div className="grid grid-cols-4 gap-2.5">
                     {ratioList.map((item) => (
@@ -102,8 +108,8 @@ export function VideoSettingsPanel({ config, onConfigChange, theme, showTitle = 
                 </div>
             </SettingGroup>
             <SettingGroup title="模式" color={theme.node.muted}>
-                <div className="grid grid-cols-2 gap-2.5">
-                    {videoModeOptions.map((item) => (
+                <div className={modeList.length === 1 ? "grid grid-cols-1 gap-2.5" : "grid grid-cols-2 gap-2.5"}>
+                    {modeList.map((item) => (
                         <OptionPill key={item.value} selected={videoMode === item.value} theme={theme} onClick={() => onConfigChange("videoMode", item.value)}>
                             {item.label}
                         </OptionPill>

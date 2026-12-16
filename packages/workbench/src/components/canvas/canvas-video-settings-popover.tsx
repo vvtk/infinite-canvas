@@ -7,6 +7,7 @@ import { VideoSettingsPanel, videoModeLabel, videoResolutionLabel, videoSecondsL
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import type { AiConfig } from "@workbench/stores/use-config-store";
+import { useVideoSettings } from "@workbench/hooks/use-video-settings";
 
 type CanvasVideoSettingsPopoverProps = {
     config: AiConfig;
@@ -16,6 +17,7 @@ type CanvasVideoSettingsPopoverProps = {
 };
 
 export function CanvasVideoSettingsPopover({ config, onConfigChange, buttonClassName, placement = "topLeft" }: CanvasVideoSettingsPopoverProps) {
+    config = useVideoSettings(config).config;
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const buttonRef = useRef<HTMLSpanElement>(null);
     const panelRef = useRef<HTMLDivElement>(null);

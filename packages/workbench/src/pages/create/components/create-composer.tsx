@@ -18,6 +18,7 @@ import { useThemeStore } from "@workbench/stores/use-theme-store";
 import type { AiConfig } from "@workbench/stores/use-config-store";
 import type { ReferenceImage } from "@workbench/types/image";
 import type { CreateMode } from "@workbench/services/create/logs";
+import { useVideoSettings } from "@workbench/hooks/use-video-settings";
 import { CreationPromptEditor } from "./create-prompt-editor";
 
 const createTypes = [["agent", "Agent 模式", Bot], ["image", "图片生成", ImageIcon], ["video", "视频生成", Video], ["audio", "音频生成", AudioLines]] as const;
@@ -49,11 +50,12 @@ export function CreateComposer({ projectId, sessionId, onProjectChange, blocked,
 }) {
     const fileInput = useRef<HTMLInputElement>(null);
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const videoConfig = useVideoSettings({ ...config, model: config.videoModel || config.model }).config;
     const disabled = !prompt || running || blocked;
     const summary = type === "agent" ? "" : type === "image"
         ? `${imageSizeLabel(config.size).replace(/^(\d+)k/i, "$1K")} · ${Math.max(1, Math.min(10, Number(config.count) || 1))} 张`
         : type === "video"
-            ? `${videoResolutionLabel(config.vquality)} · ${videoSizeLabel(config.videoSize)} · ${videoSecondsLabel(config.videoSeconds)}`
+            ? `${videoResolutionLabel(videoConfig.vquality)} · ${videoSizeLabel(videoConfig.videoSize)} · ${videoSecondsLabel(videoConfig.videoSeconds)}`
             : `${audioVoiceLabel(config.audioVoice)} · ${audioFormatLabel(config.audioFormat)} · ${audioSpeedLabel(config.audioSpeed)}`;
     const modelKey = type === "agent" ? "textModel" : type === "image" ? "imageModel" : type === "video" ? "videoModel" : "audioModel";
     return (
