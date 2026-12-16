@@ -14,6 +14,11 @@
     "lint:boundaries": "eslint packages/shared/src",
     "dev:web": "pnpm --filter @infinite-canvas/web dev",
     "build:web": "pnpm --filter @infinite-canvas/web build",
+    "release:desktop": "node apps/desktop/release/index.mjs",
+    "release:desktop:check": "node apps/desktop/release/index.mjs check",
+    "release:desktop:resume": "node apps/desktop/release/index.mjs resume",
+    "release:desktop:verify": "node apps/desktop/release/index.mjs verify",
+    "release:desktop:rollback": "node apps/desktop/release/index.mjs rollback",
     "dev:desktop": "pnpm --filter @infinite-canvas/desktop dev",
     "build:desktop": "pnpm --filter @infinite-canvas/desktop build"
   },
