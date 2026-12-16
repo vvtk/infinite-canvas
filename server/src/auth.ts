@@ -297,7 +297,9 @@ export function authService(app: FastifyInstance, pool: Pool, config: Config) {
     app.post("/api/auth/credentials", async (request, reply) => {
         reply.header("Cache-Control", "no-store");
         const current = await requireSession(request);
-        return (await authorized(current, "/api/oauth-provider/credentials", "POST")).json();
+        const credential = await (await authorized(current, "/api/oauth-provider/credentials?group=default", "POST")).json();
+        if (credential?.group !== "default") fail(502, "LLMRoam 未确认模型密钥的 default 分组，请更新授权服务");
+        return credential;
     });
     app.post("/api/auth/revoke-credentials", async (request) => {
         await authorized(await requireSession(request), "/api/oauth-provider/credentials", "DELETE");
