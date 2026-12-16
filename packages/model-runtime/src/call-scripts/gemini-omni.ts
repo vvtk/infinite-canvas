@@ -4,10 +4,10 @@ import { createCallScriptSource } from "./template.js";
 export const geminiOmniVideoScript: CallScript = {
     id: "gemini-omni-video",
     name: "Gemini Omni 协议视频",
-    description: "创建：POST /v1beta/interactions\n查询：GET /v1beta/interactions/{id}\n支持文生视频、首尾帧和多张图片参考。",
+    description: "创建：POST /v1beta/interactions\n查询：GET /v1beta/interactions/{id}\n支持文生视频和多张图片全能参考，最长 15 秒。",
     logo: "/icons/gemini.svg",
     capability: "video",
-    source: createCallScriptSource("video", String.raw`const { model, baseUrl, apiKey, prompt, images, videos, audios, taskId, options, utils } = params;
+    source: '// @videoSettings {"maxSeconds":15,"modes":["reference"]}\n' + createCallScriptSource("video", String.raw`const { model, baseUrl, apiKey, prompt, images, videos, audios, taskId, options, utils } = params;
 const root = baseUrl.replace(/\/+$/, "").replace(/\/v1(?:beta)?$/, "");
 const endpoint = root + "/v1beta/interactions";
 const headers = {
@@ -49,6 +49,7 @@ if (videos.length || audios.length) {
 }
 
 const input = [];
+const seconds = Math.max(4, Math.min(15, Math.floor(Number(options.seconds) || 6)));
 for (const image of images) {
     const dataUrl = await utils.toDataUrl(image);
     const match = /^data:(image\/[^;,]+);base64,(.+)$/i.exec(dataUrl);
@@ -61,14 +62,7 @@ for (const image of images) {
         data: match[2],
     });
 }
-let text = prompt;
-if (images.length && options.mode === "frames") {
-    const frameInstructions = images.length === 2
-        ? "Use the first image as the starting frame and the second image as the ending frame."
-        : "Use the image as the starting frame.";
-    text = frameInstructions + "\n" + prompt;
-}
-input.push({ type: "text", text });
+input.push({ type: "text", text: prompt });
 
 const created = await utils.request({
     method: "post",
@@ -82,7 +76,7 @@ const created = await utils.request({
         response_format: {
             type: "video",
             aspect_ratio: options.ratio,
-            duration: options.seconds + "s",
+            duration: seconds + "s",
             resolution: options.resolution,
         },
     },

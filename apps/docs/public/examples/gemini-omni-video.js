@@ -1,7 +1,8 @@
+// @videoSettings {"maxSeconds":15,"modes":["reference"]}
 /**
  * Gemini Omni 1.2 Flash 视频调用脚本。
  * 渠道使用 Gemini API 服务地址，API Key 从渠道配置读取。
- * 支持纯文生视频、首帧、首尾帧和多图参考，提示词描述每张图的用途。
+ * 支持纯文生视频和多张图片全能参考，最长 15 秒，提示词描述每张图的用途。
  */
 async function main(params) {
     const { model, baseUrl, apiKey, prompt, images, videos, audios, taskId, options, utils } = params;
@@ -46,6 +47,7 @@ async function main(params) {
     }
 
     const input = [];
+    const seconds = Math.max(4, Math.min(15, Math.floor(Number(options.seconds) || 6)));
     for (const image of images) {
         const dataUrl = await utils.toDataUrl(image);
         const match = /^data:(image\/[^;,]+);base64,(.+)$/i.exec(dataUrl);
@@ -58,14 +60,7 @@ async function main(params) {
             data: match[2],
         });
     }
-    let text = prompt;
-    if (images.length && options.mode === "frames") {
-        const frameInstructions = images.length === 2
-            ? "Use the first image as the starting frame and the second image as the ending frame."
-            : "Use the image as the starting frame.";
-        text = `${frameInstructions}\n${prompt}`;
-    }
-    input.push({ type: "text", text });
+    input.push({ type: "text", text: prompt });
 
     const created = await utils.request({
         method: "post",
@@ -79,7 +74,7 @@ async function main(params) {
             response_format: {
                 type: "video",
                 aspect_ratio: options.ratio,
-                duration: `${options.seconds}s`,
+                duration: `${seconds}s`,
                 resolution: options.resolution,
             },
         },
