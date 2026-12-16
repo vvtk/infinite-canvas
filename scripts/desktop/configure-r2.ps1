@@ -1,9 +1,9 @@
 ﻿$ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Security
-$origin = (Read-Host 'R2 自定义下载域名 (https://...)').Trim().TrimEnd('/')
+$origin = 'https://cnd.llmroam.com'
 $access = Read-Host 'Access Key ID' -AsSecureString
 $secret = Read-Host 'Secret Access Key' -AsSecureString
-if (-not $access.Length -or -not $secret.Length -or -not $origin) { throw '请完整填写 R2 配置' }
+if (-not $access.Length -or -not $secret.Length) { throw '请完整填写 R2 配置' }
 $config = @{
     origin = $origin
     accessKeyId = [Net.NetworkCredential]::new('', $access).Password.Trim()

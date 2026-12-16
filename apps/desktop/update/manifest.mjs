@@ -11,12 +11,7 @@ export const sources = {
 };
 export const platforms = ['win32-x64', 'darwin-arm64', 'darwin-x64'];
 export const filename = (version, platform) => `InfiniteCanvas-${version}-${platform}.${platform === 'win32-x64' ? 'exe' : 'dmg'}`;
-export function cdnOrigin(origin) {
-    const url = new URL(origin);
-    if (url.origin !== origin || url.protocol !== 'https:' || url.port || !/^(?:[a-z0-9-]+\.)+[a-z]+$/.test(url.hostname) ||
-        /\.(cloudflarestorage\.com|r2\.dev|local|localhost)$/.test(url.hostname)) throw Error('请使用 R2 绑定的 HTTPS 自定义域名');
-    return origin;
-}
+export const cdnOrigin = 'https://cnd.llmroam.com';
 // v1.0.41 严格校验 mirrors 数组。CDN 使用独立签名字段，旧版仍可按原线路升级。
 export function downloadUrls(file) {
     return file.cdn ? [file.cdn, ...file.mirrors] : file.mirrors;
@@ -39,7 +34,7 @@ export function validate({ signature, ...data }) {
     for (const platform of platforms) {
         const file = data.platforms[platform];
         const expected = mirrors(version, platform);
-        if (file?.cdn !== undefined && file.cdn !== `${cdnOrigin(new URL(file.cdn).origin)}/${version}/${filename(version, platform)}`) throw Error('CDN 安装包地址无效');
+        if (file?.cdn !== undefined && file.cdn !== `${cdnOrigin}/${version}/${filename(version, platform)}`) throw Error('CDN 安装包地址无效');
         if (!file || !Number.isSafeInteger(file.size) || file.size <= 0 || !/^[a-f0-9]{64}$/.test(file.sha256) || typeof file.signed !== 'boolean' ||
             ![Object.values(expected), Object.values(expected).slice(1)].some(list => JSON.stringify(file.mirrors) === JSON.stringify(list))) throw Error(`${platform} 安装包信息无效`);
     }

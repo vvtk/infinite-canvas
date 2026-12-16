@@ -16,7 +16,7 @@ export async function connectR2(backfill = false) {
     }
     const { accessKeyId, secretAccessKey, origin } = JSON.parse(protect('Unprotect', readFileSync(config)).toString('utf8'));
     const managed = /^https:\/\/pub-[0-9a-f]+\.r2\.dev$/.test(origin);
-    if (!managed) cdnOrigin(origin);
+    if (!managed && origin !== cdnOrigin) throw Error(`R2 下载域名必须为 ${cdnOrigin}`);
     if (managed && !backfill) {
         console.log('R2 仅配置了开发域名，正式发行沿用原线路，绑定自定义域名后再启用 CDN');
         return;
