@@ -9,12 +9,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: macos-26
-            arch: arm64
-          - runner: macos-26-intel
-            arch: x64
-    runs-on: ${{ matrix.runner }}
+        arch: [x64, arm64]
+    runs-on: macos-26-intel
+    env:
+      TARGET_ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,15 +22,18 @@ jobs:
         with:
           node-version: 24
       - uses: pnpm/action-setup@v4
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm build:cli
-      - run: node apps/desktop/build.mjs --installer
-        env:
-          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      - name: Package and verify target architecture
+        run: |
+          sed 's/process\.arch/process.env.TARGET_ARCH/g' apps/desktop/build.mjs > apps/desktop/build-target.mjs
+          node apps/desktop/build-target.mjs --installer
+          app=(apps/desktop/dist/mac*/无限画布.app/Contents)
+          cpu=$TARGET_ARCH
+          if [ "$cpu" = x64 ]; then cpu=x86_64; fi
+          lipo -verify_arch "$cpu" "${app[0]}/MacOS/无限画布"
+          lipo -verify_arch "$cpu" "${app[0]}/Resources/app/cli/node_modules/fs-native-extensions/prebuilds/darwin-$TARGET_ARCH/fs-native-extensions.node"
+          hdiutil verify apps/desktop/dist/*.dmg
       - uses: actions/upload-artifact@v4
         with:
           name: darwin-${{ matrix.arch }}
