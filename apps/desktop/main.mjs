@@ -37,6 +37,17 @@ async function openWorkbench(origin) {
     });
     const contents = window.webContents;
     if (!app.isPackaged) contents.once("did-finish-load", () => contents.openDevTools({ mode: "detach", activate: false }));
+    contents.on("before-input-event", (event, input) => {
+        if (input.type !== "keyDown" || input.isAutoRepeat) return;
+        const f12 = input.key === "F12" && !input.control && !input.shift && !input.alt && !input.meta;
+        const inspect = input.key.toLowerCase() === "i" && (process.platform === "darwin"
+            ? input.meta && input.alt && !input.control && !input.shift
+            : input.control && input.shift && !input.alt && !input.meta);
+        if (!f12 && !inspect) return;
+        event.preventDefault();
+        if (contents.isDevToolsOpened()) contents.closeDevTools();
+        else contents.openDevTools({ mode: "detach" });
+    });
     // 模型 SDK 会将浏览器标识写入请求头，应用名必须使用 ASCII。
     contents.setUserAgent(contents.getUserAgent().replace(app.name, "InfiniteCanvas"));
     const local = (url) => URL.canParse(url) && new URL(url).origin === origin;
