@@ -31,8 +31,9 @@ jobs:
           app=(apps/desktop/dist/mac*/无限画布.app/Contents)
           cpu=$TARGET_ARCH
           if [ "$cpu" = x64 ]; then cpu=x86_64; fi
-          lipo -verify_arch "$cpu" "${app[0]}/MacOS/无限画布"
-          lipo -verify_arch "$cpu" "${app[0]}/Resources/app/cli/node_modules/fs-native-extensions/prebuilds/darwin-$TARGET_ARCH/fs-native-extensions.node"
+          exe=$(plutil -extract CFBundleExecutable raw "${app[0]}/Info.plist")
+          lipo "${app[0]}/MacOS/$exe" -verify_arch "$cpu"
+          lipo "${app[0]}/Resources/app/cli/node_modules/fs-native-extensions/prebuilds/darwin-$TARGET_ARCH/fs-native-extensions.node" -verify_arch "$cpu"
           hdiutil verify apps/desktop/dist/*.dmg
       - uses: actions/upload-artifact@v4
         with:
