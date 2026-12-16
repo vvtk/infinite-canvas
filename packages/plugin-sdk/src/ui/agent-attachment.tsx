@@ -1,9 +1,16 @@
-import { File as FileIcon, Image as ImageIcon, Music2, Video, X } from "lucide-react";
+import { File as FileIcon, FileText, Image as ImageIcon, Music2, Video, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { attachmentDraftKey, readAttachmentImage, type AgentAttachment } from "../agent-attachments";
+import type { AgentTextReference } from "../agent-prompt-references";
 import type { PluginContext } from "../types";
 
 type AttachmentImageAccess = { images: Pick<PluginContext["images"], "preview" | "read">; readAttachmentFile: PluginContext["files"]["read"]; signal: AbortSignal };
+
+export function TextReferenceCard({ reference }: { reference: AgentTextReference }) {
+    return <span title={reference.text} className="flex max-w-40 shrink-0 self-center items-center gap-1 rounded-md border border-border px-1.5 py-1 text-xs">
+        <FileText className="size-3.5 shrink-0" aria-hidden /><span className="truncate">{reference.title}</span>
+    </span>;
+}
 
 function AttachmentThumbnail({ attachment, images, readAttachmentFile, signal }: AttachmentImageAccess & { attachment: AgentAttachment }) {
     const { source, storageKey, modelStorageKey, url: sourceUrl } = attachment;

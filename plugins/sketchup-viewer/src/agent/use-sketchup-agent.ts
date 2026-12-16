@@ -420,7 +420,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
             catch (error) { if (!signal.aborted) setSettingsError(`模型设置未保存：${errorText(error)}`); }
             finally { if (!signal.aborted) setSettingsSaving(false); }
         },
-        prompt, setPrompt(value: string) { setPrompt(value); setReferenceError(""); }, promptReferences: [...promptSources.values()], turns, history, status, liveTurn, references, usage, outputTokensPerSecond: latestMetrics?.outputTokensPerSecond, contextTokens: storedContext?.tokens, contextWindow,
+        prompt, setPrompt(value: string) { setPrompt(value); setReferenceError(""); }, promptReferences: [...promptSources.values()], textReferences, turns, history, status, liveTurn, references, usage, outputTokensPerSecond: latestMetrics?.outputTokensPerSecond, contextTokens: storedContext?.tokens, contextWindow,
         uploading, referenceError, signal, images: ctx.images, readAttachmentFile: ctx.plugin.files.read,
         async selectChat(id: string | null) {
             if (running.current || !await history.select(id)) return false;

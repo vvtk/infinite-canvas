@@ -1,10 +1,10 @@
-import { ChevronDown, Wrench, FileText, History, Upload, MessageSquare, PanelRightClose, Plus, Trash2 } from "lucide-react";
+import { ChevronDown, Wrench, History, Upload, MessageSquare, PanelRightClose, Plus, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type Ref } from "react";
 import { savedAttachments, type CanvasInlinePanel, type CanvasTheme } from "@infinite-canvas/plugin-sdk";
 import { AgentComposer, AgentEmptyChat, AgentEmptyHistory, AgentHistoryRow, AgentPanelAction, AgentPanelTabs, AgentResizeHandle, AgentSend, AgentUsageBar, agentComposerModel, agentComposerToolbar, agentHistoryList } from "@infinite-canvas/plugin-sdk/ui/agent-panel";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@infinite-canvas/plugin-sdk/ui/collapsible";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
-import { AttachmentCard } from "@infinite-canvas/plugin-sdk/ui/agent-attachment";
+import { AttachmentCard, TextReferenceCard } from "@infinite-canvas/plugin-sdk/ui/agent-attachment";
 import { ModelPickerControl, modelOptionDisplay } from "@infinite-canvas/plugin-sdk/ui/model-picker";
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
 import { NodeAgentPrompt } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
@@ -164,9 +164,7 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
                 }}>
                 {(agent.attachments.length > 0 || agent.textReferences.length > 0) && <div className="mb-2 flex max-h-24 flex-wrap items-center gap-2 overflow-y-auto p-1">
                     {agent.attachments.map(attachment => <AttachmentCard key={attachment.id} attachment={attachment} {...attachmentAccess} disabled={busy} onRemove={() => agent.removeAttachment(attachment)} />)}
-                    {agent.textReferences.map(reference => <span key={reference.id} title={reference.text} className="flex max-w-40 items-center gap-1 rounded-md border px-1.5 py-1 text-xs" style={{ borderColor: theme.node.stroke }}>
-                        <FileText className="size-3.5 shrink-0" aria-hidden /><span className="truncate">{reference.title}</span>
-                    </span>)}
+                    {agent.textReferences.map(reference => <TextReferenceCard key={reference.id} reference={reference} />)}
                 </div>}
                 <NodeAgentPrompt Input={PromptInput} references={agent.promptReferences} signal={agent.signal} readOnly={busy || agent.history.saving} value={agent.prompt} onChange={agent.setPrompt} onSend={() => {
                     if (!ready || busy || agent.history.saving || !agent.history.canSend) return;

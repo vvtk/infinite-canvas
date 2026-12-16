@@ -3,8 +3,9 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import type { NodeAgentRun } from "../node-agent";
 import type { AgentAttachment } from "../agent-attachments";
+import type { AgentTextReference } from "../agent-prompt-references";
 import type { CanvasAgentPromptInputProps, CanvasInlinePanel, CanvasNodeContext } from "../types";
-import { AttachmentCard } from "./agent-attachment";
+import { AttachmentCard, TextReferenceCard } from "./agent-attachment";
 import { AgentPrompt } from "./agent-panel";
 import { AgentModelSettingsPopover } from "./agent-model-settings";
 import { Button } from "./button";
@@ -78,6 +79,7 @@ type ComposerAgent = {
     prompt: string;
     setPrompt(value: string): void;
     promptReferences: CanvasAgentPromptInputProps["references"];
+    textReferences: readonly AgentTextReference[];
     model: string;
     selectedModel: string;
     models: ReturnType<CanvasNodeContext["models"]["listModels"]>;
@@ -137,9 +139,10 @@ export function NodeAgentPanel({ ctx, inline, agent, attachments, remove, fileTy
             </Button>
         </div>
         <div className="mb-2">
-            <div data-canvas-panel-heading className="mb-1.5 pr-6 text-[11px] font-medium" style={{ color: theme.node.muted }}>参考内容{attachments.length ? ` · ${attachments.length}` : ""}</div>
+            <div data-canvas-panel-heading className="mb-1.5 pr-6 text-[11px] font-medium" style={{ color: theme.node.muted }}>参考内容{attachments.length + agent.textReferences.length ? ` · ${attachments.length + agent.textReferences.length}` : ""}</div>
             <div className="thin-scrollbar -mx-1 flex h-14 gap-2 overflow-x-auto overflow-y-hidden px-1">
                 {attachments.map((attachment, index) => <AttachmentCard key={`${attachment.id}:${index}`} attachment={attachment} images={agent.images} readAttachmentFile={agent.readAttachmentFile} signal={agent.signal} disabled={running} onRemove={() => remove(attachment)} />)}
+                {agent.textReferences.map(reference => <TextReferenceCard key={reference.id} reference={reference} />)}
                 <Button type="button" variant="ghost" className="size-12 shrink-0 rounded-xl border bg-transparent p-0" style={{ borderColor: theme.toolbar.border, color: theme.node.muted }}
                     aria-label={agent.uploading ? "上传中" : "添加附件"} title={agent.uploading ? "上传中" : "添加附件"} disabled={disabled} onClick={() => picker.current?.click()}>
                     {agent.uploading ? <LoaderCircle className="size-4 animate-spin" /> : <Plus className="size-4" />}

@@ -84,6 +84,10 @@ test("组引用自动展开文本、图片与原件，排除自身和组外节�
     const materials = getAgentReferenceNodes(upstream, nodes, targetId);
     assert.deepEqual(materials.map(node => node.id), [notes.id, image.id, drawing.id]);
     const sources = buildAgentPromptSources(upstream, nodes, targetId);
+    assert.deepEqual([...sources.keys()], [group.id, notes.id, image.id, drawing.id]);
+    assert.equal(sources.get(group.id)!.subtitle, "image、平面.dxf、notes");
+    const selected = resolveAgentPrompt(sources.get(drawing.id)!.token, sources, [], [], () => undefined);
+    assert.deepEqual(selected.attachments.map(file => file.storageKey), ["file:cad:平面.dxf"]);
     const attachments = upstreamAttachments(materials);
     const texts = sources.get(group.id)!.texts;
     const plain = resolveAgentPrompt("按资料建模", sources, attachments, texts, () => undefined);
@@ -94,4 +98,7 @@ test("组引用自动展开文本、图片与原件，排除自身和组外节�
     assert.deepEqual(mentioned.textReferences, plain.textReferences);
     assert.deepEqual(getAgentReferenceNodes([], nodes, targetId), []);
     assert.deepEqual(getAgentReferenceNodes([group], nodes.filter(node => node.id !== image.id), targetId).map(node => node.id), [notes.id, drawing.id]);
+    const after = buildAgentPromptSources([group], nodes.filter(node => node.id !== image.id), targetId);
+    assert.deepEqual([...after.keys()], [group.id, notes.id, drawing.id]);
+    assert.throws(() => resolveAgentPrompt(sources.get(image.id)!.token, after, [], [], () => image.title), /已断开或素材已移除/);
 });

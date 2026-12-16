@@ -47,7 +47,8 @@ export function buildAgentPromptSources(upstream: readonly ReadonlyCanvasNode[],
     };
     const sources = new Map<string, PromptSource>();
     const modelFiles = new Map<string, { source: PromptSource; nodeTitle: string }[]>();
-    for (const node of upstream) {
+    const candidates = new Map([...upstream, ...getAgentReferenceNodes(upstream, nodes, nodeId)].map(node => [node.id, node]));
+    for (const node of candidates.values()) {
         if (node.id === nodeId) continue;
         const group = node.type === "group";
         const children = getAgentReferenceNodes([node], nodes, nodeId);
@@ -61,7 +62,7 @@ export function buildAgentPromptSources(upstream: readonly ReadonlyCanvasNode[],
             ? attachments[0]?.name : undefined;
         const source: PromptSource = {
             id: node.id, title: modelFileName || node.title || attachments[0]?.name || node.id, token: formatConfigReference(node.id), kind,
-            subtitle: modelFileName ? "" : undefined,
+            subtitle: group ? [...new Set([...attachments.map(file => file.name), ...texts.map(item => item.title)])].join("、") : modelFileName ? "" : undefined,
             image: kind === "image" ? attachments[0] : undefined, attachments, texts,
         };
         sources.set(node.id, source);
