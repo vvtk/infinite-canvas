@@ -31,6 +31,11 @@ export function normalizeVideoScriptOptions<T extends Record<string, unknown>>(o
     return { ...options, seconds, resolution, ratio, mode, size };
 }
 
+/** 像素尺寸优先匹配脚本自己的比例，避免被宿主默认预设近似成其他比例。 */
+export function matchVideoScriptRatio(size: string | null, resolution: string, settings: VideoScriptSettings) {
+    return settings.ratios?.find((ratio) => ratio === size || videoSize(resolution, ratio) === size);
+}
+
 function allowedValue(value: unknown, choices?: string[]) {
     return choices && !choices.includes(String(value)) ? choices[0] : value;
 }

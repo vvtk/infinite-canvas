@@ -1,6 +1,6 @@
 import { generationSystemPrompt } from "@workbench/features/llmroam/system-channel";
 import { nanoid } from "nanoid";
-import { normalizeVideoScriptOptions } from "@infinite-canvas/model-runtime/video-settings";
+import { matchVideoScriptRatio, normalizeVideoScriptOptions, readVideoScriptSettings } from "@infinite-canvas/model-runtime/video-settings";
 import { modelAssetUrl, type ModelAsset, ModelExecutionError } from "@infinite-canvas/shared/model-http";
 import { modelConnectionFingerprint } from "@infinite-canvas/shared/channels";
 
@@ -57,7 +57,8 @@ export async function createVideoGenerationTask(config: AiConfig, prompt: string
     const model = config.model || config.videoModel;
     const requestConfig = resolveModelRequestConfig(config, model);
     requestConfig.systemPrompt = generationSystemPrompt(config, model, "video");
-    const ratio = inferVideoRatio(config.size);
+    const resolution = normalizeVideoResolution(config.vquality);
+    const ratio = matchVideoScriptRatio(config.size, resolution, readVideoScriptSettings(requestConfig.script)) ?? inferVideoRatio(config.size);
     const result = await models.createVideoTask({
         call: requestConfig, prompt,
         images: references.map((image) => ({ url: image.url || image.dataUrl, storageKey: image.storageKey })),
@@ -66,7 +67,7 @@ export async function createVideoGenerationTask(config: AiConfig, prompt: string
         options: normalizeVideoScriptOptions({
             seconds: clampVideoSeconds(config.videoSeconds),
             size: normalizeVideoSize(config.size, config.vquality),
-            resolution: normalizeVideoResolution(config.vquality),
+            resolution,
             ratio: ratio === "auto" ? "16:9" : ratio,
             generateAudio: boolConfig(config.videoGenerateAudio, true),
             watermark: boolConfig(config.videoWatermark, false),

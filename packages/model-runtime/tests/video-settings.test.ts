@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { executeModel } from "../src/execute.ts";
-import { normalizeVideoScriptOptions, readVideoScriptSettings } from "../src/video-settings.ts";
+import { matchVideoScriptRatio, normalizeVideoScriptOptions, readVideoScriptSettings } from "../src/video-settings.ts";
 
 const source = '// @videoSettings {"resolutions":["720p","1080p"],"ratios":["16:9","9:16"],"maxSeconds":15,"modes":["reference"]}\nasync function main(params) { return { id: JSON.stringify(params.options) }; }';
 const options = { seconds: "30", resolution: "480p", ratio: "1:1", size: "500x500", mode: "frames", generateAudio: true, watermark: false };
@@ -26,6 +26,10 @@ test("声明的可选项统一约束请求，重算尺寸并且不修改原参�
         ...options, seconds: "12", resolution: "1080p", ratio: "9:16", size: "1080x1920", mode: "reference",
     });
     assert.equal(normalizeVideoScriptOptions({ ...options, seconds: "2" }, source).seconds, "4");
+    const ratios = readVideoScriptSettings('// @videoSettings {"ratios":["16:9","2:1"]}');
+    assert.equal(matchVideoScriptRatio("1440x720", "720p", ratios), "2:1");
+    assert.equal(matchVideoScriptRatio("2:1", "720p", ratios), "2:1");
+    assert.equal(matchVideoScriptRatio("500x500", "720p", ratios), undefined);
 });
 
 test("自定义输入可显式开放，未声明时保持原选项", () => {
