@@ -22,10 +22,28 @@ app.on("will-quit", (event) => {
 async function openWorkbench(origin) {
     window = new BrowserWindow({
         title: "无限画布", width: 1280, height: 840, show: false,
+        titleBarStyle: "hidden", titleBarOverlay: { height: 36, color: "#00000000" },
         webPreferences: { preload: join(app.getAppPath(), "preload.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
     const contents = window.webContents;
     const local = (url) => URL.canParse(url) && new URL(url).origin === origin;
+    if (process.platform !== "darwin") window.removeMenu();
+    contents.ipc.on("canvas:titlebar", (event, action, value) => {
+        if (event.senderFrame !== contents.mainFrame || !local(contents.getURL())) return;
+        if (action === "theme" && process.platform !== "darwin" && typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value)) {
+            window.setTitleBarOverlay({ symbolColor: value });
+        } else if (action === "fullscreen") {
+            window.setFullScreen(!window.isFullScreen());
+        } else if (action === "close") {
+            window.close();
+        } else if (action === "edit" && ["Z", "Y", "X", "C", "V", "A"].includes(value)) {
+            // 让画布快捷键与原生文本编辑共用当前焦点和按键处理。
+            const mac = process.platform === "darwin";
+            const redo = value === "Y" && mac;
+            const modifiers = redo ? ["meta", "shift"] : [mac ? "meta" : "control"];
+            for (const type of ["keyDown", "keyUp"]) contents.sendInputEvent({ type, keyCode: redo ? "Z" : value, modifiers });
+        }
+    });
     for (const event of ["will-navigate", "will-redirect"]) {
         contents.on(event, (details) => { if (details.isMainFrame && !local(details.url)) details.preventDefault(); });
     }

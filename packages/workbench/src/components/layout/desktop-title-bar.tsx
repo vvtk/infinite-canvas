@@ -1,0 +1,91 @@
+import { ArrowLeft, ArrowRight, PanelLeft } from "lucide-react";
+import { Menubar } from "radix-ui";
+import { useLayoutEffect, useRef } from "react";
+import { useNavigate } from "react-router-dom";
+import { APP_VERSION, DOCS_URL } from "@workbench/constant/env";
+import { useCanvasProjectActions } from "@workbench/hooks/use-canvas-project-actions";
+import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
+import { useCanvasSidePanelStore } from "@workbench/stores/use-canvas-side-panel-store";
+import { useConfigStore } from "@workbench/stores/use-config-store";
+import { useThemeStore } from "@workbench/stores/use-theme-store";
+
+declare global {
+    interface Window {
+        canvasDesktop?: {
+            login(): Promise<string>;
+            titleBar(action: "theme" | "fullscreen" | "close" | "edit", value?: string): void;
+        };
+    }
+}
+
+const button = "grid size-8 @max-[280px]:size-6 shrink-0 place-items-center rounded-md hover:bg-foreground/8 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-35";
+const edits = [["撤销", "Z"], ["重做", "Y"], ["剪切", "X"], ["复制", "C"], ["粘贴", "V"], ["全选", "A"]];
+
+type Item = { label: string; run?: () => void; disabled?: boolean };
+
+export function DesktopTitleBar({ canvas, collapsed, onToggle }: { canvas: boolean; collapsed: boolean; onToggle?: () => void }) {
+    const { titleBar } = window.canvasDesktop!;
+    const { navigation } = window as Window & { navigation: { canGoBack: boolean; canGoForward: boolean } };
+    const navigate = useNavigate();
+    const theme = useThemeStore(state => state.theme);
+    const appearance = useThemeStore(state => state.appearance);
+    const panelOpen = useCanvasSidePanelStore(state => state.panelOpen);
+    const toggle = canvas ? useCanvasSidePanelStore.getState().togglePanel : onToggle;
+    const expanded = canvas ? panelOpen : !collapsed;
+    const sidebarLabel = expanded ? "收起侧栏" : "展开侧栏";
+    const { scope, createProject, creating } = useCanvasProjectActions("desktop-title-bar");
+    const previousFocus = useRef<HTMLElement | null>(null);
+    const custom = appearance && !appearance.useDefaultColors ? appearance : null;
+    useLayoutEffect(() => {
+        titleBar("theme", custom && /^#[0-9a-f]{6}$/i.test(custom.text) ? custom.text : theme === "dark" ? "#ededed" : "#25282a");
+    }, [custom, theme, titleBar]);
+
+    const menus: Record<string, Item[]> = {
+        文件: [
+            { label: "新建画布", disabled: !scope || creating, run: async () => {
+                const id = await createProject(`无限画布 ${useCanvasStore.getState().projects.length + 1}`);
+                if (id) void navigate(`/canvas/${id}`);
+            } },
+            { label: "画布库", run: () => navigate("/canvas") },
+            { label: "设置", run: () => useConfigStore.getState().openConfigDialog(false, "builtin:account") },
+            { label: "关闭窗口", run: () => titleBar("close") },
+        ],
+        编辑: edits.map(([label, key]) => ({ label, run: () => {
+            if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+            previousFocus.current?.focus({ preventScroll: true });
+            titleBar("edit", key);
+        } })),
+        视图: [
+            { label: sidebarLabel, run: toggle },
+            { label: theme === "dark" ? "切换到浅色主题" : "切换到深色主题", run: () => useThemeStore.getState().setTheme(theme === "dark" ? "light" : "dark") },
+            { label: "切换全屏", run: () => titleBar("fullscreen") },
+        ],
+        帮助: [
+            { label: "使用文档", run: () => window.open(DOCS_URL, "_blank", "noopener") },
+            { label: `当前版本 ${APP_VERSION}` },
+        ],
+    };
+
+    return <header data-canvas-shortcuts-ignore className="shrink-0 select-none text-muted-foreground [-webkit-app-region:drag]"
+        style={{ background: custom ? "var(--sidebar)" : "color-mix(in srgb, var(--background), light-dark(var(--color-sky-700), var(--foreground)) 8%)" }}>
+        <div className="@container flex items-center overflow-hidden pl-1" style={{ marginLeft: "env(titlebar-area-x, 0px)", width: "env(titlebar-area-width, 100%)", height: "max(36px, env(titlebar-area-height, 0px))" }}>
+            <div className="flex items-center gap-0.5 @max-[240px]:hidden [-webkit-app-region:no-drag] [&_svg]:size-4 [&_svg]:stroke-[1.6]">
+                <button type="button" className={button} title="后退" aria-label="后退" disabled={!navigation.canGoBack} onClick={() => navigate(-1)}><ArrowLeft /></button>
+                <button type="button" className={button} title="前进" aria-label="前进" disabled={!navigation.canGoForward} onClick={() => navigate(1)}><ArrowRight /></button>
+                <button type="button" className={button} title={sidebarLabel} aria-label={sidebarLabel} aria-expanded={expanded} disabled={!toggle} onClick={toggle}><PanelLeft /></button>
+            </div>
+            <Menubar.Root aria-label="应用菜单" className="ml-1 flex text-sm [-webkit-app-region:no-drag]" onPointerDownCapture={() => {
+                if (document.activeElement instanceof HTMLElement && !document.activeElement.closest('[role="menubar"],[role="menu"]')) previousFocus.current = document.activeElement;
+            }}>
+                {Object.entries(menus).map(([label, items]) => <Menubar.Menu key={label}>
+                    <Menubar.Trigger className="h-7 rounded-md px-3 whitespace-nowrap @max-[340px]:px-1.5 @max-[280px]:px-1 hover:bg-foreground/8 hover:text-foreground focus-visible:bg-foreground/10 focus-visible:text-foreground focus-visible:outline-none data-[state=open]:bg-foreground/10 data-[state=open]:text-foreground">{label}</Menubar.Trigger>
+                    <Menubar.Portal>
+                        <Menubar.Content align="start" sideOffset={4} data-canvas-shortcuts-ignore className="z-[1400] min-w-44 rounded-lg border bg-popover p-1 text-sm text-popover-foreground shadow-lg [-webkit-app-region:no-drag]">
+                            {items.map(item => <Menubar.Item key={item.label} disabled={item.disabled || !item.run} onSelect={item.run} className="rounded-md px-3 py-1.5 outline-none select-none data-disabled:opacity-50 data-highlighted:bg-accent data-highlighted:text-accent-foreground">{item.label}</Menubar.Item>)}
+                        </Menubar.Content>
+                    </Menubar.Portal>
+                </Menubar.Menu>)}
+            </Menubar.Root>
+        </div>
+    </header>;
+}

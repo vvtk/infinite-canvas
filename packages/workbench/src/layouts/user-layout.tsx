@@ -11,6 +11,7 @@ import { CanvasMcpBridge } from "@workbench/components/agent/canvas-mcp-bridge";
 import { AgentPanel } from "@workbench/components/agent/agent-panel";
 import { AppConfigModal } from "@workbench/components/layout/app-config-modal";
 import { AppSidebar, SidebarFrame } from "@workbench/components/layout/app-sidebar";
+import { DesktopTitleBar } from "@workbench/components/layout/desktop-title-bar";
 import { AppTopBar } from "@workbench/components/layout/app-top-bar";
 import { AppTopNav } from "@workbench/components/layout/app-top-nav";
 import { StorageNotice } from "@workbench/components/layout/storage-notice";
@@ -120,16 +121,19 @@ export default function UserLayout({ children, brand = defaultBrand, notice, hid
         </div>
     </div>;
     return <NavigationCatalogContext.Provider value={entries}>
-        <div className="flex h-dvh overflow-hidden bg-background text-foreground">
-            <div className="h-full min-w-0 flex-1 overflow-hidden">
-                {!adminNavigation && !canvas && layout && binding ? <PluginBoundary resetKey={layout} pluginId={layout.pluginId} contributionId={`${layout.point}/${layout.id}`} callbackName="Frame" fallback={standard}>
-                    <LayoutFrame entry={layout} parentSignal={binding.signal} fallback={standard} items={items} actions={actions} navigation={navigation} brand={brand}>{page}</LayoutFrame>
-                </PluginBoundary> : standard}
+        <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
+            {window.canvasDesktop?.titleBar && <DesktopTitleBar canvas={!!canvas} collapsed={sidebarCollapsed} onToggle={isDesktop && !layout ? toggleSidebar : undefined} />}
+            <div className="flex min-h-0 min-w-0 flex-1">
+                <div className="h-full min-w-0 flex-1 overflow-hidden">
+                    {!adminNavigation && !canvas && layout && binding ? <PluginBoundary resetKey={layout} pluginId={layout.pluginId} contributionId={`${layout.point}/${layout.id}`} callbackName="Frame" fallback={standard}>
+                        <LayoutFrame entry={layout} parentSignal={binding.signal} fallback={standard} items={items} actions={actions} navigation={navigation} brand={brand}>{page}</LayoutFrame>
+                    </PluginBoundary> : standard}
+                </div>
+                {createPortal(children, pageRoot)}
+                <StorageNotice>{(noticeOpen) => <AppConfigModal noticeOpen={noticeOpen} hidePrivateChannels={hidePrivateChannels} />}</StorageNotice>
+                <CanvasMcpBridge />
+                <AgentPanel />
             </div>
-            {createPortal(children, pageRoot)}
-            <StorageNotice>{(noticeOpen) => <AppConfigModal noticeOpen={noticeOpen} hidePrivateChannels={hidePrivateChannels} />}</StorageNotice>
-            <CanvasMcpBridge />
-            <AgentPanel />
         </div>
     </NavigationCatalogContext.Provider>;
 }

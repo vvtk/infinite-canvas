@@ -54,9 +54,6 @@ export function initializeAccountSession() {
     })().finally(() => { initializing = undefined; });
     return initializing;
 }
-declare global {
-    interface Window { canvasDesktop?: { login(): Promise<string> } }
-}
 
 export function loginAccount(returnTo = window.location.pathname + window.location.search) {
     if (window.canvasDesktop) {
