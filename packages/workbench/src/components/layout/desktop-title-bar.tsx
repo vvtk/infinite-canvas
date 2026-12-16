@@ -1,8 +1,11 @@
 import { ArrowLeft, ArrowRight, PanelLeft } from "lucide-react";
 import { Menubar } from "radix-ui";
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { APP_VERSION, DOCS_URL } from "@workbench/constant/env";
+import { toast } from "sonner";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@infinite-canvas/plugin-sdk/ui/dialog";
+import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
+import { APP_VERSION } from "@workbench/constant/env";
 import { useCanvasProjectActions } from "@workbench/hooks/use-canvas-project-actions";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import { useCanvasSidePanelStore } from "@workbench/stores/use-canvas-side-panel-store";
@@ -27,7 +30,7 @@ declare global {
 const button = "grid size-8 @max-[280px]:size-6 shrink-0 place-items-center rounded-md hover:bg-foreground/8 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-35";
 const edits = [["撤销", "Z"], ["重做", "Y"], ["剪切", "X"], ["复制", "C"], ["粘贴", "V"], ["全选", "A"]];
 
-type Item = { label: string; run?: () => void; disabled?: boolean };
+type Item = { label: string; run?: () => void; disabled?: boolean } | "separator";
 
 export function DesktopTitleBar({ canvas, collapsed, onToggle }: { canvas: boolean; collapsed: boolean; onToggle?: () => void }) {
     const { titleBar, tray } = window.canvasDesktop!;
@@ -40,6 +43,8 @@ export function DesktopTitleBar({ canvas, collapsed, onToggle }: { canvas: boole
     const expanded = canvas ? panelOpen : !collapsed;
     const sidebarLabel = expanded ? "收起侧栏" : "展开侧栏";
     const { scope, createProject, creating } = useCanvasProjectActions("desktop-title-bar");
+    const helpTrigger = useRef<HTMLButtonElement>(null);
+    const [aboutOpen, setAboutOpen] = useState(false);
     const previousFocus = useRef<HTMLElement | null>(null);
     const custom = appearance && !appearance.useDefaultColors ? appearance : null;
     useLayoutEffect(() => {
@@ -96,8 +101,10 @@ export function DesktopTitleBar({ canvas, collapsed, onToggle }: { canvas: boole
             { label: "切换全屏", run: () => titleBar("fullscreen") },
         ],
         帮助: [
-            { label: "使用文档", run: () => window.open(DOCS_URL, "_blank", "noopener") },
-            { label: `当前版本 ${APP_VERSION}` },
+            { label: "使用文档", run: () => toast.info("使用文档开发中", workbenchMessageOptions.info) },
+            "separator",
+            { label: "检测更新…", run: () => toast.info("桌面版更新检测尚未开放", workbenchMessageOptions.info) },
+            { label: "关于无限画布", run: () => setAboutOpen(true) },
         ],
     };
 
@@ -113,14 +120,23 @@ export function DesktopTitleBar({ canvas, collapsed, onToggle }: { canvas: boole
                 if (document.activeElement instanceof HTMLElement && !document.activeElement.closest('[role="menubar"],[role="menu"]')) previousFocus.current = document.activeElement;
             }}>
                 {Object.entries(menus).map(([label, items]) => <Menubar.Menu key={label}>
-                    <Menubar.Trigger className="h-7 rounded-md px-3 whitespace-nowrap @max-[340px]:px-1.5 @max-[280px]:px-1 hover:bg-foreground/8 hover:text-foreground focus-visible:bg-foreground/10 focus-visible:text-foreground focus-visible:outline-none data-[state=open]:bg-foreground/10 data-[state=open]:text-foreground">{label}</Menubar.Trigger>
+                    <Menubar.Trigger ref={label === "帮助" ? helpTrigger : undefined} className="h-7 rounded-md px-3 whitespace-nowrap @max-[340px]:px-1.5 @max-[280px]:px-1 hover:bg-foreground/8 hover:text-foreground focus-visible:bg-foreground/10 focus-visible:text-foreground focus-visible:outline-none data-[state=open]:bg-foreground/10 data-[state=open]:text-foreground">{label}</Menubar.Trigger>
                     <Menubar.Portal>
                         <Menubar.Content align="start" sideOffset={4} data-canvas-shortcuts-ignore className="z-[1400] min-w-44 rounded-lg border bg-popover p-1 text-sm text-popover-foreground shadow-lg [-webkit-app-region:no-drag]">
-                            {items.map(item => <Menubar.Item key={item.label} disabled={item.disabled || !item.run} onSelect={item.run} className="rounded-md px-3 py-1.5 outline-none select-none data-disabled:opacity-50 data-highlighted:bg-accent data-highlighted:text-accent-foreground">{item.label}</Menubar.Item>)}
+                            {items.map(item => item === "separator" ? <Menubar.Separator key={item} className="-mx-1 my-1 h-px bg-border" /> :
+                                <Menubar.Item key={item.label} disabled={item.disabled || !item.run} onSelect={item.run} className="rounded-md px-3 py-1.5 outline-none select-none data-disabled:opacity-50 data-highlighted:bg-accent data-highlighted:text-accent-foreground">{item.label}</Menubar.Item>)}
                         </Menubar.Content>
                     </Menubar.Portal>
                 </Menubar.Menu>)}
             </Menubar.Root>
+            <Dialog open={aboutOpen} onOpenChange={setAboutOpen}>
+                <DialogContent className="justify-items-center gap-2 py-8 sm:max-w-xs [-webkit-app-region:no-drag]"
+                    onCloseAutoFocus={event => { event.preventDefault(); helpTrigger.current?.focus(); }}>
+                    <span aria-hidden className="mb-1 size-12 bg-foreground" style={{ mask: "url(/logo.svg) center / contain no-repeat" }} />
+                    <DialogTitle>无限画布</DialogTitle>
+                    <DialogDescription>桌面版 {APP_VERSION}</DialogDescription>
+                </DialogContent>
+            </Dialog>
         </div>
     </header>;
 }
