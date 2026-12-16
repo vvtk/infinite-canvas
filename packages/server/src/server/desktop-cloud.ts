@@ -1,3 +1,5 @@
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import type { Express } from "express";
 import type { FsStorage } from "../storage/fs-storage.js";
 import { desktopChannels } from "../models/channels.js";
@@ -5,7 +7,7 @@ import { accountChannelPrefix } from "@infinite-canvas/shared/models";
 import { requestSignal } from "./request-signal.js";
 
 const site = "https://canvas.llmroam.com";
-const getPaths = /^\/api\/(?:auth\/session|account\/(?:overview|usage)|system-channel|library\/settings)$/;
+const getPaths = /^\/api\/(?:auth\/session|account\/(?:overview|usage)|system-channel|library\/(?:settings|prompt-sources|media\/[\w-]+|(?:prompts|tutorials|assets|skills)(?:\/[\w-]+)?))$/;
 const postPaths = /^\/api\/(?:auth\/(?:logout|credentials|revoke-credentials)|ai-events)$/;
 
 /** Only the Electron workbench receives the per-launch header. Never forward local request headers. */
@@ -53,6 +55,14 @@ export function mountDesktopCloud(app: Express, storage: FsStorage) {
                 method: req.method, headers: { ...headers, "Content-Type": "application/json" },
                 body: req.method === "POST" ? JSON.stringify(req.body) : undefined, redirect: "error", signal,
             });
+            if (response.ok && path.startsWith("/api/library/media/") && response.body) {
+                res.setHeader("Content-Type", response.headers.get("content-type") || "application/octet-stream");
+                res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
+                const length = response.headers.get("content-length");
+                if (length) res.setHeader("Content-Length", length);
+                await pipeline(Readable.fromWeb(response.body), res, { signal });
+                return;
+            }
             const data = await response.json();
             signal.throwIfAborted();
             if (response.status === 401 || response.ok && path === "/api/auth/session" && !data.user) expire();
@@ -73,7 +83,7 @@ export function mountDesktopCloud(app: Express, storage: FsStorage) {
             if (response.ok && path === "/api/auth/revoke-credentials") expire();
             res.status(response.status).json(data);
         } catch {
-            if (!res.destroyed) res.status(503).json({ message: "暂时无法连接云服务，本机作品已保留" });
+            if (!res.destroyed && !res.headersSent) res.status(503).json({ message: "暂时无法连接云服务，本机作品已保留" });
         }
     });
 }

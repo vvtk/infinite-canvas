@@ -1,4 +1,8 @@
 import { PluginPageView } from "@infinite-canvas/workbench/components/plugins/plugin-contributions";
+import { lazy, Suspense } from "react";
+import { LibraryBig } from "lucide-react";
+import { NavigationContext } from "@infinite-canvas/workbench/constant/navigation-tools";
+import { navigationTools } from "./navigation";
 import { useSiteLayout } from "@infinite-canvas/workbench/components/layout/use-site-layout";
 import { createBrowserRouter, Outlet } from "react-router-dom";
 
@@ -13,9 +17,14 @@ import HomePage from "@infinite-canvas/workbench/pages/home";
 import NotFound from "@infinite-canvas/workbench/pages/not-found";
 import PromptsPage from "@infinite-canvas/workbench/pages/prompts";
 
+const PublicLibrary = lazy(async () => ({ default: (await import("@infinite-canvas/workbench/pages/cloud")).CloudPublicFeature }));
+
 function LocalLayout() {
-    const { options } = useSiteLayout();
-    return <UserLayout {...options}><Outlet /></UserLayout>;
+    const { settings, options } = useSiteLayout();
+    const tools = settings?.publicLibraryNavigationVisible ? [...navigationTools, { slug: "library", label: "公共库", icon: LibraryBig }] : navigationTools;
+    return <NavigationContext.Provider value={tools}>
+        <UserLayout {...options}><Outlet /></UserLayout>
+    </NavigationContext.Provider>;
 }
 
 export const router = createBrowserRouter([
@@ -31,6 +40,9 @@ export const router = createBrowserRouter([
             { path: "/prompts", element: <PromptsPage /> },
             { path: "/canvas", element: <CanvasPage /> },
             { path: "/canvas/:id", element: <CanvasProjectPage /> },
+            ...(window.canvasDesktop ? [
+                { path: "/library/*", element: <div className="h-full overflow-auto"><Suspense fallback={<p role="status">正在打开公共库…</p>}><PublicLibrary /></Suspense></div> },
+            ] : []),
             { path: "*", element: <NotFound /> },
         ],
     },

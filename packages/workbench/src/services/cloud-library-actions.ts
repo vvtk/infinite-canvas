@@ -6,7 +6,7 @@ import { prepareTutorialWorkflow, workflowMediaUrl, type TutorialWorkflow, type 
 import { encodeGroupModel, modelOptionName, selectableModelsByCapability, useConfigStore } from "@workbench/stores/use-config-store";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import { fetchLibraryItem, type LibraryList } from "./cloud/admin";
-import { assertCloudSession, cloudRequest, type CloudWebAdapter } from "./cloud/runtime";
+import { initializeCloudWeb, assertCloudSession, cloudRequest, type CloudWebAdapter } from "./cloud/runtime";
 
 async function readTutorialMedia(file: TutorialWorkflow["media"][number], signal: AbortSignal) {
     const response = await fetch(workflowMediaUrl(file.mediaId), { credentials: "same-origin", cache: "no-store", signal });
@@ -95,4 +95,10 @@ export function cloudLibraryActions(navigate: (path: string) => void, signal: Ab
             setTimeout(() => URL.revokeObjectURL(url), 1000);
         },
     } satisfies Pick<CloudWebAdapter, "saveAsset" | "saveSkill" | "usePrompt" | "openWorkflow">;
+}
+
+export function connectCloudLibrary(adapter: CloudWebAdapter, navigate: (path: string) => void, signal: AbortSignal) {
+    const actions = cloudLibraryActions(navigate, signal, Boolean(adapter.getSession().userId));
+    const stop = initializeCloudWeb({ ...adapter, ...actions });
+    signal.addEventListener("abort", stop, { once: true });
 }

@@ -35,17 +35,12 @@ async function start() {
     await bootstrapAccount();
     if (switching) return;
     consumeChannelImport(channelImport, lifetime.signal);
-    const [{ configureCloudData }, { initializeCloudWeb }, { cloudLibraryActions }, { router }] = await Promise.all([
-        import("./cloud-data"), import("@infinite-canvas/workbench/pages/cloud"),
+    const [{ configureCloudData }, { connectCloudLibrary }, { router }] = await Promise.all([
+        import("./cloud-data"),
         import("@infinite-canvas/workbench/services/cloud-library-actions"), import("./router"),
     ]);
     if (switching) return;
-    const stopLibrary = initializeCloudWeb({
-        mode: "cloud-web",
-        ...accountCloudAdapter,
-        ...cloudLibraryActions((path) => { void router.navigate(path); }, lifetime.signal, Boolean(session.userId)),
-    });
-    lifetime.signal.addEventListener("abort", stopLibrary, { once: true });
+    connectCloudLibrary({ mode: "cloud-web", ...accountCloudAdapter }, path => { void router.navigate(path); }, lifetime.signal);
     disposeCloud = configureCloudData(accountCloudAdapter, session);
     window.addEventListener("focus", () => { if (!switching) void initializeAccountSession(); });
     await import("./bootstrap");
