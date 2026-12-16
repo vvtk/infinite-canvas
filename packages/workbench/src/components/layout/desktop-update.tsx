@@ -6,7 +6,7 @@ import { APP_VERSION } from "@workbench/constant/env";
 
 const titles = {
     downloading: "正在下载更新", verifying: "正在校验安装包…", ready: "更新已准备就绪", failed: "下载未完成",
-    idle: "检测更新", checking: "正在检测更新…", current: "已是最新版本", available: "发现新版本", error: "更新检查失败",
+    unpublished: "暂未发布桌面安装包", idle: "检测更新", checking: "正在检测更新…", current: "已是最新版本", available: "发现新版本", error: "更新检查失败",
 };
 export type UpdateState = {
     status: keyof typeof titles;
@@ -97,6 +97,7 @@ export function DesktopUpdate({ returnFocus }: { returnFocus: () => void }) {
                 {downloading && <Button variant="ghost" onClick={() => update("cancel")}>取消下载</Button>}
                 {state.packaged && (status === "available" || status === "failed") && <Button onClick={() => update("download")}><Download />{status === "failed" ? "重试下载" : "立即下载"}</Button>}
                 {status === "ready" && state.packaged && <Button onClick={() => update("install")}>{state.signed ? "立即安装" : "退出并查看安装包"}</Button>}
+                {status === "failed" && <Button variant="ghost" onClick={() => update("recheck")}>重新检测</Button>}
                 {status === "error" && <Button onClick={() => update("check")}>重新检测</Button>}
             </DialogFooter>
         </DialogContent>
