@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { agentCanvasAttachmentAccept, attachmentDraftKey, disconnectAgentAttachment, attachmentImageReferences, attachmentMimeType, buildAgentPromptSources, decodeDxfText, formatAgentTextReferences, formatAttachmentContext, getAgentReferenceNodes, getAgentUsage, markAgentAttachments, resolveAgentPrompt, retainAgentAttachmentVisibility,
+import { agentCanvasAttachmentAccept, attachmentDraftKey, removeAgentReference, attachmentImageReferences, attachmentMimeType, buildAgentPromptSources, decodeDxfText, formatAgentTextReferences, formatAttachmentContext, getAgentReferenceNodes, getAgentUsage, markAgentAttachments, resolveAgentPrompt, retainAgentAttachmentVisibility,
     historicalFileAttachments, isFileAttachment, resolveAttachment, savedAttachments, upstreamAttachments,
     type AgentAttachment, type AgentAttachmentVisibility, type AgentTextReference, type CanvasInlinePanel, type NodeAgentRun, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult, type TextAgentToolResult } from "@infinite-canvas/plugin-sdk";
 import { z } from "zod";
@@ -79,10 +79,10 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
     const settings = ctx.models.getTextAgentSettings?.({ model: selectedModel });
     const storedContext = history.active?.context;
     const upstream = useMemo(() => ctx.getUpstream(), [ctx, snapshot.nodes, snapshot.connections]);
-    const referenceNodes = useMemo(() => getAgentReferenceNodes(upstream, snapshot.nodes, ctx.node.id), [upstream, snapshot.nodes, ctx.node.id]);
+    const referenceNodes = useMemo(() => getAgentReferenceNodes(upstream, snapshot.nodes, ctx.node.id, snapshot.connections), [upstream, snapshot.nodes, snapshot.connections, ctx.node.id]);
     const textReferences = referenceNodes.flatMap(node => node.type === "text" && node.metadata?.content
         ? [{ id: node.id, title: node.title, text: node.metadata.content }] : []);
-    const promptSources = useMemo(() => buildAgentPromptSources(upstream, snapshot.nodes, ctx.node.id), [upstream, snapshot.nodes, ctx.node.id]);
+    const promptSources = useMemo(() => buildAgentPromptSources(upstream, snapshot.nodes, ctx.node.id, snapshot.connections), [upstream, snapshot.nodes, snapshot.connections, ctx.node.id]);
     const defaultReferences = useMemo(() => {
         const model = savedModel(ctx.getNode(ctx.node.id) ?? undefined);
         const connectedAttachments = upstreamAttachments(referenceNodes);
@@ -450,7 +450,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
             if (running.current) return;
             setReferenceError("");
             if (ref.source === "upstream" && ref.nodeId) {
-                void disconnectAgentAttachment(ctx, ref.nodeId).catch(error => { if (!signal.aborted) setReferenceError(errorText(error)); });
+                void removeAgentReference(ctx, ref.nodeId).catch(error => { if (!signal.aborted) setReferenceError(errorText(error)); });
             } else if (ref.source === "upload") {
                 setUploads(list => list.filter(item => item.id !== ref.id));
             } else if (ref.source === "current") {

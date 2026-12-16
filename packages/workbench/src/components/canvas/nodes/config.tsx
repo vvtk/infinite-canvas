@@ -1,7 +1,7 @@
 import { useSystemChannelStore } from "@workbench/features/llmroam/system-channel";
 import { useSyncExternalStore } from "react";
 import { Image as ImageIcon, MessageSquare, Music2, Pin, PinOff, Play, Settings2, Square, Video } from "lucide-react";
-import type { CanvasNodeContentProps, CanvasNodePanelProps } from "@infinite-canvas/plugin-sdk";
+import { removeAgentReference, type CanvasNodeContentProps, type CanvasNodePanelProps } from "@infinite-canvas/plugin-sdk";
 import { nodeGenerate, nodeStop } from "@infinite-canvas/plugin-sdk/builtin";
 import { type CanvasGenerationMode, type CanvasNodeMetadata } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { formatConfigReference } from "@infinite-canvas/shared/canvas/config-references";
@@ -118,9 +118,9 @@ export function ConfigComposer({ ctx, onClose }: CanvasNodePanelProps) {
                 {pinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
             </button>
         </div>
-        <CanvasNodeReferenceBar nodeId={node.id} scope={ctx.scope} nodes={snapshot.nodes} connectedNodes={ctx.getUpstream()}
+        <CanvasNodeReferenceBar nodeId={node.id} scope={ctx.scope} nodes={snapshot.nodes} connections={snapshot.connections} connectedNodes={ctx.getUpstream()}
             onStartSelection={nodeId => { void hostActions.nodeSelectReferences({ nodeId }, ctx.scope.signal).catch(report); }}
-            onDisconnect={(fromNodeId, toNodeId) => { void ctx.transact([{ type: "delete_connections", ids: ctx.getConnections().filter(edge => edge.fromNodeId === fromNodeId && edge.toNodeId === toNodeId).map(edge => edge.id) }]).catch(report); }} />
+            onRemove={sourceNodeId => { void removeAgentReference(ctx, sourceNodeId).catch(report); }} />
         <CanvasPromptChipInput value={prompt} references={references} onChange={composerContent => update({ composerContent })}
             ariaLabel="组装提示词内容" placeholder="输入提示词，按 @ 引用连接的图片、文本或组"
             className="thin-scrollbar min-h-28 max-h-72 w-full overscroll-contain rounded-xl px-3 py-2 text-sm leading-5" />

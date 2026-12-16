@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { disconnectAgentAttachment, savedAttachments, upstreamAttachments } from "../src/agent-attachments";
+import { removeAgentReference, savedAttachments, upstreamAttachments } from "../src/agent-attachments";
+import { getAgentReferenceNodes, buildAgentPromptSources, resolveAgentPrompt } from "../src/agent-prompt-references";
+import { applyOps } from "@infinite-canvas/shared/canvas/ops/apply";
+import { canvasGraphSchema } from "@infinite-canvas/shared/canvas/schema/canvas";
 import type { CanvasNodeContext, ReadonlyCanvasNode } from "../src/types";
 
 for (const type of ["cadcraft:drawing", "sketchup-viewer:model"]) {
@@ -28,7 +31,7 @@ for (const type of ["cadcraft:drawing", "sketchup-viewer:model"]) {
             },
         };
         let completed = false;
-        const removal = disconnectAgentAttachment(ctx, file.id).then(() => { completed = true; });
+        const removal = removeAgentReference(ctx, file.id).then(() => { completed = true; });
         await Promise.resolve();
         assert.equal(completed, false);
         assert.equal(edges.length, 3);
@@ -47,28 +50,44 @@ test("附件断线失败向调用方保留原始错误，不伪报成功", async
     const ctx = { node: { id: "target" }, getNode: () => null, getConnections: () => edges,
         async transact() { throw failure; },
     } as unknown as Pick<CanvasNodeContext, "node" | "getNode" | "getConnections" | "transact">;
-    await assert.rejects(disconnectAgentAttachment(ctx, "source"), error => error === failure);
+    await assert.rejects(removeAgentReference(ctx, "source"), error => error === failure);
     assert.equal(edges.length, 1);
 });
 
-test("移除组内附件断开当前目标的组引用和重复直连，保留组与成员", async () => {
-    const group = { id: "group", type: "group" } as ReadonlyCanvasNode;
-    const image = { id: "image", type: "image", metadata: { groupId: group.id } } as ReadonlyCanvasNode;
-    const nodes = [group, image];
-    const edges = [
+test("排除组内一项保留组连线与其他成员，草稿、整组 @、持久化与其他目标使用同一规则", async () => {
+    const node = (id: string, type: string, metadata = {}) => ({ id, type, title: id, position: { x: 0, y: 0 }, width: 400, height: 282, metadata });
+    const group = node("group", "group");
+    const image = node("image", "image", { groupId: group.id, storageKey: "image:removed" });
+    const kept = node("kept", "image", { groupId: group.id, storageKey: "image:kept" });
+    const target = node("target", "cadcraft:drawing");
+    const other = node("other", "sketchup-viewer:model");
+    const before = { nodes: [group, image, kept, target, other], connections: [
         { id: "group-input", fromNodeId: group.id, toNodeId: "target" },
         { id: "direct-input", fromNodeId: image.id, toNodeId: "target" },
         { id: "other-target", fromNodeId: group.id, toNodeId: "other" },
-    ];
-    await disconnectAgentAttachment({
-        node: { id: "target" } as ReadonlyCanvasNode,
-        getNode: id => nodes.find(node => node.id === id) ?? null,
-        getConnections: () => edges,
+    ] };
+    let graph = before;
+    await removeAgentReference({
+        node: target,
+        getNode: id => graph.nodes.find(node => node.id === id) ?? null,
+        getConnections: () => graph.connections,
         async transact(ops) {
-            assert.deepEqual(ops, [{ type: "delete_connections", ids: ["group-input", "direct-input"] }]);
+            graph = applyOps(graph, ops);
             return {} as Awaited<ReturnType<CanvasNodeContext["transact"]>>;
         },
     }, image.id);
-    assert.equal(nodes.length, 2);
-    assert.equal(image.metadata?.groupId, group.id);
+    const saved = canvasGraphSchema.parse(JSON.parse(JSON.stringify(graph)));
+    assert.equal(saved.connections.length, 2);
+    assert.deepEqual(saved.connections.find(edge => edge.id === "group-input")?.excludedNodeIds, [image.id]);
+    assert.deepEqual(saved.nodes, before.nodes);
+    const materials = getAgentReferenceNodes([group], saved.nodes, target.id, saved.connections);
+    assert.deepEqual(materials.map(node => node.id), [kept.id]);
+    const sources = buildAgentPromptSources([group], saved.nodes, target.id, saved.connections);
+    assert.equal(sources.has(image.id), false);
+    const draft = resolveAgentPrompt(sources.get(group.id)!.token, sources, upstreamAttachments(materials), [], () => undefined);
+    assert.deepEqual(draft.attachments.map(file => file.storageKey), ["image:kept"]);
+    assert.deepEqual(getAgentReferenceNodes([group], saved.nodes, other.id, saved.connections).map(node => node.id), [image.id, kept.id]);
+    assert.deepEqual(getAgentReferenceNodes([group], before.nodes, target.id, before.connections).map(node => node.id), [image.id, kept.id]);
+    const restored = applyOps(saved, [{ type: "connect_nodes", connection: { id: "restore", fromNodeId: image.id, toNodeId: target.id } }]);
+    assert.deepEqual(getAgentReferenceNodes([group, image], restored.nodes, target.id, restored.connections).map(node => node.id), [kept.id, image.id]);
 });

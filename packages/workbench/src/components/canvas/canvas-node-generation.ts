@@ -4,10 +4,11 @@ import { imageReferenceLabel } from "@workbench/lib/image-reference-prompt";
 import type { ReferenceImage } from "@workbench/types/image";
 import type { ReferenceAudio, ReferenceVideo } from "@workbench/types/media";
 import { CanvasNodeType } from "@infinite-canvas/shared/canvas/schema/canvas";
+import { getCanvasReferenceNodes } from "@infinite-canvas/shared/canvas/reference-nodes";
 import { parseComposerTokens } from "@infinite-canvas/shared/canvas/config-references";
 import type { ReadonlyCanvasNode, ReadonlyCanvasConnection } from "@infinite-canvas/plugin-sdk";
 import type { ScopeBinding } from "@infinite-canvas/plugin-sdk/runtime";
-import { getGenerationResourceNodes, getGroupResourceNodes } from "@workbench/lib/canvas/canvas-resource-references";
+import { getGenerationResourceNodes } from "@workbench/lib/canvas/canvas-resource-references";
 import { readNodeResource } from "@workbench/lib/canvas/node-registry";
 
 export type NodeGenerationContext = {
@@ -127,7 +128,7 @@ function buildComposerGenerationContext(inputs: NodeGenerationInput[], tokens: R
 export function buildNodeGenerationInputs(nodeId: string, nodes: readonly ReadonlyCanvasNode[], connections: readonly ReadonlyCanvasConnection[], mode: "render" | "execute" = "render", binding?: ScopeBinding): NodeGenerationInput[] {
     return getGenerationResourceNodes(nodeId, nodes, connections, mode, binding).flatMap((node): NodeGenerationInput[] => {
         if (node.type === CanvasNodeType.Group) {
-            const children = getGroupResourceNodes(node.id, nodes, mode, binding).flatMap((child) => readNodeGenerationResource(child, mode, binding));
+            const children = getCanvasReferenceNodes([node], nodes, nodeId, connections).flatMap((child) => readNodeGenerationResource(child, mode, binding));
             return children.length ? [{ nodeId: node.id, type: "group", title: node.title, children }] : [];
         }
         return readNodeGenerationResource(node, mode, binding);

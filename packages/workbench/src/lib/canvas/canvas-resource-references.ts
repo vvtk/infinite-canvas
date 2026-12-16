@@ -3,6 +3,7 @@ import { imageReferenceLabel } from "@workbench/lib/image-reference-prompt";
 import { readNodeResource } from "@workbench/lib/canvas/node-registry";
 import { previewUrlFor } from "@workbench/services/image-storage";
 import { CanvasNodeType } from "@infinite-canvas/shared/canvas/schema/canvas";
+import { getCanvasReferenceNodes } from "@infinite-canvas/shared/canvas/reference-nodes";
 import type { ReadonlyCanvasNode, ReadonlyCanvasConnection } from "@infinite-canvas/plugin-sdk";
 import type { ScopeBinding } from "@infinite-canvas/plugin-sdk/runtime";
 
@@ -36,7 +37,7 @@ export function buildNodeMentionReferences(node: ReadonlyCanvasNode, nodes: read
 }
 
 export function getMentionResourceNodes<T extends ReadonlyCanvasNode>(nodeId: string, nodes: readonly T[], connections: readonly ReadonlyCanvasConnection[], binding?: ScopeBinding) {
-    const ownInputs = expandGroupResourceNodes(getGenerationResourceNodes(nodeId, nodes, connections, "render", binding), nodes, binding);
+    const ownInputs = getCanvasReferenceNodes(getGenerationResourceNodes(nodeId, nodes, connections, "render", binding), nodes, nodeId, connections).filter(node => isResourceNode(node, "render", binding));
     if (ownInputs.length) return ownInputs;
     const node = nodes.find((item) => item.id === nodeId);
     return node && isResourceNode(node, "render", binding) ? [node] : [];
@@ -55,11 +56,6 @@ function hasGroupResources(node: ReadonlyCanvasNode, nodes: readonly ReadonlyCan
 
 export function isCanvasReferenceNode(node: ReadonlyCanvasNode, nodes: readonly ReadonlyCanvasNode[], mode: "render" | "execute" = "render", binding?: ScopeBinding) {
     return isResourceNode(node, mode, binding) || hasGroupResources(node, nodes, mode, binding);
-}
-
-function expandGroupResourceNodes<T extends ReadonlyCanvasNode>(inputNodes: T[], nodes: readonly T[], binding?: ScopeBinding) {
-    const resources = inputNodes.flatMap((node) => (node.type === CanvasNodeType.Group ? getGroupResourceNodes(node.id, nodes, "render", binding) : [node]));
-    return [...new Map(resources.map((node) => [node.id, node])).values()];
 }
 
 export function getGroupResourceNodes<T extends ReadonlyCanvasNode>(groupId: string, nodes: readonly T[], mode: "render" | "execute" = "render", binding?: ScopeBinding) {

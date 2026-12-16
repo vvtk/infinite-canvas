@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { agentCanvasAttachmentAccept, attachmentImageReferences, disconnectAgentAttachment, buildAgentPromptSources, formatAgentTextReferences, formatAttachmentContext, resolveAgentPrompt, getAgentReferenceNodes, getAgentUsage, historicalFileAttachments, savedAttachments, upstreamAttachments, type AgentAttachment, type AgentTextReference, type CanvasInlinePanel, type NodeAgentRun, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult } from "@infinite-canvas/plugin-sdk";
+import { agentCanvasAttachmentAccept, attachmentImageReferences, removeAgentReference, buildAgentPromptSources, formatAgentTextReferences, formatAttachmentContext, resolveAgentPrompt, getAgentReferenceNodes, getAgentUsage, historicalFileAttachments, savedAttachments, upstreamAttachments, type AgentAttachment, type AgentTextReference, type CanvasInlinePanel, type NodeAgentRun, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult } from "@infinite-canvas/plugin-sdk";
 import { network as networkCapability } from "@infinite-canvas/plugin-sdk/builtin";
 import { errorText } from "../editor/protocol";
 import { savedCad } from "../nodes/drawing";
@@ -46,10 +46,10 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     }
     const snapshot = useSyncExternalStore(ctx.subscribe, ctx.getSnapshot);
     const upstream = useMemo(() => ctx.getUpstream(), [ctx, snapshot.nodes, snapshot.connections]);
-    const referenceNodes = useMemo(() => getAgentReferenceNodes(upstream, snapshot.nodes, nodeId), [upstream, snapshot.nodes, nodeId]);
+    const referenceNodes = useMemo(() => getAgentReferenceNodes(upstream, snapshot.nodes, nodeId, snapshot.connections), [upstream, snapshot.nodes, snapshot.connections, nodeId]);
     const defaults = useMemo(() => upstreamAttachments(referenceNodes), [referenceNodes]);
     const attachments = [...defaults, ...uploads];
-    const promptSources = useMemo(() => buildAgentPromptSources(upstream, snapshot.nodes, nodeId), [upstream, snapshot.nodes, nodeId]);
+    const promptSources = useMemo(() => buildAgentPromptSources(upstream, snapshot.nodes, nodeId, snapshot.connections), [upstream, snapshot.nodes, snapshot.connections, nodeId]);
     const textReferences = referenceNodes.flatMap(node => node.type === "text" && node.metadata?.content
         ? [{ id: node.id, title: node.title, text: node.metadata.content }]
         : []);
@@ -327,7 +327,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             if (running.current) return;
             setReferenceError("");
             if (attachment.source === "upstream" && attachment.nodeId) {
-                void disconnectAgentAttachment(ctx, attachment.nodeId).catch(error => { if (!signal.aborted) setReferenceError(errorText(error)); });
+                void removeAgentReference(ctx, attachment.nodeId).catch(error => { if (!signal.aborted) setReferenceError(errorText(error)); });
             } else if (attachment.source === "upload") {
                 setUploads(list => list.filter(item => item.id !== attachment.id));
             }

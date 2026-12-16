@@ -9,7 +9,7 @@ import { PluginScope } from "@infinite-canvas/plugin-sdk/scope";
 import * as points from "@infinite-canvas/plugin-sdk/builtin";
 import { defineCapability, defineExtensionPoint, contribute, type ScopeBinding } from "@infinite-canvas/plugin-sdk/runtime";
 import { z } from "zod";
-import { buildAgentPromptSources, defineCommand, disconnectAgentAttachment, resolveAgentPrompt, savedAttachments, upstreamAttachments, type CanvasNodeContext, type CanvasPluginHost, type PluginMenuItem, type PluginMenuTarget, type ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
+import { buildAgentPromptSources, defineCommand, removeAgentReference, resolveAgentPrompt, savedAttachments, upstreamAttachments, type CanvasNodeContext, type CanvasPluginHost, type PluginMenuItem, type PluginMenuTarget, type ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
 import type { CanvasDocument, CanvasNodeData } from "@infinite-canvas/shared/canvas/schema/canvas";
 import type { NodeInfoRecord } from "../src/pages/canvas/hooks/use-node-info";
 import type { OpenNodePanel } from "../src/pages/canvas/hooks/use-plugin-host";
@@ -139,7 +139,7 @@ test("Agent 移除附件只断开当前入边，历史保留原件且撤销恢�
     const sources = buildAgentPromptSources(upstream(), [file, cad, other], cad.id);
     const token = sources.get(file.id)!.token;
     const sent = JSON.stringify({ attachments: resolveAgentPrompt(token, sources, upstreamAttachments(upstream()), [], () => file.title).attachments });
-    await disconnectAgentAttachment(ctx, file.id);
+    await removeAgentReference(ctx, file.id);
     assert.deepEqual(ctx.getConnections().map(edge => edge.id), ["edge-other"]);
     assert.deepEqual(session.getSnapshot().nodes.map(node => node.id), [file.id, cad.id, other.id]);
     assert.deepEqual(upstreamAttachments(upstream()), []);
@@ -148,6 +148,28 @@ test("Agent 移除附件只断开当前入边，历史保留原件且撤销恢�
     session.undo({ kind: "ui" });
     assert.equal(upstreamAttachments(upstream()).length, 2);
     assert.deepEqual(ctx.getConnections().map(edge => edge.id), ["edge-cad", "edge-other"]);
+});
+
+test("Agent 排除组内素材作为一次事务保存，撤销恢复组引用与重复直连", async (t) => {
+    const { hostContext } = await import("../src/lib/canvas/host-actions");
+    const group = { id: "group", type: "group", title: "组", width: 400, height: 600, position: { x: 0, y: 0 } };
+    const image = { ...group, id: "image", type: "image", metadata: { groupId: group.id, storageKey: "image:source" } };
+    const kept = { ...image, id: "kept" };
+    const target = { ...group, id: "target", type: "cadcraft:drawing" };
+    const session = canvasFixture("group-reference-exclusion", [group, image, kept, target]);
+    setPluginCanvas(session);
+    t.after(async () => { setPluginCanvas(null); await session.close(); });
+    const canvas = hostContext(session).canvas!;
+    const ctx = { node: target, getNode: (id: string) => session.getSnapshot().nodes.find(node => node.id === id) ?? null,
+        getConnections: canvas.getConnections, transact: canvas.transact };
+    await ctx.transact([group, image].map(node => ({ type: "connect_nodes", connection: { id: `edge-${node.id}`, fromNodeId: node.id, toNodeId: target.id } })));
+    await removeAgentReference(ctx, image.id);
+    assert.deepEqual(ctx.getConnections().map(edge => [edge.id, edge.excludedNodeIds]), [["edge-group", [image.id]]]);
+    assert.deepEqual(session.getSnapshot().nodes.map(node => node.id), [group.id, image.id, kept.id, target.id]);
+    session.undo({ kind: "ui" });
+    assert.deepEqual(ctx.getConnections().map(edge => [edge.id, edge.excludedNodeIds]), [["edge-group", undefined], ["edge-image", undefined]]);
+    session.redo({ kind: "ui" });
+    assert.deepEqual(ctx.getConnections().map(edge => [edge.id, edge.excludedNodeIds]), [["edge-group", [image.id]]]);
 });
 
 // Node 不加载 blob 模块，测试把同一份浏览器入口映射为 data 模块。
@@ -1166,6 +1188,7 @@ test("媒体资源采用正式贡献并精确选择槽位，提供者退出或�
     assert.equal(points.nodeResourceSchema.safeParse({ kind: "image", attachment: { ...attachment, storageKey: "" } }).success, false);
     const calls: string[] = [];
     const resource = { resolve: (node: ReadonlyCanvasNode, slotId?: string) => {
+        if (node.type === "group") return null;
         assert.ok(Object.isFrozen(node));
         assert.ok(Object.isFrozen(node.metadata!.images![0]));
         calls.push(`${node.id}:${slotId ?? "main"}`);
@@ -1193,6 +1216,20 @@ test("媒体资源采用正式贡献并精确选择槽位，提供者退出或�
     assert.deepEqual(generation.referenceImages, [{ id: node.id, name: "图片.png", type: "image/png", dataUrl: "https://media.example/contribution.png", storageKey: undefined }]);
     assert.deepEqual(generation.referenceVideos, []);
     assert.deepEqual(generation.referenceAudios, []);
+    const { registerNodeDefinitions } = await import("../src/lib/canvas/node-registry");
+    const releaseGroup = registerNodeDefinitions([{ type: "group", title: "组", icon: null, defaultSize: { width: 400, height: 282 } }]);
+    t.after(releaseGroup);
+    const group = { ...node, id: "group", type: "group", metadata: {} };
+    const kept = { ...node, id: "kept", metadata: { ...node.metadata, groupId: group.id } };
+    const excluded = { ...kept, id: "excluded" };
+    const groupedNodes = [group, kept, excluded];
+    const groupedEdges = [{ id: "group-input", fromNodeId: group.id, toNodeId: "config", excludedNodeIds: [excluded.id] }];
+    for (const prompt of ["效果图", "@[node:group]"]) {
+        const grouped = buildNodeGenerationContext("config", groupedNodes, groupedEdges, prompt, binding);
+        assert.deepEqual(grouped.referenceImages.map(image => image.id), [kept.id]);
+    }
+    const { buildNodeMentionReferences } = await import("../src/lib/canvas/canvas-resource-references");
+    assert.deepEqual(buildNodeMentionReferences({ ...node, id: "config" }, groupedNodes, groupedEdges, binding).map(reference => reference.nodeId), [kept.id]);
     const callsBeforeRelease = calls.length;
     release();
     assert.equal(previousSignal!.aborted, true);

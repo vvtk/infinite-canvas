@@ -79,7 +79,8 @@ import { bindHostActions, hostActions } from "@workbench/lib/canvas/host-actions
 import { registerCanvasClipboard } from "@workbench/lib/canvas/clipboard";
 import { registerCanvasClear } from "@workbench/lib/canvas/canvas-clear";
 import { registerCanvasViewCommands } from "@workbench/lib/canvas/canvas-view-commands";
-import { getGroupResourceNodes, getNodeMediaResource, isCanvasReferenceNode } from "@workbench/lib/canvas/canvas-resource-references";
+import { getNodeMediaResource, isCanvasReferenceNode } from "@workbench/lib/canvas/canvas-resource-references";
+import { getCanvasReferenceNodes } from "@infinite-canvas/shared/canvas/reference-nodes";
 import { canvasNeighbors } from "@workbench/lib/canvas/graph-index";
 import { videoReferenceLimitMessage } from "@workbench/lib/canvas/video-reference-limit";
 import { canGroupSelectedNodes, canUngroupSelectedNodes, findContainingGroupId, findGroupDropTarget, snapNodesIntoGroup } from "@infinite-canvas/shared/canvas/ops/groups";
@@ -602,14 +603,8 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
 
     const referenceConnectedNodeIds = useMemo(() => {
         if (!referencePickerNodeId) return null;
-        const connected = new Set([referencePickerNodeId]);
-        for (const node of canvasNeighbors({ nodes, connections }, referencePickerNodeId, "upstream", "connection")) {
-            connected.add(node.id);
-            if (node.type === CanvasNodeType.Group) {
-                for (const child of getGroupResourceNodes(node.id, nodes)) connected.add(child.id);
-            }
-        }
-        return connected;
+        const upstream = canvasNeighbors({ nodes, connections }, referencePickerNodeId, "upstream", "connection");
+        return new Set([referencePickerNodeId, ...upstream.map(node => node.id), ...getCanvasReferenceNodes(upstream, nodes, referencePickerNodeId, connections).map(node => node.id)]);
     }, [nodes, connections, referencePickerNodeId]);
     useAgentBridge({
         session,

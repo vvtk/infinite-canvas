@@ -1,16 +1,18 @@
-import type { CanvasNodeContext, PluginContext, ReadonlyCanvasNode, RunTextAgentInput } from "./types";
+import type { CanvasDocumentOp, CanvasNodeContext, PluginContext, ReadonlyCanvasNode, RunTextAgentInput } from "./types";
 
 export const agentCanvasAttachmentAccept = "image/*,video/*,audio/*,.dxf,.skp,.glb";
 
-export async function disconnectAgentAttachment(ctx: Pick<CanvasNodeContext, "node" | "getNode" | "getConnections" | "transact">, sourceNodeId: string) {
+export async function removeAgentReference(ctx: Pick<CanvasNodeContext, "node" | "getNode" | "getConnections" | "transact">, sourceNodeId: string) {
     const targetNodeId = ctx.node.id;
     if (sourceNodeId === targetNodeId) return;
     const groupId = ctx.getNode(sourceNodeId)?.metadata?.groupId;
     const group = groupId && ctx.getNode(groupId)?.type === "group" ? groupId : undefined;
-    const ids = ctx.getConnections()
-        .filter(edge => (edge.fromNodeId === sourceNodeId || edge.fromNodeId === group) && edge.toNodeId === targetNodeId)
-        .map(edge => edge.id);
-    if (ids.length) await ctx.transact([{ type: "delete_connections", ids }]);
+    const edges = ctx.getConnections().filter(edge => (edge.fromNodeId === sourceNodeId || edge.fromNodeId === group) && edge.toNodeId === targetNodeId);
+    const ops: CanvasDocumentOp[] = [{ type: "delete_connections", ids: edges.map(edge => edge.id) }];
+    for (const edge of edges) {
+        if (edge.fromNodeId === group) ops.push({ type: "connect_nodes", connection: { ...edge, excludedNodeIds: [...new Set([...(edge.excludedNodeIds ?? []), sourceNodeId])] } });
+    }
+    if (edges.length) await ctx.transact(ops);
 }
 
 export type AgentAttachment = {

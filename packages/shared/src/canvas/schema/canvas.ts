@@ -148,7 +148,7 @@ export const canvasNodeSchema = z.object({
     width: z.number().finite().positive(), height: z.number().finite().positive(), metadata: nodeMetadataSchema.optional(),
 });
 export type CanvasNodeData = z.infer<typeof canvasNodeSchema>;
-export const connectionSchema = z.object({ id: z.string(), fromNodeId: z.string(), toNodeId: z.string(), uploadedReference: z.boolean().optional() });
+export const connectionSchema = z.object({ id: z.string(), fromNodeId: z.string(), toNodeId: z.string(), uploadedReference: z.boolean().optional(), excludedNodeIds: z.array(z.string()).optional() });
 export type CanvasConnection = z.infer<typeof connectionSchema>;
 export const canvasGraphSchema = z.object({ nodes: z.array(canvasNodeSchema), connections: z.array(connectionSchema) });
 export type CanvasGraph = z.infer<typeof canvasGraphSchema>;

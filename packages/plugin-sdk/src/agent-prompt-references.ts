@@ -1,6 +1,9 @@
 import { formatConfigReference, parseComposerTokens } from "@infinite-canvas/shared/canvas/config-references";
 import { attachmentDraftKey, upstreamAttachments, type AgentAttachment } from "./agent-attachments";
-import type { ReadonlyCanvasNode } from "./types";
+import { getCanvasReferenceNodes as getAgentReferenceNodes } from "@infinite-canvas/shared/canvas/reference-nodes";
+import type { ReadonlyCanvasConnection, ReadonlyCanvasNode } from "./types";
+
+export { getAgentReferenceNodes };
 
 export type AgentTextReference = { id: string; title: string; text: string };
 export type AgentPromptReference = {
@@ -32,13 +35,7 @@ export function retainAgentAttachmentVisibility(state: AgentAttachmentVisibility
     return next.size === state.size ? state : next;
 }
 
-export function getAgentReferenceNodes(upstream: readonly ReadonlyCanvasNode[], nodes: readonly ReadonlyCanvasNode[], nodeId: string) {
-    const materials = upstream.flatMap(node => node.type === "group"
-        ? nodes.filter(child => child.metadata?.groupId === node.id) : [node]);
-    return [...new Map(materials.filter(node => node.id !== nodeId).map(node => [node.id, node])).values()];
-}
-
-export function buildAgentPromptSources(upstream: readonly ReadonlyCanvasNode[], nodes: readonly ReadonlyCanvasNode[], nodeId: string, visibility?: AgentAttachmentVisibility) {
+export function buildAgentPromptSources(upstream: readonly ReadonlyCanvasNode[], nodes: readonly ReadonlyCanvasNode[], nodeId: string, connections: readonly ReadonlyCanvasConnection[] = [], visibility?: AgentAttachmentVisibility) {
     const read = (node: ReadonlyCanvasNode) => {
         const attachments = upstreamAttachments([node]).filter(file => visibility?.get(attachmentDraftKey(file)) !== "removed");
         const content = node.type === "text" ? node.metadata?.content : undefined;
@@ -47,11 +44,11 @@ export function buildAgentPromptSources(upstream: readonly ReadonlyCanvasNode[],
     };
     const sources = new Map<string, PromptSource>();
     const modelFiles = new Map<string, { source: PromptSource; nodeTitle: string }[]>();
-    const candidates = new Map([...upstream, ...getAgentReferenceNodes(upstream, nodes, nodeId)].map(node => [node.id, node]));
+    const candidates = new Map([...upstream, ...getAgentReferenceNodes(upstream, nodes, nodeId, connections)].map(node => [node.id, node]));
     for (const node of candidates.values()) {
         if (node.id === nodeId) continue;
         const group = node.type === "group";
-        const children = getAgentReferenceNodes([node], nodes, nodeId);
+        const children = getAgentReferenceNodes([node], nodes, nodeId, connections);
         const materials = children.map(read);
         const attachments = materials.flatMap(material => material.attachments);
         const texts = materials.flatMap(material => material.texts);

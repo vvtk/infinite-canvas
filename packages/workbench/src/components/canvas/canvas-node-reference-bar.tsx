@@ -9,30 +9,29 @@ import { hostActions } from "@workbench/lib/canvas/host-actions";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { MediaPlayer } from "@workbench/components/media-player";
 import { readNodeResource, useNodeRegistryVersion } from "@workbench/lib/canvas/node-registry";
-import { getGroupResourceNodes } from "@workbench/lib/canvas/canvas-resource-references";
+import { getCanvasReferenceNodes } from "@infinite-canvas/shared/canvas/reference-nodes";
 import { getImagePreviewRevision, loadImagePreview, previewUrlFor, subscribeImagePreviews } from "@workbench/services/image-storage";
 import { readMediaBlob } from "@workbench/services/file-storage";
 import { useCanvasPreferencesStore } from "@workbench/stores/use-canvas-preferences-store";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
-import { CanvasNodeType } from "@infinite-canvas/shared/canvas/schema/canvas";
-import type { ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
+import type { ReadonlyCanvasConnection, ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
 import { nodePreviewImage } from "@infinite-canvas/plugin-sdk/builtin";
 import { PluginError, getPluginErrorMessage } from "@infinite-canvas/shared/plugins";
 import { executeCommand } from "@workbench/lib/plugins/commands";
 import type { ScopeBinding } from "@infinite-canvas/plugin-sdk/runtime";
 
-export function CanvasNodeReferenceBar({ nodeId, scope, nodes, connectedNodes, onDisconnect, onStartSelection }: { nodeId: string; scope: ScopeBinding; nodes: readonly ReadonlyCanvasNode[]; connectedNodes: readonly ReadonlyCanvasNode[]; onDisconnect?: (fromNodeId: string, toNodeId: string) => void; onStartSelection?: (nodeId: string) => void }) {
+export function CanvasNodeReferenceBar({ nodeId, scope, nodes, connections, connectedNodes, onRemove, onStartSelection }: { nodeId: string; scope: ScopeBinding; nodes: readonly ReadonlyCanvasNode[]; connections: readonly ReadonlyCanvasConnection[]; connectedNodes: readonly ReadonlyCanvasNode[]; onRemove: (nodeId: string) => void; onStartSelection?: (nodeId: string) => void }) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     useNodeRegistryVersion((state) => state.version);
     const showCanvasReferencePicker = useCanvasPreferencesStore(state => state.showCanvasReferencePicker);
     const [uploading, setUploading] = useState(false);
     const uploadInput = useRef<HTMLInputElement>(null);
-    const references = connectedNodes.flatMap((sourceNode) => (sourceNode.type === CanvasNodeType.Group ? getGroupResourceNodes(sourceNode.id, nodes, "render", scope) : [sourceNode]).map((node) => ({ node, sourceNodeId: sourceNode.id })));
+    const references = getCanvasReferenceNodes(connectedNodes, nodes, nodeId, connections).filter(node => readNodeResource(node, "render", scope));
     return (
         <div className="mb-2">
             <div data-canvas-panel-heading className="mb-1.5 pr-6 text-[11px] font-medium" style={{ color: theme.node.muted }}>参考内容{references.length ? ` · ${references.length}` : ""}</div>
             <div className="thin-scrollbar flex min-h-12 gap-2 overflow-x-auto pb-1">
-                {references.map(({ node, sourceNodeId }) => <ReferenceItem key={`${sourceNodeId}:${node.id}`} node={node} scope={scope} onRemove={() => onDisconnect?.(sourceNodeId, nodeId)} />)}
+                {references.map(node => <ReferenceItem key={node.id} node={node} scope={scope} onRemove={() => onRemove(node.id)} />)}
                 <button type="button" className="grid size-12 shrink-0 place-items-center rounded-xl border bg-transparent transition hover:opacity-70" style={{ borderColor: theme.toolbar.border, color: theme.node.muted }} disabled={uploading} aria-label={uploading ? "上传中" : "上传参考"} title={uploading ? "上传中" : "上传参考"} onClick={() => uploadInput.current?.click()}><Plus className="size-4" /></button>
                 <input ref={uploadInput} type="file" multiple accept="image/*,video/*,audio/*" className="hidden" onChange={(event) => {
                     const files = Array.from(event.target.files || []);
@@ -88,7 +87,7 @@ function ReferenceItem({ node, scope, onRemove }: { node: ReadonlyCanvasNode; sc
                 <span className="grid size-full place-items-center overflow-hidden rounded-[inherit]">
                     {thumbnail && thumbnail !== failed ? <img src={thumbnail} alt="" onError={() => setFailed(thumbnail)} className="size-full object-cover" /> : <Icon className="size-4 opacity-65" />}
                 </span>
-                <button type="button" className="absolute right-0 top-0 grid size-5 place-items-center rounded-full border opacity-0 shadow-sm transition-opacity group-hover:opacity-100 focus-visible:opacity-100" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border }} aria-label="断开参考连接" title="断开参考连接" onMouseDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onRemove(); }}><X className="size-3" /></button>
+                <button type="button" className="absolute right-0 top-0 grid size-5 place-items-center rounded-full border opacity-0 shadow-sm transition-opacity group-hover:opacity-100 focus-visible:opacity-100" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border }} aria-label={`排除参考素材：${node.title}`} title="排除这项参考素材" onMouseDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onRemove(); }}><X className="size-3" /></button>
                 {attachment && <button type="button" className="absolute bottom-0 right-0 grid size-5 place-items-center rounded-md border hover:opacity-80 disabled:opacity-50" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border }} aria-label="下载原始模型" title={`下载原始模型 · ${attachment.name}`} disabled={downloading} onMouseDown={event => event.stopPropagation()} onClick={event => {
                     event.stopPropagation();
                     void downloadAttachment();
