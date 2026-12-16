@@ -1,0 +1,48 @@
+import { createHash, verify } from 'node:crypto';
+import { createReadStream, readFileSync } from 'node:fs';
+import semver from 'semver';
+
+export const repo = 'vvtk/llmroam_canvas_release';
+export const official = 'https://canvas.llmroam.com/desktop-updates';
+export const sources = {
+    Gitee: `https://gitee.com/${repo}/raw/master`,
+    GitHub: `https://raw.githubusercontent.com/${repo}/main`,
+    官方服务器: official,
+};
+export const platforms = ['win32-x64', 'darwin-arm64', 'darwin-x64'];
+export const filename = (version, platform) => `InfiniteCanvas-${version}-${platform}.${platform === 'win32-x64' ? 'exe' : 'dmg'}`;
+export function mirrors(version, platform) {
+    const path = `${version}/${filename(version, platform)}`;
+    return {
+        Gitee: `https://gitee.com/${repo}/releases/download/${path}`,
+        GitHub: `https://github.com/${repo}/releases/download/${path}`,
+        官方服务器: `${official}/${path}`,
+    };
+}
+const publicKey = readFileSync(new URL('./public.pem', import.meta.url));
+export function validate({ signature, ...data }) {
+    if (!verify(null, Buffer.from(JSON.stringify(data)), publicKey, Buffer.from(signature, 'base64'))) throw Error('更新清单签名无效');
+    const { version, publishedAt, changelog } = data;
+    if (!semver.valid(version) || version !== `v${semver.valid(version)}` || semver.prerelease(version) || !Number.isFinite(Date.parse(publishedAt)) ||
+        !Array.isArray(changelog) || !changelog.every(item => typeof item.type === 'string' && typeof item.content === 'string')) throw Error('版本信息无效');
+    for (const platform of platforms) {
+        const file = data.platforms[platform];
+        const expected = mirrors(version, platform);
+        if (!file || !Number.isSafeInteger(file.size) || file.size <= 0 || !/^[a-f0-9]{64}$/.test(file.sha256) || typeof file.signed !== 'boolean' ||
+            ![Object.values(expected), Object.values(expected).slice(1)].some(list => JSON.stringify(file.mirrors) === JSON.stringify(list))) throw Error(`${platform} 安装包信息无效`);
+    }
+    return data;
+}
+export async function digest(stream) {
+    const hash = createHash('sha256');
+    let size = 0;
+    for await (const chunk of stream) {
+        hash.update(chunk);
+        size += chunk.length;
+    }
+    return { size, sha256: hash.digest('hex') };
+}
+export async function matches(path, file) {
+    const actual = await digest(createReadStream(path));
+    return actual.size === file.size && actual.sha256 === file.sha256;
+}

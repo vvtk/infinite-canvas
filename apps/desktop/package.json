@@ -1,6 +1,6 @@
 {
   "name": "@infinite-canvas/desktop",
-  "version": "0.6.0",
+  "version": "1.0.40",
   "private": true,
   "productName": "无限画布",
   "type": "module",
@@ -13,6 +13,7 @@
     "@basketikun/infinite-canvas": "workspace:*",
     "@electron/packager": "20.3.0",
     "electron": "45.2.1",
-    "pnpm": "12.6.0"
+    "pnpm": "12.6.0",
+    "semver": "^7.8.5"
   }
 }
