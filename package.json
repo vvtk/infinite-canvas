@@ -17,6 +17,8 @@
     "release:desktop": "node apps/desktop/release/index.mjs",
     "release:desktop:check": "node apps/desktop/release/index.mjs check",
     "release:desktop:resume": "node apps/desktop/release/index.mjs resume",
+    "release:desktop:r2:setup": "powershell.exe -NoProfile -File scripts/desktop/configure-r2.ps1",
+    "release:desktop:r2": "node apps/desktop/release/index.mjs r2",
     "release:desktop:verify": "node apps/desktop/release/index.mjs verify",
     "release:desktop:rollback": "node apps/desktop/release/index.mjs rollback",
     "dev:desktop": "pnpm --filter @infinite-canvas/desktop dev",

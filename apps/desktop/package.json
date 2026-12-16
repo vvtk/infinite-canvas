@@ -13,6 +13,7 @@
     "@basketikun/infinite-canvas": "workspace:*",
     "@electron-internal/extract-zip": "1.0.8",
     "@electron/packager": "20.3.0",
+    "aws4fetch": "^1.0.20",
     "electron": "45.2.1",
     "electron-builder": "^26.18.0",
     "pnpm": "12.6.0",

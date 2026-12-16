@@ -29,6 +29,10 @@ Windows 右下角的系统托盘中，单击无限画布图标可唤起工作台
 
 Git 凭据管理器提供 vvtk 的 GitHub 和 Gitee 凭据，API 也可分别读取 `GITHUB_TOKEN` 和 `GITEE_TOKEN`。SSH 别名 `canvas` 对应官方站点。服务器在站点 server 中包含 `server/desktop-updates.conf`，静态目录为 `/opt/1panel/www/sites/canvas.llmroam.com/index/desktop-updates`，`health.txt` 内容为 `desktop-updates` 加换行。发行脚本保留已上传的同名安装包并核验摘要。
 
+可选的 Cloudflare R2 发行桶为 `llmroamcanvasrelease`。绑定公开下载用的自定义域名，并创建仅限此桶的对象读写密钥。在 Windows 本机运行 `pnpm release:desktop:r2:setup`，输入 HTTPS 域名、Access Key ID 和 Secret Access Key。配置通过当前用户的 DPAPI 加密保存在 `%LOCALAPPDATA%/InfiniteCanvasRelease/r2.dpapi`，不进入安装包。
+
+`pnpm release:desktop:r2` 按 `apps/desktop/dist/latest.json` 的签名和摘要补传本地安装包，只输出验证后的下载地址，不改历史清单。配置后正常发行会先核对 R2 权限，上传到版本目录并检查 CDN 匿名下载、SHA-256 和 Range 206。失败时停止发布，可修复后续发。新客户端优先使用签名字段 `cdn`，原 `mirrors` 保留给 v1.0.41 和故障切换。未配置或仅设置 `r2.dev` 开发域名时，正式发行沿用原线路。开发域名仅用于补传验收，不能证明 CDN 缓存生效。
+
 更新清单的发布密钥由 Windows DPAPI 绑定当前用户，保存在 `%LOCALAPPDATA%/InfiniteCanvasRelease/signing.dpapi`。妥善保护该用户和密钥，已有客户端依赖原公钥。Windows 可设置 `WIN_CSC_LINK`、`WIN_CSC_KEY_PASSWORD` 或 `WIN_CERT_SHA1`。Mac 签名使用源码仓库 Actions secrets 中的 `MAC_CSC_LINK`、`MAC_CSC_KEY_PASSWORD`、`APPLE_ID`、`APPLE_APP_SPECIFIC_PASSWORD` 和 `APPLE_TEAM_ID`。没有配置系统证书的包需手动打开。
 
 失败后保留 `apps/desktop/dist/release.json` 和安装包，使用 `pnpm release:desktop:resume` 继续。`pnpm release:desktop:verify` 匿名读取三处清单并完整下载各线路安装包核对摘要，会产生下载流量。`pnpm release:desktop:rollback v主版本.次版本.补丁号` 恢复旧清单，已安装的新版仍需发布更高版本修复。

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const publicFile = new URL('../../apps/desktop/update/public.pem', import.meta.url);
-function protect(action, bytes) {
+export function protect(action, bytes) {
     const command = `Add-Type -AssemblyName System.Security
     $bytes = [Convert]::FromBase64String([Console]::In.ReadToEnd())
     [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::${action}($bytes, $null, 'CurrentUser'))`;

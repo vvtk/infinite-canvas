@@ -8,6 +8,7 @@ import extract from '@electron-internal/extract-zip';
 import semver from 'semver';
 import { loadSigner } from '../../../scripts/desktop/sign.mjs';
 import { filename, platforms, matches, sources, validate } from '../update/manifest.mjs';
+import { backfillR2, connectR2 } from './r2.mjs';
 import { api, git, source, preflight, publishAsset, publishText, verifyAssets, verifyOnline } from './sources.mjs';
 
 const [command = 'publish', target] = process.argv.slice(2);
@@ -85,7 +86,7 @@ async function macBuild(state) {
         await extract(archive, { dir: output });
     }
 }
-async function artifacts(state) {
+async function artifacts(state, uploadR2) {
     const tag = state.version;
     if (!/^v\d+\.\d+\.\d+$/.test(tag) || !/^[0-9a-f]{40}$/.test(state.commit)) throw Error('本地发行记录无效');
     if (!git('tag', '--list', tag)) git('tag', tag, state.commit);
@@ -109,6 +110,7 @@ async function artifacts(state) {
         const info = json(`${file}.json`);
         const { size, sha256, signed } = info;
         const mirrors = [];
+        const cdn = uploadR2 && await uploadR2(tag, p, file, info);
         for (const site of Object.keys(sources)) {
             try { mirrors.push(await publishAsset(site, state, file, info)); }
             catch (e) {
@@ -116,13 +118,15 @@ async function artifacts(state) {
                 console.warn(`${p} Gitee 不可用，使用备用线路`, e.message);
             }
         }
-        files[p] = { size, sha256, signed, mirrors };
+        files[p] = { size, sha256, signed, mirrors, cdn };
     }
     return files;
 }
 async function main() {
     if (command === 'verify') return verifyOnline();
+    if (command === 'r2') return backfillR2(output);
     if (!['check', 'publish', 'resume', 'rollback'].includes(command) || process.platform !== 'win32' || process.arch !== 'x64') throw Error('请在 Windows x64 使用桌面发行命令');
+    const uploadR2 = command === 'rollback' ? undefined : await connectR2();
     const sign = loadSigner();
     await preflight();
     clean();
@@ -141,7 +145,7 @@ async function main() {
     const state = command === 'resume' ? json(record) : prepare();
     if (state.completed) return verifyOnline();
     if (!state.manifest) {
-        const files = await artifacts(state);
+        const files = await artifacts(state, uploadR2);
         state.manifest = sign({ version: state.version, publishedAt: new Date().toISOString(), changelog: state.changelog, platforms: files });
         save(state);
     } else await verifyAssets(state.manifest);
