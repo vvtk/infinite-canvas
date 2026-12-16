@@ -157,6 +157,7 @@ function NodePanel({ node, definition, record, host, theme, onImageSettingsOpenC
     const Panel = definition.Panel;
     if (Panel && definition.panelPresentation === "fullscreen") return <Dialog.Root open>
         <Dialog.Portal><Dialog.Content aria-describedby={undefined} data-canvas-shortcuts-ignore data-canvas-no-zoom className="fixed inset-0 z-50 bg-background text-foreground outline-none"
+            style={{ top: "var(--workbench-titlebar-height, 0px)" }}
             onOpenAutoFocus={() => { opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; }}
             onCloseAutoFocus={event => { event.preventDefault(); if (opener.current?.isConnected) opener.current.focus({ preventScroll: true }); }}
             onPointerDown={event => event.stopPropagation()} onPointerUp={event => event.stopPropagation()} onMouseDown={event => event.stopPropagation()}

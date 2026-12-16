@@ -45,7 +45,7 @@ export function InlineNodeEditor({ node, record, visible, host, theme, activate,
     return createPortal(<dialog ref={setContainer} role="dialog" inert={!visible} aria-hidden={!visible || undefined} aria-label={record.definition.title}
         data-canvas-shortcuts-ignore data-canvas-no-zoom
         className="fixed inset-0 m-0 block h-dvh max-h-none w-full max-w-none overflow-hidden border-0 bg-background p-0 text-foreground outline-none"
-        style={{ display: "block", opacity: visible ? 1 : 0, pointerEvents: visible ? undefined : "none", zIndex: visible ? undefined : -1 }}
+        style={{ top: "var(--workbench-titlebar-height, 0px)", height: "calc(100dvh - var(--workbench-titlebar-height, 0px))", display: "block", opacity: visible ? 1 : 0, pointerEvents: visible ? undefined : "none", zIndex: visible ? undefined : -1 }}
         onCancel={event => { event.preventDefault(); event.stopPropagation(); minimize(); }}
         onPointerDown={event => event.stopPropagation()} onPointerUp={event => event.stopPropagation()} onMouseDown={event => event.stopPropagation()}
         onClick={event => event.stopPropagation()} onWheel={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>

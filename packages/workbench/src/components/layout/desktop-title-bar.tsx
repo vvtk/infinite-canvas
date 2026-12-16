@@ -52,6 +52,10 @@ export function DesktopTitleBar({ canvas, collapsed, onToggle }: { canvas: boole
     const previousFocus = useRef<HTMLElement | null>(null);
     const custom = appearance && !appearance.useDefaultColors ? appearance : null;
     useLayoutEffect(() => {
+        document.documentElement.style.setProperty("--workbench-titlebar-height", "max(36px, env(titlebar-area-height, 0px))");
+        return () => { document.documentElement.style.removeProperty("--workbench-titlebar-height"); };
+    }, []);
+    useLayoutEffect(() => {
         titleBar("theme", custom && /^#[0-9a-f]{6}$/i.test(custom.text) ? custom.text : theme === "dark" ? "#ededed" : "#25282a");
     }, [custom, theme, titleBar]);
 
@@ -114,7 +118,7 @@ export function DesktopTitleBar({ canvas, collapsed, onToggle }: { canvas: boole
 
     return <header data-canvas-shortcuts-ignore className="shrink-0 select-none text-muted-foreground [-webkit-app-region:drag]"
         style={{ background: custom ? "var(--sidebar)" : "color-mix(in srgb, var(--background), light-dark(var(--color-sky-700), var(--foreground)) 8%)" }}>
-        <div className="@container flex items-center overflow-hidden pl-1" style={{ marginLeft: "env(titlebar-area-x, 0px)", width: "env(titlebar-area-width, 100%)", height: "max(36px, env(titlebar-area-height, 0px))" }}>
+        <div className="@container flex items-center overflow-hidden pl-1" style={{ marginLeft: "env(titlebar-area-x, 0px)", width: "env(titlebar-area-width, 100%)", height: "var(--workbench-titlebar-height)" }}>
             <div className="flex items-center gap-0.5 @max-[240px]:hidden [-webkit-app-region:no-drag] [&_svg]:size-4 [&_svg]:stroke-[1.6]">
                 <button type="button" className={button} title="后退" aria-label="后退" disabled={!navigation.canGoBack} onClick={() => navigate(-1)}><ArrowLeft /></button>
                 <button type="button" className={button} title="前进" aria-label="前进" disabled={!navigation.canGoForward} onClick={() => navigate(1)}><ArrowRight /></button>
