@@ -1,6 +1,6 @@
 # 云 Web 功能交接
 
-只在 `apps/web` 确认运行于云 Web 后调用 `initializeCloudWeb`（`@infinite-canvas/workbench/services/cloud/runtime`）。不要在 CLI/Desktop 或普通离线 Web 初始化。父任务负责路由与服务器，不需要本分支改动共享入口。
+云 Web 和 Electron 桌面版通过 `connectCloudLibrary` 注册账号与公共库能力，分别传入 `cloud-web` 和 `desktop`。管理接口仅允许云 Web 使用。独立 CLI 不初始化云服务。
 
 账号 agent 的真实 `useAccountStore` 通过以下契约接入：
 
@@ -56,7 +56,7 @@ const dispose = initializeCloudWeb({
 <Route path="/library/*" element={<CloudPublicFeature />} />
 ```
 
-示例中的 account/data/canvas 是由对应任务提供的真实对象，不能照抄成假对象或假成功回执。结构化账号 adapter 只需 request/getSession/subscribe 三项；mode 由主入口固定为 cloud-web，桥接都是可选项。如果对象方法依赖 this，主入口应绑定方法或使用箭头包装。
+示例中的 account/data/canvas 是由对应任务提供的真实对象，不能照抄成假对象或假成功回执。结构化账号 adapter 只需 request/getSession/subscribe 三项；mode 由各入口指定，桥接都是可选项。如果对象方法依赖 this，主入口应绑定方法或使用箭头包装。
 
 管理子路由：`users`、`compute-logs`、`ai-logs`、`prompts`、`tutorials`、`skills`、`assets`、`sources`、`settings`、`storage`、`system-channel`、`system-channel-models`；索引跳转 users。公共子路由：`prompts`、`tutorials`、`skills`、`assets`；索引跳转 prompts。
 

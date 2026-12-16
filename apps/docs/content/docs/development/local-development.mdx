@@ -20,15 +20,15 @@ pnpm dev --data-dir ~/Canvas --open
 pnpm dev:desktop --data-dir ~/Canvas
 ```
 
-Electron 在独立窗口打开 CLI 的本地界面。请先退出占用同一工作区的 CLI；关闭桌面版后可再用 CLI 打开。两端都支持 `--data-dir` 和 `--port`。构建当前系统的桌面应用使用 `pnpm build:desktop`，输出目录为 `apps/desktop/dist/`。
+Electron 使用本地工作台和本地服务，固定连接 `https://canvas.llmroam.com`。独立 CLI 不启动云账号服务。请先退出占用同一工作区的 CLI；关闭桌面版后可再用 CLI 打开。两端都支持 `--data-dir` 和 `--port`。构建当前系统的桌面应用使用 `pnpm build:desktop`，输出目录为 `apps/desktop/dist/`。
 
-## 纯 Web 开发
+## Web 开发
 
 ```bash
 pnpm dev:web
 ```
 
-纯 Web 默认访问 `http://localhost:3000`，业务数据、渠道与凭据保存在当前浏览器。AI 请求由浏览器发送，不支持外部 Agent 连接。
+Web 默认访问 `http://localhost:3000`，将 `/api` 转发到 `http://127.0.0.1:3001`。账号和云同步需要启动云 API。模型请求由浏览器发送，不支持外部 Agent 连接。
 
 ## 插件预览与安装验收
 

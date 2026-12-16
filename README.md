@@ -128,15 +128,15 @@
 
 ## 快速开始
 
-项目提供两种运行方式：
+项目提供三种运行方式。
 
-- **CLI 本地版（推荐）**：功能完整，作品和渠道凭据保存在本机目录，支持插件命令行管理，并可通过 MCP 让 Codex、Claude Code 等 AI 助手操作画布。
-- **纯 Web 版**：纯静态站点，数据保存在浏览器，不支持外部 AI 助手连接，适合部署静态站点或做二次开发。
-- **桌面版**：用 Electron 窗口打开 CLI 本地版，功能与 CLI 相同，适合自行构建后分发。项目不提供桌面版安装包，需要自己构建。
+- **CLI 本地版（推荐）**：作品和渠道凭据保存在本机目录，支持插件命令行管理，并可通过 MCP 让 Codex、Claude Code 等 AI 助手操作画布。
+- **云 Web 版**：通过浏览器使用账号、系统模型、公共库和作品同步，管理后台也在 Web 端提供。
+- **桌面版**：保留本地工作区、插件和 MCP，接入官方云站点的账号、系统模型、公共库与手动作品同步。项目不提供桌面版安装包，需要自己构建。
 
 ### 本地启动
 
-> CLI 本地版仅适用于个人在本机使用，请不要部署到服务器或开放给他人访问。本地版没有登录保护，开放后任何能访问的人都可以查看作品、使用你的模型密钥，并在这台电脑上运行代码。需要多人访问请二次开发或者部署纯 Web 版。
+> CLI 本地版仅适用于个人在本机使用，请不要部署到服务器或开放给他人访问。本地版没有登录保护，开放后任何能访问的人都可以查看作品、使用你的模型密钥，并在这台电脑上运行代码。需要多人访问请部署云 Web 版。
 
 需要 Node.js 22 或更高版本：
 
@@ -155,7 +155,7 @@ pnpm install --frozen-lockfile
 pnpm dev --open
 ```
 
-默认启动 CLI 本地工作台，支持源码热更新，无需先构建。桌面版使用 `pnpm dev:desktop`，与 CLI 共用工作区和插件；纯 Web 使用 `pnpm dev:web`。CLI 选项与数据目录见 [本地开发文档](apps/docs/content/docs/development/local-development.mdx)。
+默认启动 CLI 本地工作台，支持源码热更新，无需先构建。桌面版使用 `pnpm dev:desktop`，与 CLI 共用工作区和插件。Web 使用 `pnpm dev:web`，默认将 `/api` 转发到本机 3001 端口。CLI 选项与数据目录见 [本地开发文档](apps/docs/content/docs/development/local-development.mdx)。
 
 ### 构建桌面版
 
@@ -166,7 +166,7 @@ pnpm build:desktop
 
 会为当前系统和架构打包应用到 `apps/desktop/dist/`，与 CLI 共用 `~/.infinite-canvas/workspace` 工作区。签名、安装程序和自动更新需要自行处理，详见 [桌面版说明](apps/desktop/README.md)。
 
-### Docker 运行（纯 Web 版）
+### Docker 运行（Web 版）
 
 ```bash
 git clone git@github.com:basketikun/infinite-canvas.git
@@ -174,7 +174,7 @@ cd infinite-canvas
 docker compose up -d
 ```
 
-运行后默认端口3000，可访问 `http://localhost:3000`。
+运行后默认访问 `http://localhost:3000`。登录和云同步需要同源云 API，详见 [云 Web 部署](apps/docs/content/docs/overview/docker.mdx)。
 
 首次打开后进入右上角配置，填入自己的 OpenAI 兼容 `Base URL` 和 `API Key`。
 

@@ -1,6 +1,6 @@
 # 账号模块接入
 
-由 Web 入口显式接线，组件挂载不承担启动副作用。
+云 Web 和 Electron 桌面版在工作台入口初始化账号。桌面版复用本机工作区，在账号切换时更换公共库与云同步上下文。独立 CLI 不启动账号服务。
 
 1. 初始化 StorageAdapter、ChannelAdapter 和其他工作台依赖。
 2. 等待 `loadChannelConfig()` 完成，避免账号渠道被稍后的本地加载覆盖。
@@ -13,11 +13,11 @@
 
 `ui.tsx` 提供 `AccountActions` 和 `AccountSystemChannel`，`account-settings.tsx` 提供设置弹窗的个人中心。旧 `/account` 链接打开设置弹窗的「个人中心」。管理员入口使用 `/admin`，权限以会话返回的 `isAdmin` / `role` 为依据；后端仍需执行鉴权。
 
-个人中心通过 `/api/account/overview` 读取账号资料与钱包余额。`/api/account/usage` 按登录账号汇总 Canvas AI 调用日志，跳过视频状态轮询，Token 仅汇总日志中有数值的记录。
+个人中心通过 `/api/account/overview` 读取账号资料与钱包余额。`/api/account/usage` 按登录账号汇总 Canvas AI 调用日志，跳过视频状态轮询，Token 仅汇总日志中有数值的记录。桌面版只上报当前账号的系统渠道调用，私人渠道调用不写入云端用量记录。
 
-系统渠道读取 `/api/system-channel`，模型凭据通过 `/api/auth/credentials` 取得，按现有分组渠道 adapter 保存；私人渠道沿用相同 adapter 和现有渠道编辑器。启动、刷新系统配置、模型列表变化和切回账号渠道时自动应用可表示的默认值与个人覆盖。自动应用只处理空选择或账号渠道选择，保留私人渠道选择和其对应参数。用户明确点击「使用系统渠道」才切换全部能力的模型。后端模型列表中的旧脚本源码不作为 v1 调用脚本执行。
+系统渠道读取 `/api/system-channel`，Web 通过 `/api/auth/credentials` 获取模型凭据并按分组渠道 adapter 保存。桌面版由本地服务请求并在会话期间持有凭据，页面仅接收服务地址和配置状态；私人渠道沿用相同 adapter 和现有渠道编辑器。启动、刷新系统配置、模型列表变化和切回账号渠道时自动应用可表示的默认值与个人覆盖。自动应用只处理空选择或账号渠道选择，保留私人渠道选择和其对应参数。用户明确点击「使用系统渠道」才切换全部能力的模型。后端模型列表中的旧脚本源码不作为 v1 调用脚本执行。
 
-待集成验收：真实 OAuth 登录/退出、401、同账号重新授权、管理员权限变化、撤销凭据与渠道加载并发、浏览器与 HTTP 渠道 adapter。当前任务没有修改路由、启动入口、package exports、根文档和服务端；服务端账号 API 必须由主任务提供。
+桌面授权、账号切换和真实模型的验收范围见 `apps/docs/content/docs/progress/pending-test.mdx`。
 
 账号个人覆盖通过独立 localforage 数据库 `infinite-canvas-v1:account-preferences` / `system_overrides` 保存，键为 `v1:<userId>`，不随会话 epoch、退出、授权轮换或业务数据命名空间变化。仅持久化下述字段的字符串，选择存模型名而非密钥/分组对象；不包含 URL、渠道凭据、用户资料、token 或云同步元数据。读取和保存均串行等待回执；加载失败时不写入默认空记录。切换账号会清空内存偏好并读取对应账号记录；退出保留已保存的非敏感偏好。
 
