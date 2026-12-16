@@ -540,7 +540,7 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
             let resultAccepted = false;
             let pendingImageIds: string[] = [];
             try {
-                if (!effectivePrompt && (mode === "audio" || mode === "text" && !generationContext.referenceImages.length)) throw new PluginError("PLUGIN_OPERATION_FAILED");
+                if (!effectivePrompt && (mode === "audio" || mode === "text" && !generationContext.referenceImages.length && !generationContext.referenceVideos.length)) throw new PluginError("PLUGIN_OPERATION_FAILED");
                 if (mode === "image") {
                     const count = getGenerationCount(generationConfig.count);
                     const sourceReference = sourceResource?.kind === "image" && (sourceResource.storageKey || sourceResource.url)

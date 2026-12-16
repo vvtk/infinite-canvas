@@ -94,7 +94,12 @@ export async function executeModel(storage: FsStorage, request: LocalModelReques
         images: request.images?.map(sourceUrl), videos: request.videos?.map(sourceUrl), audios: request.audios?.map(sourceUrl),
         messages: await Promise.all((request.messages || []).map(async (message) => ({
             role: message.role,
-            content: typeof message.content === "string" ? message.content : await Promise.all(message.content.map(async (part) => part.type === "text" ? part : { type: "image_url", image_url: { url: "collection" in part.image_url ? await toDataUrl(sourceUrl(part.image_url)) : sourceUrl(part.image_url) } })),
+            content: typeof message.content === "string" ? message.content : await Promise.all(message.content.map(async (part) => {
+                if (part.type === "text") return part;
+                const media = part.type === "image_url" ? part.image_url : part.video_url;
+                const url = "collection" in media ? await toDataUrl(sourceUrl(media)) : sourceUrl(media);
+                return part.type === "image_url" ? { type: part.type, image_url: { url } } : { type: part.type, video_url: { url }, mimeType: part.mimeType };
+            })),
         }))),
     });
     const generation = { ...run, call: request.call, prompt: request.prompt, options: request.options, inputs };

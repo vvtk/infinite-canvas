@@ -54,7 +54,7 @@ export type ModelCall = ModelExecutionConfig & { groupId: string; scriptId: stri
 
 export type AiTextMessage = {
     role: "system" | "user" | "assistant";
-    content: string | Array<{ type: "text"; text: string } | { type: "image_url"; image_url: ModelMediaInput }>;
+    content: string | Array<{ type: "text"; text: string } | { type: "image_url"; image_url: ModelMediaInput } | { type: "video_url"; video_url: ModelMediaInput; mimeType?: string }>;
 };
 
 /**

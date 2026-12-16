@@ -43,6 +43,9 @@ const input = await Promise.all(
                               if (part.type === "text") {
                                   return part;
                               }
+                              if (part.type === "video_url") {
+                                  throw new Error("SCRIPT_TEXT_VIDEO_UNSUPPORTED");
+                              }
                               const url = part.image_url.url;
                               if (url.startsWith("https:") || url.startsWith("http:")) {
                                   return {

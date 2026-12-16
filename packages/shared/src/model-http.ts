@@ -45,6 +45,7 @@ export const modelErrorMessages = {
     SCRIPT_ENTRY_REQUIRED: "脚本需要定义 main(params)，请使用初始模板补齐。",
     SCRIPT_NOT_IMPLEMENTED: "脚本尚未填写调用内容，请先编辑完成后重试。",
     SCRIPT_TEXT_INCOMPLETE: "文本尚未生成完整，请缩短内容要求后重试。",
+    SCRIPT_TEXT_VIDEO_UNSUPPORTED: "此文本调用方式不支持视频输入，请更换支持视频理解的模型和调用方式。",
 } as const;
 export type ModelErrorCode = keyof typeof modelErrorMessages;
 
@@ -75,7 +76,7 @@ export const localModelRequestSchema = z.object({
     images: z.array(sourceSchema).optional(),
     videos: z.array(sourceSchema).optional(),
     audios: z.array(sourceSchema).optional(),
-    messages: z.array(z.object({ role: z.enum(["system", "user", "assistant"]), content: z.union([z.string(), z.array(z.union([z.object({ type: z.literal("text"), text: z.string() }), z.object({ type: z.literal("image_url"), image_url: sourceSchema })]))]) })).optional(),
+    messages: z.array(z.object({ role: z.enum(["system", "user", "assistant"]), content: z.union([z.string(), z.array(z.union([z.object({ type: z.literal("text"), text: z.string() }), z.object({ type: z.literal("image_url"), image_url: sourceSchema }), z.object({ type: z.literal("video_url"), video_url: sourceSchema, mimeType: z.string().optional() })]))]) })).optional(),
     options: z.record(z.unknown()).optional(),
 }).strict();
 export type LocalModelRequest = z.infer<typeof localModelRequestSchema>;

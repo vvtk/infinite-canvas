@@ -61,11 +61,25 @@ export function createBrowserModels(): ModelAdapter {
             }) }, createBrowserScriptHost(options?.signal));
         },
         async generateText({ call, messages }, { signal, onEvent, onUsage }) {
-            return executeModel({ ...browserRun(call, { signal }), action: "text", onUsage, onDelta: (text) => onEvent({ type: "text", text }), inputs: async (signal) => {
-                const images = await readReferences(messages.flatMap((message) => typeof message.content === "string" ? [] : message.content.flatMap((part) => part.type === "image_url" ? [{ media: part.image_url, kind: "image" as const }] : [])), signal);
-                let index = 0;
-                return { messages: messages.map((message) => typeof message.content === "string" ? message : { ...message, content: message.content.map((part) => part.type === "image_url" ? { ...part, image_url: { url: images[index++] } } : part) }) };
-            } }, createBrowserScriptHost(signal));
+            const temporaryUrls = new Map<string, Blob>();
+            try {
+                return await executeModel({ ...browserRun(call, { signal }), action: "text", onUsage, onDelta: (text) => onEvent({ type: "text", text }), inputs: async (signal) => {
+                    const references: ModelReference[] = messages.flatMap((message) => typeof message.content === "string" ? [] : message.content.flatMap((part): ModelReference[] => {
+                        if (part.type === "image_url") return [{ media: part.image_url, kind: "image" }];
+                        if (part.type === "video_url") return [{ media: part.video_url, kind: "media", temporaryUrls }];
+                        return [];
+                    }));
+                    const sources = await readReferences(references, signal);
+                    let index = 0;
+                    return { messages: messages.map((message) => typeof message.content === "string" ? message : { ...message, content: message.content.map((part) => {
+                        if (part.type === "image_url") return { ...part, image_url: { url: sources[index++] } };
+                        if (part.type === "video_url") return { ...part, video_url: { url: sources[index++] } };
+                        return part;
+                    }) }) };
+                } }, createBrowserScriptHost(signal));
+            } finally {
+                for (const url of temporaryUrls.keys()) URL.revokeObjectURL(url);
+            }
         },
         async generateAudio({ call, ...request }, options) {
             return executeModel({ ...browserRun(call, options), ...request, action: "audio" }, createBrowserScriptHost(options?.signal));

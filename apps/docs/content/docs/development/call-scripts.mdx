@@ -143,7 +143,7 @@ async function main(params) {
 | `speed` | 语速 |
 | `instructions` | 朗读风格要求 |
 
-**text** 没有 `options`，使用 `messages`、`systemPrompt`、`reasoningEffort`。`messages` 中每条为 `{ role, content }`，`content` 是字符串，或由 `{ type: "text", text }` 与 `{ type: "image_url", image_url: { url } }` 组成的数组。
+**text** 没有 `options`，使用 `messages`、`systemPrompt`、`reasoningEffort`。`messages` 中每条为 `{ role, content }`，`content` 是字符串，或由 `{ type: "text", text }`、`{ type: "image_url", image_url: { url } }` 与 `{ type: "video_url", video_url: { url }, mimeType }` 组成的数组。画布连线的视频以原件传入，脚本按协议转换，不支持时应明确报错。Responses 视频输入先通过 Files 上传，再使用 `input_video_reference` 和 `video_read`，渠道与模型需要支持这些能力；生成结束后尝试删除本次上传的临时文件。Chat Completions 使用 `video_url`，Gemini 使用 `inlineData` 或 `fileData`。
 
 ## 辅助方法
 

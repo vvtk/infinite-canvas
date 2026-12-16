@@ -112,23 +112,25 @@ const systems = messages
     .filter((message) => message.role === "system")
     .map((message) => message.content)
     .join("\n\n");
-const contents = messages
+const contents = await Promise.all(messages
     .filter((message) => message.role !== "system")
-    .map(({ role, content }) => ({
+    .map(async ({ role, content }) => ({
         role: role === "assistant" ? "model" : "user",
         parts:
             typeof content === "string"
                 ? [{ text: content }]
-                : content.map((part) => {
+                : await Promise.all(content.map(async (part) => {
                       if (part.type === "text") {
                           return { text: part.text };
                       }
-                      const url = part.image_url.url;
+                      const video = part.type === "video_url";
+                      const source = video ? part.video_url.url : part.image_url.url;
+                      const url = source.startsWith("blob:") ? await utils.toDataUrl(source) : source;
                       if (!url.startsWith("data:")) {
                           return {
                               fileData: {
                                   fileUri: url,
-                                  mimeType: "image/png",
+                                  mimeType: video ? part.mimeType || "video/mp4" : "image/png",
                               },
                           };
                       }
@@ -139,8 +141,8 @@ const contents = messages
                               data,
                           },
                       };
-                  }),
-    }));
+                  })),
+    })));
 let text = "";
 await utils.stream(
     {

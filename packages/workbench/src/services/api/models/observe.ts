@@ -103,7 +103,11 @@ export function observeModels(adapter: ModelAdapter): ModelAdapter {
             (images) => ({ images: images.length }),
             (onUpstream) => adapter.generateImages(request, { ...options, onUpstream })),
         generateText: (request, options) => run("text", request.call, options.signal,
-            { messages: summarizeMessages(request.messages), images: request.messages.reduce((count, message) => count + (typeof message.content === "string" ? 0 : message.content.filter(part => part.type === "image_url").length), 0) },
+            {
+                messages: summarizeMessages(request.messages),
+                images: request.messages.reduce((count, message) => count + (typeof message.content === "string" ? 0 : message.content.filter(part => part.type === "image_url").length), 0),
+                videos: request.messages.reduce((count, message) => count + (typeof message.content === "string" ? 0 : message.content.filter(part => part.type === "video_url").length), 0),
+            },
             (text) => ({ text }),
             (_, onUsage) => adapter.generateText(request, { ...options, onUsage })),
         generateAudio: (request, options) => run("audio", request.call, options?.signal,

@@ -20,6 +20,7 @@ const optionDocs: Record<ModelCapability, string[]> = {
         "@param {boolean} params.options.watermark 是否添加水印",
     ],
     text: [
+        "普通文本消息的 content 支持 text、image_url 和 video_url；video_url 含 url，mimeType 标注视频类型，脚本按协议转换或明确拒绝。",
         "@param {object|undefined} params.tools 聊天使用的画布工具；存在时 messages 使用 AI SDK ModelMessage 格式",
         "@param {function(string, object=):Promise<object>} params.utils.runTextAgent 使用 responses / chat-completions / anthropic / gemini 协议返回 {text,messages}，保留工具调用上下文；第二个参数提供协议专属 providerOptions 和 maxOutputTokens",
     ],

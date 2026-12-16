@@ -221,7 +221,11 @@ export function createHttpModels(): ModelAdapter {
         async generateText(request, options) {
             const messages = await Promise.all(request.messages.map(async (message) => ({
                 role: message.role,
-                content: typeof message.content === "string" ? message.content : await Promise.all(message.content.map(async (part) => part.type === "text" ? part : { type: "image_url" as const, image_url: await source(part.image_url, "images", options.signal) })),
+                content: typeof message.content === "string" ? message.content : await Promise.all(message.content.map(async (part) => {
+                    if (part.type === "image_url") return { type: part.type, image_url: await source(part.image_url, "images", options.signal) };
+                    if (part.type === "video_url") return { type: part.type, video_url: await source(part.video_url, "media", options.signal), mimeType: part.mimeType };
+                    return part;
+                })),
             })));
             return execute<string>("text", request.call, { messages }, options);
         },

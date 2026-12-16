@@ -85,7 +85,7 @@ return data.data || data.images || data.results;`),
     {
         id: "openai-text",
         name: "Responses 协议文本",
-        description: "POST /v1/responses",
+        description: "POST /v1/responses\n视频理解需要渠道支持 Files 上传及 video_read。",
         logo: "/icons/openai.svg",
         invertInDark: true,
         capability: "text",
@@ -104,66 +104,101 @@ return data.data || data.images || data.results;`),
 
 const { model, messages, apiKey, reasoningEffort, utils } = params;
 // Responses 流式文本；onDelta 接收截至目前的完整文本。
-const input = messages.map(({ role, content }) => ({
-    role,
-    content: Array.isArray(content)
-        ? content.map((part) =>
-              part.type === "text"
-                  ? {
-                        type: "input_text",
-                        text: part.text,
-                    }
-                  : {
-                        type: "input_image",
-                        image_url: part.image_url.url,
-                    },
-          )
-        : content,
-}));
-let text = "";
-await utils.stream(
-    {
-        url: utils.http.url("/responses"),
-        headers: { Authorization: "Bearer " + apiKey },
-        data: {
-            model,
-            input,
-            stream: true,
-            ...(reasoningEffort === "auto" ? {} : { reasoning: { effort: reasoningEffort } }),
+const uploadedVideos = [];
+try {
+    const input = [];
+    for (const { role, content } of messages) {
+        if (typeof content === "string") {
+            input.push({ role, content });
+            continue;
+        }
+        const parts = [];
+        for (const part of content) {
+            if (part.type === "text") {
+                parts.push({
+                    type: "input_text",
+                    text: part.text,
+                });
+            } else if (part.type === "video_url") {
+                const form = new FormData();
+                form.set("purpose", "user_data");
+                form.set("file", await utils.toBlob(part.video_url.url), "reference-video");
+                const file = await utils.request({
+                    method: "post",
+                    url: utils.http.url("/files"),
+                    headers: { Authorization: "Bearer " + apiKey },
+                    data: form,
+                });
+                if (!file.id) {
+                    throw new Error("video upload request failed", { cause: { data: file } });
+                }
+                uploadedVideos.push(file.id);
+                parts.push({
+                    type: "input_video_reference",
+                    execution: "server",
+                    file_id: file.id,
+                });
+            } else {
+                parts.push({
+                    type: "input_image",
+                    image_url: part.image_url.url,
+                });
+            }
+        }
+        input.push({ role, content: parts });
+    }
+    let text = "";
+    await utils.stream(
+        {
+            url: utils.http.url("/responses"),
+            headers: { Authorization: "Bearer " + apiKey },
+            data: {
+                model,
+                input,
+                stream: true,
+                ...(uploadedVideos.length ? { tools: [{ type: "video_read", execution: "server" }] } : {}),
+                ...(reasoningEffort === "auto" ? {} : { reasoning: { effort: reasoningEffort } }),
+            },
         },
-    },
-    (event) => {
-        if (
-            event.error ||
-            event.type === "error" ||
-            event.type === "response.failed" ||
-            event.type === "response.incomplete"
-        ) {
-            throw new Error("text request failed");
-        }
-        if (event.type === "response.output_text.delta") {
-            text += event.delta;
-        }
-        if (!text && event.type === "response.output_text.done") {
-            text = event.text;
-        }
-        const response = event.response || event;
-        if (response.error) {
-            throw new Error("text request failed");
-        }
-        if (!text && response.output) {
-            text = response.output
-                .flatMap((item) => (item.type === "message" ? item.content : []))
-                .filter((part) => part.type === "output_text")
-                .map((part) => part.text)
-                .join("");
-        }
-        if (text) {
-            utils.onDelta(text);
-        }
-    },
-);
-return text;`),
+        (event) => {
+            if (
+                event.error ||
+                event.type === "error" ||
+                event.type === "response.failed" ||
+                event.type === "response.incomplete"
+            ) {
+                throw new Error("text request failed", { cause: { data: event.response || event } });
+            }
+            if (event.type === "response.output_text.delta") {
+                text += event.delta;
+            }
+            if (!text && event.type === "response.output_text.done") {
+                text = event.text;
+            }
+            const response = event.response || event;
+            if (response.error) {
+                throw new Error("text request failed", { cause: { data: response } });
+            }
+            if (!text && response.output) {
+                text = response.output
+                    .flatMap((item) => (item.type === "message" ? item.content : []))
+                    .filter((part) => part.type === "output_text")
+                    .map((part) => part.text)
+                    .join("");
+            }
+            if (text) {
+                utils.onDelta(text);
+            }
+        },
+    );
+    return text;
+} finally {
+    await Promise.allSettled(uploadedVideos.map((id) => utils.request({
+        method: "delete",
+        url: utils.http.url("/files/" + encodeURIComponent(id)),
+        headers: { Authorization: "Bearer " + apiKey },
+    })));
+}`),
     },
     {
         id: "openai-video",
@@ -512,17 +547,19 @@ const input = await Promise.all(
         ...message,
         content: Array.isArray(message.content)
             ? await Promise.all(
-                  message.content.map(async (part) =>
-                      part.type === "image_url" && part.image_url.url.startsWith("blob:")
-                          ? {
-                                ...part,
-                                image_url: {
-                                    ...part.image_url,
-                                    url: await utils.toDataUrl(part.image_url.url),
-                                },
-                            }
-                          : part,
-                  ),
+                  message.content.map(async (part) => {
+                      if (part.type === "video_url") {
+                          const url = part.video_url.url;
+                          return {
+                              type: "video_url",
+                              video_url: { url: url.startsWith("blob:") ? await utils.toDataUrl(url) : url },
+                          };
+                      }
+                      if (part.type === "image_url" && part.image_url.url.startsWith("blob:")) {
+                          return { ...part, image_url: { url: await utils.toDataUrl(part.image_url.url) } };
+                      }
+                      return part;
+                  }),
               )
             : message.content,
     })),
