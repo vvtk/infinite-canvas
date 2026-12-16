@@ -1,6 +1,6 @@
-import { Download, FileText, Image as ImageIcon, Music2, Plus, Puzzle, ScanLine, Video, X } from "lucide-react";
+import { Download, FileText, Image as ImageIcon, Music2, Plus, Puzzle, ScanLine, Video } from "lucide-react";
 import { saveAs } from "file-saver";
-import { HoverCard } from "radix-ui";
+import { ReferenceCard } from "@infinite-canvas/plugin-sdk/ui/reference-card";
 import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -58,10 +58,7 @@ function ReferenceItem({ node, scope, onRemove }: { node: ReadonlyCanvasNode; sc
     const thumbnail = resource?.kind === "image" ? previewUrlFor(resource.storageKey) : undefined;
     const [failed, setFailed] = useState<string>();
     const [downloading, setDownloading] = useState(false);
-    const trigger = useRef<HTMLDivElement>(null);
-    const [popover, setPopover] = useState<AbortController | null>(null);
     useEffect(() => { if (resource?.kind === "image") void loadImagePreview(resource.storageKey); }, [resource?.kind, resource?.storageKey]);
-    useEffect(() => () => popover?.abort(), [popover]);
     const Icon = resource?.kind === "image" ? ImageIcon : resource?.kind === "video" ? Video : resource?.kind === "audio" ? Music2 : resource?.kind === "text" ? FileText : Puzzle;
     async function downloadAttachment() {
         if (!resource || !attachment || downloading) return;
@@ -78,29 +75,14 @@ function ReferenceItem({ node, scope, onRemove }: { node: ReadonlyCanvasNode; sc
         }
     }
 
-    return (
-        <HoverCard.Root openDelay={150} closeDelay={100} open={Boolean(popover)} onOpenChange={(open) => {
-            if (open) { if (!popover) setPopover(new AbortController()); }
-            else { popover?.abort(); setPopover(null); }
-        }}>
-            <HoverCard.Trigger asChild><div ref={trigger} tabIndex={0} aria-label={node.title} className="group relative grid size-12 shrink-0 place-items-center rounded-xl border" style={{ background: theme.toolbar.activeBg, borderColor: theme.toolbar.border }}>
-                <span className="grid size-full place-items-center overflow-hidden rounded-[inherit]">
-                    {thumbnail && thumbnail !== failed ? <img src={thumbnail} alt="" onError={() => setFailed(thumbnail)} className="size-full object-cover" /> : <Icon className="size-4 opacity-65" />}
-                </span>
-                <button type="button" className="absolute right-0 top-0 grid size-5 place-items-center rounded-full border opacity-0 shadow-sm transition-opacity group-hover:opacity-100 focus-visible:opacity-100" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border }} aria-label={`排除参考素材：${node.title}`} title="排除这项参考素材" onMouseDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onRemove(); }}><X className="size-3" /></button>
-                {attachment && <button type="button" className="absolute bottom-0 right-0 grid size-5 place-items-center rounded-md border hover:opacity-80 disabled:opacity-50" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border }} aria-label="下载原始模型" title={`下载原始模型 · ${attachment.name}`} disabled={downloading} onMouseDown={event => event.stopPropagation()} onClick={event => {
-                    event.stopPropagation();
-                    void downloadAttachment();
-                }}><Download className="size-3" /></button>}
-            </div></HoverCard.Trigger>
-            <HoverCard.Portal container={trigger.current?.closest<HTMLElement>('[role="dialog"]')}>
-                <HoverCard.Content side="top" align="start" sideOffset={6} collisionPadding={8} data-canvas-shortcuts-ignore data-canvas-no-zoom
-                    className="workbench-dialog pointer-events-auto z-[1200] max-w-[calc(100vw-16px)] rounded-lg bg-(--workbench-elevated-panel) p-3 text-(--workbench-elevated-text)">
-                    {popover && <ReferencePreview node={node} resource={resource} scope={scope} signal={popover.signal} />}
-                </HoverCard.Content>
-            </HoverCard.Portal>
-        </HoverCard.Root>
-    );
+    return <ReferenceCard title={node.title} onRemove={onRemove} style={{ borderColor: theme.toolbar.border }}
+        preview={signal => <ReferencePreview node={node} resource={resource} scope={scope} signal={signal} />}
+        action={attachment && <button type="button" className="absolute bottom-0 right-0 grid size-5 place-items-center rounded-md border hover:opacity-80 disabled:opacity-50" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border }} aria-label="下载原始模型" title={`下载原始模型 · ${attachment.name}`} disabled={downloading} onMouseDown={event => event.stopPropagation()} onClick={event => {
+            event.stopPropagation();
+            void downloadAttachment();
+        }}><Download className="size-3" /></button>}>
+        {thumbnail && thumbnail !== failed ? <img src={thumbnail} alt="" onError={() => setFailed(thumbnail)} className="size-full object-contain" /> : <Icon className="size-4 opacity-65" />}
+    </ReferenceCard>;
 }
 
 function ReferencePreview({ node, resource, scope, signal }: { node: ReadonlyCanvasNode; resource: ReturnType<typeof readNodeResource>; scope: ScopeBinding; signal: AbortSignal }) {

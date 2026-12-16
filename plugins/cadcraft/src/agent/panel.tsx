@@ -58,7 +58,7 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
     const modelOptions = new Map(agent.models.map(option => [option.value, modelOptionDisplay(option)] as const));
     const historyDisabled = Boolean(agent.taskProgress) || busy || agent.uploading || agent.history.saving || !agent.history.ready || Boolean(agent.history.error);
     const uploadDisabled = !ready || busy || agent.uploading;
-    const attachmentAccess = { images: agent.images, readAttachmentFile: agent.readAttachmentFile, signal: agent.signal };
+    const attachmentAccess = { images: agent.images, media: agent.media, readAttachmentFile: agent.readAttachmentFile, signal: agent.signal };
     const referenceInput = (files: File[]) => { if (!uploadDisabled) void agent.addFiles(files); };
 
     useEffect(() => { if (busy) setTab("chat"); }, [busy]);
@@ -164,7 +164,7 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
                 }}>
                 {(agent.attachments.length > 0 || agent.textReferences.length > 0) && <div className="mb-2 flex max-h-24 flex-wrap items-center gap-2 overflow-y-auto p-1">
                     {agent.attachments.map(attachment => <AttachmentCard key={attachment.id} attachment={attachment} {...attachmentAccess} disabled={busy} onRemove={() => agent.removeAttachment(attachment)} />)}
-                    {agent.textReferences.map(reference => <TextReferenceCard key={reference.id} reference={reference} />)}
+                    {agent.textReferences.map(reference => <TextReferenceCard key={reference.id} reference={reference} disabled={busy} onRemove={() => agent.removeReferenceNode(reference.id)} />)}
                 </div>}
                 <NodeAgentPrompt Input={PromptInput} references={agent.promptReferences} signal={agent.signal} readOnly={busy || agent.history.saving} value={agent.prompt} onChange={agent.setPrompt} onSend={() => {
                     if (!ready || busy || agent.history.saving || !agent.history.canSend) return;

@@ -402,6 +402,12 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         return start(draft.text, caller, draft.attachments, draft.selectedModel, draft.textReferences);
     }
 
+    function removeReferenceNode(sourceNodeId: string) {
+        if (running.current) return;
+        setReferenceError("");
+        void removeAgentReference(ctx, sourceNodeId).catch(error => { if (!signal.aborted) setReferenceError(errorText(error)); });
+    }
+
     return {
         task: currentTask?.snapshot(), retryImport, retrySave, delegate,
         continueTask() {
@@ -421,7 +427,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
             finally { if (!signal.aborted) setSettingsSaving(false); }
         },
         prompt, setPrompt(value: string) { setPrompt(value); setReferenceError(""); }, promptReferences: [...promptSources.values()], textReferences, turns, history, status, liveTurn, references, usage, outputTokensPerSecond: latestMetrics?.outputTokensPerSecond, contextTokens: storedContext?.tokens, contextWindow,
-        uploading, referenceError, signal, images: ctx.images, readAttachmentFile: ctx.plugin.files.read,
+        uploading, referenceError, signal, images: ctx.images, media: ctx.media, readAttachmentFile: ctx.plugin.files.read, removeReferenceNode,
         async selectChat(id: string | null) {
             if (running.current || !await history.select(id)) return false;
             setPrompt("");
@@ -450,7 +456,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
             if (running.current) return;
             setReferenceError("");
             if (ref.source === "upstream" && ref.nodeId) {
-                void removeAgentReference(ctx, ref.nodeId).catch(error => { if (!signal.aborted) setReferenceError(errorText(error)); });
+                removeReferenceNode(ref.nodeId);
             } else if (ref.source === "upload") {
                 setUploads(list => list.filter(item => item.id !== ref.id));
             } else if (ref.source === "current") {

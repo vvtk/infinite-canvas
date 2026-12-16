@@ -39,6 +39,12 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     const task = useRef<{ state: CadTaskState; session: CadFileSession; text: string; textReferences: AgentTextReference[]; supplements: string[] } | null>(null);
     const [taskProgress, setTaskProgress] = useState<CadTaskProgress | null>(null);
 
+    function removeReferenceNode(sourceNodeId: string) {
+        if (running.current) return;
+        setReferenceError("");
+        void removeAgentReference(ctx, sourceNodeId).catch(error => { if (!signal.aborted) setReferenceError(errorText(error)); });
+    }
+
     function invalidateTask() {
         if (!task.current) return;
         task.current = null;
@@ -296,7 +302,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         },
         turns,
         history, status, liveTurn, attachments, textReferences, usage, outputTokensPerSecond: latestMetrics?.outputTokensPerSecond, contextTokens: storedContext?.tokens, contextWindow, uploading, referenceError, taskProgress, invalidateTask,
-        images: ctx.images, readAttachmentFile: ctx.plugin.files.read, signal,
+        images: ctx.images, media: ctx.media, readAttachmentFile: ctx.plugin.files.read, signal, removeReferenceNode,
         async selectChat(id: string | null) {
             if (running.current || uploading || (task.current?.state.plan || task.current?.state.pendingSave) || !await history.select(id)) return false;
             setPrompt("");
@@ -327,7 +333,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             if (running.current) return;
             setReferenceError("");
             if (attachment.source === "upstream" && attachment.nodeId) {
-                void removeAgentReference(ctx, attachment.nodeId).catch(error => { if (!signal.aborted) setReferenceError(errorText(error)); });
+                removeReferenceNode(attachment.nodeId);
             } else if (attachment.source === "upload") {
                 setUploads(list => list.filter(item => item.id !== attachment.id));
             }
