@@ -32,8 +32,10 @@ export function mountDesktopCloud(app: Express, storage: FsStorage) {
     });
     app.use(async (req, res, next) => {
         const path = req.path;
-        const groupId = req.body?.groupId ?? req.body?.call?.groupId ?? req.body?.request?.call?.groupId;
-        if (path.startsWith("/api/models/") && typeof groupId === "string" && groupId.startsWith(accountChannelPrefix) && (!secret || req.get("x-canvas-desktop") !== secret)) return void res.sendStatus(403);
+        if (path.startsWith("/api/models/") || path === "/api/channels/models") {
+            const groups = [req.body?.groupId, req.body?.call?.groupId, req.body?.request?.call?.groupId];
+            if (groups.some(id => typeof id === "string" && id.startsWith(accountChannelPrefix)) && (!secret || req.get("x-canvas-desktop") !== secret)) return void res.sendStatus(403);
+        }
         if (!(req.method === "GET" && getPaths.test(path) || req.method === "POST" && postPaths.test(path))) return next();
         if (!secret || req.get("x-canvas-desktop") !== secret || req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) return void res.sendStatus(403);
         res.setHeader("Cache-Control", "no-store");

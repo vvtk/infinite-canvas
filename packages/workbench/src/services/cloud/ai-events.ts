@@ -1,5 +1,6 @@
 import { cleanLogText, logParameterKeys, readUsage, type Usage } from "@infinite-canvas/shared/ai-log";
 import type { ModelCallFinished, ModelCallStarted } from "@infinite-canvas/shared/model-calls";
+import { accountChannelPrefix } from "@infinite-canvas/shared/models";
 import { cloudRequest, getCloudWeb } from "./runtime";
 
 type MediaType = "image" | "video" | "audio";
@@ -26,6 +27,7 @@ export function startCloudCallReport(started: ModelCallStarted, secrets: string[
     const adapter = getCloudWeb();
     const session = adapter?.getSession();
     if (!session?.userId) return;
+    if (adapter?.mode === "desktop" && started.groupId !== `${accountChannelPrefix}${session.userId}:models`) return;
 
     const { request, kind } = started;
     const inputCounts: Record<MediaType, number> = { image: request?.images ?? 0, video: request?.videos ?? 0, audio: request?.audios ?? 0 };

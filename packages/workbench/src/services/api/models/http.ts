@@ -1,5 +1,6 @@
 import { createParser } from "eventsource-parser";
 import { assertModelTaskTarget, modelAssetUrl, modelErrorMessages, ModelExecutionError, type LocalModelRequest, type ModelAsset, type ModelErrorCode, type ModelMediaInput, type ModelSource, type ModelStreamEvent, type ModelTask } from "@infinite-canvas/shared/model-http";
+import type { Usage } from "@infinite-canvas/shared/ai-log";
 import type { ModelCall, ModelTextEvent } from "@infinite-canvas/shared/model-execution";
 import { storage } from "@workbench/services/storage/runtime";
 import { storedAssetFromUrl } from "@workbench/lib/media-source";
@@ -141,7 +142,7 @@ export function createHttpModels(): ModelAdapter {
             throw new ModelExecutionError("MODEL_REFERENCE_MISSING");
         }
     }
-    async function execute<T>(action: LocalModelRequest["action"], call: ModelCall, payload: Omit<LocalModelRequest, "action" | "call">, options?: ModelRequestOptions & { onEvent?: (event: ModelTextEvent) => void }): Promise<T> {
+    async function execute<T>(action: LocalModelRequest["action"], call: ModelCall, payload: Omit<LocalModelRequest, "action" | "call">, options?: ModelRequestOptions & { onEvent?: (event: ModelTextEvent) => void; onUsage?: (usage: Usage) => void }): Promise<T> {
         const { groupId, model, scriptId, script, systemPrompt, reasoningEffort } = call;
         try {
             await Promise.all([channelWrites.flush(), callScriptsSaved, workspaceConfigWrites.flush()]);
@@ -185,6 +186,7 @@ export function createHttpModels(): ModelAdapter {
                 const event = JSON.parse(data) as ModelStreamEvent<T>;
                 if (event.type === "error") throw Object.hasOwn(modelErrorMessages, event.code) ? new ModelExecutionError(event.code, event.message) : new ModelExecutionError("MODEL_FAILED");
                 if (event.type === "text") options?.onEvent?.(event);
+                if (event.type === "usage") options?.onUsage?.(event.usage);
                 if (event.type === "upstream") event.upstream.forEach((entry) => options?.onUpstream?.(entry));
                 if (event.type === "result") { completed = true; result = event.result; }
             } });

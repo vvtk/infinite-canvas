@@ -4,7 +4,6 @@ import { createParser } from "eventsource-parser";
 import { fetchChannelModels } from "@infinite-canvas/model-runtime/channels";
 import { buildModelApiUrl } from "@infinite-canvas/model-runtime/script";
 import { searchWeb } from "@infinite-canvas/model-runtime/web-search";
-import { accountChannelPrefix } from "@infinite-canvas/shared/models";
 import { channelsSchema, type ModelChannel } from "@infinite-canvas/shared/channels";
 import { taskSubmissionSchema, localModelRequestSchema, modelErrorMessages, ModelExecutionError } from "@infinite-canvas/shared/model-http";
 import { StorageError } from "@infinite-canvas/shared/storage-data";
@@ -97,7 +96,10 @@ export function mountModels(app: Express, storage: FsStorage, tasks: ModelTasks)
         const upstream: ModelCallUpstream[] = [];
         const sendUpstream = () => { if (upstream.length) send({ type: "upstream", upstream }); };
         try {
-            const result = await executeModel(storage, input.data, signal, (text) => send({ type: "text", text }), { onUpstream: (entry) => upstream.push(entry) });
+            const result = await executeModel(storage, input.data, signal, (text) => send({ type: "text", text }), {
+                onUpstream: (entry) => upstream.push(entry),
+                onUsage: (usage) => send({ type: "usage", usage }),
+            });
             sendUpstream();
             send({ type: "result", result });
         } catch (error) {
@@ -120,8 +122,7 @@ export function mountModels(app: Express, storage: FsStorage, tasks: ModelTasks)
         try {
             const { channel, group, signal: session } = await findChannelGroup(storage, groupId);
             const modelSignal = session ? AbortSignal.any([signal, session]) : signal;
-            const system = groupId.startsWith(accountChannelPrefix);
-            if (!group.apiKey || !channel.baseUrl || (!system && !group.models.some(item => item.name === model && item.capability === "text"))) {
+            if (!group.apiKey || !channel.baseUrl || !group.models.some(item => item.name === model && item.capability === "text")) {
                 throw new ModelExecutionError("MODEL_CONFIG_MISSING");
             }
             const result = await searchWeb({ baseUrl: channel.baseUrl, apiKey: group.apiKey, groupId, model }, query, modelSignal);
