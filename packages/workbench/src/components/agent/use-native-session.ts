@@ -2,9 +2,10 @@ import { useEffect, useState } from "react";
 import type { AgentSessionBinding } from "@infinite-canvas/shared/agent-runtime";
 import { canResumeAgent } from "@workbench/services/agent/runtime";
 
-export function useMissingSession(sessionId: string, binding: AgentSessionBinding) {
+export function useMissingSession(sessionId: string, binding: AgentSessionBinding, running: boolean) {
     const [missing, setMissing] = useState<string>();
-    const native = "nativeThreadId" in binding && binding.nativeThreadId;
+    // 首轮绑定会早于原生会话文件创建，等本轮结束再检查能否恢复。
+    const native = !running && binding.engineId === "codex" && binding.nativeThreadId;
     useEffect(() => {
         if (!native) return;
         const controller = new AbortController();
@@ -12,7 +13,7 @@ export function useMissingSession(sessionId: string, binding: AgentSessionBindin
             if (!controller.signal.aborted) setMissing(available ? undefined : native);
         });
         return () => controller.abort();
-    }, [native, sessionId]);
+    }, [binding, native, sessionId]);
     return !!native && native === missing;
 }
 export function transcript(items: { role: string; text?: string }[]) {

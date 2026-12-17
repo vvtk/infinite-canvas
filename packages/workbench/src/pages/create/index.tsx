@@ -122,7 +122,7 @@ export default function CreatePage() {
     const engineBinding = bindingFor(agentThread);
     const nativeModels = nativeModelsFor(engineState, engineBinding);
     const nativeModel = engineBinding.engineId === "codex" ? (agentThread ? engineBinding.model : draftModels[activeSessionId] || engineBinding.model) : undefined;
-    const missingSession = useMissingSession(activeSessionId, engineBinding);
+    const missingSession = useMissingSession(activeSessionId, engineBinding, agentRunning);
     const engineLabel = nativeModelLabel(engineBinding);
     const agentModel = sessionModel(engineBinding, effectiveConfig.textModel);
     const contextWindow = engineLabel ? undefined : getTextAgentSettings(effectiveConfig, agentModel)?.contextWindow;

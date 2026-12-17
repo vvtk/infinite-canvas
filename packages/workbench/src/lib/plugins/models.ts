@@ -141,7 +141,8 @@ export const workspaceModelMethods: ModelsCapability = {
         const binding = saved ? bindingFor({ binding: agentBindingSchema.parse(saved) }) : bindingFor(threadId ? {} : undefined);
         if (binding.engineId === "system") return { model: saved ? binding.textModel : undefined };
         const nativeLabel = nativeModelLabel(binding);
-        if (!binding.nativeThreadId || !session) return { model: binding.model, nativeLabel };
+        const running = threadId && agentRun(runKey({ projectId: context.scope.projectId, nodeId, threadId }));
+        if (!binding.nativeThreadId || !session || running) return { model: binding.model, nativeLabel };
         const available = await canResumeAgent(binding, session.sessionId, context.signal);
         return { model: binding.model, nativeLabel, missing: !available };
     },

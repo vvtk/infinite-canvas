@@ -80,7 +80,7 @@ export function AgentChat() {
     const engineState = useAgentEngine();
     const [draftBinding, setDraftBinding] = useState<CodexBinding>();
     const engineBinding = bindingFor(thread);
-    const missingSession = useMissingSession(threadId, engineBinding);
+    const missingSession = useMissingSession(threadId, engineBinding, busy);
     const nativeBinding = engineBinding.engineId === "codex" ? engineBinding : undefined;
     const codex = !thread && draftBinding && draftBinding.groupId === nativeBinding?.groupId ? draftBinding : nativeBinding;
     const settingsDisabled = busy || threadLocked || !ready || storageError || Boolean(saveError && pending.current?.write);
