@@ -30,6 +30,7 @@ import { AgentChatImages } from "./agent-chat-images";
 import { useAgentImages } from "./use-agent-images";
 import "./agent-chat.css";
 
+const modelTrigger = `${agentComposerModel} rounded-lg bg-current/5 hover:bg-current/10`;
 const starterPrompts = ["帮我整理当前画布上的节点", "根据画布内容写一段分镜文案", "用现有图片生成一组风格统一的新图"];
 
 const toolLabels: Record<string, string> = {
@@ -176,15 +177,15 @@ export function AgentChat() {
                     }}>基于此记录新建对话</Button></div> : <AgentComposer theme={theme} onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.stopPropagation(); } }} onDrop={(event) => { if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); void addImages(Array.from(event.dataTransfer.files)); } }} onPaste={(event) => { const files = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith("image/")); if (files.length) { event.preventDefault(); event.stopPropagation(); void addImages(files); } }}>
                     {images.length ? <AgentChatImages key={`${projectId}:${threadId}`} images={images} activePreview={activeImagePreview} onRemove={removeImage} removeDisabled={saving} /> : null}
                     <AgentPrompt readOnly={threadLocked || saving} value={prompt} onChange={(event) => setPrompt(event.target.value)} onSend={send} />
-                    <div key={draftThread} className={agentComposerToolbar}>
+                    <div key={draftThread} className={`${agentComposerToolbar} -mx-1`}>
                         <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(event) => { void addImages(Array.from(event.target.files!)); event.target.value = ""; }} />
                         <Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label="添加参考图" title="添加参考图，也可粘贴或拖入" disabled={busy || threadLocked || adding || !ready || storageError} onClick={() => fileRef.current?.click()}><Upload className="size-4" /></Button>
                         {codex ? <AgentReasoningSelect value={codex.effort || "auto"} onChange={effort => updateCodex({ effort })} disabled={settingsDisabled} /> : <AgentChatSettings model={model} />}
                         <div className="min-w-0 flex-1">
-                            {codex ? <ModelPickerControl className={agentComposerModel} value={codex.model} options={nativeModelsFor(engineState, codex)} label={name => name}
+                            {codex ? <ModelPickerControl className={modelTrigger} value={codex.model} options={nativeModelsFor(engineState, codex)} label={name => name}
                                 disabled={settingsDisabled} triggerTitle={codex.model || undefined} onChange={model => updateCodex({ model })} unavailableLabel={`${codex.model}（当前不可用）`} />
                             : thread?.items.length && model ? <span className="block truncate text-xs" title="新建对话可更换模型">{modelOptionLabel(config, model)}</span>
-                            : <ModelPicker config={config} capability="text" value={config.textModel} onChange={(model) => updateConfig("textModel", model)} className={agentComposerModel} />}
+                            : <ModelPicker config={config} capability="text" value={config.textModel} onChange={(model) => updateConfig("textModel", model)} className={modelTrigger} />}
                         </div>
                         <AgentSend key={actionKey} running={Boolean(localRun)} label={saving ? "取消发送" : localRun ? "停止回复" : saveError && pending.current ? "重试发送" : "发送消息"} disabled={!localRun && (busy || (!prompt && !images.length) || adding || !ready || threadLocked)} onClick={localRun ? () => {
                             const history = useAgentChatStore.getState();

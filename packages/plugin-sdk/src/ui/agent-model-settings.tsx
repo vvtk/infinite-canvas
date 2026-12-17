@@ -45,7 +45,7 @@ export function AgentModelSettingsPopover({ settings, theme, open, busy, canComp
                 <Button ref={setTrigger} type="button" variant="ghost" size={label ? "sm" : "icon-sm"}
                     className={canvasTrigger ? "h-8 w-full min-w-0 justify-start rounded-full px-2.5" : triggerClassName ?? "agent-panel-action"}
                     style={canvasTrigger ? { background: theme.node.fill, color: theme.node.text } : undefined}
-                    aria-label="助手模型设置" title="上下文、思考强度与联网搜索" disabled={busy || !settings}>
+                    aria-label="助手模型设置" title="上下文、思考强度与联网搜索" disabled={!settings}>
                     <Settings2 className={canvasTrigger ? "size-3.5" : "size-4"} />
                     {label && <span className="truncate">{label}</span>}
                 </Button>
