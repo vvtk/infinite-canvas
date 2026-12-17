@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, rename, rm, access } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -43,8 +44,12 @@ async function download(source: "cdn" | "official", progress: (bytes: number, to
             progress(bytes += chunk.length, Number(res.headers.get("content-length")));
             done(null, chunk);
         } });
-        await pipeline(Readable.fromWeb(res.body as any), meter, createGunzip(), unpackTar(target, { strip: 3 }), { signal });
-        if (digest.digest("hex") !== bundle.sha256 || !await installed(target)) throw Error("安装包校验失败，请更换下载源");
+        const archive = path.join(target, "package.tgz");
+        await pipeline(Readable.fromWeb(res.body as any), meter, createWriteStream(archive, { flags: "wx" }), { signal });
+        if (digest.digest("hex") !== bundle.sha256) throw Error("安装包摘要不匹配，请更换下载源");
+        await pipeline(createReadStream(archive), createGunzip(), unpackTar(target, { strip: 3 }), { signal });
+        await rm(archive);
+        if (!await installed(target)) throw Error("安装包校验失败，请更换下载源");
         signal.throwIfAborted();
         const replaced = await rename(runtime, old).then(() => true, error => { if (error.code !== "ENOENT") throw error; return false; });
         try { await rename(target, runtime); }

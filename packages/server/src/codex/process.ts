@@ -44,7 +44,8 @@ enabled = false
     await writeFile(path.join(home, "config.toml"), settings, { mode: 0o600 });
     signal.throwIfAborted();
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => /^(path|systemroot|windir|comspec|pathext|userprofile|home|appdata|localappdata|temp|tmp|lang|shell|https?_proxy|no_proxy)$/i.test(key)));
-    const child = spawn(executable, ["app-server", "-c", `permissions.canvas.filesystem.${JSON.stringify(path.join(cwd, ".canvas"))}="read"`], {
+    const files = `permissions.canvas.filesystem={ ":root"="read", ":workspace_roots"="write", ${JSON.stringify(path.join(cwd, ".canvas"))}="read" }`;
+    const child = spawn(executable, ["app-server", "-c", 'default_permissions="canvas"', "-c", files], {
         cwd: home, windowsHide: true, env: { ...env, CODEX_HOME: home, PATH: `${path.join(runtime, "codex-path")}${path.delimiter}${process.env.PATH}` },
     });
     child.stderr.resume();
