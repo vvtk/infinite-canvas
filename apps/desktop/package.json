@@ -1,6 +1,6 @@
 {
   "name": "@infinite-canvas/desktop",
-  "version": "1.0.43",
+  "version": "1.0.44",
   "private": true,
   "productName": "无限画布",
   "type": "module",
