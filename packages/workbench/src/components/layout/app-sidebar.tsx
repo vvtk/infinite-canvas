@@ -145,19 +145,18 @@ function AppSidebarContent({ items, collapsed, folded }: Pick<PluginLayoutProps,
             <span className="min-w-0 flex-1 truncate">{entry.title || "未命名画布"}</span>
         </Link>;
         const session = entry;
-        return <div key={`session:${session.id}`} className="group relative">
+        return <div key={`session:${session.id}`} className="group/session relative">
             <Link title={session.title || "新对话"} aria-current={session.id === activeSession ? "page" : undefined} to={`/create?session=${encodeURIComponent(session.id)}`}
-                className={cn("flex h-8 items-center gap-2 rounded-md px-2 pr-7 text-sm text-muted-foreground transition hover:bg-foreground/[0.045] hover:text-foreground",
+                className={cn("flex h-8 items-center gap-2 rounded-md px-2 pr-7 any-pointer-fine:pr-2 text-sm text-muted-foreground transition hover:bg-foreground/[0.045] hover:text-foreground",
                     session.id === activeSession && "bg-foreground/[0.07] font-medium text-foreground")}>
                 <MessageSquare className="size-3.5 shrink-0 opacity-55" />
                 <span className="min-w-0 flex-1 truncate">{session.title || "新对话"}</span>
-                <span className="shrink-0 text-xs text-muted-foreground">{statuses[createKey(session.id)]}</span>
-                <span className="shrink-0 text-[11px] tabular-nums opacity-45">{session.count}</span>
+                <span className="shrink-0 text-xs text-muted-foreground any-pointer-fine:min-w-5 group-hover/session:opacity-0 group-has-[:focus-visible]/session:opacity-0 group-has-[[data-state=open]]/session:opacity-0">{statuses[createKey(session.id)]}</span>
             </Link>
             <DropdownMenu.Root>
                 <DropdownMenu.Trigger asChild>
                     <button type="button" aria-label={`更多操作：${session.title || "新对话"}`}
-                        className="absolute right-1 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded text-muted-foreground opacity-55 transition hover:bg-foreground/[0.08] hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100">
+                        className="absolute right-1 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground any-pointer-fine:opacity-0 group-hover/session:opacity-100 group-has-[:focus-visible]/session:opacity-100 data-[state=open]:opacity-100">
                         <Ellipsis className="size-4" />
                     </button>
                 </DropdownMenu.Trigger>
