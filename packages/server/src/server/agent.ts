@@ -91,7 +91,7 @@ export function mountAgents(app: Express, storage: FsStorage) {
         let secret = "";
         try {
             if (req.path.endsWith("/install")) {
-                await install(z.enum(["cdn","official"]).parse(req.body.source),(bytes,total) => emit({type:"progress",bytes,total}),connection);
+                await install(z.enum(["cdn","official"]).parse(req.body.source),(bytes, total, stage) => emit({ type: "progress", bytes, total, stage }),connection);
                 await folders.ensure();
                 await mkdir(folders.local.parent,{ recursive:true });
             } else {

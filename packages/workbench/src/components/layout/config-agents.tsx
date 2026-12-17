@@ -9,7 +9,7 @@ import { storage } from "@workbench/services/storage/runtime";
 import { engines } from "@workbench/services/agent/runtime";
 import { streamAgent } from "@workbench/services/agent/local";
 import { projectDirectories } from "@workbench/services/agent/directories";
-import { codexOptions, installEngine, refreshEngine, setEngineOptions, useAgentEngine } from "@workbench/stores/use-agent-engine";
+import { codexOptions, installEngine, refreshEngine, setEngineOptions, useAgentEngine, useInstallProgress } from "@workbench/stores/use-agent-engine";
 import { useConfigStore } from "@workbench/stores/use-config-store";
 import { ConfigExternalAgent } from "./config-external-agent";
 
@@ -22,12 +22,17 @@ function Choice({ label, value, options, change }: { label: string; value?: stri
         <SelectContent>{options.map(([id, title]) => <SelectItem key={id} value={id}>{title}</SelectItem>)}</SelectContent>
     </Select></Row>;
 }
+function InstallButton({ installed, supported }: { installed: boolean; supported: boolean }) {
+    const progress = useInstallProgress();
+    return <Button size="sm" disabled={!!progress || !supported} onClick={() => void installEngine()}>
+        <Download />{progress || (installed ? "重新安装" : "下载安装")}
+    </Button>;
+}
 export function ConfigAgents() {
     const [tab, setTab] = useState("agent");
     const [testing, setTesting] = useState(false);
-    const [source, setSource] = useState<string>();
     const state = useAgentEngine();
-    const { settings, status, progress, error } = state;
+    const { settings, status, error } = state;
     const channels = useConfigStore(s => s.config.channels);
     const { groups, selected, binding, reason } = codexOptions(state, channels);
     const ready = !reason && state.ready === JSON.stringify(binding);
@@ -84,7 +89,7 @@ export function ConfigAgents() {
                         <Row label="指定版本">{status.version} · {status.platform}</Row>
                         <Choice label="下载来源" value={settings.source} options={[["cdn", "项目 CDN"], ["official", "官方源"]]} change={value => change({ source: value as "cdn" | "official" })} />
                         <Row label="安装目录"><span className="min-w-0 flex-1 break-all text-right text-xs">{status.runtime}</span><Button size="xs" variant="ghost" disabled={!status.installed} onClick={() => void projectDirectories.open("runtime")}><FolderOpen />打开</Button></Row>
-                        <div className="flex justify-end"><Button size="sm" disabled={!!progress || !status.supported} onClick={() => { setSource(settings.source); void installEngine(); }}><Download />{progress ? `${source === "official" ? "官方源" : "项目 CDN"} · ${progress}` : (status.installed ? "重新安装" : "下载安装")}</Button></div>
+                        <div className="flex justify-end"><InstallButton installed={status.installed} supported={status.supported} /></div>
                         {error && <p role="alert" className="break-all text-destructive">{error}</p>}
                     </section>
                     <section><h3>模型配置</h3>

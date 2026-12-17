@@ -14,8 +14,9 @@ type Settings = {
     engine: AgentEngineId; group?: string; model?: string; effort: string;
     source: "cdn" | "official"; pending?: boolean;
 };
-type State = { settings: Settings; status?: Status; error?: string; ready?: string; progress?: string };
+type State = { settings: Settings; status?: Status; error?: string; ready?: string };
 export const useAgentEngine = create<State>(() => ({ settings: { engine: "system", effort: "auto", source: "cdn" } }));
+export const useInstallProgress = create<string>(() => "");
 const key = "agent-engine-v2";
 export function setEngineOptions(patch: Partial<Settings>) {
     const settings = { ...useAgentEngine.getState().settings, ...patch };
@@ -79,13 +80,19 @@ export async function loadEngine() {
 }
 export async function installEngine() {
     const { settings, status } = useAgentEngine.getState();
-    useAgentEngine.setState({ progress: "开始下载…", error: undefined });
+    const source = settings.source === "official" ? "官方源" : "项目 CDN";
+    const show = (label: string) => useInstallProgress.setState(`${source} · ${label}`);
+    show("开始下载…");
+    useAgentEngine.setState({ error: undefined });
     try {
-        await streamAgent("install", { source: settings.source }, ({ bytes, total }) => {
-            useAgentEngine.setState({ progress: total ? `${Math.floor(bytes * 100 / total)}%` : `${(bytes / 1048576).toFixed(1)} MB` });
+        await streamAgent("install", { source: settings.source }, ({ bytes, total, stage }) => {
+            if (stage === "extract") show("正在解压…");
+            else if (stage === "verify") show("正在校验程序…");
+            else show(total ? `${Math.floor(bytes * 100 / total)}%` : `${(bytes / 1048576).toFixed(1)} MB`);
         });
+        show("正在初始化…");
         if (!status?.installed && settings.pending === undefined && useAgentEngine.getState().settings.pending === undefined) await setEngineOptions({ pending: true });
         await refreshEngine();
     } catch (error) { useAgentEngine.setState({ error: (error as Error).message }); }
-    finally { useAgentEngine.setState({ progress: undefined }); }
+    finally { useInstallProgress.setState(""); }
 }
