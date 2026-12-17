@@ -26,6 +26,7 @@ const inside = (base: string, child: string) => {
 export function mountAgents(app: Express, storage: FsStorage) {
     const replies = new Map<string,(result: unknown) => void>();
     const running = new Set<AbortController>();
+    const activeProjects = new Map<AbortController,string>();
     const accountSignals = new WeakSet<AbortSignal>();
     const folders = storage.folders;
     app.get("/api/agent/status", async (_,res) => {
@@ -37,6 +38,7 @@ export function mountAgents(app: Express, storage: FsStorage) {
     app.post("/api/agent/folder", async (req,res) => {
         try {
             const {action, id, selected} = z.object({action:z.enum(["detach","inspect","ensure","open","change","import","relocate","fallback","parent","runtime"]), id:z.string().regex(/^[\w-]+$/).optional(),selected:z.string().optional()}).parse(req.body);
+            if (id && ["change", "relocate", "detach"].includes(action) && [...activeProjects.values()].includes(id)) throw Error("请先停止项目中的任务");
             let target = selected && await realpath(selected);
             if (target && (!path.isAbsolute(selected!) || inside(target,storage.directory) || inside(root,target) || inside(target,root) || inside(path.join(storage.directory,"private"),target) || target.split(path.sep).includes(".canvas"))) throw Error("请选择独立的工作文件夹");
             if (action === "detach" && id) {
@@ -104,6 +106,7 @@ export function mountAgents(app: Express, storage: FsStorage) {
                 }
                 const signal = account ? AbortSignal.any([connection,account]) : connection;
                 const project = member && (await storage.read<{creativeProjectId:string}>("creativeProjectMembers",member))?.value?.creativeProjectId;
+                if (project) activeProjects.set(controller,project);
                 const cwd = await storage.projectOperation(f => f.ensure(project || undefined));
                 const ask = (event: unknown) => new Promise((resolve,reject) => {
                     signal.throwIfAborted();
@@ -119,9 +122,10 @@ export function mountAgents(app: Express, storage: FsStorage) {
             emit({type:"completed"});
         } catch (error) {
             const message = error instanceof Error && !(error instanceof z.ZodError) && !("code" in error) ? error.message : "本地操作失败，请检查安装、渠道与目录权限";
-            emit({ type:"error",message:secret ? message.replaceAll(secret,"***") : message });
+            emit({ type:"error",message: message === "MODEL_CONFIG_MISSING" ? "原账号或渠道未授权，请检查 Codex 配置" : secret ? message.replaceAll(secret,"***") : message });
         } finally {
             for (const id of own) replies.delete(id);
+            activeProjects.delete(controller);
             running.delete(controller);
             res.end();
             controller.abort();

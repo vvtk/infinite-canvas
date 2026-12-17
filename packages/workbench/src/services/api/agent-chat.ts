@@ -161,6 +161,11 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
             contextTokens,
             compactContext: options.compact,
             onAgentCompacting: (compacting) => agent.setAgentState({ compacting }),
+            onNativeCompacted: () => {
+                compacted = true;
+                items = [...items, { id: nanoid(), role: "notice", text: "Codex 已压缩上下文。完整聊天记录仍可查看。" }];
+                history.updateThread(threadId, { items, contextTokens: undefined });
+            },
             onAgentContextCompacted: (compactedMessages, usage) => {
                 signal.throwIfAborted();
                 compacted = true;
@@ -232,7 +237,7 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
             throw new Error("TEXT_TOOLS_UNSUPPORTED");
         }
         signal.throwIfAborted();
-        if (!result.text) throw new Error("TEXT_EMPTY");
+        if (!result.text && !toolItemIds.size) throw new Error("TEXT_EMPTY");
     } catch (error) {
         const modelError = toModelError(error);
         if (modelError instanceof ModelExecutionError && (modelError.code !== "MODEL_FAILED" || modelError.detail)) failureMessage = modelError.message;

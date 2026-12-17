@@ -11,6 +11,7 @@ import { LocalAgentError, localRequest, streamAgent } from "./local";
 type AgentScenario = Omit<RunPluginArgs, "config" | "script" | "onAgentEvent" | "messages" | "signal"> & {
     config?: ModelCall; messages: ModelMessage[]; signal: AbortSignal;
     onAgentEvent?(event: AgentEvent): void;
+    onNativeCompacted?(): void;
     stopAfterTool?(output: unknown): boolean;
 };
 type Session = {
@@ -66,7 +67,7 @@ async function inputs(scenario: AgentScenario) {
 async function callTool(event: { name: string; args: { name: string; input: unknown }; callId: string }, scenario: AgentScenario, tools: ToolSet) {
     const { signal, onAgentEvent: emit } = scenario;
     const text = (value: unknown) => ({ type: "inputText", text: JSON.stringify(value) });
-    const { name, input } = event.args;
+    const { name, input } = event.args ?? {};
     try {
         await scenario.prepareAgentTools?.(tools);
         signal.throwIfAborted();
@@ -122,6 +123,7 @@ const codex: AgentRuntime = {
                 if (event.type === "binding") {
                     if (event.changed) toast.info("工作目录已更改，原目录中的文件已保留");
                     await session.save(event.binding);
+                    active.throwIfAborted();
                     if (!compactContext) emit?.({ type: "start-step" });
                 } else if (event.type === "text-delta") {
                     text += event.text;
@@ -130,18 +132,24 @@ const codex: AgentRuntime = {
                 } else if (event.type === "reasoning-delta") scenario.onReasoningDelta?.(event.text);
                 else if (event.type === "usage") usage = event.usage;
                 else if (event.type === "tool" || event.type === "approval") {
-                    const result = event.type === "approval" ? await requestApproval(session, event, active)
-                        : await callTool(event, { ...scenario, signal: active }, tools);
-                    active.throwIfAborted();
-                    await localRequest("reply", { id: event.id, result }, active);
+                    // 保持读取连接，账号撤销或进程退出时立即取消待审批和运行中的工具。
+                    const response = event.type === "approval" ? requestApproval(session, event, active)
+                        : callTool(event, { ...scenario, signal: active }, tools);
+                    void response.then(result => {
+                        active.throwIfAborted();
+                        return localRequest("reply", { id: event.id, result }, active);
+                    }).catch(error => controller.abort(error));
                 }
             }, active);
             active.throwIfAborted();
             const tokens = { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, inputTokenDetails: { cacheReadTokens: usage.cachedInputTokens }, outputTokenDetails: { reasoningTokens: usage.reasoningOutputTokens } };
-            if (compactContext) scenario.onAgentContextCompacted?.([scenario.messages[0], { role: "system", content: "Codex 已压缩原生上下文" }], tokens as Parameters<NonNullable<AgentScenario["onAgentContextCompacted"]>>[1]);
+            if (compactContext) scenario.onNativeCompacted?.();
             else emit?.({ type: "finish-step", usage: tokens, performance: { responseTimeMs: performance.now() - started } });
             emit?.({ type: "completed" });
             return { text, messages: [] };
+        } catch (error) {
+            if (controller.signal.aborted) throw controller.signal.reason;
+            throw error;
         } finally {
             controller.abort();
             if (compactContext && !signal.aborted) scenario.onAgentCompacting?.(false);
@@ -154,7 +162,10 @@ export const engines: Record<AgentEngineId, AgentEngineDefinition> = {
     codex: { name: "Codex", description: "使用独立的 Codex CLI 执行对话、画布和专业插件任务", config: "codex", runtime: codex, capabilities: { approvals: true, nativeSession: true } },
 };
 export function runAgent(session: Session, scenario: AgentScenario) {
-    return engines[session.binding.engineId].runtime.send(session, scenario);
+    return engines[session.binding.engineId].runtime.send(session, scenario).catch(error => {
+        if (!scenario.signal.aborted) scenario.onAgentEvent?.({ type: "error", message: error instanceof LocalAgentError ? error.message : "执行失败" });
+        throw error;
+    });
 }
 export function archiveAgent(id: string, binding?: AgentSessionBinding) {
     if (binding) void engines[binding.engineId].runtime.archive?.(binding, id).catch(() => toast.error("Codex 原生会话未能归档"));

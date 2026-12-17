@@ -167,7 +167,7 @@ export const workspaceModelMethods: ModelsCapability = {
             const blob = await readImageBlob(storageKey, url, { signal });
             return { type: "file" as const, mediaType: blob.type || "image/png", data: new Uint8Array(await blob.arrayBuffer()) };
         }));
-        const history: ModelMessage[] = await Promise.all((input.history ?? []).map(async message => {
+        const history: ModelMessage[] = await Promise.all((native ? [] : input.history ?? []).map(async message => {
             if (message.role !== "user" || !message.references?.length) return { role: message.role, content: message.content };
             const files = await Promise.all(message.references.map(async ({ storageKey, url }) => {
                 const blob = await readImageBlob(storageKey, url, { signal });
@@ -177,11 +177,11 @@ export const workspaceModelMethods: ModelsCapability = {
         }));
         const messages: ModelMessage[] = [
             { role: "system", content: [generationSystemPrompt(config, model, "text"), input.system].filter(Boolean).join("\n") },
-            ...(input.context?.summary ? [{ role: "system" as const, content: input.context.summary }] : []),
+            ...(!native && input.context?.summary ? [{ role: "system" as const, content: input.context.summary }] : []),
             ...history,
         ];
         if (!input.compactContext) messages.push({ role: "user", content: images.length ? [{ type: "text", text: input.prompt }, ...images] : input.prompt });
-        if (input.compactContext && messages.filter(message => message.role === "user").length <= 2) throw new Error("至少需要三轮对话才能压缩上下文。");
+        if (!native && input.compactContext && messages.filter(message => message.role === "user").length <= 2) throw new Error("至少需要三轮对话才能压缩上下文。");
         const agentContext: Omit<RunTextAgentResult, "text"> = {};
         const stepUsages: AgentTokenUsage[] = [];
         const { APICallError, jsonSchema, tool, zodSchema } = await import("ai");
@@ -229,6 +229,9 @@ export const workspaceModelMethods: ModelsCapability = {
                     } else delete agentContext.outputTokensPerSecond;
                     if (input.context && inputTokens !== undefined && outputTokens !== undefined) agentContext.contextTokens = inputTokens + outputTokens;
                     else delete agentContext.contextTokens;
+                },
+                onNativeCompacted: () => {
+                    agentContext.compaction = { summary: "Codex 已压缩上下文", keptTurns: 0 };
                 },
                 onAgentContextCompacted: (input.context || input.compactContext) ? compacted => {
                     const summary = compacted[1]?.content;
