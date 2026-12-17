@@ -132,9 +132,9 @@ export function ConfigAgents() {
                             {channelChoice}
                             <CredentialRows userId={adminId} group={selected?.id} />
                         </> : !window.canvasDesktop && (groups.length > 1 || !selected && groups.length > 0) && channelChoice}
-                        <Choice label="模型" placeholder={modelIssue} value={modelIssue ? "" : settings.model || (selected?.id === "cloud" ? "@default" : binding.model)}
+                        <Choice label="模型" placeholder={modelIssue} value={modelIssue ? "" : settings.model || (selected?.id === "cloud" && binding.model === cloudDefault ? "@default" : binding.model)}
                             options={models}
-                            change={model => change({ model: model === "@default" ? undefined : model })} />
+                            change={model => change({ model })} />
                         <Choice label="思考强度" value={settings.effort} options={[["auto", "自动"], ["low", "低"], ["medium", "中"], ["high", "高"], ["xhigh", "超高"]]} change={effort => change({ effort })} />
                         <Row label="测试会发送真实请求并产生模型用量"><Button size="sm" variant="outline" disabled={!ready || testing} onClick={test}>{testing ? "测试中…" : "测试连接"}</Button></Row>
                     </section>

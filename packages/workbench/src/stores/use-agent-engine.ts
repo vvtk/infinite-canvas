@@ -30,7 +30,7 @@ export function codexOptions({ status, settings }: State, channels = useConfigSt
     })));
     if (window.canvasDesktop) groups.unshift({ id: "cloud", label: "LLMRoam · 账号授权", ready: !!cloud?.ready, models: cloud?.models ?? [] });
     const selected = settings.group ? groups.find(g => g.id === settings.group) : window.canvasDesktop ? groups[0] : groups.find(g => g.ready && g.models.length) ?? groups[0];
-    const model = settings.model || (selected?.id === "cloud" ? cloud?.model : selected?.models[0]) || "";
+    const model = (settings.model === "@default" ? cloud?.model : settings.model) || (selected?.models.includes("gpt-6.2-sol") ? "gpt-6.2-sol" : selected?.id === "cloud" ? cloud?.model : selected?.models[0]) || "";
     const groupId = selected?.id === "cloud" ? cloud?.groupId : selected?.id;
     const unavailable = storage.kind !== "server" ? "需要桌面端或 CLI 本地服务" : !status ? "正在读取安装状态"
         : !status.supported ? "当前平台暂不支持" : !status.installed ? "未安装" : "";
