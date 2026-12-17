@@ -105,7 +105,7 @@ export function mountAgents(app: Express, storage: FsStorage) {
                 // check 只登录，不创建线程或调用模型。
                 if (input.mode !== "check" && (!group.models.some(m => m.name === binding.model && m.capability === "text")
                     || account && !desktopChannels.get(storage)?.codexModels?.includes(binding.model))) {
-                    throw Error("原渠道或模型不可用，请检查 Codex 配置");
+                    throw Error("模型不可用，请检查 Codex 配置");
                 }
                 secret = group.apiKey;
                 if (account && !accountSignals.has(account)) {
