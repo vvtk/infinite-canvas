@@ -1,7 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Check, ChevronRight, Download, FolderOpen } from "lucide-react";
+import { Check, ChevronRight, Download, LoaderCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@infinite-canvas/plugin-sdk/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@infinite-canvas/plugin-sdk/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@infinite-canvas/plugin-sdk/ui/select";
 import type { AgentEngineId } from "@infinite-canvas/shared/agent-runtime";
@@ -9,7 +10,7 @@ import { storage } from "@workbench/services/storage/runtime";
 import { engines } from "@workbench/services/agent/runtime";
 import { LocalAgentError, localRequest, streamAgent } from "@workbench/services/agent/local";
 import { projectDirectories } from "@workbench/services/agent/directories";
-import { codexOptions, installEngine, refreshEngine, setEngineOptions, useAgentEngine, useInstallProgress } from "@workbench/stores/use-agent-engine";
+import { codexOptions, installEngine, isInstalling, refreshEngine, setEngineOptions, useAgentEngine, useInstallProgress } from "@workbench/stores/use-agent-engine";
 import { useConfigStore } from "@workbench/stores/use-config-store";
 import { getSessionSignal } from "@workbench/features/llmroam/session-context";
 import { useUserStore } from "@workbench/features/llmroam/session";
@@ -47,11 +48,68 @@ function CredentialRows({ userId, group }: { userId: string; group?: string }) {
         </Row>)}
     </>;
 }
-function InstallButton({ installed, supported }: { installed: boolean; supported: boolean }) {
-    const progress = useInstallProgress();
-    return <Button size="sm" disabled={!!progress || !supported} onClick={() => void installEngine()}>
-        <Download />{progress || (installed ? "重新安装" : "下载安装")}
-    </Button>;
+const installLabels = {
+    idle: "", download: "正在下载", extract: "正在解压", verify: "正在校验程序",
+    initialize: "正在初始化", complete: "安装完成", failed: "安装失败",
+};
+const sizeMB = (bytes: number) => `${(bytes / 1048576).toFixed(1)} MB`;
+
+function InstallButton() {
+    const status = useAgentEngine(s => s.status);
+    const preference = useAgentEngine(s => s.settings.source);
+    const { open, stage, source, bytes, total, error } = useInstallProgress();
+    const busy = isInstalling(stage);
+    const complete = stage === "complete";
+    const percent = total > 0 ? Math.min(100, Math.floor(bytes * 100 / total)) : undefined;
+    const label = installLabels[stage];
+    const setOpen = (open: boolean) => useInstallProgress.setState(open && complete ? { open, stage: "idle" } : { open });
+    useEffect(() => () => useInstallProgress.setState({ open: false }), []);
+    const start = async () => {
+        await installEngine();
+        const result = useInstallProgress.getState();
+        if (result.open) return;
+        if (result.stage === "complete") toast.success("Codex 安装完成");
+        if (result.stage === "failed") toast.error("Codex 安装失败", { description: result.error });
+    };
+    if (!status) return null;
+    return <Dialog open={open} onOpenChange={setOpen}>
+        <DialogTrigger asChild>
+            <Button size="sm" disabled={!status.supported} title={busy ? "查看安装进度" : undefined}>
+                {busy ? <LoaderCircle className="motion-safe:animate-spin" /> : <Download />}
+                {stage === "download" ? `下载中 ${percent === undefined ? sizeMB(bytes) : `${percent}%`}`
+                    : busy ? label : status.installed ? "重新安装" : "下载安装"}
+            </Button>
+        </DialogTrigger>
+        <DialogContent data-canvas-shortcuts-ignore className="max-h-[90vh] gap-5 overflow-y-auto text-sm sm:max-w-md [-webkit-app-region:no-drag]">
+            <DialogHeader>
+                <DialogTitle>安装 Codex CLI</DialogTitle>
+                <DialogDescription>{status.version} · {status.platform}</DialogDescription>
+            </DialogHeader>
+            {busy || complete ? <Row label="下载来源">{source === "official" ? "官方源" : "项目 CDN"}</Row>
+                : <Choice label="下载来源" value={preference} options={[["cdn", "项目 CDN"], ["official", "官方源"]]}
+                    change={value => void setEngineOptions({ source: value as "cdn" | "official" }).catch(e => toast.error(e.message))} />}
+            {(busy || complete) && <div className="space-y-2 tabular-nums">
+                <div className="flex items-center justify-between">
+                    <span role="status" className="flex items-center gap-2">
+                        {complete ? <Check className="size-4" /> : <LoaderCircle className="size-4 motion-safe:animate-spin" />}{label}
+                    </span>
+                    {stage === "download" && (percent === undefined ? <span className="text-xs text-muted-foreground">总大小未知</span> : <span>{percent}%</span>)}
+                </div>
+                {stage === "download" && <>
+                    <div role="progressbar" aria-label="下载进度" aria-valuenow={percent} className="h-2 overflow-hidden rounded-full bg-muted">
+                        <div className={`h-full rounded-full bg-primary ${percent === undefined ? "mx-auto w-1/3 motion-safe:animate-pulse" : "motion-safe:transition-[width]"}`}
+                            style={percent === undefined ? undefined : { width: `${percent}%` }} />
+                    </div>
+                    <p className="text-xs text-muted-foreground">已下载 {sizeMB(bytes)}{percent !== undefined && ` / ${sizeMB(total)}`}</p>
+                </>}
+            </div>}
+            {stage === "failed" && <p role="alert" className="wrap-anywhere text-destructive">{label}：{error}</p>}
+            <DialogFooter>
+                <DialogClose asChild><Button variant="outline">{busy ? "后台下载" : "关闭"}</Button></DialogClose>
+                {!busy && !complete && <Button onClick={() => void start()}><Download />{stage === "failed" ? "重试下载" : "开始下载"}</Button>}
+            </DialogFooter>
+        </DialogContent>
+    </Dialog>;
 }
 export function ConfigAgents() {
     const [tab, setTab] = useState("agent");
@@ -122,10 +180,7 @@ export function ConfigAgents() {
                         <Row label="安装状态">{status.installed ? "已安装" : "未安装"}</Row>
                         <Row label="当前版本">{status.installed ? status.version : "—"}</Row>
                         <Row label="指定版本">{status.version} · {status.platform}</Row>
-                        <Choice label="下载来源" value={settings.source} options={[["cdn", "项目 CDN"], ["official", "官方源"]]} change={value => change({ source: value as "cdn" | "official" })} />
-                        <Row label="安装目录"><span className="min-w-0 flex-1 break-all text-right text-xs">{status.runtime}</span><Button size="xs" variant="ghost" disabled={!status.installed} onClick={() => void projectDirectories.open("runtime")}><FolderOpen />打开</Button></Row>
-                        <div className="flex justify-end"><InstallButton installed={status.installed} supported={status.supported} /></div>
-                        {error && <p role="alert" className="break-all text-destructive">{error}</p>}
+                        <div className="flex justify-end"><InstallButton /></div>
                     </section>
                     <section><h3>模型配置</h3>
                         {adminId && window.canvasDesktop ? <>
@@ -145,7 +200,12 @@ export function ConfigAgents() {
                         </div></Row><p className="break-all text-xs">{status[key]}</p></div>)}
                         <p className="text-xs text-muted-foreground">修改存放位置仅影响之后自动创建的项目。</p>
                     </section>
-                    <section><h3>运行信息</h3><Row label="登录状态"><span role="status">{loginStatus}</span></Row><Row label="运行状态">{testing || status.running ? "运行中" : "待命"}</Row><Button variant="outline" size="sm" onClick={refreshEngine}>刷新状态</Button></section>
+                    <section><h3>运行信息</h3>
+                        <Row label="登录状态"><span role="status">{loginStatus}</span></Row>
+                        <Row label="运行状态">{testing || status.running ? "运行中" : "待命"}</Row>
+                        {error && <p role="alert" className="break-all text-destructive">{error}</p>}
+                        <Button variant="outline" size="sm" onClick={refreshEngine}>刷新状态</Button>
+                    </section>
                 </>}
             </TabsContent>
             <TabsContent value="mcp"><ConfigExternalAgent /></TabsContent>

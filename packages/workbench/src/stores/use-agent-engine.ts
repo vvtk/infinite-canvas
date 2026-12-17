@@ -16,7 +16,18 @@ type Settings = {
 };
 type State = { settings: Settings; status?: Status; error?: string; login?: { groupId: string; success: boolean } };
 export const useAgentEngine = create<State>(() => ({ settings: { engine: "system", effort: "auto", source: "cdn" } }));
-export const useInstallProgress = create<string>(() => "");
+type InstallProgress = {
+    open: boolean;
+    stage: "idle" | "download" | "extract" | "verify" | "initialize" | "complete" | "failed";
+    source?: Settings["source"];
+    bytes: number;
+    total: number;
+    error?: string;
+};
+export const useInstallProgress = create<InstallProgress>(() => ({ open: false, stage: "idle", bytes: 0, total: 0 }));
+export function isInstalling(stage: InstallProgress["stage"]) {
+    return stage === "download" || stage === "extract" || stage === "verify" || stage === "initialize";
+}
 export function setEngineOptions(patch: Partial<Settings>) {
     const settings = { ...useAgentEngine.getState().settings, ...patch };
     useAgentEngine.setState({ settings });
@@ -91,20 +102,24 @@ export async function loadEngine() {
     } catch { useAgentEngine.setState({ error: "未能读取工作区 Agent 设置" }); }
 }
 export async function installEngine() {
+    if (isInstalling(useInstallProgress.getState().stage)) return;
     const { settings, status } = useAgentEngine.getState();
-    const source = settings.source === "official" ? "官方源" : "项目 CDN";
-    const show = (label: string) => useInstallProgress.setState(`${source} · ${label}`);
-    show("开始下载…");
-    useAgentEngine.setState({ error: undefined });
+    const update = useInstallProgress.setState;
+    update({ stage: "download", source: settings.source, bytes: 0, total: 0, error: undefined });
     try {
         await streamAgent("install", { source: settings.source }, ({ bytes, total, stage }) => {
-            if (stage === "extract") show("正在解压…");
-            else if (stage === "verify") show("正在校验程序…");
-            else show(total ? `${Math.floor(bytes * 100 / total)}%` : `${(bytes / 1048576).toFixed(1)} MB`);
+            update({ stage: stage ?? "download", bytes, total });
         });
-        show("正在初始化…");
+    } catch (error) {
+        update({ stage: "failed", error: (error as Error).message });
+        return;
+    }
+    update({ stage: "initialize" });
+    let settingsError: string | undefined;
+    try {
         if (!status?.installed && settings.pending === undefined && useAgentEngine.getState().settings.pending === undefined) await setEngineOptions({ pending: true });
-        await refreshEngine();
-    } catch (error) { useAgentEngine.setState({ error: (error as Error).message }); }
-    finally { useInstallProgress.setState(""); }
+    } catch (error) { settingsError = (error as Error).message; }
+    await refreshEngine();
+    if (settingsError && !useAgentEngine.getState().error) useAgentEngine.setState({ error: settingsError });
+    update({ stage: "complete" });
 }
