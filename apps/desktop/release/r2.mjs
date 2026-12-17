@@ -27,7 +27,7 @@ export async function connectR2(backfill = false) {
     if (!check.ok) throw Error(`R2 存储桶访问失败 HTTP ${check.status}`);
     console.log('R2 存储桶可访问，下载域名', origin);
     return async (version, platform, path, file) => {
-        const name = filename(version, platform);
+        const name = file.packageName ?? filename(version, platform);
         const key = `${version}/${name}`;
         const url = `${bucket}/${key}`;
         const head = await request(url, { method: 'HEAD' });

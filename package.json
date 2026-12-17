@@ -4,6 +4,7 @@
   "type": "module",
   "packageManager": "pnpm@12.6.0",
   "scripts": {
+    "release:codex": "node --experimental-strip-types apps/desktop/release/codex.mjs",
     "dev": "pnpm --filter @basketikun/infinite-canvas dev",
     "dev:docs": "pnpm --dir apps/docs dev",
     "plugins:sync": "node scripts/sync-plugin-source.mjs",
