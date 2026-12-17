@@ -1,0 +1,36 @@
+import { storage } from "../storage/runtime";
+
+export class LocalAgentError extends Error {}
+export async function localRequest(action: string, body?: unknown, signal?: AbortSignal) {
+    if (storage.kind !== "server") throw new LocalAgentError("Codex 需要桌面端或 CLI 本地服务");
+    const response = await fetch(`/api/agent/${action}`, {
+        method: body === undefined ? "GET" : "POST", signal,
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    if (!response.ok) throw new LocalAgentError((await response.json().catch(() => null))?.message || "本地服务请求失败，请检查连接");
+    return response;
+}
+
+export async function streamAgent(action: "run" | "install", body: unknown, receive: (event: any) => Promise<void> | void, signal?: AbortSignal) {
+    const controller = new AbortController();
+    const active = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
+    try {
+        const response = await localRequest(action, body, active);
+        const reader = response.body!.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        for (;;) {
+            const { done, value } = await reader.read();
+            if (done) throw new LocalAgentError("本地 Codex 连接已断开");
+            const lines = (buffer + decoder.decode(value, { stream: true })).split("\n");
+            buffer = lines.pop()!;
+            for (const line of lines) {
+                active.throwIfAborted();
+                const event = JSON.parse(line);
+                if (event.type === "error") throw new LocalAgentError(event.message);
+                if (event.type === "completed") return;
+                await receive(event);
+            }
+        }
+    } finally { controller.abort(); }
+}

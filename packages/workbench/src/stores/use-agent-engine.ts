@@ -1,0 +1,81 @@
+import { create } from "zustand";
+import type { AgentEngineId, AgentSessionBinding, CodexBinding } from "@infinite-canvas/shared/agent-runtime";
+import { accountChannelPrefix } from "@infinite-canvas/shared/models";
+import { storage } from "@workbench/services/storage/runtime";
+import { localRequest, streamAgent } from "@workbench/services/agent/local";
+import { useConfigStore } from "./use-config-store";
+
+type Status = {
+    installed: boolean; supported: boolean; version: string; platform: string; runtime: string;
+    fallback: string; parent: string; running: number;
+    cloud?: { groupId: string; models?: string[]; model?: string; ready: boolean };
+};
+type Settings = {
+    engine: AgentEngineId; group?: string; model?: string; effort: string;
+    source: "cdn" | "official"; pending?: boolean;
+};
+type State = { settings: Settings; status?: Status; error?: string; ready?: string; progress?: string };
+export const useAgentEngine = create<State>(() => ({ settings: { engine: "system", effort: "auto", source: "cdn" } }));
+const key = "agent-engine-v2";
+export function setEngineOptions(patch: Partial<Settings>) {
+    const settings = { ...useAgentEngine.getState().settings, ...patch };
+    useAgentEngine.setState({ settings });
+    return storage.preferences.setItem(key, settings);
+}
+export function codexOptions({ status, settings }: State, channels = useConfigStore.getState().config.channels) {
+    const cloud = status?.cloud;
+    const groups = channels.flatMap(channel => channel.groups.filter(group => !group.id.startsWith(accountChannelPrefix)).map(group => ({
+        id: group.id, label: `${channel.name} · ${group.name}`, ready: !!channel.baseUrl && !!(group.hasApiKey || group.apiKey),
+        models: group.models.filter(m => m.capability === "text").map(m => m.name),
+    })));
+    if (window.canvasDesktop) groups.unshift({ id: "cloud", label: "LLMRoam · 账号授权", ready: !!cloud?.ready, models: cloud?.models ?? [] });
+    const selected = settings.group ? groups.find(g => g.id === settings.group) : groups[0];
+    const model = settings.model || (selected?.id === "cloud" ? cloud?.model : selected?.models[0]);
+    const groupId = selected?.id === "cloud" ? cloud?.groupId : selected?.id;
+    const reason = storage.kind !== "server" ? "需要桌面端或 CLI 本地服务" : !status ? "正在读取安装状态" : !status.supported ? "当前平台暂不支持" : !status.installed ? "未安装"
+        : !selected ? "请先配置私人渠道" : !selected.ready ? selected.id === "cloud" ? "请登录并授权账号" : "请配置渠道地址和 API Key"
+        : !model || !selected.models.includes(model) ? selected.id === "cloud" ? "请管理员配置允许使用的 Codex 模型和默认模型" : "请选择支持 Responses、流式输出和工具调用的文本模型" : "";
+    const binding: CodexBinding = { engineId: "codex", groupId: groupId ?? "", model: model ?? "", effort: settings.effort };
+    return { groups, selected, reason, binding };
+}
+export function bindingFor(thread?: { binding?: AgentSessionBinding } | null): AgentSessionBinding {
+    const state = useAgentEngine.getState();
+    if (thread) return thread.binding ?? { engineId: "system" };
+    return state.settings.engine === "system" ? { engineId: "system" } : codexOptions(state).binding;
+}
+let revision = 0;
+export async function refreshEngine() {
+    if (storage.kind !== "server") return;
+    const request = ++revision;
+    try {
+        const status: Status = await (await localRequest("status")).json();
+        if (request !== revision) return;
+        useAgentEngine.setState({ status, error: undefined, ready: undefined });
+        const { binding, reason } = codexOptions(useAgentEngine.getState());
+        if (reason) return;
+        await streamAgent("run", { mode: "check", binding }, () => {});
+        if (request !== revision) return;
+        useAgentEngine.setState({ ready: JSON.stringify(binding) });
+        if (useAgentEngine.getState().settings.pending) await setEngineOptions({ engine: "codex", pending: false });
+    } catch (error) {
+        if (request === revision) useAgentEngine.setState({ error: (error as Error).message });
+    }
+}
+export async function loadEngine() {
+    if (storage.kind !== "server") return;
+    const settings = await storage.preferences.getItem<Settings>(key);
+    if (settings) useAgentEngine.setState({ settings });
+    await refreshEngine();
+}
+export async function installEngine() {
+    const { settings, status } = useAgentEngine.getState();
+    useAgentEngine.setState({ progress: "开始下载…", error: undefined });
+    try {
+        await streamAgent("install", { source: settings.source }, ({ bytes, total }) => {
+            useAgentEngine.setState({ progress: total ? `${Math.floor(bytes * 100 / total)}%` : `${(bytes / 1048576).toFixed(1)} MB` });
+        });
+        if (!status?.installed && settings.pending === undefined && useAgentEngine.getState().settings.pending === undefined) await setEngineOptions({ pending: true });
+        await refreshEngine();
+    } catch (error) { useAgentEngine.setState({ error: (error as Error).message }); }
+    finally { useAgentEngine.setState({ progress: undefined }); }
+}
