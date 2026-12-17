@@ -1,4 +1,4 @@
-import type { AgentSessionBinding } from "@infinite-canvas/shared/agent-runtime";
+import type { AgentSessionBinding, CodexBinding } from "@infinite-canvas/shared/agent-runtime";
 import { bindingFor } from "./use-agent-engine";
 import { agentRun, canvasRuns, chatKey } from "./use-agent-runs";
 import { create } from "zustand";
@@ -45,7 +45,7 @@ export function holdChatDraft(threadId: string) {
 }
 
 export type ChatSubmission = {
-    projectId: string; threadId: string; selected?: string; item: AgentChatItem; message: ModelMessage;
+    projectId: string; threadId: string; selected?: string; codexBinding?: CodexBinding; item: AgentChatItem; message: ModelMessage;
     write?: { before: ChatSyncRecord | null; next: ChatSyncRecord }; previous?: AgentChatItem; base?: ChatSyncRecord | null; started?: boolean;
 };
 
@@ -63,7 +63,8 @@ export async function confirmChatSubmission(submission: ChatSubmission, signal: 
             const before = submission.base !== undefined ? submission.base : local ? storedChatSyncRecord({ key: threadId, value: local }) : null;
             const source = before?.thread as AgentThread | undefined;
             const thread: AgentThread = {
-                ...source, binding: source?.binding?.engineId === "system" && !source.items.length ? bindingFor({}) : bindingFor(source), id: threadId, projectId, updatedAt: nextRecordUpdatedAt(source?.updatedAt),
+                ...source, id: threadId, projectId, updatedAt: nextRecordUpdatedAt(source?.updatedAt),
+                binding: submission.codexBinding ?? (source?.binding?.engineId === "system" && !source.items.length ? bindingFor({}) : bindingFor(source)),
                 title: source?.messages.length ? source.title : (item.text || item.images![0].name).slice(0, 40),
                 items: [...(source?.items ?? []), item], messages: [...(source?.messages ?? []), message],
                 contextMessages: [...(source?.contextMessages ?? source?.messages ?? []), message],

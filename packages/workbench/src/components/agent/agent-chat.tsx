@@ -1,7 +1,7 @@
-import { nativeModelLabel } from "@workbench/services/agent/runtime";
+import type { CodexBinding } from "@infinite-canvas/shared/agent-runtime";
 import { useMissingSession, transcript } from "@workbench/components/agent/use-native-session";
 import { AgentApprovals } from "@workbench/components/agent/agent-approvals";
-import { bindingFor, sessionModel, useAgentEngine } from "@workbench/stores/use-agent-engine";
+import { bindingFor, nativeModelsFor, sessionModel, useAgentEngine } from "@workbench/stores/use-agent-engine";
 import { agentRun, chatKey, useAgentRuns, useVisibleAgent } from "@workbench/stores/use-agent-runs";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useMatch } from "react-router-dom";
@@ -9,7 +9,10 @@ import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { nanoid } from "nanoid";
 import { AgentComposer, AgentEmptyChat, AgentPrompt, AgentSend, AgentUsageBar, agentComposerModel, agentComposerToolbar } from "@infinite-canvas/plugin-sdk/ui/agent-panel";
-import { ImagePlus } from "lucide-react";
+import { ModelPickerControl } from "@infinite-canvas/plugin-sdk/ui/model-picker";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger } from "@infinite-canvas/plugin-sdk/ui/select";
+import { Settings2, Upload } from "lucide-react";
+import { generationLevelLabels } from "@workbench/constant/labels";
 import { Conversation, ConversationContent, ConversationScrollButton } from "@workbench/components/ai-elements/conversation";
 import { Message, MessageContent, MessageResponse } from "@workbench/components/ai-elements/message";
 import { Shimmer } from "@workbench/components/ai-elements/shimmer";
@@ -29,6 +32,7 @@ import { AgentChatImages } from "./agent-chat-images";
 import { useAgentImages } from "./use-agent-images";
 import "./agent-chat.css";
 
+const modelTrigger = `${agentComposerModel} rounded-lg bg-current/5 hover:bg-current/10`;
 const starterPrompts = ["帮我整理当前画布上的节点", "根据画布内容写一段分镜文案", "用现有图片生成一组风格统一的新图"];
 
 const toolLabels: Record<string, string> = {
@@ -76,16 +80,26 @@ export function AgentChat() {
     const thinking = busy && !saving && !items?.some((item) => item.status === "running" && (item.role === "tool" || item.text));
     const usage = useMemo(() => getAgentUsage(items?.flatMap((item) => item.usage ? [item.usage] : []) ?? []), [items]);
     const outputTokensPerSecond = items?.findLast((item) => item.usage)?.outputTokensPerSecond;
-    useAgentEngine();
+    const engineState = useAgentEngine();
+    const [draftBinding, setDraftBinding] = useState<CodexBinding>();
     const engineBinding = bindingFor(thread);
     const missingSession = useMissingSession(threadId, engineBinding);
-    const engineLabel = nativeModelLabel(engineBinding);
+    const nativeBinding = engineBinding.engineId === "codex" ? engineBinding : undefined;
+    const codex = !thread && draftBinding && draftBinding.groupId === nativeBinding?.groupId ? draftBinding : nativeBinding;
+    const settingsDisabled = busy || threadLocked || !ready || storageError || Boolean(saveError && pending.current?.write);
+    const updateCodex = (patch: Partial<Pick<CodexBinding, "model" | "effort">>) => {
+        if (!codex || settingsDisabled || agentRun(key)) return;
+        const binding = { ...codex, ...patch };
+        if (thread) useAgentChatStore.getState().updateThread(thread.id, { binding });
+        else setDraftBinding(binding);
+    };
     const model = thread?.items.length ? sessionModel(engineBinding, config.textModel) : config.textModel;
-    const contextWindow = engineLabel ? undefined : findGroupModel(config, model)?.model?.agentSettings?.contextWindow;
+    const contextWindow = codex ? undefined : findGroupModel(config, model)?.model?.agentSettings?.contextWindow;
 
     useLayoutEffect(() => {
         pending.current = undefined;
         setNotice((current) => current?.threadId === draftThread ? current : undefined);
+        setDraftBinding(undefined);
         setPrompt(transferred.current);
         transferred.current = "";
     }, [projectId, draftThread]);
@@ -98,6 +112,7 @@ export function AgentChat() {
         const previous = pending.current;
         const unchanged = previous?.item.text === prompt && previous.item.images?.length === images.length && images.every((image, index) => image.storageKey === previous.item.images![index].storageKey);
         const submission = unchanged ? previous : createChatSubmission(projectId, prompt, images, draftThread, previous);
+        if (!thread && !submission.write) submission.codexBinding = codex;
         pending.current = submission;
         setNotice(undefined);
         void sendAgentMessage(projectId, prompt, { images, submission, signal: batch.signal, onSaved(state) {
@@ -164,11 +179,25 @@ export function AgentChat() {
                     }}>基于此记录新建对话</Button></div> : <AgentComposer theme={theme} onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.stopPropagation(); } }} onDrop={(event) => { if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); void addImages(Array.from(event.dataTransfer.files)); } }} onPaste={(event) => { const files = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith("image/")); if (files.length) { event.preventDefault(); event.stopPropagation(); void addImages(files); } }}>
                     {images.length ? <AgentChatImages key={`${projectId}:${threadId}`} images={images} activePreview={activeImagePreview} onRemove={removeImage} removeDisabled={saving} /> : null}
                     <AgentPrompt readOnly={threadLocked || saving} value={prompt} onChange={(event) => setPrompt(event.target.value)} onSend={send} />
-                    <div className={agentComposerToolbar}>
+                    <div key={draftThread} className={`${agentComposerToolbar} -mx-1`}>
                         <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(event) => { void addImages(Array.from(event.target.files!)); event.target.value = ""; }} />
-                        <Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label="添加参考图" title="添加参考图，也可粘贴或拖入" disabled={busy || threadLocked || adding || !ready || storageError} onClick={() => fileRef.current?.click()}><ImagePlus className="size-4" /></Button>
-                        {engineLabel ? <span className="min-w-0 flex-1 truncate text-xs">{engineLabel}</span> : <><AgentChatSettings model={model} />
-                        {thread?.items.length && model ? <span className="min-w-0 flex-1 truncate text-xs" title="新建对话可更换模型">{modelOptionLabel(config, model)}</span> : <div className="min-w-0 flex-1"><ModelPicker config={config} capability="text" value={config.textModel} onChange={(model) => updateConfig("textModel", model)} className={agentComposerModel} /></div>}</>}
+                        <Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label="添加参考图" title="添加参考图，也可粘贴或拖入" disabled={busy || threadLocked || adding || !ready || storageError} onClick={() => fileRef.current?.click()}><Upload className="size-4" /></Button>
+                        {codex ? <Select value={codex.effort || "auto"} onValueChange={effort => updateCodex({ effort })} disabled={settingsDisabled}>
+                            <SelectTrigger hideChevron aria-label="思考强度" title={`思考强度：${generationLevelLabels[codex.effort || "auto"]}`}
+                                className="agent-panel-action size-8 shrink-0 justify-center border-0 p-0 dark:bg-transparent"><Settings2 className="size-4" /></SelectTrigger>
+                            <SelectContent side="top" align="start" data-canvas-shortcuts-ignore>
+                                <SelectGroup>
+                                    <SelectLabel>思考强度</SelectLabel>
+                                    {["auto", "low", "medium", "high", "xhigh"].map(value => <SelectItem key={value} value={value}>{generationLevelLabels[value]}</SelectItem>)}
+                                </SelectGroup>
+                            </SelectContent>
+                        </Select> : <AgentChatSettings model={model} />}
+                        <div className="min-w-0 flex-1">
+                            {codex ? <ModelPickerControl className={modelTrigger} value={codex.model} options={nativeModelsFor(engineState, codex)} label={name => name}
+                                disabled={settingsDisabled} triggerTitle={codex.model || undefined} onChange={model => updateCodex({ model })} unavailableLabel={`${codex.model}（当前不可用）`} />
+                            : thread?.items.length && model ? <span className="block truncate text-xs" title="新建对话可更换模型">{modelOptionLabel(config, model)}</span>
+                            : <ModelPicker config={config} capability="text" value={config.textModel} onChange={(model) => updateConfig("textModel", model)} className={modelTrigger} />}
+                        </div>
                         <AgentSend key={actionKey} running={Boolean(localRun)} label={saving ? "取消发送" : localRun ? "停止回复" : saveError && pending.current ? "重试发送" : "发送消息"} disabled={!localRun && (busy || (!prompt && !images.length) || adding || !ready || threadLocked)} onClick={localRun ? () => {
                             const history = useAgentChatStore.getState();
                             if (agentRun(key) === localRun && history.activeThreadIds[projectId] === threadId && useAgentStore.getState().canvasContext?.snapshot.projectId === projectId) localRun.controller.abort();
