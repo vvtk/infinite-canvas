@@ -7,8 +7,7 @@ import { DEFAULT_PLUGIN_REGISTRY, PluginError, pluginJsonSchema } from "@infinit
 import { generationDefaults, generationSystemPrompt } from "@workbench/features/llmroam/system-channel";
 import { bindingFor, sessionModel } from "@workbench/stores/use-agent-engine";
 import { useAgentChatStore } from "@workbench/stores/use-agent-chat-store";
-import { localRequest } from "@workbench/services/agent/local";
-import { archiveAgent, engines, runAgent } from "@workbench/services/agent/runtime";
+import { archiveAgent, canResumeAgent, engines, nativeModelLabel, runAgent } from "@workbench/services/agent/runtime";
 import { storage } from "@workbench/services/storage/runtime";
 import { agentBindingSchema, type AgentSessionBinding } from "@infinite-canvas/shared/agent-runtime";
 import { callScriptsReady } from "@workbench/stores/use-call-script-store";
@@ -140,10 +139,9 @@ export const workspaceModelMethods: ModelsCapability = {
         const saved = session && await session.bindings.getItem<AgentSessionBinding>(session.key);
         const binding = saved ? agentBindingSchema.parse(saved) : bindingFor(threadId ? {} : undefined);
         if (binding.engineId === "system") return { model: saved ? binding.textModel : undefined };
-        const nativeLabel = `${engines[binding.engineId].name} · ${binding.model || "待配置"}`;
+        const nativeLabel = nativeModelLabel(binding);
         if (!binding.nativeThreadId || !session) return { nativeLabel };
-        const available = await localRequest("session", { binding, sessionId: session.sessionId }, context.signal)
-            .then(response => response.json()).then(result => result.available).catch(() => false);
+        const available = await canResumeAgent(binding, session.sessionId, context.signal);
         return { nativeLabel, missing: !available };
     },
     async archiveAgentSession({ nodeId, threadId }, context) {

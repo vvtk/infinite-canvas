@@ -1,3 +1,4 @@
+import { nativeModelLabel } from "@workbench/services/agent/runtime";
 import { useMissingSession, transcript } from "@workbench/components/agent/use-native-session";
 import { AgentApprovals } from "@workbench/components/agent/agent-approvals";
 import { bindingFor, sessionModel, useAgentEngine } from "@workbench/stores/use-agent-engine";
@@ -76,7 +77,7 @@ export function AgentChat() {
     useAgentEngine();
     const engineBinding = bindingFor(thread);
     const missingSession = useMissingSession(threadId, engineBinding);
-    const engineLabel = "model" in engineBinding ? `Codex · ${engineBinding.model || "待配置"}` : undefined;
+    const engineLabel = nativeModelLabel(engineBinding);
     const model = thread?.items.length ? sessionModel(engineBinding, config.textModel) : config.textModel;
     const contextWindow = engineLabel ? undefined : findGroupModel(config, model)?.model?.agentSettings?.contextWindow;
 

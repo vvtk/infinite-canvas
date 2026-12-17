@@ -20,6 +20,7 @@ type Session = {
 };
 interface AgentRuntime {
     send(session: Session, scenario: AgentScenario): Promise<TextAgentResult | string>;
+    canResume?(binding: AgentSessionBinding, sessionId: string, signal: AbortSignal): Promise<boolean>;
     archive?(binding: AgentSessionBinding, sessionId: string): Promise<void>;
 }
 type Approval = AgentApproval & { session: string; source?: string; decide(allow: boolean): void };
@@ -101,6 +102,10 @@ async function callTool(event: { name: string; args: { name: string; input: unkn
     }
 }
 const codex: AgentRuntime = {
+    async canResume(binding, sessionId, signal) {
+        const response = await localRequest("session", { sessionId, binding }, signal);
+        return (await response.json()).available;
+    },
     async archive(binding, sessionId) {
         if (binding.engineId === "codex" && binding.nativeThreadId) await streamAgent("run", { mode: "archive", binding, sessionId }, () => {});
     },
@@ -162,11 +167,30 @@ const codex: AgentRuntime = {
         }
     },
 };
-type AgentEngineDefinition = { name: string; description: string; runtime: AgentRuntime; config?: string; capabilities: { approvals: boolean; nativeSession: boolean } };
+type AgentEngineDefinition = {
+    name: string;
+    description: string;
+    runtime: AgentRuntime;
+    config?: string;
+    capabilities: { approvals: boolean; nativeSession: boolean };
+    availability?(state: { ready: boolean; message: string; installed?: boolean }): { ready: boolean; message: string; action: string };
+};
 export const engines: Record<AgentEngineId, AgentEngineDefinition> = {
     system: { name: "系统 Agent", description: "使用系统内置 Agent 和现有模型渠道", runtime: system, capabilities: { approvals: false, nativeSession: false } },
-    codex: { name: "Codex", description: "使用独立的 Codex CLI 执行对话、画布和专业插件任务", config: "codex", runtime: codex, capabilities: { approvals: true, nativeSession: true } },
+    codex: {
+        name: "Codex", description: "使用独立的 Codex CLI 执行对话、画布和专业插件任务", config: "codex", runtime: codex,
+        capabilities: { approvals: true, nativeSession: true },
+        availability: ({ ready, message, installed }) => ({ ready, message, action: installed === false ? "下载安装" : "配置 Codex" }),
+    },
 };
+export function nativeModelLabel(binding: AgentSessionBinding) {
+    return "model" in binding ? `${engines[binding.engineId].name} · ${binding.model || "待配置"}` : undefined;
+}
+export async function canResumeAgent(binding: AgentSessionBinding, sessionId: string, signal: AbortSignal) {
+    const runtime = engines[binding.engineId].runtime;
+    if (!("nativeThreadId" in binding && binding.nativeThreadId) || !runtime.canResume) return true;
+    return runtime.canResume(binding, sessionId, signal).catch(() => false);
+}
 export function runAgent(session: Session, scenario: AgentScenario) {
     return engines[session.binding.engineId].runtime.send(session, scenario).catch(error => {
         if (!scenario.signal.aborted) scenario.onAgentEvent?.({ type: "error", message: error instanceof LocalAgentError ? error.message : "执行失败" });

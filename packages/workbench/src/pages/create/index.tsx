@@ -1,3 +1,4 @@
+import { nativeModelLabel } from "@workbench/services/agent/runtime";
 import { useMissingSession, transcript } from "@workbench/components/agent/use-native-session";
 import { AgentApprovals } from "@workbench/components/agent/agent-approvals";
 import { bindingFor, sessionModel, useAgentEngine } from "@workbench/stores/use-agent-engine";
@@ -119,7 +120,7 @@ export default function CreatePage() {
     useAgentEngine();
     const engineBinding = bindingFor(agentThread);
     const missingSession = useMissingSession(activeSessionId, engineBinding);
-    const engineLabel = "model" in engineBinding ? `Codex · ${engineBinding.model || "待配置"}` : undefined;
+    const engineLabel = nativeModelLabel(engineBinding);
     const agentModel = sessionModel(engineBinding, effectiveConfig.textModel);
     const contextWindow = engineLabel ? undefined : getTextAgentSettings(effectiveConfig, agentModel)?.contextWindow;
     const running = useProjectRuns(s => Boolean(s[`session:${activeSessionId}`])) || Boolean(agent.runningSession)

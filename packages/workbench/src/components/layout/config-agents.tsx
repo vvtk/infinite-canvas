@@ -62,16 +62,16 @@ export function ConfigAgents() {
                 {(Object.keys(engines) as AgentEngineId[]).map(id => {
                     const engine = engines[id];
                     const active = settings.engine === id;
-                    const unavailable = engine.capabilities.nativeSession && !ready;
+                    const availability = engine.availability?.({ ready, message, installed: status?.installed });
                     return <div key={id} className={`flex flex-wrap items-center gap-2 rounded-xl border p-4 ${active ? "border-foreground/40 bg-muted/30" : ""}`}>
-                        <button type="button" aria-pressed={active} disabled={unavailable} onClick={() => change({ engine: id, pending: false })} className="flex flex-1 items-start gap-3 rounded text-left outline-offset-4 enabled:cursor-pointer">
+                        <button type="button" aria-pressed={active} disabled={availability && !availability.ready} onClick={() => change({ engine: id, pending: false })} className="flex flex-1 items-start gap-3 rounded text-left outline-offset-4 enabled:cursor-pointer">
                             <span className={`mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border ${active ? "bg-primary text-primary-foreground" : "border-muted-foreground"}`}>{active && <Check className="size-3" />}</span>
                             <span><strong>{engine.name}</strong>{active && <span className="ml-3 text-xs text-muted-foreground">当前使用</span>}
                                 <span className="mt-1 block text-xs text-muted-foreground">{engine.description}</span>
-                                {engine.config && <span role="status" className="mt-2 block text-xs">{message}</span>}
+                                {availability && <span role="status" className="mt-2 block text-xs">{availability.message}</span>}
                             </span>
                         </button>
-                        {engine.config && <Button size="sm" variant="ghost" onClick={() => setTab(engine.config!)}>{status && !status.installed ? "下载安装" : "配置 Codex"}<ChevronRight /></Button>}
+                        {engine.config && <Button size="sm" variant="ghost" onClick={() => setTab(engine.config!)}>{availability?.action ?? engine.name}<ChevronRight /></Button>}
                     </div>;
                 })}
                 <p className="text-xs text-muted-foreground">切换仅影响新对话，已有对话继续使用原引擎。</p>

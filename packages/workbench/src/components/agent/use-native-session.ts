@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { AgentSessionBinding } from "@infinite-canvas/shared/agent-runtime";
-import { localRequest } from "@workbench/services/agent/local";
+import { canResumeAgent } from "@workbench/services/agent/runtime";
 
 export function useMissingSession(sessionId: string, binding: AgentSessionBinding) {
     const [missing, setMissing] = useState<string>();
@@ -8,9 +8,9 @@ export function useMissingSession(sessionId: string, binding: AgentSessionBindin
     useEffect(() => {
         if (!native) return;
         const controller = new AbortController();
-        void localRequest("session", { sessionId, binding }, controller.signal).then(result => result.json()).then(({ available }) => {
+        void canResumeAgent(binding, sessionId, controller.signal).then(available => {
             if (!controller.signal.aborted) setMissing(available ? undefined : native);
-        }).catch(() => { if (!controller.signal.aborted) setMissing(native); });
+        });
         return () => controller.abort();
     }, [native, sessionId]);
     return !!native && native === missing;
