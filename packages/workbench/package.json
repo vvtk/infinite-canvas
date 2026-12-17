@@ -80,6 +80,7 @@
     "./pages/canvas/workflow-editor": "./src/pages/canvas/workflow-editor.tsx",
     "./pages/*": "./src/pages/*/index.tsx",
     "./startup/*": "./src/startup/*.ts",
+    "./stores/use-agent-runs": "./src/stores/use-agent-runs.ts",
     "./services/*": "./src/services/*.ts",
     "./lib/*": "./src/lib/*.ts",
     "./constant/*": "./src/constant/*.ts"
