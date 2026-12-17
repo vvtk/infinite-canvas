@@ -66,10 +66,18 @@ export default function Editor({ ctx, onClose, inline }: CanvasNodePanelProps) {
         return () => observer.disconnect();
     }, [request, signal]);
 
+    // 排队期间上一轮可能替换预览 iframe，实际开始时读取最新的编辑器和图纸。
+    const openCurrent = useRef<() => CadFileSession>(() => openFileSession(request!));
+    useLayoutEffect(() => {
+        openCurrent.current = () => {
+            if (!request || !ready) throw new Error("CAD 图纸尚未就绪");
+            return openFileSession(request);
+        };
+    });
     const agent = useCadAgent(ctx, {
         ready: ready && !!request,
         canStart: () => !currentAction.current && !confirm,
-        openSession: () => openFileSession(request!),
+        openSession: () => openCurrent.current(),
         inline, uploadReferences: inline?.uploadReferences,
     });
 

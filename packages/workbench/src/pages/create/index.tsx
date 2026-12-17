@@ -2,7 +2,7 @@ import { nativeModelLabel } from "@workbench/services/agent/runtime";
 import { useMissingSession, transcript } from "@workbench/components/agent/use-native-session";
 import { AgentApprovals } from "@workbench/components/agent/agent-approvals";
 import { bindingFor, codexOptions, sessionModel, useAgentEngine } from "@workbench/stores/use-agent-engine";
-import { createKey, useVisibleAgent, startAgentRun, agentRun } from "@workbench/stores/use-agent-runs";
+import { createKey, isAgentVisible, useVisibleAgent, startAgentRun, agentRun } from "@workbench/stores/use-agent-runs";
 import { assignProject, ownerOf, useCreativeProjects, useProjectRuns } from "@workbench/stores/use-creative-project-store";
 import { generationDefaults, useSystemChannelStore } from "@workbench/features/llmroam/system-channel";
 import { subscribeCreateSessionsChanged } from "@workbench/lib/create-sessions-events";
@@ -284,7 +284,7 @@ export default function CreatePage() {
             const names = missing.filter(Boolean);
             if (names.length) {
                 patch((current) => ({ ...current, status: "waiting" }));
-                toast.error(`参考图无法读取：${names.join("、")}。请移除后选择其他图片。`, workbenchMessageOptions.error);
+                if (isAgentVisible(run.key)) toast.error(`参考图无法读取：${names.join("、")}。请移除后选择其他图片。`, workbenchMessageOptions.error);
                 return;
             }
             if (kind === "image") await generation.generateImage(options);
@@ -307,7 +307,7 @@ export default function CreatePage() {
                 : kind === "video" ? videoLog?.error : audioLog?.error;
             const failed = kind === "image" ? imageLog?.status === "failed" || (Boolean(failureMessage) && !imageLog?.images.length) : videoLog?.status === "failed" || audioLog?.status === "failed";
             // 先把卡片状态落盘，再启动续跑；续跑会以当前会话为快照，晚到的状态更新会被旧快照覆盖。
-            patch((current) => ({ ...current, status: "done" }));
+            await patch((current) => ({ ...current, status: signal.aborted ? "failed" : "done" }));
             if (!signal.aborted && (completed || failed)) {
                 const results = kind === "image" && imageLog ? imageLog.images.map((image, index) => ({
                     id: generationImageId(imageLog.id, image.id), number: generationImageNumber(imageLog, image.id, index),

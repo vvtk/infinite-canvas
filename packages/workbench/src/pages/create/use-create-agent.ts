@@ -89,7 +89,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
     const patchItem = useCallback((sessionId: string, itemId: string, updater: (item: CreateAgentItem) => CreateAgentItem) => {
         const current = useThreads.getState().threads.find((thread) => thread.id === sessionId);
         if (!current) return;
-        commit({ ...current, items: current.items.map((item) => item.id === itemId ? updater(item) : item), updatedAt: Date.now() }, true);
+        return commit({ ...current, items: current.items.map((item) => item.id === itemId ? updater(item) : item), updatedAt: Date.now() }, true);
     }, [commit]);
 
     const send = useCallback(async (sessionId: string, prompt: string, options: RunOptions) => {

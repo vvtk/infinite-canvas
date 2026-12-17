@@ -72,6 +72,7 @@ export function InlineNodeEditor({ node, record, visible, host, theme, activate,
         <Panel ctx={ctx} onClose={end} inline={{
             delegation: record.delegation,
             agentRuns: {
+                enqueue: record.enqueue,
                 requested: threadId ? { key, threadId } : undefined,
                 hold: () => retainCanvas(projectId),
                 show,

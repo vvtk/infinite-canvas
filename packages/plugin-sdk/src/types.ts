@@ -1,4 +1,4 @@
-import type { NodeAgentDelegation, NodeAgentRun } from "./node-agent";
+import type { createNodeAgentQueue, NodeAgentDelegation, NodeAgentRun } from "./node-agent";
 import type { AgentPromptReference } from "./agent-prompt-references";
 import type { AgentTokenUsage } from "./agent-usage";
 import type { z } from "zod";
@@ -316,6 +316,7 @@ export type CanvasAgentPromptInputProps = {
 export type CanvasInlinePanel = {
     delegation?: NodeAgentDelegation;
     agentRuns?: {
+        enqueue: ReturnType<typeof createNodeAgentQueue>;
         requested?: { key: string; threadId: string };
         hold(): () => void;
         show(threadId: string): () => void;

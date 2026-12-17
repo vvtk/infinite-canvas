@@ -26,6 +26,7 @@ async function readRecords(id: string) {
 }
 
 export async function renameCreateSession(id: string, title: string) {
+    if (useProjectRuns.getState()[`session:${id}`]) throw new Error("请先停止当前任务");
     const next = title.trim();
     if (!next) throw new Error("CREATE_SESSION_TITLE_REQUIRED");
     const thread = await storage.agentRecords.getItem<CreateAgentThread>(id);

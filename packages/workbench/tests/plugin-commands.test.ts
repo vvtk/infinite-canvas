@@ -279,7 +279,7 @@ test("Agent 按注册类型创建插件节点、避让并连接参考，停用�
     assert.equal(session.getSnapshot().nodes.length, 3);
 });
 
-test("画布委派由原项目的插件命令启动后台节点，切换后中止执行", async t => {
+test("切换画布中止前台插件命令，后台委派保留原会话并独立停止", async t => {
     const { defineNodeAgentCommand } = await import("@infinite-canvas/plugin-sdk");
     const { agentTools, nodes, imageNodeDefaultSize } = await import("@infinite-canvas/plugin-sdk/builtin");
     const { inlineAgentHosts } = await import("../src/lib/plugins/runtime");
@@ -308,6 +308,39 @@ test("画布委派由原项目的插件命令启动后台节点，切换后中�
     setPluginCanvas(null);
     assert.equal(active.aborted, true);
     await assert.rejects(running);
+
+    const { registerCanvas } = await import("../src/lib/canvas/live-sessions");
+    const { agentCallers, canvasBinding } = await import("../src/lib/plugins/runtime");
+    const release = registerCanvas(session, () => {});
+    t.after(release);
+    setPluginCanvas(session);
+    const first = new AbortController(), second = new AbortController();
+    const delegated = async (thread: string, { signal }: AbortController) => {
+        agentCallers.set(signal, thread);
+        const tools = await discoverAgentTools(session.projectId, signal, canvasBinding(session));
+        return tools.find(item => item.descriptor.name === tool.descriptor.name)!;
+    };
+    const a = await delegated("first", first), b = await delegated("second", second);
+    setPluginCanvas(null);
+    const entered = Promise.withResolvers<void>();
+    const proceed = Promise.withResolvers<void>();
+    const signals = new Map<string, AbortSignal>();
+    inlineAgentHosts.set(session.signal, async ({ prompt }, signal, threadId) => {
+        assert.equal(threadId, `delegate:${prompt}`);
+        signals.set(prompt, signal);
+        if (signals.size === 2) entered.resolve();
+        await proceed.promise;
+        return { status: "answered", summary: prompt };
+    });
+    const one = a.execute({ nodeId: "su", prompt: "first" }, first.signal);
+    const two = b.execute({ nodeId: "su", prompt: "second" }, second.signal);
+    await Promise.race([entered.promise, one, two]);
+    first.abort();
+    assert.equal(signals.get("first")?.aborted, true);
+    assert.equal(signals.get("second")?.aborted, false);
+    proceed.resolve();
+    await assert.rejects(one);
+    assert.deepEqual(await two, { nodeId: "su", status: "answered", summary: "second" });
 });
 
 test("画布主 Agent 只提示可用委派，CAD 暂停后阻止 SU 使用旧图，续做保存后再建模", async t => {

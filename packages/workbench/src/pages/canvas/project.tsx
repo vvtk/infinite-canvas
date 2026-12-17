@@ -150,12 +150,14 @@ export default function CanvasPage() {
             }).catch((error) => console.error("画布图片恢复保存失败", error));
             const unregisterCloudSession = registerCloudCanvasSession(session);
             const unsubscribe = useCanvasStore.subscribe((state) => {
-                if (!state.projectDeletions[projectId] || afterDelete.current) return;
-                // 删除开始时侧栏会卸载，在归属解除前记下同组下一张画布。
-                const ownerId = ownerOf(`canvas:${projectId}`)?.id;
-                const available = state.projects.filter(p => !state.projectDeletions[p.id]).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-                const next = available.find(p => ownerOf(`canvas:${p.id}`)?.id === ownerId) ?? available[0];
-                afterDelete.current = { id: projectId, next: next?.id };
+                if (!state.projectDeletions[projectId] || session.signal.aborted) return;
+                if (useLiveCanvases.getState().entries.get(projectId)?.target) {
+                    // 删除开始时侧栏会卸载，在归属解除前记下同组下一张画布。
+                    const ownerId = ownerOf(`canvas:${projectId}`)?.id;
+                    const available = state.projects.filter(p => !state.projectDeletions[p.id]).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+                    const next = available.find(p => ownerOf(`canvas:${p.id}`)?.id === ownerId) ?? available[0];
+                    afterDelete.current = { id: projectId, next: next?.id };
+                }
                 void session.close().catch((error) => console.error("画布退出保存失败", error));
             });
             setOpened({ project: restored, session, reloadVersion });

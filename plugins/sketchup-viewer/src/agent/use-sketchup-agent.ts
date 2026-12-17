@@ -110,7 +110,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         ...(turn.result ? [{ role: "assistant" as const, content: turn.result.summary }] : turn.error ? [{ role: "assistant" as const, content: turn.error }] : []),
     ]);
 
-    function updatedContext(result: RunTextAgentResult, sentTurns: SketchupTurn[], runModel = selectedModel, previous = storedContext) {
+    function updatedContext(result: RunTextAgentResult, sentTurns: SketchupTurn[], runModel: string, previous?: SketchupThreadContext) {
         const compressed = result.compaction;
         const lastCovered = compressed && sentTurns[sentTurns.length - compressed.keptTurns - 1];
         return { model: runModel, tokens: result.contextTokens, summary: compressed?.summary ?? previous?.summary, throughTurnId: lastCovered?.id ?? previous?.throughTurnId };
@@ -128,7 +128,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
             const result = await ctx.models.runTextAgent({ prompt: "", projectConversation: { nodeId: ctx.node.id, threadId: history.selected, userText: "" }, tools: {}, model: selectedModel, history: contextMessages(), context: { summary: storedContext?.summary }, compactContext: true, signal: active });
             active.throwIfAborted();
             if (!result.compaction) throw new Error("SketchUp Agent 对话上下文压缩失败，请重试。");
-            saved = await history.saveContext(updatedContext(result, contextTurns));
+            saved = await history.saveContext(updatedContext(result, contextTurns, selectedModel, storedContext));
             if (saved) setCompactNotice("已总结较早内容，保留最近两轮原文。完整聊天记录仍可查看。");
         } catch (error) {
             if (!signal.aborted) setCompactNotice(active.aborted ? "已停止压缩上下文。" : errorText(error));

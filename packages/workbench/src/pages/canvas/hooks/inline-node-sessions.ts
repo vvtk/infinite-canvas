@@ -1,4 +1,4 @@
-import type { CanvasNodeDefinition, NodeAgentDelegation, NodeAgentInput, NodeAgentResult } from "@infinite-canvas/plugin-sdk";
+import { createNodeAgentQueue, type CanvasNodeDefinition, type NodeAgentDelegation, type NodeAgentInput, type NodeAgentResult } from "@infinite-canvas/plugin-sdk";
 
 export type InlineNodeSession = {
     id: string;
@@ -9,7 +9,7 @@ export type InlineNodeSession = {
     target: HTMLElement | null;
     active: boolean;
     delegation?: NodeAgentDelegation;
-    pending?: NodeAgentDelegation[];
+    enqueue: ReturnType<typeof createNodeAgentQueue>;
 };
 
 export function createInlineNodeSessions(projectSignal: AbortSignal) {
@@ -31,7 +31,7 @@ export function createInlineNodeSessions(projectSignal: AbortSignal) {
             const controller = new AbortController();
             publish(new Map(sessions).set(id, {
                 id, version: ++version, definition, controller, signal: AbortSignal.any([projectSignal, controller.signal]),
-                target: change.target ?? null, active: Boolean(change.active),
+                enqueue: createNodeAgentQueue(), target: change.target ?? null, active: Boolean(change.active),
             }));
         }
     }
@@ -43,40 +43,42 @@ export function createInlineNodeSessions(projectSignal: AbortSignal) {
         const record = sessions.get(id)!;
         const signal = AbortSignal.any([record.signal, caller]);
         signal.throwIfAborted();
+        const ticket = record.enqueue(signal);
         let started = false;
-        let abort: () => void;
-        let job: NodeAgentDelegation;
-        return new Promise<NodeAgentResult>((resolve, reject) => {
-            abort = () => reject(signal.reason);
-            signal.addEventListener("abort", abort, { once: true });
-            job = {
-                start(run) {
-                    if (started || signal.aborted || sessions.get(id)?.delegation !== job) return;
-                    started = true;
-                    void run(input, signal, threadId).then(resolve, error => {
-                        if (signal.aborted) reject(signal.reason);
-                        else {
-                            console.error("[plugins] node agent", definition.type, error);
-                            resolve({ status: "failed", summary: `${definition.title} 子 Agent 执行未完成，请查看节点任务记录。` });
-                        }
-                    });
-                },
-                fail(summary) {
-                    if (started) return;
-                    started = true;
-                    resolve({ status: "failed", summary });
-                },
-            };
-            publish(new Map(sessions).set(id, record.delegation
-                ? { ...record, pending: [...(record.pending ?? []), job] } : { ...record, delegation: job }));
-        }).finally(() => {
-            signal.removeEventListener("abort", abort);
+        let abort: (() => void) | undefined;
+        let job: NodeAgentDelegation | undefined;
+        try {
+            if (ticket.queued) await ticket.wait();
+            signal.throwIfAborted();
+            return await new Promise<NodeAgentResult>((resolve, reject) => {
+                abort = () => { if (!started) reject(signal.reason); };
+                signal.addEventListener("abort", abort, { once: true });
+                job = {
+                    start(run) {
+                        if (started || signal.aborted || sessions.get(id)?.delegation !== job) return;
+                        started = true;
+                        void run(input, signal, threadId).then(result => signal.aborted ? reject(signal.reason) : resolve(result), error => {
+                            if (signal.aborted) reject(signal.reason);
+                            else {
+                                console.error("[plugins] node agent", definition.type, error);
+                                resolve({ status: "failed", summary: `${definition.title} 子 Agent 执行未完成，请查看节点任务记录。` });
+                            }
+                        });
+                    },
+                    fail(summary) {
+                        if (started) return;
+                        started = true;
+                        resolve({ status: "failed", summary });
+                    },
+                };
+                publish(new Map(sessions).set(id, { ...sessions.get(id)!, delegation: job }));
+            });
+        } finally {
+            if (abort) signal.removeEventListener("abort", abort);
             const current = sessions.get(id);
-            if (!current || current.signal !== record.signal) return;
-            const pending = (current.pending ?? []).filter(item => item !== job);
-            const delegation = current.delegation === job ? pending.shift() : current.delegation;
-            publish(new Map(sessions).set(id, { ...current, delegation, pending }));
-        });
+            if (current && job && current.delegation === job) publish(new Map(sessions).set(id, { ...current, delegation: undefined }));
+            ticket.release();
+        }
     }
     function remove(id: string, owner: AbortSignal) {
         const record = sessions.get(id);
