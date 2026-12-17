@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { AgentEngineId, AgentSessionBinding, CodexBinding } from "@infinite-canvas/shared/agent-runtime";
+import { agentSettingsKey, type AgentEngineId, type AgentSessionBinding, type CodexBinding } from "@infinite-canvas/shared/agent-runtime";
 import { accountChannelPrefix } from "@infinite-canvas/shared/models";
 import { storage } from "@workbench/services/storage/runtime";
 import { localRequest, streamAgent } from "@workbench/services/agent/local";
@@ -17,11 +17,10 @@ type Settings = {
 type State = { settings: Settings; status?: Status; error?: string; login?: { groupId: string; success: boolean } };
 export const useAgentEngine = create<State>(() => ({ settings: { engine: "system", effort: "auto", source: "cdn" } }));
 export const useInstallProgress = create<string>(() => "");
-const key = "agent-engine-v2";
 export function setEngineOptions(patch: Partial<Settings>) {
     const settings = { ...useAgentEngine.getState().settings, ...patch };
     useAgentEngine.setState({ settings });
-    return (storage.workspacePreferences ?? storage.preferences).setItem(key, settings);
+    return (storage.workspacePreferences ?? storage.preferences).setItem(agentSettingsKey, settings);
 }
 export function codexOptions({ status, settings }: State, channels = useConfigStore.getState().config.channels) {
     const cloud = status?.cloud;
@@ -86,7 +85,7 @@ export async function refreshEngine() {
 export async function loadEngine() {
     if (storage.kind !== "server") return;
     try {
-        const settings = await storage.workspacePreferences!.getItem<Settings>(key);
+        const settings = await storage.workspacePreferences!.getItem<Settings>(agentSettingsKey);
         if (settings) useAgentEngine.setState({ settings });
         void refreshEngine();
     } catch { useAgentEngine.setState({ error: "未能读取工作区 Agent 设置" }); }

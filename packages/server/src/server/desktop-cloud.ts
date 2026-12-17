@@ -2,7 +2,8 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { Express } from "express";
 import type { FsStorage } from "../storage/fs-storage.js";
-import { desktopChannels } from "../models/channels.js";
+import { agentSettingsKey } from "@infinite-canvas/shared/agent-runtime";
+import { desktopChannels, findChannelGroup } from "../models/channels.js";
 import { accountChannelPrefix } from "@infinite-canvas/shared/models";
 import { requestSignal } from "./request-signal.js";
 
@@ -37,7 +38,8 @@ export function mountDesktopCloud(app: Express, storage: FsStorage) {
             const groups = [req.body?.groupId, req.body?.call?.groupId, req.body?.request?.call?.groupId];
             if (groups.some(id => typeof id === "string" && id.startsWith(accountChannelPrefix)) && (!secret || req.get("x-canvas-desktop") !== secret)) return void res.sendStatus(403);
         }
-        if (!(req.method === "GET" && getPaths.test(path) || req.method === "POST" && postPaths.test(path))) return next();
+        const showCredential = req.method === "POST" && path === "/api/agent/show-credential";
+        if (!showCredential && !(req.method === "GET" && getPaths.test(path) || req.method === "POST" && postPaths.test(path))) return next();
         if (!secret || req.get("x-canvas-desktop") !== secret || req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) return void res.sendStatus(403);
         res.setHeader("Cache-Control", "no-store");
         const current = session;
@@ -59,6 +61,33 @@ export function mountDesktopCloud(app: Express, storage: FsStorage) {
         }
         if (!current && path === "/api/auth/session") return void res.json({ user: null });
         try {
+            if (showCredential) {
+                const account = desktopChannels.get(storage);
+                const { field, group, userId } = req.body ?? {};
+                if (!current || !account || account.userId !== userId) return void res.status(403).json({ message: "请重新登录后查看" });
+                if (typeof group !== "string" || (field !== "baseUrl" && field !== "apiKey")) return void res.sendStatus(400);
+                // 由云端实时核验超级管理员权限，不信任页面角色或缓存的个人资料。
+                const permission = await fetch(`${site}/api/admin/system-channel`, { headers, signal, redirect: "error" });
+                await permission.body?.cancel();
+                if (permission.status === 401) expire();
+                if (permission.status !== 200 || !permission.headers.get("content-type")?.includes("application/json")) {
+                    return void res.status(403).json({ message: "无法确认超级管理员权限" });
+                }
+                const settings = await storage.read<{ group?: string }>("preferences", agentSettingsKey);
+                if (group !== (settings?.value?.group ?? "cloud")) return void res.status(409).json({ message: "渠道已变化，请重新查看" });
+                let value: string | undefined;
+                if (group === "cloud") value = field === "apiKey" ? account.apiKey : account.baseUrl;
+                else {
+                    const saved = await findChannelGroup(storage, group).catch(() => null);
+                    if (!saved) return void res.status(404).json({ message: "无法读取当前私人渠道" });
+                    value = field === "apiKey" ? saved.group.apiKey : saved.channel.baseUrl;
+                }
+                signal.throwIfAborted();
+                if (typeof value !== "string" || !value) return void res.status(404).json({ message: "此项尚未配置" });
+                // 明文只交给 Electron 主进程的原生弹窗，不进入 HTTP 响应。
+                process.send!({ type: "show-agent-credential", session: current, field, value });
+                return void res.sendStatus(204);
+            }
             if (path.endsWith("/upload")) {
                 const id = path.split("/")[3];
                 const target = uploads.get(id);

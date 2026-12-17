@@ -7,10 +7,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import type { AgentEngineId } from "@infinite-canvas/shared/agent-runtime";
 import { storage } from "@workbench/services/storage/runtime";
 import { engines } from "@workbench/services/agent/runtime";
-import { streamAgent } from "@workbench/services/agent/local";
+import { LocalAgentError, localRequest, streamAgent } from "@workbench/services/agent/local";
 import { projectDirectories } from "@workbench/services/agent/directories";
 import { codexOptions, installEngine, refreshEngine, setEngineOptions, useAgentEngine, useInstallProgress } from "@workbench/stores/use-agent-engine";
 import { useConfigStore } from "@workbench/stores/use-config-store";
+import { getSessionSignal } from "@workbench/features/llmroam/session-context";
 import { useUserStore } from "@workbench/features/llmroam/session";
 import { isSuperAdminRole } from "../../../../../shared/roles";
 import { ConfigExternalAgent } from "./config-external-agent";
@@ -24,6 +25,28 @@ function Choice({ label, value, options, change, placeholder }: { label: string;
         <SelectContent>{options.map(([id, title]) => <SelectItem key={id} value={id}>{title}</SelectItem>)}</SelectContent>
     </Select></Row>;
 }
+function CredentialRows({ userId, group }: { userId: string; group?: string }) {
+    const [request, setRequest] = useState<{ controller: AbortController; field: string }>();
+    useEffect(() => () => request?.controller.abort(), [request, userId, group]);
+    const show = async (field: "baseUrl" | "apiKey") => {
+        if (!group || request) return;
+        const controller = new AbortController();
+        const signal = AbortSignal.any([controller.signal, getSessionSignal()]);
+        setRequest({ controller, field });
+        try {
+            await localRequest("show-credential", { field, group, userId }, signal);
+        } catch (error) {
+            if (!signal.aborted) toast.error(error instanceof LocalAgentError ? error.message : "无法查看渠道信息");
+        } finally { setRequest(undefined); }
+    };
+    return <>
+        {([["baseUrl", "API 地址"], ["apiKey", "API Key"]] as const).map(([field, label]) => <Row key={field} label={label}>
+            <Button variant="link" size="sm" aria-label={`查看 ${label}`} disabled={!group} aria-disabled={!!request} onClick={() => void show(field)}>
+                {request?.field === field ? "查看中…" : "隐藏"}
+            </Button>
+        </Row>)}
+    </>;
+}
 function InstallButton({ installed, supported }: { installed: boolean; supported: boolean }) {
     const progress = useInstallProgress();
     return <Button size="sm" disabled={!!progress || !supported} onClick={() => void installEngine()}>
@@ -36,7 +59,7 @@ export function ConfigAgents() {
     const state = useAgentEngine();
     const { settings, status, error } = state;
     const channels = useConfigStore(s => s.config.channels);
-    const isSuperAdmin = useUserStore(s => isSuperAdminRole(s.user?.role));
+    const adminId = useUserStore(s => isSuperAdminRole(s.user?.role) ? s.user?.id : undefined);
     const { groups, selected, binding, unavailable, loginIssue, modelIssue } = codexOptions(state, channels);
     const login = state.login?.groupId === binding.groupId ? state.login.success : undefined;
     const ready = !unavailable && !loginIssue && !modelIssue && login === true;
@@ -105,10 +128,9 @@ export function ConfigAgents() {
                         {error && <p role="alert" className="break-all text-destructive">{error}</p>}
                     </section>
                     <section><h3>模型配置</h3>
-                        {isSuperAdmin ? <>
+                        {adminId && window.canvasDesktop ? <>
                             {channelChoice}
-                            <Row label="API 地址">{selected?.id === "cloud" ? "自动配置" : "跟随私人渠道"}</Row>
-                            <Row label="API Key">{selected?.ready ? "已配置" : "未配置"}</Row>
+                            <CredentialRows userId={adminId} group={selected?.id} />
                         </> : !window.canvasDesktop && (groups.length > 1 || !selected && groups.length > 0) && channelChoice}
                         <Choice label="模型" placeholder={modelIssue} value={modelIssue ? "" : settings.model || (selected?.id === "cloud" ? "@default" : binding.model)}
                             options={models}

@@ -1,4 +1,4 @@
-import { app, ipcMain, safeStorage, shell } from "electron";
+import { app, dialog, ipcMain, safeStorage, shell } from "electron";
 import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { readFile, writeFile, rm } from "node:fs/promises";
@@ -77,6 +77,7 @@ export async function connectDesktopCloud(window, host, origin) {
     const secure = safeStorage.isEncryptionAvailable() && (process.platform !== "linux" || safeStorage.getSelectedStorageBackend() !== "basic_text");
     const saved = secure ? await readFile(file).then(bytes => safeStorage.decryptString(bytes)).catch(() => null) : null;
     let active;
+    let dialogs = new AbortController();
     let pending;
     function install(session) {
         return new Promise((resolve, reject) => {
@@ -84,6 +85,8 @@ export async function connectDesktopCloud(window, host, origin) {
             function ack(message) {
                 if (message?.type !== "cloud-ready" || message.id !== id) return;
                 cleanup();
+                dialogs.abort();
+                dialogs = new AbortController();
                 active = session;
                 resolve();
             }
@@ -95,7 +98,16 @@ export async function connectDesktopCloud(window, host, origin) {
         });
     }
     host.on("message", message => {
+        if (message?.type === "show-agent-credential") {
+            if (!active || message.session !== active || window.isDestroyed() || URL.parse(contents.getURL())?.origin !== origin) return;
+            void dialog.showMessageBox(window, {
+                title: "Codex 配置", message: message.field === "apiKey" ? "API Key" : "API 地址",
+                detail: message.value, signal: dialogs.signal, buttons: ["关闭"], cancelId: 0,
+            }).catch(() => dialog.showErrorBox("无法显示渠道信息", "请重新打开 Codex 配置后再试。"));
+            return;
+        }
         if (message?.type !== "cloud-expired" || message.session !== active) return;
+        dialogs.abort();
         active = null;
         void rm(file, { force: true }).catch(() => console.error("无法移除已失效的桌面会话"));
     });
@@ -130,5 +142,5 @@ export async function connectDesktopCloud(window, host, origin) {
             }
         }
     });
-    window.once("closed", () => { pending?.abort(); ipcMain.removeHandler("canvas:login"); });
+    window.once("closed", () => { dialogs.abort(); pending?.abort(); ipcMain.removeHandler("canvas:login"); });
 }
