@@ -1,0 +1,117 @@
+import { randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
+import { realpath, mkdir } from "node:fs/promises";
+import path from "node:path";
+import type { Express } from "express";
+import { z } from "zod";
+import { agentBindingSchema } from "@infinite-canvas/shared/agent-runtime";
+import { accountChannelPrefix } from "@infinite-canvas/shared/models";
+import { desktopChannels, findChannelGroup } from "../models/channels.js";
+import type { FsStorage } from "../storage/fs-storage.js";
+import { requestSignal } from "./request-signal.js";
+import { bundle, install, installed, platform, root, runtime } from "../codex/install.js";
+import { version } from "../codex/packages.js";
+import { clearAuth, runCodex } from "../codex/process.js";
+
+const body = z.object({
+    binding: agentBindingSchema, member: z.string().regex(/^(canvas|session):.+/).optional(),
+    mode: z.enum(["run", "archive", "check", "test", "compact"]),
+    input: z.array(z.union([z.object({type:z.literal("text"),text:z.string()}),z.object({type:z.literal("image"),url:z.string().startsWith("data:image/")})])).default([]),
+    instructions: z.string().default(""), effort: z.enum(["auto","low","medium","high","xhigh"]).optional(),
+});
+const inside = (base: string, child: string) => {
+    const relative = path.relative(base,child);
+    return !relative || (!relative.startsWith("..") && !path.isAbsolute(relative));
+};
+export function mountAgents(app: Express, storage: FsStorage) {
+    const replies = new Map<string,(result: unknown) => void>();
+    const running = new Set<AbortController>();
+    const accountSignals = new WeakSet<AbortSignal>();
+    const folders = storage.folders;
+    app.get("/api/agent/status", async (_,res) => {
+        const account = desktopChannels.get(storage);
+        res.json({ installed: Boolean(bundle.sha256) && await installed(), supported: Boolean(bundle.sha256), version, platform, runtime,
+            fallback: folders.local.fallback, parent: folders.local.parent, running: running.size,
+            cloud: account && { groupId: `${accountChannelPrefix}${account.userId}:models`, models: account.codexModels, model: account.defaultCodexModel, ready: !!account.apiKey } });
+    });
+    app.post("/api/agent/folder", async (req,res) => {
+        try {
+            const {action, id, selected} = z.object({action:z.enum(["ensure","open","change","import","relocate","fallback","parent","runtime"]), id:z.string().regex(/^[\w-]+$/).optional(),selected:z.string().optional()}).parse(req.body);
+            let target = selected && await realpath(selected);
+            if (target && (!path.isAbsolute(selected!) || inside(target,storage.directory) || inside(root,target) || inside(target,root) || inside(path.join(storage.directory,"private"),target) || target.split(path.sep).includes(".canvas"))) throw Error("请选择独立的工作文件夹");
+            if (target && (action === "fallback" || action === "parent")) await storage.projectOperation(f => f.configure({ [action]: target }));
+            else if (action === "import" || action === "relocate") {
+                if (!target || action === "relocate" && !id) throw Error("请选择项目目录");
+                return void res.json({id:await storage.projectOperation(f => f.open(target!,id))});
+            } else if (action === "change" || action === "ensure") {
+                if (action === "change" && (!id || !target)) throw Error("请选择项目目录");
+                target = await storage.projectOperation(f => f.ensure(id,action === "change" ? target : undefined));
+            } else {
+                target = action === "runtime" ? runtime : action === "parent" ? folders.local.parent : await storage.projectOperation(f => f.ensure(id));
+                if (action === "parent") await mkdir(target,{recursive:true});
+                const command = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open";
+                const child = spawn(command,[target],{windowsHide:true,detached:true,stdio:"ignore"});
+                await new Promise<void>((resolve,reject) => { child.once("spawn",resolve);child.once("error",reject); });
+                child.unref();
+            }
+            res.json({path:target});
+        } catch (error) { res.status(400).json({ message: error instanceof Error && !('code' in error) ? error.message : "目录不可用，请检查权限或重新定位" }); }
+    });
+    app.post("/api/agent/reply", (req,res) => {
+        const respond = replies.get(req.body.id);
+        if (!respond) return void res.sendStatus(409);
+        replies.delete(req.body.id);
+        respond(req.body.result);
+        res.sendStatus(204);
+    });
+    app.post(["/api/agent/install", "/api/agent/run"], async (req,res) => {
+        const controller = new AbortController();
+        const own = new Set<string>();
+        const connection = AbortSignal.any([controller.signal,requestSignal(res)]);
+        res.type("application/x-ndjson");
+        const emit = (event: unknown) => { if (!connection.aborted && !res.destroyed) res.write(JSON.stringify(event) + "\n"); };
+        let secret = "";
+        try {
+            if (req.path.endsWith("/install")) {
+                await install(z.enum(["cdn","official"]).parse(req.body.source),(bytes,total) => emit({type:"progress",bytes,total}),connection);
+                await folders.ensure();
+                await mkdir(folders.local.parent,{ recursive:true });
+            } else {
+                const input = body.parse(req.body);
+                const { binding, member } = input;
+                if (binding.engineId !== "codex" || !await installed()) throw Error("请先安装指定版本的 Codex");
+                running.add(controller);
+                const {channel,group,signal:account} = await findChannelGroup(storage,binding.groupId);
+                if (!group.apiKey || !group.models.some(m => m.name === binding.model && m.capability === "text") || account && !desktopChannels.get(storage)?.codexModels?.includes(binding.model)) throw Error("原渠道或模型不可用，请检查 Codex 配置");
+                secret = group.apiKey;
+                if (account && !accountSignals.has(account)) {
+                    accountSignals.add(account);
+                    account.addEventListener("abort", () => { void clearAuth(storage.directory,binding.groupId).catch(() => {}); }, {once:true});
+                }
+                const signal = account ? AbortSignal.any([connection,account]) : connection;
+                const project = member && (await storage.read<{creativeProjectId:string}>("creativeProjectMembers",member))?.value?.creativeProjectId;
+                const cwd = await storage.projectOperation(f => f.ensure(project || undefined));
+                const ask = (event: unknown) => new Promise((resolve,reject) => {
+                    signal.throwIfAborted();
+                    const id = randomUUID();
+                    const cancel = () => reject(Error("操作已取消"));
+                    own.add(id);
+                    replies.set(id,result => { own.delete(id);signal.removeEventListener("abort",cancel);resolve(result); });
+                    signal.addEventListener("abort",cancel,{once:true});
+                    emit({ ...event as object, id });
+                });
+                await runCodex({ ...input,binding,cwd,workspace:storage.directory,baseUrl:channel.baseUrl,apiKey:secret,signal,emit,ask });
+            }
+            emit({type:"completed"});
+        } catch (error) {
+            const message = error instanceof Error && !(error instanceof z.ZodError) && !("code" in error) ? error.message : "本地操作失败，请检查安装、渠道与目录权限";
+            emit({ type:"error",message:secret ? message.replaceAll(secret,"***") : message });
+        } finally {
+            for (const id of own) replies.delete(id);
+            running.delete(controller);
+            res.end();
+            controller.abort();
+        }
+    });
+    return () => { for (const run of running) run.abort(); };
+}

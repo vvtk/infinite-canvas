@@ -22,8 +22,10 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
     const config: ServerConfig = { url: `http://127.0.0.1:${options.port}`, mcp: options.mcp };
     const http = createServer();
     let web: WebHost | undefined;
+    let stopAgents: (() => void) | undefined;
     let stopping: Promise<void> | undefined;
     const close = () => stopping ??= (async () => {
+        stopAgents?.();
         const closed = new Promise<void>((resolve) => http.close(() => resolve()));
         try {
             try {
@@ -46,7 +48,9 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
         await tasks.ready;
         const middleware = "directory" in options.web ? createStaticWeb(options.web.directory) : (web = await options.web.create(http)).middleware;
         const session = new CanvasSession();
-        http.on("request", createCanvasHttpApp(config, session, { storage, web: middleware, plugins, tasks }));
+        const app = createCanvasHttpApp(config, session, { storage, web: middleware, plugins, tasks });
+        stopAgents = app.locals.stopAgents;
+        http.on("request", app);
         mountEventSockets(http, session, storage);
         await new Promise<void>((resolve, reject) => {
             http.once("error", reject);

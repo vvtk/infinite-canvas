@@ -1,3 +1,4 @@
+import { mountAgents } from "./agent.js";
 import { ModelTasks } from "../models/tasks.js";
 import type { PluginManager } from "../plugins/manager.js";
 import { mountPlugins } from "./plugins.js";
@@ -29,7 +30,7 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
         res.setHeader("X-Content-Type-Options", "nosniff");
         const origin = req.headers.origin;
         const sameOrigin = !origin || origin === `http://${req.headers.host}`;
-        const storageRequest = /^\/api\/(?:archive|storage|storage-inspection|assets|models|channels|network|workspace-config|plugins)(?:\/|$)/i.test(req.path);
+        const storageRequest = /^\/api\/(?:agent|archive|storage|storage-inspection|assets|models|channels|network|workspace-config|plugins)(?:\/|$)/i.test(req.path);
         if (storageRequest && !sameOrigin) return void res.sendStatus(403);
         res.setHeader("Vary", "Origin");
         res.setHeader("Access-Control-Allow-Headers", "content-type,x-canvas-client-id,x-canvas-project-id,mcp-protocol-version,mcp-session-id");
@@ -43,9 +44,10 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
     });
     if (options) mountStorage(app, options.storage);
     if (options) mountNetwork(app);
-    app.use(["/api/models", "/api/channels", "/api/workspace-config"], express.json({ limit: Infinity }));
+    app.use(["/api/agent", "/api/models", "/api/channels", "/api/workspace-config"], express.json({ limit: Infinity }));
     app.use(express.json({ limit: "30mb" }));
     if (options && process.env.INFINITE_CANVAS_DESKTOP_HOST === "1" && process.send) mountDesktopCloud(app, options.storage);
+    if (options) app.locals.stopAgents = mountAgents(app, options.storage);
     if (options?.plugins) mountPlugins(app, options.plugins);
     if (options) mountModels(app, options.storage, options.tasks ?? new ModelTasks(options.storage));
     if (options) mountWorkspaceConfig(app, options.storage);
@@ -92,7 +94,7 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
     app.use((error: Error, req: Request, res: Response, _next: NextFunction) => {
         logger.error("Canvas MCP request failed", { path: req.path, name: req.body?.name, clientId: req.body?.clientId, error });
         if (error instanceof StorageError) return void res.status(400).json({ ok: false, error: { code: error.code, message: error.message } });
-        res.status(500).json({ ok: false, error: /^\/api\/(?:archive|storage|storage-inspection|assets)(?:\/|$)/i.test(req.path) ? { code: "STORAGE_UNAVAILABLE", message: new StorageError("STORAGE_UNAVAILABLE").message } : canvasToolError(error) });
+        res.status(500).json({ ok: false, error: /^\/api\/(?:agent|archive|storage|storage-inspection|assets)(?:\/|$)/i.test(req.path) ? { code: "STORAGE_UNAVAILABLE", message: new StorageError("STORAGE_UNAVAILABLE").message } : canvasToolError(error) });
     });
     return app;
 }
