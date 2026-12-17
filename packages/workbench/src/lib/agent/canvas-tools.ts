@@ -1,3 +1,7 @@
+import { liveCanvas } from "@workbench/lib/canvas/live-sessions";
+import { executeCanvasAgentOps } from "@workbench/lib/canvas/canvas-agent-ops";
+import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
+import type { AgentCanvasContext } from "@workbench/stores/use-agent-store";
 import { nanoid } from "nanoid";
 import { tool, zodSchema, type ToolSet } from "ai";
 import { useAgentStore } from "@workbench/stores/use-agent-store";
@@ -10,12 +14,13 @@ import { isSiteTool, readViewImage, runSiteTool } from "./agent-site-tools";
 import { listNodeDefinitions } from "@workbench/lib/canvas/node-registry";
 import { cadTool, sketchupTool } from "./professional-agents";
 import { discoverAgentTools } from "./plugin-tools";
-import { pluginProjectBinding } from "@workbench/lib/plugins/runtime";
+import { canvasBinding, pluginProjectBinding } from "@workbench/lib/plugins/runtime";
 import { runPluginInstallTool } from "./plugin-install-tools";
 
-export async function executeCanvasTool(name: ToolName, input: unknown, projectId: string, signal?: AbortSignal) {
+export async function executeCanvasTool(name: ToolName, input: unknown, projectId: string, signal?: AbortSignal, retained?: AgentCanvasContext) {
     signal?.throwIfAborted();
-    const context = useAgentStore.getState().canvasContext;
+    const context = retained ?? useAgentStore.getState().canvasContext;
+    context?.signal.throwIfAborted();
     if (context?.snapshot.projectId !== projectId) throw new Error("CANVAS_CHANGED");
     const args = parseToolInput(name, input) as Record<string, unknown>;
     const { snapshot } = context;
@@ -23,7 +28,7 @@ export async function executeCanvasTool(name: ToolName, input: unknown, projectI
         const active = signal ? AbortSignal.any([context.signal, signal]) : context.signal;
         const result = await runPluginInstallTool(name, args, active);
         active.throwIfAborted();
-        if (useAgentStore.getState().canvasContext?.applyOps !== context.applyOps) throw new Error("CANVAS_CHANGED");
+        if (!retained && useAgentStore.getState().canvasContext?.applyOps !== context.applyOps) throw new Error("CANVAS_CHANGED");
         return result;
     }
     if (name === "canvas_get_state") return {
@@ -31,18 +36,28 @@ export async function executeCanvasTool(name: ToolName, input: unknown, projectI
         pluginNodeTypes: listNodeDefinitions().filter(node => node.type.includes(":")).map(({ type, title }) => ({ type, title })),
     };
     if (name === "canvas_get_nodes") return readCanvasNodes(snapshot, (args as { ids: string[] }).ids);
-    if (isSiteTool(name)) return runSiteTool(name, args, { canvasSnapshot: snapshot, signal });
+    if (isSiteTool(name)) return runSiteTool(name, args, { canvasSnapshot: snapshot, signal, retained });
     const request = buildCanvasToolRequest(name, args, snapshot, nanoid);
     const ops = request.input.ops as CanvasAgentOp[];
     const next = await context.applyOps(ops);
     signal?.throwIfAborted();
-    if (useAgentStore.getState().canvasContext?.applyOps !== context.applyOps) throw new Error("CANVAS_CHANGED");
-    useAgentStore.getState().setCanvasContext({ ...context, snapshot: next });
+    if (!retained && useAgentStore.getState().canvasContext?.applyOps !== context.applyOps) throw new Error("CANVAS_CHANGED");
+    if (!retained) useAgentStore.getState().setCanvasContext({ ...context, snapshot: next });
     return summarizeCanvasChanges(snapshot, next, ops);
 }
 
 // 本轮共享等待集合，刷新工具不能让 SketchUp 使用尚未保存的旧 DXF。
 export async function createCanvasTools(projectId: string, signal?: AbortSignal, waitingForCad = new Set<string>()): Promise<ToolSet> {
+    const session = liveCanvas(projectId);
+    const retained: AgentCanvasContext | undefined = session && {
+        signal: session.signal,
+        get snapshot() {
+            const { nodes, connections, selection, viewport } = session.getSnapshot();
+            const title = useCanvasStore.getState().openProject(projectId)!.title;
+            return { projectId, title, nodes, connections, selectedNodeIds: selection.nodeIds, viewport };
+        },
+        applyOps(ops = []) { return executeCanvasAgentOps(session, this.snapshot.title, ops); },
+    };
     const builtins = Object.fromEntries(toolNames.map((name) => [name, tool({
         description: toolDescriptions[name],
         inputSchema: zodSchema(toolInputSchemas[name]),
@@ -57,13 +72,13 @@ export async function createCanvasTools(projectId: string, signal?: AbortSignal,
         execute: async (input, { abortSignal }) => {
             try {
                 const active = signal && abortSignal ? AbortSignal.any([signal, abortSignal]) : signal ?? abortSignal;
-                return { ok: true, result: await executeCanvasTool(name, input, projectId, active) };
+                return { ok: true, result: await executeCanvasTool(name, input, projectId, active, retained) };
             } catch (error) {
                 return { ok: false, error: canvasToolError(error) };
             }
         },
     })]));
-    const plugins = await discoverAgentTools(pluginProjectBinding?.projectId === projectId ? projectId : undefined, signal);
+    const plugins = await discoverAgentTools(session || pluginProjectBinding?.projectId === projectId ? projectId : undefined, signal, session && canvasBinding(session));
     return { ...builtins, ...Object.fromEntries(plugins.map(({ descriptor, inputSchema, execute }) => [descriptor.name, tool({
         description: descriptor.description, inputSchema: zodSchema(inputSchema),
         execute: async (input, { abortSignal }) => {
@@ -73,7 +88,7 @@ export async function createCanvasTools(projectId: string, signal?: AbortSignal,
             try {
                 const active = signal && abortSignal ? AbortSignal.any([signal, abortSignal]) : signal ?? abortSignal;
                 active?.throwIfAborted();
-                if (name === sketchupTool && useAgentStore.getState().canvasContext?.snapshot.connections.some(edge =>
+                if (name === sketchupTool && (retained ?? useAgentStore.getState().canvasContext)?.snapshot.connections.some(edge =>
                     edge.toNodeId === nodeId && waitingForCad.has(edge.fromNodeId))) {
                     return { ok: false, error: { message: "上游 CAD 本轮未保存 DXF，请先完成交付。" } };
                 }

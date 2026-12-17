@@ -1,0 +1,81 @@
+import { create } from "zustand";
+import { useLayoutEffect } from "react";
+import { toast } from "sonner";
+import { getSessionSignal } from "@workbench/features/llmroam/session-context";
+import type { AgentChatItem } from "./use-agent-chat-store";
+import { beginProjectRun } from "./use-creative-project-store";
+import { retainCanvas } from "@workbench/lib/canvas/live-sessions";
+
+type Target = { threadId: string; projectId?: string; nodeId?: string };
+type Status = "运行中" | "排队中" | "等待审批" | "待确认" | "已完成" | "失败" | "已停止";
+export const runKey = ({ projectId, nodeId, threadId }: Target) => JSON.stringify([projectId, nodeId, threadId]);
+export const createKey = (threadId: string) => runKey({ threadId });
+export const chatKey = (projectId: string, threadId: string) => runKey({ projectId, threadId });
+const visible = new Set<string>();
+let openThread: (url: string) => void;
+export function bindAgentNavigation(navigate: (url: string) => void) { openThread = navigate; }
+export function isAgentVisible(key: string) { return visible.has(key) && !document.hidden; }
+export function useVisibleAgent(key?: string) {
+    useLayoutEffect(() => {
+        if (!key) return;
+        visible.add(key);
+        return () => { visible.delete(key); };
+    }, [key]);
+}
+export type AgentRun = Target & {
+    key: string; controller: AbortController; done: Promise<void>;
+    update(patch: { liveItems?: AgentChatItem[]; compacting?: boolean }): void;
+    status(status: Status): void;
+    finish(status?: Status): void;
+};
+type State = {
+    runs: Record<string, AgentRun | undefined>;
+    live: Record<string, { liveItems?: AgentChatItem[]; compacting?: boolean } | undefined>;
+    statuses: Record<string, Status | undefined>;
+};
+export const useAgentRuns = create<State>(() => ({ runs: {}, live: {}, statuses: {} }));
+export const agentRun = (key: string) => useAgentRuns.getState().runs[key];
+export const canvasRuns = (id?: string) => Object.values(useAgentRuns.getState().runs).filter((run): run is AgentRun => !!run?.projectId && (!id || run.projectId === id));
+
+export function startAgentRun(target: Target, title: string, controller = new AbortController()): AgentRun {
+    const key = runKey(target);
+    if (agentRun(key)) throw new Error("当前会话正在运行");
+    const { projectId, nodeId, threadId } = target;
+    const release = projectId ? retainCanvas(projectId) : undefined;
+    const end = beginProjectRun(projectId ? `canvas:${projectId}` : `session:${threadId}`);
+    const account = getSessionSignal();
+    const stop = () => controller.abort();
+    account.addEventListener("abort", stop, { once: true });
+    if (account.aborted) stop();
+    let resolve!: () => void;
+    const done = new Promise<void>(r => { resolve = r; });
+    const url = projectId ? `/canvas/${encodeURIComponent(projectId)}?` + new URLSearchParams(nodeId ? { agentNode: nodeId, agentThread: threadId } : { thread: threadId })
+        : `/create?session=${encodeURIComponent(threadId)}`;
+    const run: AgentRun = {
+        ...target, key, controller, done,
+        update(patch) {
+            if (agentRun(key) !== run) return;
+            useAgentRuns.setState(s => ({ live: { ...s.live, [key]: { ...s.live[key], ...patch } } }));
+        },
+        status(status) {
+            if (agentRun(key) !== run || useAgentRuns.getState().statuses[key] === status) return;
+            useAgentRuns.setState(s => ({ statuses: { ...s.statuses, [key]: status } }));
+            if (!account.aborted && !isAgentVisible(key) && ["等待审批", "待确认", "已完成", "失败"].includes(status)) {
+                toast(`${title} · ${status}`, { action: { label: "返回会话", onClick: () => { if (!account.aborted) openThread(url); } } });
+            }
+        },
+        finish(status = "已完成") {
+            if (agentRun(key) !== run) return;
+            run.status(controller.signal.aborted ? "已停止" : status);
+            account.removeEventListener("abort", stop);
+            useAgentRuns.setState(state => {
+                const runs = { ...state.runs }, live = { ...state.live };
+                delete runs[key]; delete live[key];
+                return { runs, live };
+            });
+            end(); release?.(); resolve();
+        },
+    };
+    useAgentRuns.setState(s => ({ runs: { ...s.runs, [key]: run }, statuses: { ...s.statuses, [key]: "运行中" } }));
+    return run;
+}

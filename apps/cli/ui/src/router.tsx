@@ -1,3 +1,4 @@
+import { bindAgentNavigation } from "@infinite-canvas/workbench/stores/use-agent-runs";
 import { PluginPageView } from "@infinite-canvas/workbench/components/plugins/plugin-contributions";
 import { lazy, Suspense } from "react";
 import { LibraryBig } from "lucide-react";
@@ -10,7 +11,7 @@ import UserLayout from "@infinite-canvas/workbench/layouts/user-layout";
 import ProjectsPage from "@infinite-canvas/workbench/pages/projects";
 import AssetsPage from "@infinite-canvas/workbench/pages/assets";
 import CanvasPage from "@infinite-canvas/workbench/pages/canvas";
-import CanvasProjectPage from "@infinite-canvas/workbench/pages/canvas/project";
+import CanvasProjectPage, { CanvasRuntimes } from "@infinite-canvas/workbench/pages/canvas/project";
 import CreatePage from "@infinite-canvas/workbench/pages/create";
 import CreateHistoryPage from "@infinite-canvas/workbench/pages/create/history";
 import HomePage from "@infinite-canvas/workbench/pages/home";
@@ -24,6 +25,7 @@ function LocalLayout() {
     const { settings, options } = useSiteLayout();
     const tools = settings?.publicLibraryNavigationVisible ? [...navigationTools, { slug: "library", label: "公共库", icon: LibraryBig }] : navigationTools;
     return <NavigationContext.Provider value={tools}>
+        <CanvasRuntimes />
         <UserLayout {...options}><Outlet /></UserLayout>
     </NavigationContext.Provider>;
 }
@@ -49,3 +51,5 @@ export const router = createBrowserRouter([
         ],
     },
 ]);
+
+bindAgentNavigation(url => { void router.navigate(url); });

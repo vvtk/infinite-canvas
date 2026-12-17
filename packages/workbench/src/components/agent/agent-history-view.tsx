@@ -1,3 +1,4 @@
+import { chatKey, useAgentRuns } from "@workbench/stores/use-agent-runs";
 import { useRef, useState } from "react";
 import { useMatch } from "react-router-dom";
 import { Popover as PopoverPrimitive } from "radix-ui";
@@ -24,7 +25,8 @@ export function AgentHistoryView() {
     const [notice, setNotice] = useState<{ id: string; text: string } | null>(null);
     const [confirmation, setConfirmation] = useState<{ id: string } | null>(null);
     const list = useRef<HTMLDivElement>(null);
-    const busy = useAgentStore((state) => Boolean(state.runningThreadId));
+    const statuses = useAgentRuns(state => state.statuses);
+    const runs = useAgentRuns(state => state.runs);
     const panelOpen = useAgentStore((state) => state.panelOpen);
     const items = threads.filter((thread) => thread.projectId === projectId).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     if (confirmation && (!panelOpen || !items.some((thread) => thread.id === confirmation.id))) setConfirmation(null);
@@ -32,15 +34,16 @@ export function AgentHistoryView() {
         <div ref={list} className={agentHistoryList}>
             {items.length ? items.map((thread) => {
                 const deletion = deletions.get(thread.id);
-                const disabled = busy || storageError || receiving.has(thread.id);
+                const key = chatKey(projectId, thread.id);
+                const disabled = storageError || receiving.has(thread.id);
                 const close = () => setConfirmation((current) => current?.id === thread.id && current === confirmation ? null : current);
                 return <AgentHistoryRow key={thread.id} title={thread.title} date={dayjs(thread.updatedAt).format("YYYY-MM-DD HH:mm:ss")} theme={theme}
                     selected={thread.id === activeThreadId} disabled={disabled || Boolean(deletion)}
-                    status={deletion === "pending" ? "正在删除对话…" : deletion ? "删除未完成，请重试。" : notice?.id === thread.id ? notice.text : undefined}
+                    status={deletion === "pending" ? "正在删除对话…" : deletion ? "删除未完成，请重试。" : notice?.id === thread.id ? notice.text : statuses[key]}
                     onSelect={() => { useAgentChatStore.getState().selectThread(projectId, thread.id); useAgentStore.getState().setAgentState({ activeTab: "chat" }); }}>
                     <Popover open={panelOpen && confirmation?.id === thread.id} onOpenChange={(open) => open ? setConfirmation({ id: thread.id }) : close()}>
                         <PopoverTrigger asChild>
-                            <Button type="button" size="icon-sm" variant="ghost" className="agent-panel-action" disabled={disabled || deletion === "pending"} aria-label={`${deletion === "error" ? "重试删除对话" : "删除对话"}：${thread.title}`}><Trash2 className="size-3.5" /></Button>
+                            <Button type="button" size="icon-sm" variant="ghost" className="agent-panel-action" disabled={disabled || Boolean(runs[key]) || deletion === "pending"} aria-label={`${deletion === "error" ? "重试删除对话" : "删除对话"}：${thread.title}`}><Trash2 className="size-3.5" /></Button>
                         </PopoverTrigger>
                         <PopoverContent side="top" sideOffset={5} role="alertdialog" aria-label="删除这段对话？" aria-describedby={`history-confirm-${thread.id}`} data-canvas-shortcuts-ignore className="agent-history-confirm generation-workspace-controls workbench-dialog" onCloseAutoFocus={(event) => {
                             const ui = useAgentStore.getState();
@@ -58,7 +61,7 @@ export function AgentHistoryView() {
                             </div>
                             <div className="mt-2 flex justify-end gap-2">
                                 <Button type="button" variant="outline" size="xs" aria-label="取消" onClick={close}>取 消</Button>
-                                <Button type="button" size="xs" aria-label="删除" disabled={disabled || deletion === "pending"} onClick={async () => {
+                                <Button type="button" size="xs" aria-label="删除" disabled={disabled || Boolean(runs[key]) || deletion === "pending"} onClick={async () => {
                                     if (useAgentStore.getState().canvasContext?.snapshot.projectId !== projectId) return;
                                     setNotice(null);
                                     try { await useAgentChatStore.getState().deleteThread(thread.id); }

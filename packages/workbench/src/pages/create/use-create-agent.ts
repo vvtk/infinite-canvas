@@ -1,8 +1,9 @@
-import { beginProjectRun } from "@workbench/stores/use-creative-project-store";
+import { isAgentVisible, agentRun, createKey, startAgentRun, useAgentRuns } from "@workbench/stores/use-agent-runs";
+import { create } from "zustand";
 import { projectContext } from "@workbench/lib/agent/project-tools";
 import { persistentMessages, temporaryTool } from "@workbench/services/api/agent-context";
 import { generationSystemPrompt } from "@workbench/features/llmroam/system-channel";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { nanoid } from "nanoid";
 import { channelWrites, getModelConfigIssue, resolveModelRequestConfig, type AiConfig } from "@workbench/stores/use-config-store";
 import { callScriptsReady } from "@workbench/stores/use-call-script-store";
@@ -42,24 +43,39 @@ function safeOutput(output: unknown) {
 /**
  * 创作页 Agent 会话：复用文本模型的工具循环，生成结果继续写入普通创作记录。
  */
-export function useCreateAgent({ config, openConfigDialog }: {
+const useThreads = create<{ threads: CreateAgentThread[] }>(() => ({ threads: [] }));
+const writes = new Map<string, Promise<unknown>>();
+function commit(thread: CreateAgentThread, persist: boolean) {
+    useThreads.setState(state => ({ threads: [thread, ...state.threads.filter(item => item.id !== thread.id)] }));
+    if (!persist) return;
+    const write = (writes.get(thread.id) ?? Promise.resolve()).catch(() => {}).then(() => saveAgentThread(thread));
+    writes.set(thread.id, write);
+    void write.catch(error => console.error("[create-agent] save thread", error)).finally(() => {
+        if (writes.get(thread.id) === write) writes.delete(thread.id);
+    });
+    return write;
+}
+
+export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
+    activeSessionId: string;
     config: AiConfig;
     openConfigDialog: (shouldPromptContinue?: boolean) => void;
 }) {
-    const [threads, setThreads] = useState<CreateAgentThread[]>([]);
+    const threads = useThreads(state => state.threads);
     const [ready, setReady] = useState(false);
-    const [runningSession, setRunningSession] = useState<string | null>(null);
-    const [compacting, setCompacting] = useState(false);
-    const threadsRef = useRef<CreateAgentThread[]>([]);
-    const runRef = useRef<AbortController | null>(null);
-    const removedRef = useRef(new Set<string>());
-
+    const key = createKey(activeSessionId);
+    const running = useAgentRuns(state => state.runs[key]);
+    const compacting = useAgentRuns(state => !!state.live[key]?.compacting);
     useEffect(() => {
         const controller = new AbortController();
+        const before = useThreads.getState().threads;
         void readAgentThreads(controller.signal).then((loaded) => {
             if (controller.signal.aborted) return;
-            threadsRef.current = loaded;
-            setThreads(loaded);
+            const rows = new Map(loaded.map(thread => [thread.id, thread]));
+            for (const thread of useThreads.getState().threads) {
+                if (agentRun(createKey(thread.id)) || writes.has(thread.id) || !before.includes(thread)) rows.set(thread.id, thread);
+            }
+            useThreads.setState({ threads: [...rows.values()] });
             setReady(true);
         }).catch((error) => {
             if (controller.signal.aborted) return;
@@ -69,25 +85,16 @@ export function useCreateAgent({ config, openConfigDialog }: {
         return () => controller.abort();
     }, []);
 
-    useEffect(() => () => runRef.current?.abort(), []);
-
-    const commit = useCallback((thread: CreateAgentThread, persist: boolean) => {
-        if (removedRef.current.has(thread.id)) return;
-        threadsRef.current = [thread, ...threadsRef.current.filter((item) => item.id !== thread.id)];
-        setThreads(threadsRef.current);
-        if (persist) void saveAgentThread(thread).catch((error) => console.error("[create-agent] save thread", error));
-    }, []);
-
     const patchItem = useCallback((sessionId: string, itemId: string, updater: (item: CreateAgentItem) => CreateAgentItem) => {
-        const current = threadsRef.current.find((thread) => thread.id === sessionId);
+        const current = useThreads.getState().threads.find((thread) => thread.id === sessionId);
         if (!current) return;
         commit({ ...current, items: current.items.map((item) => item.id === itemId ? updater(item) : item), updatedAt: Date.now() }, true);
     }, [commit]);
 
     const send = useCallback(async (sessionId: string, prompt: string, options: RunOptions) => {
         const text = prompt.trim();
-        if (!text || runRef.current) return;
-        const current = threadsRef.current.find((item) => item.id === sessionId);
+        if (!text || agentRun(createKey(sessionId))) return;
+        const current = useThreads.getState().threads.find((item) => item.id === sessionId);
         const entry: CreateAgentItem = options.visible === false
             ? { id: nanoid(), role: "notice", text: options.notice || "继续执行后续步骤。", createdAt: Date.now() }
             : { id: nanoid(), role: "user", text, createdAt: Date.now(), references: options.references };
@@ -109,21 +116,18 @@ export function useCreateAgent({ config, openConfigDialog }: {
             latest = { ...latest, items: nextItems, messages: nextMessages, updatedAt: Date.now() };
             commit(latest, false);
         };
-        commit(thread, true);
-
-        const controller = new AbortController();
-        runRef.current = controller;
-        const endRun = beginProjectRun(`session:${sessionId}`);
-        setRunningSession(sessionId);
+        const run = startAgentRun({ threadId: sessionId }, thread.title);
+        const { controller } = run;
+        let failed = false;
         const { signal } = controller;
         const toolItemIds = new Map<string, string>();
         let assistantId = "";
         let pendingReasoning = "";
         try {
-            await Promise.all([callScriptsReady, channelWrites.flush()]);
+            await Promise.all([commit(thread, true), callScriptsReady, channelWrites.flush()]);
             signal.throwIfAborted();
             if (getModelConfigIssue(config, config.textModel)) {
-                openConfigDialog(true);
+                if (isAgentVisible(run.key)) openConfigDialog(true);
                 throw new Error("TEXT_CONFIG_MISSING");
             }
             const requestConfig = resolveModelRequestConfig(config, config.textModel);
@@ -191,7 +195,7 @@ export function useCreateAgent({ config, openConfigDialog }: {
                 messages: [{ role: "system", content: [createAgentSystemPrompt, project.current && projectImagePrompt, requestConfig.systemPrompt, project.prompt].filter(Boolean).join("\n\n") }, ...messages],
                 contextTokens: latest.contextTokens,
                 signal,
-                onAgentCompacting: (value) => setCompacting(value),
+                onAgentCompacting: (compacting) => run.update({ compacting }),
                 onAgentContextCompacted: (compactedMessages, usage) => {
                     latest = {
                         ...latest,
@@ -275,11 +279,12 @@ export function useCreateAgent({ config, openConfigDialog }: {
             const lastUser = latest.items.findLastIndex((item) => item.role === "user");
             const responded = latest.items.slice(lastUser + 1).some((item) => item.role === "tool" || item.role === "assistant" && (item.text.trim() || item.references?.length));
             if (!responded) {
+                failed = true;
                 latest = { ...latest, items: [...latest.items, { id: nanoid(), role: "error", text: "模型本次没有返回内容，请重试或更换文本模型。", createdAt: Date.now() }] };
                 commit(latest, true);
             }
         } catch (error) {
-            if (removedRef.current.has(sessionId)) return;
+            failed = true;
             const aborted = signal.aborted;
             const modelError = toModelError(error);
             const message = aborted ? "已停止本次 Agent 运行，已完成的生成保留在记录中。"
@@ -292,29 +297,25 @@ export function useCreateAgent({ config, openConfigDialog }: {
             latest = { ...latest, items: [...nextItems, { id: nanoid(), role: "error", text: message, createdAt: Date.now() }] };
             commit(latest, true);
         } finally {
-            endRun();
-            runRef.current = null;
-            setRunningSession(null);
-            setCompacting(false);
+            try { await writes.get(sessionId); } catch { failed = true; }
+            run.finish(failed ? "失败" : latest.items.some(item => item.role === "tool" && item.status === "waiting") ? "待确认" : "已完成");
         }
     }, [commit, config, openConfigDialog]);
 
     // 用户确认生成后带着结果继续同一轮对话，让 Agent 接着执行规划里的下一步。
     const continueGeneration = useCallback((sessionId: string, note: string, options: SendOptions) => {
-        const current = threadsRef.current.find((thread) => thread.id === sessionId);
-        if (!current || runRef.current || current.items.some((item) => item.role === "tool" && (item.status === "waiting" || item.status === "generating"))) return;
+        const current = useThreads.getState().threads.find((thread) => thread.id === sessionId);
+        if (!current || agentRun(createKey(sessionId)) || current.items.some((item) => item.role === "tool" && (item.status === "waiting" || item.status === "generating"))) return;
         return send(sessionId, note, { ...options, visible: false, notice: "已确认生成，继续执行后续步骤。" });
     }, [send]);
 
-    const stop = useCallback(() => runRef.current?.abort(), []);
+    const stop = useCallback(() => running?.controller.abort(), [running]);
 
     const remove = useCallback(async (sessionId: string) => {
-        removedRef.current.add(sessionId);
-        threadsRef.current = threadsRef.current.filter((item) => item.id !== sessionId);
-        setThreads(threadsRef.current);
+        if (agentRun(createKey(sessionId))) throw new Error("请先停止当前任务");
+        useThreads.setState(s => ({ threads: s.threads.filter(item => item.id !== sessionId) }));
         try { await deleteAgentThread(sessionId); } catch (error) { console.error("[create-agent] delete thread", error); }
-        if (runningSession === sessionId) runRef.current?.abort();
-    }, [runningSession]);
+    }, []);
 
-    return { threads, ready, runningSession, compacting, send, continueGeneration, stop, remove, patchItem };
+    return { threads, ready, running, compacting, send, continueGeneration, stop, remove, patchItem };
 }

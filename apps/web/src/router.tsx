@@ -1,3 +1,4 @@
+import { bindAgentNavigation } from "@infinite-canvas/workbench/stores/use-agent-runs";
 import { PluginPageView } from "@infinite-canvas/workbench/components/plugins/plugin-contributions";
 import { useEffect } from "react";
 import { createBrowserRouter, Navigate, Outlet, useLocation, useMatch, useNavigate, useOutletContext } from "react-router-dom";
@@ -10,7 +11,7 @@ import ProjectsPage from "@infinite-canvas/workbench/pages/projects";
 import AssetsPage from "@infinite-canvas/workbench/pages/assets";
 import CanvasPage from "@infinite-canvas/workbench/pages/canvas";
 import CanvasWorkflowPage from "@infinite-canvas/workbench/pages/canvas/workflow-editor";
-import CanvasProjectPage from "@infinite-canvas/workbench/pages/canvas/project";
+import CanvasProjectPage, { CanvasRuntimes } from "@infinite-canvas/workbench/pages/canvas/project";
 import CreatePage from "@infinite-canvas/workbench/pages/create";
 import CreateHistoryPage from "@infinite-canvas/workbench/pages/create/history";
 import HomePage from "@infinite-canvas/workbench/pages/home";
@@ -53,6 +54,7 @@ function WebLayout() {
     }, [pathname, search, hash, state, navigate]);
     const content = <><AnalyticsTracker /><Outlet context={options} /></>;
     return <NavigationContext.Provider value={siteNavigationTools(settings?.publicLibraryNavigationVisible === true)}>
+        <CanvasRuntimes />
         {CANVAS_CLOUD_ENABLED && (adminRoute || workflowRoute) ? content : <UserLayout {...options}>{content}</UserLayout>}
     </NavigationContext.Provider>;
 }
@@ -101,3 +103,5 @@ export const router = createBrowserRouter([
         ],
     },
 ]);
+
+bindAgentNavigation(url => { void router.navigate(url); });

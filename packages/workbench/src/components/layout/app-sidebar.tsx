@@ -1,3 +1,4 @@
+import { createKey, useAgentRuns } from "@workbench/stores/use-agent-runs";
 import { ProjectDialog, ProjectFolder } from "./creative-projects";
 import { useEffect, useMemo, useState, type MouseEventHandler, type ReactNode } from "react";
 import { Link, useLocation, useMatch, useNavigate } from "react-router-dom";
@@ -77,6 +78,7 @@ function ProjectHistory({ entries, children }: { entries: HistoryItem[]; childre
 
 function AppSidebarContent({ items, collapsed, folded }: Pick<PluginLayoutProps, "items"> & SidebarState) {
     const { search } = useLocation();
+    const statuses = useAgentRuns(state => state.statuses);
     const sessions = useCreateSessionStore((state) => state.sessions);
     const hydrated = useCreateSessionStore((state) => state.hydrated);
     const projects = useCanvasStore((state) => state.projects);
@@ -149,6 +151,7 @@ function AppSidebarContent({ items, collapsed, folded }: Pick<PluginLayoutProps,
                     session.id === activeSession && "bg-foreground/[0.07] font-medium text-foreground")}>
                 <MessageSquare className="size-3.5 shrink-0 opacity-55" />
                 <span className="min-w-0 flex-1 truncate">{session.title || "新对话"}</span>
+                <span className="shrink-0 text-xs text-muted-foreground">{statuses[createKey(session.id)]}</span>
                 <span className="shrink-0 text-[11px] tabular-nums opacity-45">{session.count}</span>
             </Link>
             <DropdownMenu.Root>

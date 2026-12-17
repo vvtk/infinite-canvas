@@ -14,7 +14,7 @@ function agentBinding(projectId?: string) {
     return pluginProjectBinding;
 }
 
-function available(binding: ReturnType<typeof agentBinding>) {
+function available(binding: ReturnType<typeof agentBinding>, retained = false) {
     let tokens = catalogs.get(binding);
     if (!tokens) { tokens = new WeakMap(); catalogs.set(binding, tokens); }
     const targets = pluginRegistry.query(commands, binding);
@@ -36,10 +36,10 @@ function available(binding: ReturnType<typeof agentBinding>) {
         const execute = async (input: unknown, caller?: AbortSignal) => {
             const parsed = item.command.input.safeParse(input);
             if (!parsed.success) throw new Error("INVALID_ARGUMENTS");
-            if (agentBinding(binding.projectId) !== binding) throw new Error("CANVAS_CHANGED");
+            if (binding.signal.aborted || !retained && agentBinding(binding.projectId) !== binding) throw new Error("CANVAS_CHANGED");
             target.assertActive();
             const project = new AbortController();
-            const unsubscribe = binding.projectId ? usePluginStore.subscribe(() => {
+            const unsubscribe = binding.projectId && !retained ? usePluginStore.subscribe(() => {
                 if (pluginProjectBinding !== binding) project.abort(new Error("CANVAS_CHANGED"));
             }) : undefined;
             const signal = AbortSignal.any([entry.signal, target.signal, project.signal, ...(caller ? [caller] : [])]);
@@ -47,7 +47,7 @@ function available(binding: ReturnType<typeof agentBinding>) {
                 return await pluginRegistry.track(entry, async () => {
                     const result = await ctx.commands.execute(item.command, input, { scope: ctx.scope, signal });
                     signal.throwIfAborted();
-                    if (agentBinding(binding.projectId) !== binding) throw new Error("CANVAS_CHANGED");
+                    if (binding.signal.aborted || !retained && agentBinding(binding.projectId) !== binding) throw new Error("CANVAS_CHANGED");
                     return pluginJsonSchema.parse(result);
                 });
             } finally { unsubscribe?.(); }
@@ -56,12 +56,10 @@ function available(binding: ReturnType<typeof agentBinding>) {
     });
 }
 
-export async function discoverAgentTools(projectId?: string, signal?: AbortSignal) {
-    const binding = agentBinding(projectId);
+export async function discoverAgentTools(projectId?: string, signal?: AbortSignal, retained?: ReturnType<typeof agentBinding>) {
     signal?.throwIfAborted();
-    signal?.throwIfAborted();
-    if (agentBinding(projectId) !== binding) throw new Error("CANVAS_CHANGED");
-    return available(binding);
+    if (retained && (retained.projectId !== projectId || retained.signal.aborted)) throw new Error("CANVAS_CHANGED");
+    return available(retained ?? agentBinding(projectId), !!retained);
 }
 
 export function callDiscoveredAgentTool(name: string, args: unknown, projectId?: string, signal?: AbortSignal) {

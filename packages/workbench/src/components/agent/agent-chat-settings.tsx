@@ -1,3 +1,4 @@
+import { chatKey, useAgentRuns } from "@workbench/stores/use-agent-runs";
 import { useMatch } from "react-router-dom";
 import { toast } from "sonner";
 import { AgentModelSettingsPopover } from "@infinite-canvas/plugin-sdk/ui/agent-model-settings";
@@ -16,7 +17,8 @@ export function AgentChatSettings() {
     const config = useConfigStore((state) => state.config);
     const settings = getTextAgentSettings(config, config.textModel);
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
-    const busy = useAgentStore((state) => Boolean(state.runningThreadId));
+    const threadId = useAgentChatStore(state => state.activeThreadIds[projectId]);
+    const busy = useAgentRuns(state => Boolean(state.runs[chatKey(projectId, threadId)]));
     const panelOpen = useAgentStore((state) => state.panelOpen);
     const canCompact = useAgentChatStore((state) => {
         const thread = state.threads.find((thread) => thread.id === state.activeThreadIds[projectId]);

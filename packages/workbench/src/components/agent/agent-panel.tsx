@@ -18,7 +18,6 @@ const PANEL_MOTION_SECONDS = CANVAS_AGENT_PANEL_MOTION_MS / 1000;
 export function AgentPanel() {
     const projectId = useMatch("/canvas/:id")?.params.id;
     const activeTab = useAgentStore((state) => state.activeTab);
-    const busy = useAgentStore((state) => Boolean(state.runningThreadId));
     const historyReady = useAgentChatStore((state) => state.ready && !state.storageError);
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const width = useAgentStore((state) => state.width);
@@ -33,7 +32,7 @@ export function AgentPanel() {
     const [params, setParams] = useSearchParams();
     useEffect(() => {
         const thread = params.get("thread");
-        if (!projectId || !thread || !historyReady || busy) return;
+        if (!projectId || !thread || !historyReady) return;
         const history = useAgentChatStore.getState();
         if (history.threads.some(t => t.projectId === projectId && t.id === thread)) {
             history.selectThread(projectId, thread);
@@ -43,7 +42,7 @@ export function AgentPanel() {
         const next = new URLSearchParams(params);
         next.delete("thread");
         setParams(next, { replace: true });
-    }, [projectId, params, setParams, historyReady, busy, setAgentState]);
+    }, [projectId, params, setParams, historyReady, setAgentState]);
     if (!projectId) return null;
     return (
         <motion.div
@@ -66,7 +65,7 @@ export function AgentPanel() {
                 <AgentResizeHandle width={width} onResize={(width) => setAgentState({ width })} onResizingChange={setResizing} />
                 <AgentPanelTabs value={activeTab} theme={theme} items={[{ value: "chat", label: "聊天", icon: <MessageSquare className="size-4" /> }, { value: "history", label: "历史", icon: <History className="size-4" /> }, { value: "mcp", label: "MCP", icon: <Plug className="size-4" /> }]} onChange={(activeTab) => setAgentState({ activeTab })}
                     right={<>
-                        <AgentPanelAction tooltip={panelOpen} label="新对话" disabled={busy || !historyReady} onClick={() => { useAgentChatStore.getState().createThread(projectId); setAgentState({ activeTab: "chat" }); }}><Plus className="size-4" /></AgentPanelAction>
+                        <AgentPanelAction tooltip={panelOpen} label="新对话" disabled={!historyReady} onClick={() => { useAgentChatStore.getState().createThread(projectId); setAgentState({ activeTab: "chat" }); }}><Plus className="size-4" /></AgentPanelAction>
                         <AgentPanelAction tooltip={panelOpen} label="收起面板" onClick={() => useAgentStore.getState().closePanel()}><PanelRightClose className="size-4" /></AgentPanelAction>
                     </>}
                 />

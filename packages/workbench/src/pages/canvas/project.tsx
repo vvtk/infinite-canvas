@@ -1,3 +1,5 @@
+import { createPortal } from "react-dom";
+import { attachCanvas, liveCanvas, registerCanvas, retainCanvas, useLiveCanvases } from "@workbench/lib/canvas/live-sessions";
 import { isCanvasShortcut, isCanvasShortcutInput } from "@workbench/lib/canvas/keyboard-shortcuts";
 import { useCanvasShortcutStore } from "@workbench/stores/canvas/use-canvas-shortcut-store";
 import { isGenerationPanelPinned } from "@workbench/lib/canvas/canvas-generation-placement";
@@ -130,6 +132,11 @@ export default function CanvasPage() {
             return;
         }
         afterDelete.current = null;
+        const existing = liveCanvas(projectId);
+        if (existing) {
+            setOpened({ project, session: existing, reloadVersion });
+            return retainCanvas(projectId);
+        }
         const controller = new AbortController();
         let close: (() => void) | undefined;
         const open = (current: CanvasProject, recovered = current.nodes) => {
@@ -152,7 +159,7 @@ export default function CanvasPage() {
                 void session.close().catch((error) => console.error("画布退出保存失败", error));
             });
             setOpened({ project: restored, session, reloadVersion });
-            close = () => { unregisterCloudSession(); unsubscribe(); void session.close().catch((error) => console.error("画布退出保存失败", error)); };
+            close = registerCanvas(session, () => { unregisterCloudSession(); unsubscribe(); });
         };
         const recover = async (current: CanvasProject) => {
             while (!controller.signal.aborted) {
@@ -180,21 +187,81 @@ export default function CanvasPage() {
         </main>
     );
     if (!exists || !opened || opened.project.id !== projectId || opened.reloadVersion !== reloadVersion) return <CanvasRefreshShell />;
-    return <CanvasSessionView key={opened.session.id} project={opened.project} session={opened.session} />;
+    return <CanvasTarget key={opened.session.id} session={opened.session} />;
 }
 
-export function CanvasSessionView({ project, session, fitRequest }: { project: CanvasProject; session: CanvasSession; fitRequest?: number }) {
+function CanvasTarget({ session }: { session: CanvasSession }) {
+    const attach = useCallback((target: HTMLDivElement | null) => attachCanvas(session, target), [session]);
+    return <div className="h-full min-w-0 flex-1" ref={attach} />;
+}
+
+// 只把当前画布视图挂到路由，后台仅保留执行生成和专业节点所需的宿主。
+export function CanvasRuntimes() {
+    const entries = useLiveCanvases(state => state.entries);
+    return [...entries.values()].map(({ session, target }) => <LiveCanvas key={session.id} session={session} target={target} />);
+}
+
+function LiveCanvas({ session, target }: { session: CanvasSession; target?: HTMLElement }) {
+    const project = useCanvasStore(state => state.projects.find(p => p.id === session.projectId));
+    return project && <CanvasSessionView project={project} session={session} target={target} />;
+}
+
+type CanvasProps = { project: CanvasProject; session: CanvasSession; fitRequest?: number; target?: HTMLElement };
+export function CanvasSessionView({ project, session, fitRequest, target }: CanvasProps) {
     const snapshot = useSyncExternalStore(session.subscribeView, session.getViewSnapshot);
     // 已保存的插件节点会在首次渲染时同步读取当前画布。
     const bound = usePluginStore(() => pluginProjectBinding?.signal === session.signal);
+    const foreground = session.tutorial || !!target;
     useLayoutEffect(() => {
-        if (!session.signal.aborted) return setPluginCanvas(session);
-    }, [session]);
-    return snapshot && bound ? <InfiniteCanvasPage project={project} session={session} snapshot={snapshot} fitRequest={fitRequest} /> : <CanvasRefreshShell />;
+        if (foreground && !session.signal.aborted) return setPluginCanvas(session);
+    }, [session, foreground]);
+    return snapshot ? <CanvasRuntime project={project} session={session} snapshot={snapshot} fitRequest={fitRequest} target={target} foreground={foreground && bound} /> : null;
 }
 
-function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { project: CanvasProject; session: CanvasSession; snapshot: CanvasSessionSnapshot; fitRequest?: number }) {
+function useCanvasRuntime(session: CanvasSession, snapshot: CanvasSessionSnapshot, foreground: boolean) {
+    const { nodes } = snapshot;
+    const theme = canvasThemes[useThemeStore(state => state.theme)];
+    useNodeRegistryVersion(state => state.version);
     const commandOptions = useMemo(() => ({ session, scope: Object.freeze({ ...workspaceBinding, kind: "project" as const, projectId: session.projectId, signal: session.signal }), source: { kind: "ui" as const } }), [session]);
+    const containerRef = useRef<HTMLDivElement>(null);
+    const [imageSettingsOwner, setImageSettingsOwner] = useState<AbortSignal | null>(null);
+    const [dialogPanel, setDialogPanel] = useState<OpenNodePanel | null>(null);
+    const { setNodeId: setDialogNodeId, capture: capturePanel } = useMemo(() => createNodePanelSelection(session, setDialogPanel), [session]);
+    const [expandedBatchNodeIds, setExpandedBatchNodeIds] = useState<Set<string>>(new Set());
+    const [referencePickerNodeId, setReferencePickerNodeId] = useState<string | null>(null);
+    const { stopConfirmation, setRunningNodeId, isGenerating, generationRequestsRef } = useNodeGeneration(session, { foreground, containerRef, setDialogNodeId, capturePanel, setReferencePickerNodeId, setExpandedBatchNodeIds });
+    const nodeById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
+    const plugins = usePluginHost({
+        session,
+        nodesById: nodeById,
+        onMinimizeInline: id => session.setSelection({ nodeIds: [id], connectionId: null }, { kind: "ui" }),
+        theme,
+        dialogPanel: foreground ? dialogPanel : null,
+        setDialogNodeId,
+        isGenerating,
+        expandedNodeIds: expandedBatchNodeIds,
+        setExpandedNodeIds: setExpandedBatchNodeIds,
+        onImageSettingsOpenChange: useCallback((owner: AbortSignal, open: boolean) => {
+            if (open) { if (!owner.aborted) setImageSettingsOwner(owner); }
+            else setImageSettingsOwner((current) => current === owner ? null : current);
+        }, []),
+    });
+    useLayoutEffect(() => {
+        if (!foreground) { setDialogNodeId(null); setReferencePickerNodeId(null); }
+    }, [foreground, setDialogNodeId]);
+    return { ...plugins, commandOptions, containerRef, imageSettingsOwner, dialogPanel, setDialogNodeId, expandedBatchNodeIds, setExpandedBatchNodeIds,
+        referencePickerNodeId, setReferencePickerNodeId, stopConfirmation, setRunningNodeId, generationRequestsRef, nodeById };
+}
+
+function CanvasRuntime({ foreground, target, ...props }: CanvasProps & { snapshot: CanvasSessionSnapshot; foreground: boolean }) {
+    const runtime = useCanvasRuntime(props.session, props.snapshot, foreground);
+    const view = foreground ? <InfiniteCanvasPage {...props} runtime={runtime} /> : null;
+    return <>{runtime.inlineEditors}{target ? createPortal(view, target) : view}</>;
+}
+
+function InfiniteCanvasPage({ project, session, snapshot, fitRequest, runtime }: CanvasProps & { snapshot: CanvasSessionSnapshot; runtime: ReturnType<typeof useCanvasRuntime> }) {
+    const { pluginHost, renderPluginPanel, buildNodeToolbarItems, commandOptions, containerRef, imageSettingsOwner, dialogPanel, setDialogNodeId,
+        expandedBatchNodeIds, setExpandedBatchNodeIds, referencePickerNodeId, setReferencePickerNodeId, stopConfirmation, setRunningNodeId, generationRequestsRef, nodeById } = runtime;
     const commitCanvas = useCallback((ops: CanvasDocumentOp[], nodeIds?: string[]) => {
         const pending = executeCommand(canvasApply, { ops, ...(nodeIds ? { selection: { nodeIds, connectionId: null } } : {}) }, commandOptions);
         void pending.catch((error) => { if (!session.signal.aborted) void toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); });
@@ -204,7 +271,6 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
     // Subscribe to the registry version so plugin registration changes rerender the canvas.
     const nodeRegistryVersion = useNodeRegistryVersion((state) => state.version);
     const projectId = project.id;
-    const containerRef = useRef<HTMLDivElement>(null);
     const hasCanvasClipboard = useRef(false);
     const previewRef = useRef<ReturnType<CanvasSession["beginPreview"]> | null>(null);
     const rafRef = useRef<number | null>(null);
@@ -259,23 +325,17 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
     const { view, hoverNodeId, canvasTool, isMiniMapOpen } = useCanvasView(session, containerRef, setContextMenu);
     useLayoutEffect(() => view ? registerCanvasViewCommands(session, view) : undefined, [session, view]);
     const [nodeCreatePosition, setNodeCreatePosition] = useState<Position | null>(null);
-    const [imageSettingsOwner, setImageSettingsOwner] = useState<AbortSignal | null>(null);
     const nodeImageSettingsOpen = imageSettingsOwner !== null && !imageSettingsOwner.aborted;
     const videoTool = useCanvasVideoToolStore(state => state.tool);
     const videoToolOpen = videoTool?.sessionId === session.id;
-    const [dialogPanel, setDialogPanel] = useState<OpenNodePanel | null>(null);
     const dialogNodeId = dialogPanel?.nodeId;
-    const { setNodeId: setDialogNodeId, capture: capturePanel } = useMemo(() => createNodePanelSelection(session, setDialogPanel), [session]);
     const nodeInfo = useNodeInfo(session);
     const clearConfirmation = useCanvasClearConfirmation(session);
     const [imagePreview, setImagePreview] = useState<ImagePreviewRecord | null>(null);
     const imagePreviewRef = useRef<ImagePreviewRecord | null>(null);
-    const [expandedBatchNodeIds, setExpandedBatchNodeIds] = useState<Set<string>>(new Set());
     const [isNodeDragging, setIsNodeDragging] = useState(false);
     const [isNodeResizing, setIsNodeResizing] = useState(false);
     const [dropTargetGroupId, setDropTargetGroupId] = useState<string | null>(null);
-    const [referencePickerNodeId, setReferencePickerNodeId] = useState<string | null>(null);
-    const { stopConfirmation, setRunningNodeId, isGenerating, generationRequestsRef } = useNodeGeneration(session, { containerRef, setDialogNodeId, capturePanel, setReferencePickerNodeId, setExpandedBatchNodeIds });
     const imageEditors = useImageNodeEdits(session, setDialogNodeId);
     const imageLayerEditor = useImageLayerEditor(session);
     useLayoutEffect(() => {
@@ -549,7 +609,6 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
         [nodes, viewBounds],
     );
 
-    const nodeById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
 
     // Connections are culled like nodes; a cubic curve stays inside its control-point hull, so endpoint bounds widened by the curvature is a safe test.
     const visibleConnections = useMemo(
@@ -612,21 +671,6 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
         setContextMenu,
     });
 
-    const { pluginHost, renderPluginPanel, buildNodeToolbarItems, inlineEditors } = usePluginHost({
-        session,
-        nodesById: nodeById,
-        onMinimizeInline: id => setSelectedNodeIds(new Set([id])),
-        theme,
-        dialogPanel,
-        setDialogNodeId,
-        isGenerating,
-        expandedNodeIds: expandedBatchNodeIds,
-        setExpandedNodeIds: setExpandedBatchNodeIds,
-        onImageSettingsOpenChange: useCallback((owner: AbortSignal, open: boolean) => {
-            if (open) { if (!owner.aborted) setImageSettingsOwner(owner); }
-            else setImageSettingsOwner((current) => current === owner ? null : current);
-        }, []),
-    });
     const exitNodeReferenceSelection = useCallback(() => {
         if (!referencePickerNodeId) return;
         setSelectedNodeIds(new Set([referencePickerNodeId]));
@@ -1309,7 +1353,6 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest }: { projec
                 ) : null}
 
                 {fullscreenNode && !getNodeDefinition(fullscreenNode.type)?.inlinePanel && renderPluginPanel(fullscreenNode)}
-                {inlineEditors}
                 {!session.tutorial && <PluginPanels />}
                 {view ? <CanvasToolbar session={session} view={view} /> : null}
 

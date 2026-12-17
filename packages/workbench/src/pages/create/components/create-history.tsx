@@ -1,3 +1,4 @@
+import { createKey, useAgentRuns } from "@workbench/stores/use-agent-runs";
 import { Plus, Trash2, X } from "lucide-react";
 import { useRef, useState } from "react";
 import { Dialog } from "radix-ui";
@@ -14,6 +15,7 @@ export function CreateHistory({ sessions, activeId, onSelect, onCreate, onDelete
     onDelete: (id: string) => void;
     className?: string;
 }) {
+    const statuses = useAgentRuns(state => state.statuses);
     const [deleteId, setDeleteId] = useState<string | null>(null);
     const trigger = useRef<HTMLButtonElement | null>(null);
     const target = sessions.find((session) => session.id === deleteId);
@@ -43,6 +45,7 @@ export function CreateHistory({ sessions, activeId, onSelect, onCreate, onDelete
                             >
                                 {session.id === activeId ? <span className="absolute inset-y-3 left-0 w-0.5 rounded-full bg-foreground" /> : null}
                                 <span className="min-w-0 flex-1 truncate text-sm font-medium">{session.title || "新对话"}</span>
+                <span className="shrink-0 text-xs text-muted-foreground">{statuses[createKey(session.id)]}</span>
                                 <span className="text-[11px] tabular-nums text-muted-foreground group-hover:invisible group-focus-within:invisible">{session.count}</span>
                             </button>
                             <Button
