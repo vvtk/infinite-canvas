@@ -62,7 +62,9 @@ test("无锚点的委派后台激活，只发送一次，等待回执后在原�
     const record = sessions.getSnapshot().get("cad")!;
     assert.equal(record.active, true);
     assert.equal(record.target, null);
+    const manual = record.enqueue(project.signal);
     const queued = sessions.delegate(definition, input, project.signal, "delegate:second");
+    const last = record.enqueue(project.signal);
     let calls = 0;
     record.delegation!.start(async request => {
         assert.deepEqual(request, input);
@@ -72,12 +74,27 @@ test("无锚点的委派后台激活，只发送一次，等待回执后在原�
     record.delegation!.start(async () => { calls++; return { status: "answered", summary: "重复" }; });
     assert.equal((await pending).status, "paused");
     assert.equal(calls, 1);
+    await manual.wait();
+    assert.equal(sessions.getSnapshot().get("cad")?.delegation, undefined);
+    const waitForJob = () => new Promise<void>(resolve => {
+        if (sessions.getSnapshot().get("cad")?.delegation) return resolve();
+        const unsubscribe = sessions.subscribe(() => {
+            if (!sessions.getSnapshot().get("cad")?.delegation) return;
+            unsubscribe();
+            resolve();
+        });
+    });
+    manual.release();
+    await waitForJob();
     sessions.getSnapshot().get("cad")!.delegation!.start(async (_, __, threadId) => {
         assert.equal(threadId, "delegate:second");
         return { status: "saved", summary: "第二个会话" };
     });
     assert.equal((await queued).summary, "第二个会话");
+    await last.wait();
+    last.release();
     const resume = sessions.delegate(definition, { ...input, resume: true, prompt: "宽 6400 毫米" }, project.signal);
+    await waitForJob();
     const next = sessions.getSnapshot().get("cad")!;
     assert.equal(next.signal, record.signal);
     next.delegation!.start(async request => {

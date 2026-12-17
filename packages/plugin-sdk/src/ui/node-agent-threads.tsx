@@ -20,7 +20,7 @@ export function useNodeAgentThreads<Turn extends { id: string; parts?: unknown[]
     const [saving, setSaving] = useState(false);
     const writes = useRef<Promise<boolean> | undefined>(undefined);
     const unsaved = useRef(false);
-    const [enqueue] = useState(createNodeAgentQueue);
+    const [enqueue] = useState(() => host?.enqueue ?? createNodeAgentQueue());
     const [, refresh] = useState(0);
     const draw = () => { if (!signal.aborted) refresh(value => value + 1); };
     const [initialId] = useState(() => crypto.randomUUID());
@@ -99,7 +99,8 @@ export function useNodeAgentThreads<Turn extends { id: string; parts?: unknown[]
                 if (running.current) throw new Error("当前会话正在运行");
                 const run = host?.start(id, controller, delegated);
                 running.current = controller;
-                const ticket = modify ? enqueue(active) : undefined;
+                // 委派在到达宿主时已排队，手动修改共用该节点的队列。
+                const ticket = modify && !(delegated && host) ? enqueue(active) : undefined;
                 if (ticket?.queued) run?.status("排队中");
                 return {
                     async wait() {
