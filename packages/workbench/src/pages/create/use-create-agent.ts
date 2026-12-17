@@ -1,10 +1,10 @@
-import { bindingFor } from "@workbench/stores/use-agent-engine";
+import { bindingFor, sessionModel } from "@workbench/stores/use-agent-engine";
 import { engines, runAgent, archiveAgent } from "@workbench/services/agent/runtime";
 import { LocalAgentError } from "@workbench/services/agent/local";
 import { beginProjectRun } from "@workbench/stores/use-creative-project-store";
 import { projectContext } from "@workbench/lib/agent/project-tools";
 import { persistentMessages, temporaryTool } from "@workbench/services/api/agent-context";
-import { generationSystemPrompt } from "@workbench/features/llmroam/system-channel";
+import { generationDefaults, generationSystemPrompt } from "@workbench/features/llmroam/system-channel";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { nanoid } from "nanoid";
 import { channelWrites, getModelConfigIssue, resolveModelRequestConfig, type AiConfig } from "@workbench/stores/use-config-store";
@@ -123,13 +123,15 @@ export function useCreateAgent({ config, openConfigDialog }: {
         try {
             await Promise.all([callScriptsReady, channelWrites.flush()]);
             signal.throwIfAborted();
-            if (!engines[thread.binding!.engineId].capabilities.nativeSession && getModelConfigIssue(config, config.textModel)) {
+            const binding = bindingFor(thread);
+            const model = sessionModel(binding, config.textModel);
+            const agentConfig = generationDefaults(config, model, "text");
+            if (!engines[binding.engineId].capabilities.nativeSession && getModelConfigIssue(agentConfig, model)) {
                 openConfigDialog(true);
                 throw new Error("TEXT_CONFIG_MISSING");
             }
-            const binding = bindingFor(thread);
-            const requestConfig = engines[binding.engineId].capabilities.nativeSession ? undefined : resolveModelRequestConfig(config, config.textModel);
-            if (requestConfig) requestConfig.reasoningEffort = requestConfig.agentSettings?.reasoningEffort ?? config.reasoningEffort;
+            const requestConfig = engines[binding.engineId].capabilities.nativeSession ? undefined : resolveModelRequestConfig(agentConfig, model);
+            if (requestConfig) requestConfig.reasoningEffort = requestConfig.agentSettings?.reasoningEffort ?? agentConfig.reasoningEffort;
             const images = collectCreateAgentImages(sessionId, items, options.logs);
             const attachments = new Map<string, { name: string; part: FilePart }>();
             const loadImage = async (reference: ReferenceImage, imageSignal = signal) => {
@@ -192,7 +194,7 @@ export function useCreateAgent({ config, openConfigDialog }: {
                 },
                 stopAfterTool: isGenerationConfirmation,
                 stopWhen: ({ steps }) => steps.at(-1)?.toolResults.some(({ output }) => isGenerationConfirmation(output)) ?? false,
-                messages: [{ role: "system", content: [createAgentSystemPrompt, project.current && projectImagePrompt, generationSystemPrompt(config, config.textModel, "text"), project.prompt].filter(Boolean).join("\n\n") }, ...messages],
+                messages: [{ role: "system", content: [createAgentSystemPrompt, project.current && projectImagePrompt, generationSystemPrompt(agentConfig, model, "text"), project.prompt].filter(Boolean).join("\n\n") }, ...messages],
                 contextTokens: latest.contextTokens,
                 signal,
                 onAgentCompacting: (value) => setCompacting(value),

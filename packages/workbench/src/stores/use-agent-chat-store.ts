@@ -63,7 +63,7 @@ export async function confirmChatSubmission(submission: ChatSubmission, signal: 
             const before = submission.base !== undefined ? submission.base : local ? storedChatSyncRecord({ key: threadId, value: local }) : null;
             const source = before?.thread as AgentThread | undefined;
             const thread: AgentThread = {
-                ...source, binding: bindingFor(source), id: threadId, projectId, updatedAt: nextRecordUpdatedAt(source?.updatedAt),
+                ...source, binding: source?.binding?.engineId === "system" && !source.items.length ? bindingFor({}) : bindingFor(source), id: threadId, projectId, updatedAt: nextRecordUpdatedAt(source?.updatedAt),
                 title: source?.messages.length ? source.title : (item.text || item.images![0].name).slice(0, 40),
                 items: [...(source?.items ?? []), item], messages: [...(source?.messages ?? []), message],
                 contextMessages: [...(source?.contextMessages ?? source?.messages ?? []), message],

@@ -1,6 +1,6 @@
 import { useMissingSession, transcript } from "@workbench/components/agent/use-native-session";
 import { AgentApprovals } from "@workbench/components/agent/agent-approvals";
-import { bindingFor, useAgentEngine } from "@workbench/stores/use-agent-engine";
+import { bindingFor, sessionModel, useAgentEngine } from "@workbench/stores/use-agent-engine";
 import { assignProject, ownerOf, useCreativeProjects, useProjectRuns } from "@workbench/stores/use-creative-project-store";
 import { generationDefaults, useSystemChannelStore } from "@workbench/features/llmroam/system-channel";
 import { subscribeCreateSessionsChanged } from "@workbench/lib/create-sessions-events";
@@ -120,7 +120,8 @@ export default function CreatePage() {
     const engineBinding = bindingFor(agentThread);
     const missingSession = useMissingSession(activeSessionId, engineBinding);
     const engineLabel = "model" in engineBinding ? `Codex · ${engineBinding.model || "待配置"}` : undefined;
-    const contextWindow = engineLabel ? undefined : getTextAgentSettings(effectiveConfig, effectiveConfig.textModel)?.contextWindow;
+    const agentModel = sessionModel(engineBinding, effectiveConfig.textModel);
+    const contextWindow = engineLabel ? undefined : getTextAgentSettings(effectiveConfig, agentModel)?.contextWindow;
     const running = useProjectRuns(s => Boolean(s[`session:${activeSessionId}`])) || Boolean(agent.runningSession)
         || Boolean(agentThread?.items.some(item => item.role === "tool" && item.status === "generating"));
 
@@ -549,6 +550,7 @@ export default function CreatePage() {
     const session = sessions.find((item) => item.id === activeSessionId);
     const composerProps = {
         engineLabel,
+        boundModel: agentThread ? agentModel : undefined,
         projectId: creativeProjectId,
         sessionId: blank && !savedProject ? undefined : activeSessionId,
         onProjectChange: chooseProject,

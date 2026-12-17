@@ -3,7 +3,7 @@ import type { AgentEngineId, AgentSessionBinding, CodexBinding } from "@infinite
 import { accountChannelPrefix } from "@infinite-canvas/shared/models";
 import { storage } from "@workbench/services/storage/runtime";
 import { localRequest, streamAgent } from "@workbench/services/agent/local";
-import { useConfigStore } from "./use-config-store";
+import { channelWrites, normalizeModelOptionValue, useConfigStore } from "./use-config-store";
 
 type Status = {
     installed: boolean; supported: boolean; version: string; platform: string; runtime: string;
@@ -38,16 +38,24 @@ export function codexOptions({ status, settings }: State, channels = useConfigSt
     const binding: CodexBinding = { engineId: "codex", groupId: groupId ?? "", model: model ?? "", effort: settings.effort };
     return { groups, selected, reason, binding };
 }
-export function bindingFor(thread?: { binding?: AgentSessionBinding } | null): AgentSessionBinding {
+export function bindingFor(thread?: { binding?: AgentSessionBinding } | null, model?: string): AgentSessionBinding {
+    if (thread?.binding && (thread.binding.engineId !== "system" || thread.binding.textModel)) return thread.binding;
     const state = useAgentEngine.getState();
-    if (thread) return thread.binding ?? { engineId: "system" };
-    return state.settings.engine === "system" ? { engineId: "system" } : codexOptions(state).binding;
+    if (!thread && state.settings.engine !== "system") return codexOptions(state).binding;
+    const { config } = useConfigStore.getState();
+    const textModel = normalizeModelOptionValue(model || config.textModel, config.channels);
+    return { engineId: "system", textModel: textModel || undefined };
+}
+export function sessionModel(binding: AgentSessionBinding, fallback: string) {
+    return "textModel" in binding && binding.textModel || fallback;
 }
 let revision = 0;
 export async function refreshEngine() {
     if (storage.kind !== "server") return;
     const request = ++revision;
     try {
+        await channelWrites.flush();
+        if (request !== revision) return;
         const status: Status = await (await localRequest("status")).json();
         if (request !== revision) return;
         useAgentEngine.setState({ status, error: undefined, ready: undefined });
@@ -66,7 +74,7 @@ export async function loadEngine() {
     try {
         const settings = await storage.workspacePreferences!.getItem<Settings>(key);
         if (settings) useAgentEngine.setState({ settings });
-        await refreshEngine();
+        void refreshEngine();
     } catch { useAgentEngine.setState({ error: "未能读取工作区 Agent 设置" }); }
 }
 export async function installEngine() {

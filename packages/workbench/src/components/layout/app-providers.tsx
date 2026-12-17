@@ -1,6 +1,7 @@
 import { PluginApprovals } from "../agent/agent-approvals";
 import { useEffect } from "react";
-import { loadEngine, refreshEngine } from "@workbench/stores/use-agent-engine";
+import { useSystemChannelStore } from "@workbench/features/llmroam/system-channel";
+import { refreshEngine } from "@workbench/stores/use-agent-engine";
 import { useConfigStore as agentChannels } from "@workbench/stores/use-config-store";
 import { appearanceVariables } from "@workbench/lib/plugin-appearance";
 import { type ReactNode, useLayoutEffect } from "react";
@@ -27,10 +28,13 @@ const queryClient = new QueryClient({
 
 export function AppProviders({ children }: { children: ReactNode }) {
     useEffect(() => {
-        void loadEngine();
-        return agentChannels.subscribe((next, previous) => {
+        const channels = agentChannels.subscribe((next, previous) => {
             if (next.config.channels !== previous.config.channels) void refreshEngine();
         });
+        const account = useSystemChannelStore.subscribe((next, previous) => {
+            if (next.snapshot !== previous.snapshot) void refreshEngine();
+        });
+        return () => { channels(); account(); };
     }, []);
     const theme = useThemeStore((state) => state.theme);
     const appearance = useThemeStore((state) => state.appearance);

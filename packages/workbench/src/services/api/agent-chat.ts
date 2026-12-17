@@ -1,4 +1,4 @@
-import { bindingFor } from "@workbench/stores/use-agent-engine";
+import { bindingFor, sessionModel } from "@workbench/stores/use-agent-engine";
 import { engines, runAgent } from "@workbench/services/agent/runtime";
 import { LocalAgentError } from "@workbench/services/agent/local";
 import { beginProjectRun } from "@workbench/stores/use-creative-project-store";
@@ -132,16 +132,17 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
         await channelWrites.flush();
         signal.throwIfAborted();
         const base = useConfigStore.getState().config;
-        const config = generationDefaults(base, base.textModel, "text");
         const binding = bindingFor(thread);
-        const requestConfig = engines[binding.engineId].capabilities.nativeSession ? undefined : resolveModelRequestConfig(config, config.textModel);
+        const model = sessionModel(binding, base.textModel);
+        const config = generationDefaults(base, model, "text");
+        const requestConfig = engines[binding.engineId].capabilities.nativeSession ? undefined : resolveModelRequestConfig(config, model);
         if (requestConfig) requestConfig.reasoningEffort = requestConfig.agentSettings?.reasoningEffort ?? config.reasoningEffort;
         failureMessage = "本次回复未完成，请稍后重试，或在渠道设置中检查模型与调用方式。";
         const project = options.compact ? undefined : await projectContext(`canvas:${projectId}`,
             { agent: "画布助手", canvasId: projectId, threadId }, items.findLast(item => item.role === "user")?.text ?? "", signal);
         const waitingForCad = new Set<string>();
         let tools = { ...await createCanvasTools(projectId, signal, waitingForCad), ...project?.tools };
-        const systemPrompt = () => `${instructions}\n${delegationInstructions(tools)}\n当前画布 ID：${projectId}\n${generationSystemPrompt(config, config.textModel, "text")}\n${project?.prompt ?? ""}`;
+        const systemPrompt = () => `${instructions}\n${delegationInstructions(tools)}\n当前画布 ID：${projectId}\n${generationSystemPrompt(config, model, "text")}\n${project?.prompt ?? ""}`;
         const result = await runAgent({
             binding, id: threadId, member: `canvas:${projectId}`,
             save: async binding => { history.updateThread(threadId, { binding }); await history.flush(); },

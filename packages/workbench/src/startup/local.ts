@@ -28,4 +28,6 @@ export async function startLocal(importChannelUrl = true) {
     initializeModels(createHttpModels());
     const { createHttpPlugins } = await import("../services/plugins/http");
     initializePlugins(createHttpPlugins());
+    const { loadEngine } = await import("../stores/use-agent-engine");
+    await loadEngine();
 }

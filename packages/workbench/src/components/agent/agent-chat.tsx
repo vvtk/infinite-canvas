@@ -1,6 +1,6 @@
 import { useMissingSession, transcript } from "@workbench/components/agent/use-native-session";
 import { AgentApprovals } from "@workbench/components/agent/agent-approvals";
-import { bindingFor, useAgentEngine } from "@workbench/stores/use-agent-engine";
+import { bindingFor, sessionModel, useAgentEngine } from "@workbench/stores/use-agent-engine";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useMatch } from "react-router-dom";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
@@ -17,7 +17,7 @@ import { ModelPicker } from "@workbench/components/model-picker";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { getAgentUsage } from "@infinite-canvas/plugin-sdk";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
-import { findGroupModel, useConfigStore } from "@workbench/stores/use-config-store";
+import { modelOptionLabel, findGroupModel, useConfigStore } from "@workbench/stores/use-config-store";
 import { useAgentStore } from "@workbench/stores/use-agent-store";
 import { holdChatDraft, useAgentChatStore, type ChatSubmission } from "@workbench/stores/use-agent-chat-store";
 import { delegationCard } from "@workbench/lib/agent/professional-agents";
@@ -75,7 +75,8 @@ export function AgentChat() {
     const engineBinding = bindingFor(thread);
     const missingSession = useMissingSession(threadId, engineBinding);
     const engineLabel = "model" in engineBinding ? `Codex · ${engineBinding.model || "待配置"}` : undefined;
-    const contextWindow = engineLabel ? undefined : findGroupModel(config, config.textModel)?.model?.agentSettings?.contextWindow;
+    const model = thread?.items.length ? sessionModel(engineBinding, config.textModel) : config.textModel;
+    const contextWindow = engineLabel ? undefined : findGroupModel(config, model)?.model?.agentSettings?.contextWindow;
 
     useLayoutEffect(() => {
         pending.current = undefined;
@@ -161,8 +162,8 @@ export function AgentChat() {
                     <div className={agentComposerToolbar}>
                         <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(event) => { void addImages(Array.from(event.target.files!)); event.target.value = ""; }} />
                         <Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label="添加参考图" title="添加参考图，也可粘贴或拖入" disabled={busy || threadLocked || adding || !ready || storageError} onClick={() => fileRef.current?.click()}><ImagePlus className="size-4" /></Button>
-                        {engineLabel ? <span className="min-w-0 flex-1 truncate text-xs">{engineLabel}</span> : <><AgentChatSettings />
-                        <div className="min-w-0 flex-1"><ModelPicker config={config} capability="text" value={config.textModel} onChange={(model) => updateConfig("textModel", model)} className={agentComposerModel} /></div></>}
+                        {engineLabel ? <span className="min-w-0 flex-1 truncate text-xs">{engineLabel}</span> : <><AgentChatSettings model={model} />
+                        {thread?.items.length && model ? <span className="min-w-0 flex-1 truncate text-xs" title="新建对话可更换模型">{modelOptionLabel(config, model)}</span> : <div className="min-w-0 flex-1"><ModelPicker config={config} capability="text" value={config.textModel} onChange={(model) => updateConfig("textModel", model)} className={agentComposerModel} /></div>}</>}
                         <AgentSend key={actionKey} running={Boolean(localRun)} label={saving ? "取消发送" : localRun ? "停止回复" : saveError && pending.current ? "重试发送" : "发送消息"} disabled={!localRun && (busy || (!prompt && !images.length) || adding || !ready || threadLocked)} onClick={localRun ? () => {
                             const history = useAgentChatStore.getState();
                             if (history.run === localRun && history.activeThreadIds[projectId] === threadId && useAgentStore.getState().canvasContext?.snapshot.projectId === projectId) localRun.controller.abort();

@@ -5,7 +5,7 @@ import type { CapabilityCallContext } from "@infinite-canvas/plugin-sdk/runtime"
 import type { AiTextMessage } from "@infinite-canvas/shared/model-execution";
 import { DEFAULT_PLUGIN_REGISTRY, PluginError, pluginJsonSchema } from "@infinite-canvas/shared/plugins";
 import { generationDefaults, generationSystemPrompt } from "@workbench/features/llmroam/system-channel";
-import { bindingFor } from "@workbench/stores/use-agent-engine";
+import { bindingFor, sessionModel } from "@workbench/stores/use-agent-engine";
 import { useAgentChatStore } from "@workbench/stores/use-agent-chat-store";
 import { engines, runAgent } from "@workbench/services/agent/runtime";
 import { storage } from "@workbench/services/storage/runtime";
@@ -141,8 +141,7 @@ export const workspaceModelMethods: ModelsCapability = {
         await Promise.all([callScriptsReady, channelWrites.flush()]);
         signal.throwIfAborted();
         const base = useConfigStore.getState().config;
-        const model = input.model || base.textModel;
-        const config = generationDefaults(base, model, "text");
+        const selectedModel = input.model || base.textModel;
         const { pluginId, scope } = capabilityCaller(context);
         const conversation = input.projectConversation;
         const canvas = scope.projectId;
@@ -152,7 +151,9 @@ export const workspaceModelMethods: ModelsCapability = {
         const chat = useAgentChatStore.getState();
         const parent = conversation?.delegated && canvas && chat.run?.projectId === canvas
             ? chat.threads.find(thread => thread.id === chat.run?.threadId && thread.projectId === canvas) : undefined;
-        const initial = saved ? agentBindingSchema.parse(saved) : input.history?.length || input.context?.summary ? bindingFor({}) : bindingFor(parent);
+        const initial = saved ? agentBindingSchema.parse(saved) : input.history?.length || input.context?.summary ? bindingFor({}, selectedModel) : bindingFor(parent, selectedModel);
+        const model = sessionModel(initial, selectedModel);
+        const config = generationDefaults(base, model, "text");
         const binding = !saved && initial.engineId === "codex" ? { ...initial, nativeThreadId: undefined, directoryId: undefined } : initial;
         signal.throwIfAborted();
         const save = async (binding: AgentSessionBinding) => {

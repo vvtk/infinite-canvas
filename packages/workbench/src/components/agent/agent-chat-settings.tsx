@@ -11,10 +11,10 @@ import type { AgentModelSettings } from "@infinite-canvas/shared/model-execution
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import "./agent-chat-settings.css";
 
-export function AgentChatSettings() {
+export function AgentChatSettings({ model }: { model: string }) {
     const projectId = useMatch("/canvas/:id")!.params.id!;
     const config = useConfigStore((state) => state.config);
-    const settings = getTextAgentSettings(config, config.textModel);
+    const settings = getTextAgentSettings(config, model);
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const busy = useAgentStore((state) => Boolean(state.runningThreadId));
     const panelOpen = useAgentStore((state) => state.panelOpen);
@@ -23,10 +23,9 @@ export function AgentChatSettings() {
         return !state.storageError && Boolean(thread && !state.receiving.has(thread.id) && (thread.contextMessages ?? thread.messages).filter((message) => message.role === "user").length > 2);
     });
     const update = (patch: Partial<AgentModelSettings>) => {
-        if (useConfigStore.getState().config.textModel !== config.textModel) return;
-        void setTextAgentSettings(config.textModel, patch).catch(() => toast.error("模型设置尚未保存，请检查连接后重试。", { ...workbenchMessageOptions.error, id: "agent-model-save" }));
+        void setTextAgentSettings(model, patch).catch(() => toast.error("模型设置尚未保存，请检查连接后重试。", { ...workbenchMessageOptions.error, id: "agent-model-save" }));
     };
-    return <AgentModelSettingsPopover key={panelOpen ? config.textModel : null}
+    return <AgentModelSettingsPopover key={panelOpen ? model : null}
         open={panelOpen} theme={theme} busy={busy} canCompact={canCompact}
         settings={settings}
         update={update} onCompact={() => void sendAgentMessage(projectId, "", { compact: true })} />;

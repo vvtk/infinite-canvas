@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 export const agentBindingSchema = z.discriminatedUnion("engineId", [
-    z.object({ engineId: z.literal("system") }),
+    z.object({ engineId: z.literal("system"), textModel: z.string().optional() }),
     z.object({ engineId: z.literal("codex"), effort: z.string().optional(), groupId: z.string(), model: z.string(), nativeThreadId: z.string().optional(), directoryId: z.string().optional() }),
 ]);
 export type AgentSessionBinding = z.infer<typeof agentBindingSchema>;

@@ -12,13 +12,13 @@ import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { getTextAgentSettings, setTextAgentSettings, useConfigStore } from "@workbench/stores/use-config-store";
 
 /** Agent 设置保存在所选文本模型上。 */
-export function CreateAgentSettings() {
+export function CreateAgentSettings({ model }: { model: string }) {
     const config = useConfigStore((state) => state.config);
-    const settings = getTextAgentSettings(config, config.textModel);
+    const settings = getTextAgentSettings(config, model);
     const [draft, setDraft] = useState<string | null>(null);
     const update = (patch: Partial<AgentModelSettings>) => {
-        if (!settings || useConfigStore.getState().config.textModel !== config.textModel) return;
-        void setTextAgentSettings(config.textModel, patch).catch(() => toast.error("模型设置尚未保存，请检查连接后重试。", { ...workbenchMessageOptions.error, id: "create-agent-model-save" }));
+        if (!settings) return;
+        void setTextAgentSettings(model, patch).catch(() => toast.error("模型设置尚未保存，请检查连接后重试。", { ...workbenchMessageOptions.error, id: "create-agent-model-save" }));
     };
     const efforts: ReasoningEffort[] = settings?.gemini ? ["auto", "low", "medium", "high"] : ["auto", "low", "medium", "high", "xhigh"];
     const commit = (input: HTMLInputElement) => {
