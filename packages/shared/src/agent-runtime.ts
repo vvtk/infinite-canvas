@@ -1,0 +1,20 @@
+import { z } from "zod";
+
+export const agentBindingSchema = z.discriminatedUnion("engineId", [
+    z.object({ engineId: z.literal("system") }),
+    z.object({ engineId: z.literal("codex"), groupId: z.string(), model: z.string(), nativeThreadId: z.string().optional(), directoryId: z.string().optional() }),
+]);
+export type AgentSessionBinding = z.infer<typeof agentBindingSchema>;
+export type CodexBinding = Extract<AgentSessionBinding, { engineId: "codex" }>;
+export type AgentEngineId = AgentSessionBinding["engineId"];
+export type AgentApproval = { id: string; title: string; detail: string; directory: string };
+export type AgentEvent =
+    | { type: "text-delta"; text: string }
+    | { type: "tool-call"; toolCallId: string; toolName: string; input: unknown }
+    | { type: "tool-result"; toolCallId: string; toolName: string; output: unknown }
+    | { type: "tool-error"; toolCallId: string; toolName: string; error: unknown }
+    | { type: "start-step" }
+    | { type: "finish-step"; usage: { inputTokens?: number; outputTokens?: number; inputTokenDetails: { cacheReadTokens?: number }; outputTokenDetails: { reasoningTokens?: number } }; performance: { outputTokensPerSecond?: number; timeToFirstOutputMs?: number; responseTimeMs: number } }
+    | { type: "approval"; approval: AgentApproval }
+    | { type: "completed" | "interrupted" }
+    | { type: "error"; message: string };

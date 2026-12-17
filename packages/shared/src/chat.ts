@@ -1,3 +1,4 @@
+import { agentBindingSchema } from "./agent-runtime";
 import { z } from "zod";
 
 const id = z.string().min(1);
@@ -6,6 +7,7 @@ const chatItem = z.object({ id, role: z.enum(["user", "assistant", "tool", "erro
 const message = z.object({ role: z.enum(["system", "user", "assistant", "tool"]), content: z.union([z.string(), z.array(z.object({ type: id }).passthrough())]) }).passthrough();
 export const archiveThreadSchema = z.object({
     id, projectId: id, title: z.string(), updatedAt: z.string().datetime({ offset: true }).refine((value) => Number.isFinite(Date.parse(value))), items: z.array(chatItem), messages: z.array(message),
+    binding: agentBindingSchema.optional(),
     contextMessages: z.array(message).optional(), contextTokens: z.number().optional(),
 }).strict();
 export type ArchiveThread = z.infer<typeof archiveThreadSchema>;
