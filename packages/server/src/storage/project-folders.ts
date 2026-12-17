@@ -283,6 +283,13 @@ export class ProjectFolders {
             await this.configure({entries:{...this.local.entries,[id]:next.entries}});
         }
     }
+    async workingDirectory(member?: string) {
+        const owner = member && this.owners.get(keyOf("creativeProjectMembers",member));
+        const project = member && (await this.storage.read<{ creativeProjectId: string }>("creativeProjectMembers",member))?.value?.creativeProjectId;
+        if (owner && project !== owner) throw Error("项目目录或归属记录缺失，请重新定位");
+        const cwd = await this.ensure(project || undefined);
+        return { cwd, project };
+    }
     async ensure(id?: string, selected?: string) {
         if (!id) {
             await mkdir(this.local.fallback,{ recursive: true });

@@ -38,11 +38,14 @@ export function mountAgents(app: Express, storage: FsStorage) {
     app.post("/api/agent/folder", async (req,res) => {
         try {
             const {action, id, selected} = z.object({action:z.enum(["detach","inspect","ensure","open","change","import","relocate","fallback","parent","runtime"]), id:z.string().regex(/^[\w-]+$/).optional(),selected:z.string().optional()}).parse(req.body);
-            if (id && ["change", "relocate", "detach"].includes(action) && [...activeProjects.values()].includes(id)) throw Error("请先停止项目中的任务");
+            const update = <T>(operation: (folders: FsStorage["folders"]) => Promise<T>) => storage.projectOperation(f => {
+                if (id && [...activeProjects.values()].includes(id)) throw Error("请先停止项目中的任务");
+                return operation(f);
+            });
             let target = selected && await realpath(selected);
             if (target && (!path.isAbsolute(selected!) || inside(target,storage.directory) || inside(root,target) || inside(target,root) || inside(path.join(storage.directory,"private"),target) || target.split(path.sep).includes(".canvas"))) throw Error("请选择独立的工作文件夹");
             if (action === "detach" && id) {
-                await storage.projectOperation(f => f.detach(id));
+                await update(f => f.detach(id));
                 return void res.json({});
             }
             if (action === "inspect" && target) {
@@ -52,10 +55,10 @@ export function mountAgents(app: Express, storage: FsStorage) {
             if (target && (action === "fallback" || action === "parent")) await storage.projectOperation(f => f.configure({ [action]: target }));
             else if (action === "import" || action === "relocate") {
                 if (!target || action === "relocate" && !id) throw Error("请选择项目目录");
-                return void res.json({id:await storage.projectOperation(f => f.open(target!,id))});
+                return void res.json({id:await update(f => f.open(target!,id))});
             } else if (action === "change" || action === "ensure") {
                 if (action === "change" && (!id || !target)) throw Error("请选择项目目录");
-                target = await storage.projectOperation(f => f.ensure(id,action === "change" ? target : undefined));
+                target = action === "change" ? await update(f => f.ensure(id,target)) : await storage.projectOperation(f => f.ensure(id));
             } else {
                 target = action === "runtime" ? runtime : action === "parent" ? folders.local.parent : await storage.projectOperation(f => f.ensure(id));
                 if (action === "parent") await mkdir(target,{recursive:true});
@@ -105,9 +108,11 @@ export function mountAgents(app: Express, storage: FsStorage) {
                     account.addEventListener("abort", () => { void clearAuth(storage.directory,binding.groupId).catch(() => {}); }, {once:true});
                 }
                 const signal = account ? AbortSignal.any([connection,account]) : connection;
-                const project = member && (await storage.read<{creativeProjectId:string}>("creativeProjectMembers",member))?.value?.creativeProjectId;
-                if (project) activeProjects.set(controller,project);
-                const cwd = await storage.projectOperation(f => f.ensure(project || undefined));
+                const { cwd } = await storage.projectOperation(async folders => {
+                    const directory = await folders.workingDirectory(member);
+                    if (directory.project) activeProjects.set(controller,directory.project);
+                    return directory;
+                });
                 const ask = (event: unknown) => new Promise((resolve,reject) => {
                     signal.throwIfAborted();
                     const id = randomUUID();
