@@ -1,12 +1,12 @@
 import { agentRun, chatKey, runKey } from "@workbench/stores/use-agent-runs";
 import type { ModelMessage } from "ai";
-import type { GenerateVideoInput, ModelsCapability, ModelCapability, RunTextAgentResult, TasksCapability } from "@infinite-canvas/plugin-sdk";
+import type { CodexSelection, GenerateVideoInput, ModelsCapability, ModelCapability, RunTextAgentResult, TasksCapability } from "@infinite-canvas/plugin-sdk";
 import { getAgentUsage, type AgentTokenUsage } from "@infinite-canvas/plugin-sdk";
 import type { CapabilityCallContext } from "@infinite-canvas/plugin-sdk/runtime";
 import type { AiTextMessage } from "@infinite-canvas/shared/model-execution";
 import { DEFAULT_PLUGIN_REGISTRY, PluginError, pluginJsonSchema } from "@infinite-canvas/shared/plugins";
 import { generationDefaults, generationSystemPrompt } from "@workbench/features/llmroam/system-channel";
-import { bindingFor, sessionModel } from "@workbench/stores/use-agent-engine";
+import { bindingFor, nativeModelsFor, sessionModel, useAgentEngine } from "@workbench/stores/use-agent-engine";
 import { useAgentChatStore } from "@workbench/stores/use-agent-chat-store";
 import { archiveAgent, canResumeAgent, engines, nativeModelLabel, runAgent } from "@workbench/services/agent/runtime";
 import { storage } from "@workbench/services/storage/runtime";
@@ -93,6 +93,13 @@ function pluginSession(context: CapabilityCallContext, nodeId: string, threadId:
     return { key, bindings, sessionId: `plugin:${pluginId}:${key}` };
 }
 
+function selectCodex(binding: AgentSessionBinding, selection?: CodexSelection) {
+    if (binding.engineId !== "codex" || !nativeModelsFor(useAgentEngine.getState(), binding).includes(selection?.model ?? binding.model)) {
+        throw new PluginError("PLUGIN_CODEX_MODEL_UNAVAILABLE");
+    }
+    return selection ? { ...binding, model: selection.model, effort: selection.effort } : binding;
+}
+
 /** 工作区与项目使用同一模型服务，实际请求继续交给当前 ModelAdapter。 */
 export const workspaceModelMethods: ModelsCapability = {
     async generateImage(input, context) {
@@ -140,11 +147,20 @@ export const workspaceModelMethods: ModelsCapability = {
         const saved = session && await session.bindings.getItem<AgentSessionBinding>(session.key);
         const binding = saved ? bindingFor({ binding: agentBindingSchema.parse(saved) }) : bindingFor(threadId ? {} : undefined);
         if (binding.engineId === "system") return { model: saved ? binding.textModel : undefined };
-        const nativeLabel = nativeModelLabel(binding);
+        const codex = { models: nativeModelsFor(useAgentEngine.getState(), binding), effort: (binding.effort ?? "auto") as CodexSelection["effort"] };
+        const result = { model: binding.model, nativeLabel: nativeModelLabel(binding), codex };
         const running = threadId && agentRun(runKey({ projectId: context.scope.projectId, nodeId, threadId }));
-        if (!binding.nativeThreadId || !session || running) return { model: binding.model, nativeLabel };
+        if (!binding.nativeThreadId || !session || running) return result;
         const available = await canResumeAgent(binding, session.sessionId, context.signal);
-        return { model: binding.model, nativeLabel, missing: !available };
+        return { ...result, missing: !available };
+    },
+    async setCodexSession({ nodeId, threadId, selection }, context) {
+        const session = pluginSession(context, nodeId, threadId);
+        const saved = await session.bindings.getItem<AgentSessionBinding>(session.key);
+        context.signal.throwIfAborted();
+        if (agentRun(runKey({ projectId: context.scope.projectId, nodeId, threadId }))) throw new PluginError("PLUGIN_CHAT_BUSY");
+        if (!saved) throw new PluginError("PLUGIN_CODEX_MODEL_UNAVAILABLE");
+        await session.bindings.setItem(session.key, selectCodex(agentBindingSchema.parse(saved), selection));
     },
     async archiveAgentSession({ nodeId, threadId }, context) {
         const session = pluginSession(context, nodeId, threadId);
@@ -179,9 +195,12 @@ export const workspaceModelMethods: ModelsCapability = {
             ? agentRun(chatKey(canvas, nodeRun.threadId.slice("delegate:".length))) : undefined;
         const parent = parentRun && useAgentChatStore.getState().threads.find(thread => thread.id === parentRun.threadId && thread.projectId === canvas);
         const initial = saved ? bindingFor({ binding: agentBindingSchema.parse(saved) }) : input.history?.length || input.context?.summary ? bindingFor({}, selectedModel) : bindingFor(parent, selectedModel);
-        const model = sessionModel(initial, selectedModel);
+        // 只有手动发起的首轮可带入草稿；续聊和委派分别使用已保存的绑定和主会话的绑定。
+        const draft = !saved && !nodeRun?.delegated && !conversation?.delegated ? conversation?.codexDraft : undefined;
+        let binding = !saved && initial.engineId === "codex" ? { ...initial, nativeThreadId: undefined, directoryId: undefined } : initial;
+        if (draft || (session && binding.engineId === "codex")) binding = selectCodex(binding, draft);
+        const model = sessionModel(binding, selectedModel);
         const config = generationDefaults(base, model, "text");
-        const binding = !saved && initial.engineId === "codex" ? { ...initial, nativeThreadId: undefined, directoryId: undefined } : initial;
         signal.throwIfAborted();
         const save = async (binding: AgentSessionBinding) => {
             signal.throwIfAborted();

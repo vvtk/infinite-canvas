@@ -121,6 +121,7 @@ export const pluginErrorMessages = {
     PLUGIN_SKETCHUP_REQUIRED: "请先安装并启用 SketchUp 查看器插件，再将模型插入画布。",
     PLUGIN_INACTIVE: "插件已停用，当前操作已取消。",
     PLUGIN_PROJECT_CHANGED: "画布已切换，当前操作已取消。",
+    PLUGIN_CODEX_MODEL_UNAVAILABLE: "模型不可用，请检查 Codex 配置",
     PLUGIN_AGENT_TOOLS_UNSUPPORTED: "当前模型或调用方式不支持工具调用，请在渠道设置中选择支持工具调用的文本调用方式。",
     PLUGIN_OPERATION_FAILED: "插件操作未完成，请重试或联系插件作者。",
     PLUGIN_PSD_INVALID: "无法还原 PSD 图层，请检查文件或另存为兼容模式的 RGB PSD。原件仍可下载。",

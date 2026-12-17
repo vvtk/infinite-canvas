@@ -203,6 +203,7 @@ export const tasks = defineCapability<TasksCapability>({
 });
 
 const reasoningEffort = z.enum(["auto", "low", "medium", "high", "xhigh"]);
+const codexSelection = z.object({ model: z.string().min(1), effort: reasoningEffort }).strict();
 const agentSettings = z.object({ contextWindow: z.number().int().positive().optional(), reasoningEffort: reasoningEffort.optional(), autoCompact: z.boolean().optional(), webSearch: z.boolean().optional() }).strict();
 const textInput = z.object({
     ...generationInput,
@@ -238,7 +239,14 @@ export const models = defineCapability<ModelsCapability>({
         },
         getAgentSession: {
             input: z.object({ nodeId: z.string().min(1), threadId: z.string().min(1).optional() }).strict(),
-            output: z.object({ model: z.string().optional(), nativeLabel: z.string().optional(), missing: z.boolean().optional() }),
+            output: z.object({
+                model: z.string().optional(), nativeLabel: z.string().optional(), missing: z.boolean().optional(),
+                codex: z.object({ models: z.array(z.string()), effort: reasoningEffort }).optional(),
+            }),
+        },
+        setCodexSession: {
+            input: z.object({ nodeId: z.string().min(1), threadId: z.string().min(1), selection: codexSelection }).strict(),
+            output: z.void(),
         },
         archiveAgentSession: {
             input: z.object({ nodeId: z.string().min(1), threadId: z.string().min(1) }).strict(), output: z.void(),
@@ -259,7 +267,10 @@ export const models = defineCapability<ModelsCapability>({
                 }).strict()).optional(),
                 context: z.object({ summary: z.string().optional(), tokens: z.number().nonnegative().optional() }).strict().optional(),
                 compactContext: z.boolean().optional(),
-                projectConversation: z.object({ delegated: z.boolean().optional(), nodeId: z.string().min(1), threadId: z.string().min(1), userText: z.string() }).optional(),
+                projectConversation: z.object({
+                    delegated: z.boolean().optional(), nodeId: z.string().min(1), threadId: z.string().min(1), userText: z.string(),
+                    codexDraft: codexSelection.optional(),
+                }).optional(),
                 onWebSearch: z.custom<NonNullable<RunTextAgentInput["onWebSearch"]>>(value => typeof value === "function").optional(),
                 tools: z.record(z.string().regex(/^[a-zA-Z0-9_-]+$/), textAgentTool),
             }).refine(input => input.compactContext || Object.keys(input.tools).length > 0),

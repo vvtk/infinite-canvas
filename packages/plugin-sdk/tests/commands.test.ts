@@ -92,7 +92,8 @@ test("工作区模型契约无需画布，单对象调用保留本次取消与�
         listModels: () => [{ value: "configured", label: "已配置模型" }], defaultModel: () => "configured",
         generateImage: async () => ({ images: ["image"] }), generateVideo: async () => ({ url: "video", mimeType: "video/mp4" }),
         submitVideo: async (input) => { assert.equal(input.workId, task.workId); return { kind: "accepted", handle: task }; },
-        getAgentSession: async () => ({ nativeLabel: "Codex · 模型", missing: true }),
+        getAgentSession: async () => ({ nativeLabel: "Codex · 模型", missing: true, codex: { models: ["模型"], effort: "high" } }),
+        setCodexSession: async ({ selection }) => { assert.deepEqual(selection, { model: "模型", effort: "xhigh" }); },
         archiveAgentSession: async ({ threadId }) => { assert.equal(threadId, "history"); },
         getTextAgentSettings: () => ({ reasoningEffort: "auto", gemini: false }),
         setTextAgentSettings: async ({ model, patch }) => {
@@ -119,7 +120,13 @@ test("工作区模型契约无需画布，单对象调用保留本次取消与�
     const handle = registry.getCapability(models, binding(new PluginScope()))!;
     assert.equal(handle.listModels({})[0].value, "configured");
     assert.equal(handle.defaultModel({ capability: "text" }), "configured");
-    assert.deepEqual(await handle.getAgentSession({ nodeId: "cad", threadId: "history" }), { nativeLabel: "Codex · 模型", missing: true });
+    const target = { nodeId: "cad", threadId: "history" };
+    assert.deepEqual(await handle.getAgentSession(target), { nativeLabel: "Codex · 模型", missing: true, codex: { models: ["模型"], effort: "high" } });
+    const selection = { model: "模型", effort: "xhigh" } as const;
+    await handle.setCodexSession({ ...target, selection });
+    for (const invalid of [{ groupId: "other" }, { nativeThreadId: "other" }, { directoryId: "other" }, { effort: "invalid" }]) {
+        assert.equal(models.methods.setCodexSession.input.safeParse({ ...target, selection: { ...selection, ...invalid } }).success, false);
+    }
     assert.equal(models.methods.archiveAgentSession.input.safeParse({ nodeId: "cad" }).success, false);
     await handle.archiveAgentSession({ nodeId: "cad", threadId: "history" });
     assert.deepEqual(await handle.submitVideo({ prompt: "镜头", workId: task.workId }), { kind: "accepted", handle: task });

@@ -676,6 +676,70 @@ test("插件 Agent 将工具结果送回模型，并在停止时拦截同轮排�
     assert.equal(partial.contextTokens, undefined);
 });
 
+test("插件 Agent 的 Codex 草稿、续聊和委派按会话隔离，禁止越渠道和运行中切换", async (t) => {
+    const { getPluginNodeContext } = await import("../src/lib/plugins/runtime");
+    const { useAgentEngine } = await import("../src/stores/use-agent-engine");
+    const { useAgentRuns, runKey } = await import("../src/stores/use-agent-runs");
+    const { useConfigStore } = await import("../src/stores/use-config-store");
+    const { engines } = await import("../src/services/agent/runtime");
+    const config = useConfigStore.getState().config;
+    const { settings } = useAgentEngine.getState();
+    const { runs } = useAgentRuns.getState();
+    const canvas = canvasFixture("plugin-codex");
+    const previousWindow = globalThis.window;
+    Object.assign(globalThis, { window: {} });
+    t.after(async () => {
+        if (previousWindow) globalThis.window = previousWindow;
+        else Reflect.deleteProperty(globalThis, "window");
+        useConfigStore.setState({ config });
+        useAgentEngine.setState({ settings });
+        useAgentRuns.setState({ runs });
+        await canvas.close();
+    });
+    useConfigStore.setState({ config: { ...config, channels: [{ id: "local", name: "本地", baseUrl: "https://model.invalid",
+        groups: ["one", "two"].map(id => ({ id, name: id, hasApiKey: true, apiKey: "", models: [id, `${id}-plus`].map(name => ({ name, capability: "text" as const, scriptId: "openai-chat-text" })) })),
+    }] } });
+    useAgentEngine.setState({ settings: { ...settings, engine: "codex", group: "one", model: "one", effort: "auto" } });
+    const handle = getPluginNodeContext("text", canvas).canvas.models;
+    const target = { nodeId: "node", threadId: "chat" };
+    const first = { model: "one-plus", effort: "high" } as const;
+    const next = { model: "one", effort: "xhigh" } as const;
+    const runtime = engines.codex.runtime;
+    const sent: unknown[] = [];
+    t.mock.method(runtime, "canResume", async () => true);
+    t.mock.method(runtime, "send", async (session: Parameters<typeof runtime.send>[0], scenario: Parameters<typeof runtime.send>[1]) => {
+        scenario.onAgentStepStart?.();
+        const { binding } = session;
+        assert.equal(binding.engineId, "codex");
+        sent.push([binding.groupId, binding.model, binding.effort, binding.nativeThreadId, binding.directoryId]);
+        await session.save({ ...binding, nativeThreadId: "native", directoryId: "dir" });
+        return { text: "ok", messages: [] };
+    });
+    const send = (threadId: string, delegated = false, model: string = first.model) => handle.runTextAgent({
+        prompt: "绘制", projectConversation: { ...target, threadId, userText: "绘制", delegated, codexDraft: { ...first, model } },
+        tools: { read: { description: "读取", inputSchema: z.object({}), execute: async () => ({ ok: true as const, result: "ok" }) } },
+    });
+    assert.deepEqual((await handle.getAgentSession({ nodeId: target.nodeId })).codex, { models: ["one", "one-plus"], effort: "auto" });
+    await assert.rejects(send("invalid", false, "two"), { code: "PLUGIN_CODEX_MODEL_UNAVAILABLE" });
+    await send(target.threadId);
+    await send("delegate", true);
+    await handle.setCodexSession({ ...target, selection: next });
+    await assert.rejects(handle.setCodexSession({ ...target, selection: { ...next, model: "two" } }), { code: "PLUGIN_CODEX_MODEL_UNAVAILABLE" });
+    const key = runKey({ projectId: canvas.projectId, ...target });
+    useAgentRuns.setState({ runs: { [key]: { ...target, key } as NonNullable<typeof runs[string]> } });
+    await assert.rejects(handle.setCodexSession({ ...target, selection: first }), { code: "PLUGIN_CHAT_BUSY" });
+    useAgentRuns.setState({ runs });
+    await send(target.threadId);
+    assert.deepEqual(sent, [["one", "one-plus", "high", undefined, undefined], ["one", "one", "auto", undefined, undefined], ["one", "one", "xhigh", "native", "dir"]]);
+    assert.equal((await handle.getAgentSession(target)).codex?.effort, "xhigh");
+    assert.equal((await handle.getAgentSession({ ...target, threadId: "delegate" })).codex?.effort, "auto");
+    assert.equal(useAgentEngine.getState().settings.effort, "auto");
+    const write = t.mock.method(storage.pluginData("builtin"), "setItem", async () => { throw Error("存储失败"); });
+    await assert.rejects(handle.setCodexSession({ ...target, selection: first }));
+    write.mock.restore();
+    assert.equal((await handle.getAgentSession(target)).model, "one");
+});
+
 test("插件 Agent 保存系统渠道模型设置，保存失败恢复上一组设置", async (t) => {
     const { accountChannelPrefix, channelWrites, defaultConfig, setAccountModels, useConfigStore } = await import("../src/stores/use-config-store");
     const config = useConfigStore.getState().config;

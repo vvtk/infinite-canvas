@@ -160,6 +160,14 @@ export type TextAgentTool = {
 
 export type AgentWebSearchEvent = { query: string; status: "running" | "done" | "failed" };
 
+export type CodexSelection = { model: string; effort: ReasoningEffort };
+export type NodeAgentSession = {
+    model?: string;
+    nativeLabel?: string;
+    missing?: boolean;
+    codex?: { models: string[]; effort: ReasoningEffort };
+};
+
 export type RunTextAgentInput = GenerateTextInput & {
     onWebSearch?: (event: AgentWebSearchEvent) => void;
     history?: { role: "user" | "assistant"; content: string; references?: { storageKey?: string; url?: string }[] }[];
@@ -167,7 +175,7 @@ export type RunTextAgentInput = GenerateTextInput & {
     context?: { summary?: string; tokens?: number };
     /** 仅总结 history，不新增用户消息或执行工具。 */
     compactContext?: boolean;
-    projectConversation?: { delegated?: boolean; nodeId: string; threadId: string; userText: string };
+    projectConversation?: { delegated?: boolean; nodeId: string; threadId: string; userText: string; codexDraft?: CodexSelection };
     /** 工具在当前插件的客户端作用域执行；stop 禁止本轮尚未执行的工具。 */
     tools: Record<string, TextAgentTool>;
 };
@@ -187,7 +195,8 @@ export type ModelsCapability = {
     submitVideo: (input: SubmitVideoInput, context: CapabilityCallContext) => Promise<SubmitVideoResult>;
     generateText: (input: GenerateTextInput, context: CapabilityCallContext) => Promise<GenerateTextResult>;
     runTextAgent: (input: RunTextAgentInput, context: CapabilityCallContext) => Promise<RunTextAgentResult>;
-    getAgentSession: (input: { nodeId: string; threadId?: string }, context: CapabilityCallContext) => Promise<{ model?: string; nativeLabel?: string; missing?: boolean }>;
+    getAgentSession: (input: { nodeId: string; threadId?: string }, context: CapabilityCallContext) => Promise<NodeAgentSession>;
+    setCodexSession: (input: { nodeId: string; threadId: string; selection: CodexSelection }, context: CapabilityCallContext) => Promise<void>;
     archiveAgentSession: (input: { nodeId: string; threadId: string }, context: CapabilityCallContext) => Promise<void>;
     getTextAgentSettings: (input: { model: string }, context: CapabilityCallContext) => TextAgentSettings | undefined;
     setTextAgentSettings: (input: { model: string; patch: AgentModelSettings }, context: CapabilityCallContext) => Promise<void>;
