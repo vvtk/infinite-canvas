@@ -10,9 +10,7 @@ import { PluginError } from "@infinite-canvas/shared/plugins";
 import { nanoid } from "nanoid";
 import { AgentComposer, AgentEmptyChat, AgentPrompt, AgentSend, AgentUsageBar, agentComposerModel, agentComposerToolbar } from "@infinite-canvas/plugin-sdk/ui/agent-panel";
 import { ModelPickerControl } from "@infinite-canvas/plugin-sdk/ui/model-picker";
-import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger } from "@infinite-canvas/plugin-sdk/ui/select";
-import { Settings2, Upload } from "lucide-react";
-import { generationLevelLabels } from "@workbench/constant/labels";
+import { Upload } from "lucide-react";
 import { Conversation, ConversationContent, ConversationScrollButton } from "@workbench/components/ai-elements/conversation";
 import { Message, MessageContent, MessageResponse } from "@workbench/components/ai-elements/message";
 import { Shimmer } from "@workbench/components/ai-elements/shimmer";
@@ -27,7 +25,7 @@ import { useAgentStore } from "@workbench/stores/use-agent-store";
 import { holdChatDraft, useAgentChatStore, type ChatSubmission } from "@workbench/stores/use-agent-chat-store";
 import { delegationCard } from "@workbench/lib/agent/professional-agents";
 import { createChatSubmission, sendAgentMessage } from "@workbench/services/api/agent-chat";
-import { AgentChatSettings } from "./agent-chat-settings";
+import { AgentChatSettings, AgentReasoningSelect } from "./agent-chat-settings";
 import { AgentChatImages } from "./agent-chat-images";
 import { useAgentImages } from "./use-agent-images";
 import "./agent-chat.css";
@@ -182,16 +180,7 @@ export function AgentChat() {
                     <div key={draftThread} className={`${agentComposerToolbar} -mx-1`}>
                         <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(event) => { void addImages(Array.from(event.target.files!)); event.target.value = ""; }} />
                         <Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label="添加参考图" title="添加参考图，也可粘贴或拖入" disabled={busy || threadLocked || adding || !ready || storageError} onClick={() => fileRef.current?.click()}><Upload className="size-4" /></Button>
-                        {codex ? <Select value={codex.effort || "auto"} onValueChange={effort => updateCodex({ effort })} disabled={settingsDisabled}>
-                            <SelectTrigger hideChevron aria-label="思考强度" title={`思考强度：${generationLevelLabels[codex.effort || "auto"]}`}
-                                className="agent-panel-action size-8 shrink-0 justify-center border-0 p-0 dark:bg-transparent"><Settings2 className="size-4" /></SelectTrigger>
-                            <SelectContent side="top" align="start" data-canvas-shortcuts-ignore>
-                                <SelectGroup>
-                                    <SelectLabel>思考强度</SelectLabel>
-                                    {["auto", "low", "medium", "high", "xhigh"].map(value => <SelectItem key={value} value={value}>{generationLevelLabels[value]}</SelectItem>)}
-                                </SelectGroup>
-                            </SelectContent>
-                        </Select> : <AgentChatSettings model={model} />}
+                        {codex ? <AgentReasoningSelect value={codex.effort || "auto"} onChange={effort => updateCodex({ effort })} disabled={settingsDisabled} /> : <AgentChatSettings model={model} />}
                         <div className="min-w-0 flex-1">
                             {codex ? <ModelPickerControl className={modelTrigger} value={codex.model} options={nativeModelsFor(engineState, codex)} label={name => name}
                                 disabled={settingsDisabled} triggerTitle={codex.model || undefined} onChange={model => updateCodex({ model })} unavailableLabel={`${codex.model}（当前不可用）`} />
