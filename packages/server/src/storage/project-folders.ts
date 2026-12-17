@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, rmdir, realpath, rename, copyFile, lstat, stat, readdir } from "node:fs/promises";
+import { mkdir, rm, realpath, rename, copyFile, lstat, stat, readdir } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import path from "node:path";
 import { creativeProjectSchema, type CreativeProject } from "@infinite-canvas/shared/creative-project";
@@ -19,8 +19,25 @@ const directory = (folder: string) => path.join(folder, ".canvas");
 const file = (folder: string, c: string, k: string) => path.join(directory(folder), c === "creativeProjects" ? "project.json" : `${sections[c] ?? "plugins"}/${hash(keyOf(c,k))}.json`);
 type Entry = [string, string];
 type Index = { id: string; entries: Entry[]; files: [string,string,string,string][] };
-type Local = { projects?: Record<string,CreativeProject>; folders: Record<string,string>; fallback: string; parent: string };
+type Local = { entries?: Record<string,Entry[]>; projects?: Record<string,CreativeProject>; folders: Record<string,string>; fallback: string; parent: string };
 const indexFile = (folder: string) => path.join(directory(folder), "indexes", "contents.json");
+function assetFile(folder: string, collection: string, key: string, mime: string) {
+    const section = collection.startsWith("plugin-files:") ? "files" : mime.startsWith("image/") ? "images"
+        : mime.startsWith("video/") ? "videos" : mime.startsWith("audio/") ? "audio" : "files";
+    return path.join(directory(folder), "assets", section, hash(keyOf(collection,key)));
+}
+async function copyAsset(folder: string, source: string, c: string, key: string, mime: string): Promise<Index["files"][number]> {
+    const target = assetFile(folder,c,key,mime);
+    await mkdir(path.dirname(target), { recursive: true });
+    const temporary = `${target}.${randomUUID()}.tmp`;
+    try {
+        await copyFile(source,temporary,1);
+        const sha = await checksum(temporary);
+        if (sha !== await checksum(source)) throw Error("项目素材校验失败");
+        await rename(temporary,target);
+        return [c,key,mime,sha];
+    } finally { await rm(temporary, { force: true }); }
+}
 function verifyReferences(index: Index, rows: StorageRecord[], library: unknown) {
     const { state } = assetLibrarySchema.parse(library);
     const files = new Set(index.files.map(([c,k]) => keyOf(c,k)));
@@ -89,7 +106,10 @@ export class ProjectFolders {
         for (const [id, folder] of Object.entries(this.local.folders)) {
             const index = await readDiskJson<Index>(indexFile(folder)).catch(() => null);
             if (index?.id === id && Array.isArray(index.entries) && Array.isArray(index.files)) this.track(id, index);
-            else this.missing.add(id);
+            else {
+                this.missing.add(id);
+                for (const [c,k] of this.local.entries?.[id] ?? []) this.owners.set(keyOf(c,k),id);
+            }
         }
     }
     private track(id: string, index: Index) {
@@ -121,6 +141,7 @@ export class ProjectFolders {
     }
     async configure(patch: Partial<Local>) {
         const next = { ...this.local, ...patch };
+        if (patch.folders && next.entries) next.entries = Object.fromEntries(Object.entries(next.entries).filter(([id]) => patch.folders![id]));
         if (patch.folders && next.projects) next.projects = Object.fromEntries(Object.entries(next.projects).filter(([id]) => patch.folders![id]));
         await writeDiskJson(this.configFile, next);
         this.local = next;
@@ -134,7 +155,7 @@ export class ProjectFolders {
         return id && file(this.local.folders[id],c,k);
     }
     async rows(c: string, original: StorageRecord[]) {
-        const rows = new Map(original.map(row => [row.key,row]));
+        const rows = new Map(original.filter(row => !this.owners.has(keyOf(c,row.key))).map(row => [row.key,row]));
         if (c === "creativeProjects") for (const id of this.missing) {
             const value = this.local.projects?.[id];
             if (value) rows.set(id,{key:id,value});
@@ -179,17 +200,24 @@ export class ProjectFolders {
             for (const { key, value } of await this.storage.list(c)) {
                 if (!refs.has(key) || !value) continue;
                 const old = saved.get(keyOf(c,key));
-                const target = path.join(directory(folder), "assets", hash(keyOf(c,key)));
-                if (old && await stat(target).catch(() => null)) { files.push(old); continue; }
                 const mime = (value as { mime: string }).mime;
-                const source = this.storage.binaryPath(c,key,mime);
-                await copyFile(source,target);
-                const sha = await checksum(target);
-                if (sha !== await checksum(source)) throw Error("项目素材校验失败");
-                files.push([c,key,mime,sha]);
+                if (old && old[2] === mime && await stat(assetFile(folder,c,key,mime)).catch(() => null)) {
+                    files.push(old);
+                } else files.push(await copyAsset(folder,this.storage.binaryPath(c,key,mime),c,key,mime));
             }
         }
         index.files = files;
+    }
+    async assetChanged(c: string, key: string, mime: string) {
+        for (const [id,index] of this.indexes) {
+            const at = index.files.findIndex(([kind,k]) => kind === c && k === key);
+            if (at < 0) continue;
+            const folder = await this.ensure(id);
+            const updated = { ...index, files: [...index.files] };
+            updated.files[at] = await copyAsset(folder,this.storage.binaryPath(c,key,mime),c,key,mime);
+            await writeDiskJson(indexFile(folder),updated);
+            this.indexes.set(id,updated);
+        }
     }
     private async snapshot(id: string, folder: string, index: Index) {
         const members = (await this.storage.list("creativeProjectMembers")).filter(r => (r.value as any)?.creativeProjectId === id).map(r => r.key);
@@ -236,6 +264,7 @@ export class ProjectFolders {
             }
             const members = index.entries.filter(([kind]) => kind === "creativeProjectMembers").map(([,key]) => key);
             if (previous !== id && c !== "library" && !this.match(c,row,id,members)) continue;
+            await this.ensure(id);
             if (previous === id && row.value && c !== "creativeProjectMembers") {
                 const rows = await Promise.all(index.entries.map(([kind,key]) => this.storage.read(kind,key)));
                 if (rows.some(record => !record)) throw Error("项目数据缺失");
@@ -251,6 +280,7 @@ export class ProjectFolders {
             await this.snapshot(id,this.local.folders[id],next);
             for (const [kind,key] of index.entries) if (this.owners.get(keyOf(kind,key)) === id) this.owners.delete(keyOf(kind,key));
             this.track(id,next);
+            await this.configure({entries:{...this.local.entries,[id]:next.entries}});
         }
     }
     async ensure(id?: string, selected?: string) {
@@ -281,14 +311,16 @@ export class ProjectFolders {
         if (await lstat(directory(folder)).catch(() => null)) throw Error("目录已包含项目，请使用打开项目文件夹");
         const temp = path.join(folder,`.canvas-${randomUUID()}`);
         const index: Index = { id, entries: [], files: [] };
-        await this.snapshot(id,temp,index);
-        const copied = await Promise.all(index.entries.map(([c,k]) => readDiskJson<StorageRecord>(file(temp,c,k))));
-        if (copied.some(row => !row) || !copied.some(row => row?.key === id && creativeProjectSchema.safeParse(row.value).success)) throw Error("项目记录校验失败");
-        verifyReferences(index,copied as StorageRecord[],await readDiskJson(path.join(directory(temp),"assets/library.json")));
-        if (previous) await copyWorkFiles(previous,folder);
-        await rename(directory(temp),directory(folder));
-        await rmdir(temp);
-        await this.configure({ folders: { ...this.local.folders, [id]: folder }, projects: { ...this.local.projects, [id]: project } });
+        await mkdir(temp);
+        try {
+            await this.snapshot(id,temp,index);
+            const copied = await Promise.all(index.entries.map(([c,k]) => readDiskJson<StorageRecord>(file(temp,c,k))));
+            if (copied.some(row => !row) || !copied.some(row => row?.key === id && creativeProjectSchema.safeParse(row.value).success)) throw Error("项目记录校验失败");
+            verifyReferences(index,copied as StorageRecord[],await readDiskJson(path.join(directory(temp),"assets/library.json")));
+            if (previous) await copyWorkFiles(previous,folder);
+            await rename(directory(temp),directory(folder));
+        } finally { await rm(temp, { recursive: true, force: true }); }
+        await this.configure({ folders: { ...this.local.folders, [id]: folder }, entries: { ...this.local.entries, [id]: index.entries }, projects: { ...this.local.projects, [id]: project } });
         this.track(id,index);
         return folder;
     }
@@ -321,7 +353,7 @@ export class ProjectFolders {
         const merged = applyAssetEdits(local, { put: state.assets.filter(asset => !local.state.assets.some(a => a.id === asset.id)), remove: [], folders: { put: (state.folders ?? []).filter(folder => !local.state.folders?.some(f => f.id === folder.id)), remove: [] } });
         for (const [c,k,mime,sha] of index.files) {
             if (!["images","media","previews"].includes(c) && !c.startsWith("plugin-files:")) throw Error("素材类型无效");
-            const from = path.join(directory(folder), "assets", hash(keyOf(c,k)));
+            const from = assetFile(folder,c,k,mime);
             await validFile(folder,from);
             if (await checksum(from) !== sha) throw Error("素材校验失败");
             const to = this.storage.binaryPath(c,k,mime);
@@ -333,7 +365,7 @@ export class ProjectFolders {
         }
         await writeDiskJson(this.storage.baseRecordPath("library","state"),{key:"state",value:merged});
         const project = creativeProjectSchema.parse(rows.get(keyOf("creativeProjects",id))!.value);
-        await this.configure({ folders: { ...this.local.folders, [id]: folder }, projects: { ...this.local.projects, [id]: project } });
+        await this.configure({ folders: { ...this.local.folders, [id]: folder }, entries: { ...this.local.entries, [id]: index.entries }, projects: { ...this.local.projects, [id]: project } });
         for (const [k,v] of this.owners) if (v === id) this.owners.delete(k);
         this.track(id,index);
         return id;

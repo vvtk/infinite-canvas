@@ -379,6 +379,7 @@ export class FsStorage {
             await rename(temporary, target);
         } finally { await rm(temporary, { force: true }); }
         await writeDiskJson(this.recordPath(collection, key), { key, value: { mime } });
+        await this.folders.assetChanged(collection,key,mime);
         this.notify(collection, key, clientId);
     }
 
