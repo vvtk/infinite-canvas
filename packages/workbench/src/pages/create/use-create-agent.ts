@@ -325,6 +325,13 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
         await commit(updated, true);
     }, [commit]);
 
+    const setEffort = useCallback(async (sessionId: string, effort: string) => {
+        const current = useThreads.getState().threads.find(thread => thread.id === sessionId);
+        if (agentRun(createKey(sessionId)) || !current || current.binding?.engineId !== "codex") return;
+        const updated = { ...current, binding: { ...current.binding, effort } };
+        await commit(updated, true);
+    }, [commit]);
+
     const remove = useCallback(async (sessionId: string) => {
         if (agentRun(createKey(sessionId))) throw new Error("请先停止当前任务");
         const removed = useThreads.getState().threads.find(t => t.id === sessionId);
@@ -332,5 +339,5 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
         try { await deleteAgentThread(sessionId); archiveAgent(sessionId, removed?.binding); } catch (error) { console.error("[create-agent] delete thread", error); }
     }, []);
 
-    return { threads, ready, running, compacting, send, continueGeneration, stop, remove, patchItem, setModel };
+    return { threads, ready, running, compacting, send, continueGeneration, stop, remove, patchItem, setModel, setEffort };
 }

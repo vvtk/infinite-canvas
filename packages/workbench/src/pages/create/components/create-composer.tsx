@@ -7,6 +7,8 @@ import { Select, SelectContent, SelectGroup, SelectLabel, SelectItem, SelectTrig
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@infinite-canvas/plugin-sdk/ui/tooltip";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import { AudioSettingsPanel } from "@workbench/components/audio-settings-panel";
+import { AgentReasoningSelect } from "@workbench/components/agent/agent-chat-settings";
+import type { ReasoningEffort } from "@infinite-canvas/shared/model-execution";
 import { CreateAgentSettings } from "./create-agent-settings";
 import { ImageSettingsPanel, imageSizeLabel } from "@workbench/components/image-settings-panel";
 import { ImageThumbnail } from "@workbench/components/image-thumbnail";
@@ -26,11 +28,13 @@ const createTypes = [["agent", "Agent 模式", Bot], ["image", "图片生成", I
 
 type UpdateAiConfig = <K extends Exclude<keyof AiConfig, "channels">>(key: K, value: AiConfig[K]) => unknown;
 
-export function CreateComposer({ engineLabel, nativeModel, nativeModels, onNativeModelChange, boundModel, projectId, sessionId, onProjectChange, blocked, type, onTypeChange, prompt, onPromptChange, references, running, config, updateConfig, onGenerate, onAddFiles, onRemoveReference, onPreviewReference, onOpenPrompts, onOpenAssets, openConfigDialog, onStop, inline = false }: {
+export function CreateComposer({ engineLabel, nativeModel, nativeModels, onNativeModelChange, agentReasoningEffort, onAgentReasoningChange, boundModel, projectId, sessionId, onProjectChange, blocked, type, onTypeChange, prompt, onPromptChange, references, running, config, updateConfig, onGenerate, onAddFiles, onRemoveReference, onPreviewReference, onOpenPrompts, onOpenAssets, openConfigDialog, onStop, inline = false }: {
     engineLabel?: string;
     nativeModel?: string;
     nativeModels: string[];
     onNativeModelChange: (model: string) => void;
+    agentReasoningEffort?: ReasoningEffort;
+    onAgentReasoningChange?: (effort: ReasoningEffort) => void;
     boundModel?: string;
     projectId?: string;
     sessionId?: string;
@@ -142,7 +146,7 @@ export function CreateComposer({ engineLabel, nativeModel, nativeModels, onNativ
                         className="min-w-28 max-w-[min(100%,220px)] flex-1 sm:flex-none"
                         onMissingConfig={() => openConfigDialog(false)}
                     />}
-                    {type === "agent" ? !engineLabel && <CreateAgentSettings model={boundModel || config.textModel} /> : <Popover>
+                    {type === "agent" ? engineLabel ? <AgentReasoningSelect value={agentReasoningEffort ?? "auto"} onChange={effort => onAgentReasoningChange?.(effort)} disabled={running || blocked} /> : <CreateAgentSettings model={boundModel || config.textModel} /> : <Popover>
                         <PopoverTrigger asChild>
                             <Button type="button" variant="outline" aria-label="生成参数" className="h-8 shrink-0 rounded-full px-2.5 font-normal sm:px-3">
                                 <SlidersHorizontal data-icon="inline-start" />

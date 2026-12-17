@@ -1,7 +1,7 @@
 import { nativeModelLabel } from "@workbench/services/agent/runtime";
 import { useMissingSession, transcript } from "@workbench/components/agent/use-native-session";
 import { AgentApprovals } from "@workbench/components/agent/agent-approvals";
-import { bindingFor, nativeModelsFor, sessionModel, useAgentEngine } from "@workbench/stores/use-agent-engine";
+import { bindingFor, nativeModelsFor, sessionModel, setEngineOptions, useAgentEngine } from "@workbench/stores/use-agent-engine";
 import { createKey, isAgentVisible, useVisibleAgent, startAgentRun, agentRun } from "@workbench/stores/use-agent-runs";
 import { assignProject, ownerOf, useCreativeProjects, useProjectRuns } from "@workbench/stores/use-creative-project-store";
 import { generationDefaults, useSystemChannelStore } from "@workbench/features/llmroam/system-channel";
@@ -38,6 +38,7 @@ import type { ReferenceImage } from "@workbench/types/image";
 import { greeting } from "@workbench/lib/greeting";
 import { createSessionId, createSessions, mergeSessions, sessionIdOf, sessionLogs, type AudioLog, type CreateKind, type CreateLog, type CreateMode, type ImageLog, type VideoLog } from "@workbench/services/create/logs";
 import { agentSession, type CreateAgentItem } from "@workbench/services/create/agent-logs";
+import type { ReasoningEffort } from "@infinite-canvas/shared/model-execution";
 import { useCreateAgent } from "./use-create-agent";
 import { generationImageId, generationImageNumber, referenceSource } from "./create-agent-images";
 import { CreateAgentConversation } from "./components/create-agent-conversation";
@@ -563,6 +564,16 @@ export default function CreatePage() {
         engineLabel,
         nativeModel,
         nativeModels,
+        agentReasoningEffort: engineBinding.engineId === "codex" ? engineBinding.effort as ReasoningEffort : undefined,
+        onAgentReasoningChange: (effort: ReasoningEffort) => {
+            if (agentThread) {
+                setBinding(true);
+                void agent.setEffort(activeSessionId, effort).catch(() => toast.error("思考强度未保存，请重试。"))
+                    .finally(() => setBinding(false));
+            } else {
+                void setEngineOptions({ effort }).catch(() => toast.error("思考强度未保存，请重试。"));
+            }
+        },
         onNativeModelChange: (model: string) => {
             if (!agentThread) {
                 setDraftModels(current => ({ ...current, [activeSessionId]: model }));

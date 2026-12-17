@@ -25,12 +25,13 @@ import { useReferencePaste } from "@workbench/hooks/use-reference-paste";
 import { ALL_PROMPTS_OPTION, type Prompt } from "@workbench/services/api/prompts";
 import { savePromptAssets } from "@workbench/services/prompt-assets";
 import { nativeModelLabel } from "@workbench/services/agent/runtime";
-import { bindingFor, nativeModelsFor, useAgentEngine } from "@workbench/stores/use-agent-engine";
+import { bindingFor, nativeModelsFor, setEngineOptions, useAgentEngine } from "@workbench/stores/use-agent-engine";
 import { stageCreateDraft } from "@workbench/services/create/draft";
 import { greeting } from "@workbench/lib/greeting";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import { useConfigStore, useEffectiveConfig } from "@workbench/stores/use-config-store";
 import type { CreateMode } from "@workbench/services/create/logs";
+import type { ReasoningEffort } from "@infinite-canvas/shared/model-execution";
 
 type HomeMode = "create" | "canvas";
 
@@ -139,6 +140,8 @@ export default function HomePage() {
                     nativeModels={nativeModels}
                     nativeModel={nativeModel}
                     onNativeModelChange={setDraftModel}
+                    agentReasoningEffort={engineBinding.engineId === "codex" ? engineBinding.effort as ReasoningEffort : undefined}
+                    onAgentReasoningChange={(effort) => void setEngineOptions({ effort })}
                     projectId={creativeProjectId}
                     onProjectChange={setCreativeProjectId}
                     type={type}
