@@ -19,7 +19,7 @@ import { ConfigCanvasPreferences } from "./config-canvas-preferences";
 import { AccountGenerationPreferences } from "@workbench/features/llmroam/ui";
 import { AccountSettings } from "@workbench/features/llmroam/account-settings";
 import { accountChannelPrefix } from "@workbench/features/llmroam/credentials";
-import { ConfigExternalAgent } from "./config-external-agent";
+import { ConfigAgents } from "./config-agents";
 import { ConfigLocalProxy } from "./config-local-proxy";
 import { ConfigLocalStorage } from "./config-local-storage";
 import { ConfigObjectStorage } from "./config-object-storage";
@@ -31,7 +31,7 @@ type SettingsTab = { id: string; title: string; icon: ReactNode; page?: boolean;
 const allTabs: SettingsTab[] = [
     { id: "builtin:account", title: "个人中心", icon: <UserRound className="size-[18px]" />, Content: AccountSettings },
     { id: "builtin:channels", title: "私人渠道", icon: <SlidersHorizontal className="size-[18px]" />, page: true, Content: ConfigChannels },
-    { id: "builtin:external-agent", title: "Agent配置", icon: <Bot className="size-[18px]" />, Content: ConfigExternalAgent },
+    { id: "builtin:external-agent", title: "Agent配置", icon: <Bot className="size-[18px]" />, page: true, Content: ConfigAgents },
     { id: "builtin:plugins", title: "插件", icon: <Puzzle className="size-[18px]" />, page: true, Content: ConfigPlugins },
     { id: "builtin:appearance", title: "外观", icon: <Palette className="size-[18px]" />, Content: ConfigAppearance },
     { id: "builtin:local-proxy", title: "本地代理", icon: <Network className="size-[18px]" />, hidden: network.kind !== "browser", Content: ConfigLocalProxy },
