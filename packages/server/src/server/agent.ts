@@ -11,10 +11,10 @@ import type { FsStorage } from "../storage/fs-storage.js";
 import { requestSignal } from "./request-signal.js";
 import { bundle, install, installed, platform, root, runtime } from "../codex/install.js";
 import { version } from "../codex/packages.js";
-import { clearAuth, runCodex } from "../codex/process.js";
+import { clearAuth, ownsThread, runCodex } from "../codex/process.js";
 
 const body = z.object({
-    binding: agentBindingSchema, member: z.string().regex(/^(canvas|session):.+/).optional(),
+    sessionId: z.string().min(1).optional(), binding: agentBindingSchema, member: z.string().regex(/^(canvas|session):.+/).optional(),
     mode: z.enum(["run", "archive", "check", "test", "compact"]),
     input: z.array(z.union([z.object({type:z.literal("text"),text:z.string()}),z.object({type:z.literal("image"),url:z.string().startsWith("data:image/")})])).default([]),
     instructions: z.string().default(""), effort: z.enum(["auto","low","medium","high","xhigh"]).optional(),
@@ -65,6 +65,11 @@ export function mountAgents(app: Express, storage: FsStorage) {
             res.json({path:target});
         } catch (error) { res.status(400).json({ message: error instanceof Error && !('code' in error) ? error.message : "目录不可用，请检查权限或重新定位" }); }
     });
+    app.post("/api/agent/session", async (req,res) => {
+        const data = body.pick({ sessionId: true, binding: true }).safeParse(req.body);
+        if (!data.success || !data.data.sessionId || data.data.binding.engineId !== "codex") return void res.sendStatus(400);
+        res.json({ available: await ownsThread(storage.directory, data.data.binding, data.data.sessionId) });
+    });
     app.post("/api/agent/reply", (req,res) => {
         const respond = replies.get(req.body.id);
         if (!respond) return void res.sendStatus(409);
@@ -87,6 +92,7 @@ export function mountAgents(app: Express, storage: FsStorage) {
             } else {
                 const input = body.parse(req.body);
                 const { binding, member } = input;
+                if (!["check", "test"].includes(input.mode) && !input.sessionId) throw Error("缺少应用会话标识");
                 if (binding.engineId !== "codex" || !await installed()) throw Error("请先安装指定版本的 Codex");
                 running.add(controller);
                 const {channel,group,signal:account} = await findChannelGroup(storage,binding.groupId);

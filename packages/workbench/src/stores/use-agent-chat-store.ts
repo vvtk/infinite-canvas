@@ -231,7 +231,7 @@ export const useAgentChatStore = create<ChatStore>((set, get) => ({
         const previous = dirty.get(threadId);
         const write = previous?.thread === null ? previous : { id: threadId, projectId: thread.projectId, thread: null, deletedAt: nextRecordUpdatedAt(thread.updatedAt) };
         dirty.set(threadId, write);
-        return writeThread(write, true).then(async () => { if (thread.binding) (await import("@workbench/services/agent/runtime")).archiveAgent(thread.binding); });
+        return writeThread(write, true).then(async () => { if (thread.binding) (await import("@workbench/services/agent/runtime")).archiveAgent(thread.id, thread.binding); });
     },
     flush: flushChatWrites,
     deleteProjectThreads: async (projectIds) => {

@@ -1,3 +1,4 @@
+import { useMissingSession, transcript } from "@workbench/components/agent/use-native-session";
 import { AgentApprovals } from "@workbench/components/agent/agent-approvals";
 import { bindingFor, useAgentEngine } from "@workbench/stores/use-agent-engine";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -54,6 +55,7 @@ export function AgentChat() {
     const fileRef = useRef<HTMLInputElement>(null);
     const activeImagePreview = useRef<(() => void) | null>(null);
     const [prompt, setPrompt] = useState("");
+    const transferred = useRef("");
     const pending = useRef<ChatSubmission | undefined>(undefined);
     const [notice, setNotice] = useState<{ threadId?: string; text: string }>();
     const saveError = notice?.threadId === draftThread ? notice?.text : undefined;
@@ -71,13 +73,15 @@ export function AgentChat() {
     const outputTokensPerSecond = items?.findLast((item) => item.usage)?.outputTokensPerSecond;
     useAgentEngine();
     const engineBinding = bindingFor(thread);
+    const missingSession = useMissingSession(threadId, engineBinding);
     const engineLabel = "model" in engineBinding ? `Codex · ${engineBinding.model || "待配置"}` : undefined;
     const contextWindow = engineLabel ? undefined : findGroupModel(config, config.textModel)?.model?.agentSettings?.contextWindow;
 
     useLayoutEffect(() => {
         pending.current = undefined;
         setNotice((current) => current?.threadId === draftThread ? current : undefined);
-        setPrompt("");
+        setPrompt(transferred.current);
+        transferred.current = "";
     }, [projectId, draftThread]);
 
     const send = () => {
@@ -147,7 +151,11 @@ export function AgentChat() {
                 <AgentUsageBar theme={theme} usage={usage} outputTokensPerSecond={outputTokensPerSecond} contextTokens={thread?.contextTokens} contextWindow={contextWindow} />
                 {imageError || adding ? <p role="status" className="mb-2 text-xs" style={{ color: theme.node.muted }}>{adding ? "正在添加图片…" : imageError}</p> : null}
                 <AgentApprovals session={threadId} />
-                <AgentComposer theme={theme} onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.stopPropagation(); } }} onDrop={(event) => { if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); void addImages(Array.from(event.dataTransfer.files)); } }} onPaste={(event) => { const files = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith("image/")); if (files.length) { event.preventDefault(); event.stopPropagation(); void addImages(files); } }}>
+                {missingSession ? <div className="space-y-2 text-xs">本机无法恢复原生会话，历史记录可查看。
+                    <Button variant="outline" size="sm" onClick={() => {
+                        transferred.current = transcript(thread?.items ?? []);
+                        useAgentChatStore.getState().createThread(projectId);
+                    }}>基于此记录新建对话</Button></div> : <AgentComposer theme={theme} onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.stopPropagation(); } }} onDrop={(event) => { if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); void addImages(Array.from(event.dataTransfer.files)); } }} onPaste={(event) => { const files = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith("image/")); if (files.length) { event.preventDefault(); event.stopPropagation(); void addImages(files); } }}>
                     {images.length ? <AgentChatImages key={`${projectId}:${threadId}`} images={images} activePreview={activeImagePreview} onRemove={removeImage} removeDisabled={saving} /> : null}
                     <AgentPrompt readOnly={threadLocked || saving} value={prompt} onChange={(event) => setPrompt(event.target.value)} onSend={send} />
                     <div className={agentComposerToolbar}>
@@ -160,7 +168,7 @@ export function AgentChat() {
                             if (history.run === localRun && history.activeThreadIds[projectId] === threadId && useAgentStore.getState().canvasContext?.snapshot.projectId === projectId) localRun.controller.abort();
                         } : send} />
                     </div>
-                </AgentComposer>
+                </AgentComposer>}
             </div>
         </>
     );

@@ -14,12 +14,12 @@ type AgentScenario = Omit<RunPluginArgs, "config" | "script" | "onAgentEvent" | 
     stopAfterTool?(output: unknown): boolean;
 };
 type Session = {
-    binding: AgentSessionBinding; id: string; member?: string; source?: string;
+    binding: AgentSessionBinding; id: string; approvalId?: string; member?: string; source?: string;
     save(binding: AgentSessionBinding): void | Promise<void>;
 };
 interface AgentRuntime {
     send(session: Session, scenario: AgentScenario): Promise<TextAgentResult | string>;
-    archive?(binding: AgentSessionBinding): Promise<void>;
+    archive?(binding: AgentSessionBinding, sessionId: string): Promise<void>;
 }
 type Approval = AgentApproval & { session: string; source?: string; decide(allow: boolean): void };
 export const useApprovals = create<{ requests: Approval[] }>(() => ({ requests: [] }));
@@ -33,7 +33,7 @@ function requestApproval(session: Session, event: AgentApproval, signal: AbortSi
             resolve(allow);
         };
         signal.addEventListener("abort", cancel, { once: true });
-        useApprovals.setState(state => ({ requests: [...state.requests, { ...event, session: session.id, source: session.source, decide }] }));
+        useApprovals.setState(state => ({ requests: [...state.requests, { ...event, session: session.approvalId ?? session.id, source: session.source, decide }] }));
     });
 }
 const system: AgentRuntime = {
@@ -100,8 +100,8 @@ async function callTool(event: { name: string; args: { name: string; input: unkn
     }
 }
 const codex: AgentRuntime = {
-    async archive(binding) {
-        if (binding.engineId === "codex" && binding.nativeThreadId) await streamAgent("run", { mode: "archive", binding }, () => {});
+    async archive(binding, sessionId) {
+        if (binding.engineId === "codex" && binding.nativeThreadId) await streamAgent("run", { mode: "archive", binding, sessionId }, () => {});
     },
     async send(session, scenario) {
         const { binding } = session;
@@ -114,7 +114,7 @@ const codex: AgentRuntime = {
         const active = AbortSignal.any([signal, controller.signal]);
         const instructions = scenario.messages.filter(m => m.role === "system").map(m => m.content).join("\n");
         const input = compactContext ? [] : await inputs(scenario);
-        const run = { binding, member: session.member, mode: compactContext ? "compact" : "run", instructions, input, effort: binding.effort };
+        const run = { binding, sessionId: session.id, member: session.member, mode: compactContext ? "compact" : "run", instructions, input, effort: binding.effort };
         scenario.onAgentStepStart?.();
         if (compactContext) scenario.onAgentCompacting?.(true);
         try {
@@ -156,6 +156,6 @@ export const engines: Record<AgentEngineId, AgentEngineDefinition> = {
 export function runAgent(session: Session, scenario: AgentScenario) {
     return engines[session.binding.engineId].runtime.send(session, scenario);
 }
-export function archiveAgent(binding?: AgentSessionBinding) {
-    if (binding) void engines[binding.engineId].runtime.archive?.(binding).catch(() => toast.error("Codex 原生会话未能归档"));
+export function archiveAgent(id: string, binding?: AgentSessionBinding) {
+    if (binding) void engines[binding.engineId].runtime.archive?.(binding, id).catch(() => toast.error("Codex 原生会话未能归档"));
 }

@@ -1,3 +1,4 @@
+import { useMissingSession, transcript } from "@workbench/components/agent/use-native-session";
 import { AgentApprovals } from "@workbench/components/agent/agent-approvals";
 import { bindingFor, useAgentEngine } from "@workbench/stores/use-agent-engine";
 import { assignProject, ownerOf, useCreativeProjects, useProjectRuns } from "@workbench/stores/use-creative-project-store";
@@ -117,6 +118,7 @@ export default function CreatePage() {
     }, [activeSessionId, agent.runningSession, agentRunning, agent.stop]);
     useAgentEngine();
     const engineBinding = bindingFor(agentThread);
+    const missingSession = useMissingSession(activeSessionId, engineBinding);
     const engineLabel = "model" in engineBinding ? `Codex · ${engineBinding.model || "待配置"}` : undefined;
     const contextWindow = engineLabel ? undefined : getTextAgentSettings(effectiveConfig, effectiveConfig.textModel)?.contextWindow;
     const running = useProjectRuns(s => Boolean(s[`session:${activeSessionId}`])) || Boolean(agent.runningSession)
@@ -579,7 +581,9 @@ export default function CreatePage() {
         openConfigDialog,
         onStop: agentRunning ? agent.stop : undefined,
     };
-    const composer = <><AgentApprovals session={activeSessionId} /><CreateComposer {...composerProps} /></>;
+    const composer = missingSession && type === "agent" ? <div className="space-x-2 p-3 text-sm">本机无法恢复原生会话，历史记录可查看。
+        <Button variant="outline" onClick={() => { createSession(); setPrompt(transcript(agentThread?.items ?? [])); }}>基于此记录新建对话</Button>
+    </div> : <><AgentApprovals session={activeSessionId} /><CreateComposer {...composerProps} /></>;
 
     return (
         <main className="flex h-full min-w-0 overflow-hidden bg-background text-foreground">

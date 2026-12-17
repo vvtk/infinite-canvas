@@ -209,7 +209,7 @@ export const workspaceModelMethods: ModelsCapability = {
         try {
             const result = await runAgent({
                 binding, save, member: canvas ? `canvas:${canvas}` : undefined,
-                id: parent?.id ?? `plugin:${pluginId}:${key ?? crypto.randomUUID()}`,
+                approvalId: parent?.id, id: `plugin:${pluginId}:${key ?? crypto.randomUUID()}`,
                 source: pluginId === "cadcraft" ? "CAD Agent" : pluginId === "sketchup-viewer" ? "SketchUp Agent" : pluginId,
             }, {
                 capability: "text", config: call, messages, tools: { ...tools, ...project?.tools }, signal,

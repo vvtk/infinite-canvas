@@ -317,7 +317,7 @@ export function useCreateAgent({ config, openConfigDialog }: {
         removedRef.current.add(sessionId);
         threadsRef.current = threadsRef.current.filter((item) => item.id !== sessionId);
         setThreads(threadsRef.current);
-        try { await deleteAgentThread(sessionId); archiveAgent(removed?.binding); } catch (error) { console.error("[create-agent] delete thread", error); }
+        try { await deleteAgentThread(sessionId); archiveAgent(sessionId, removed?.binding); } catch (error) { console.error("[create-agent] delete thread", error); }
         if (runningSession === sessionId) runRef.current?.abort();
     }, [runningSession]);
 
