@@ -24,6 +24,8 @@ import { useVideoSettings } from "@workbench/hooks/use-video-settings";
 import { useReferencePaste } from "@workbench/hooks/use-reference-paste";
 import { ALL_PROMPTS_OPTION, type Prompt } from "@workbench/services/api/prompts";
 import { savePromptAssets } from "@workbench/services/prompt-assets";
+import { nativeModelLabel } from "@workbench/services/agent/runtime";
+import { bindingFor, useAgentEngine } from "@workbench/stores/use-agent-engine";
 import { stageCreateDraft } from "@workbench/services/create/draft";
 import { greeting } from "@workbench/lib/greeting";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
@@ -38,6 +40,7 @@ const MATERIALS_LOAD_AHEAD = 480;
 export default function HomePage() {
     const navigate = useNavigate();
     const config = useEffectiveConfig();
+    const engineLabel = useAgentEngine(() => nativeModelLabel(bindingFor()));
     const updateConfig = useConfigStore((state) => state.updateConfig);
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
     const projects = useCanvasStore((state) => state.projects);
@@ -126,6 +129,7 @@ export default function HomePage() {
             <motion.section key={mode} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2, ease: HOME_SECTION_EASE }} className="mt-8" aria-label={mode === "create" ? "开始创作" : "最近画布"}>
                 {mode === "create" ? <CreateComposer
                     inline
+                    engineLabel={engineLabel}
                     projectId={creativeProjectId}
                     onProjectChange={setCreativeProjectId}
                     type={type}
