@@ -56,7 +56,7 @@ export async function createCanvasTools(projectId: string, signal?: AbortSignal,
             const title = useCanvasStore.getState().openProject(projectId)!.title;
             return { projectId, title, nodes, connections, selectedNodeIds: selection.nodeIds, viewport };
         },
-        applyOps(ops = []) { return executeCanvasAgentOps(session, this.snapshot.title, ops); },
+        applyOps(ops = []) { return executeCanvasAgentOps(session, this.snapshot.title, ops, signal); },
     };
     const builtins = Object.fromEntries(toolNames.map((name) => [name, tool({
         description: toolDescriptions[name],

@@ -100,13 +100,13 @@ export function prepareCanvasAgentOps(snapshot: CanvasAgentSnapshot, ops: Canvas
     return { snapshot: { ...snapshot, ...graph, selectedNodeIds, viewport }, documentOps, generations };
 }
 
-export async function executeCanvasAgentOps(session: CanvasSession, title: string, ops: CanvasAgentOp[]) {
+export async function executeCanvasAgentOps(session: CanvasSession, title: string, ops: CanvasAgentOp[], caller?: AbortSignal) {
     session.signal.throwIfAborted();
     const before = session.getSnapshot();
     const prepared = prepareCanvasAgentOps({ projectId: session.projectId, title, nodes: before.nodes, connections: before.connections, selectedNodeIds: before.selection.nodeIds, viewport: before.viewport }, ops);
     const scope = Object.freeze({ ...workspaceBinding, kind: "project" as const, projectId: session.projectId, signal: session.signal });
     const controller = new AbortController();
-    const signal = AbortSignal.any([session.signal, controller.signal]);
+    const signal = AbortSignal.any([session.signal, controller.signal, ...(caller ? [caller] : [])]);
     const unsubscribe = session.on("document.committed", (event) => { if (event.operation !== "transact") controller.abort(new PluginError("PLUGIN_INACTIVE")); });
     try {
         await executeCommand(canvasApply, { ops: prepared.documentOps, selection: { nodeIds: prepared.snapshot.selectedNodeIds, connectionId: null }, viewport: prepared.snapshot.viewport }, { scope, session, signal, source: { kind: "agent" } });
