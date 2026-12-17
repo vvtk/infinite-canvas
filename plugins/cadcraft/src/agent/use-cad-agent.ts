@@ -1,3 +1,4 @@
+import { useNodeAgentSession } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { agentCanvasAttachmentAccept, attachmentImageReferences, removeAgentReference, buildAgentPromptSources, formatAgentTextReferences, formatAttachmentContext, resolveAgentPrompt, getAgentReferenceNodes, getAgentUsage, historicalFileAttachments, savedAttachments, upstreamAttachments, type AgentAttachment, type AgentTextReference, type CanvasInlinePanel, type NodeAgentRun, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult } from "@infinite-canvas/plugin-sdk";
 import { network as networkCapability } from "@infinite-canvas/plugin-sdk/builtin";
@@ -62,8 +63,9 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     const models = ctx.models.listModels({ capability: "text" });
     const materialNetwork = ctx.plugin.capabilities.get(networkCapability, ctx.plugin.scope);
     const materialLibrary = materialNetwork ? createMaterialLibrary(materialNetwork) : undefined;
-    const selectedModel = model || ctx.models.defaultModel({ capability: "text" });
-    const settings = ctx.models.getTextAgentSettings?.({ model: selectedModel });
+    const session = useNodeAgentSession(ctx, history.active);
+    const selectedModel = session?.nativeLabel || session?.model || model || ctx.models.defaultModel({ capability: "text" });
+    const settings = session?.nativeLabel ? undefined : ctx.models.getTextAgentSettings?.({ model: selectedModel });
     const storedContext = history.active?.context;
     const usage = useMemo(() => getAgentUsage(history.active?.turns.flatMap(turn => turn.metrics?.usage ? [turn.metrics.usage] : []) ?? []), [history.active?.turns]);
     const latestMetrics = turns.findLast(turn => turn.metrics)?.metrics;
@@ -280,6 +282,12 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     }
 
     return {
+        nativeLabel: session?.nativeLabel, modelLocked: !!session?.model, missingSession: session?.missing,
+        async fromRecord() {
+            if (running.current || uploading || !await history.select(null)) return;
+            setUploads([]);
+            setPrompt(turns.flatMap(turn => [turn.prompt, turn.result?.summary]).filter(Boolean).join("\n\n"));
+        },
         models, model, selectedModel, setModel: (value: string) => { setSettingsError(""); setModel(value); }, prompt, setPrompt(value: string) { setPrompt(value); setReferenceError(""); }, promptReferences: [...promptSources.values()],
         settings, settingsError, settingsSaving, compactNotice, compact, canCompact: contextTurns.length > 2 && history.canSend && !uploading,
         refreshSettings: () => refreshSettings(revision => revision + 1),
@@ -303,6 +311,10 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         turns,
         history, status, liveTurn, attachments, textReferences, usage, outputTokensPerSecond: latestMetrics?.outputTokensPerSecond, contextTokens: storedContext?.tokens, contextWindow, uploading, referenceError, taskProgress, invalidateTask,
         images: ctx.images, media: ctx.media, readAttachmentFile: ctx.plugin.files.read, signal, removeReferenceNode,
+        async removeChat(id: string) {
+            if (running.current || !await history.remove(id)) return;
+            await ctx.models.archiveAgentSession?.({ nodeId: ctx.node.id, threadId: id }).catch(() => setSettingsError("会话绑定未能移除"));
+        },
         async selectChat(id: string | null) {
             if (running.current || uploading || (task.current?.state.plan || task.current?.state.pendingSave) || !await history.select(id)) return false;
             setPrompt("");

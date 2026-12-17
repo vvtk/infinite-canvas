@@ -12,6 +12,20 @@ import { Button } from "./button";
 import { ModelPickerControl, modelOptionDisplay } from "./model-picker";
 import { PopoverClose } from "./popover";
 
+export function useNodeAgentSession(ctx: CanvasNodeContext, thread?: { id: string; updatedAt: number }) {
+    const { models, node: { id: nodeId } } = ctx;
+    const threadId = thread?.id;
+    const [session, setSession] = useState<{ threadId?: string; model?: string; nativeLabel?: string; missing?: boolean }>();
+    useEffect(() => {
+        let active = true;
+        void models.getAgentSession?.({ nodeId, threadId }).then(result => {
+            if (active) setSession({ threadId, ...result });
+        }).catch(() => { if (active) setSession(undefined); });
+        return () => { active = false; };
+    }, [models, nodeId, threadId, thread?.updatedAt]);
+    return session?.threadId === threadId ? session : undefined;
+}
+
 export function useNodeAgentDelegation(job: CanvasInlinePanel["delegation"], ready: boolean, error: string, run: NodeAgentRun) {
     useEffect(() => {
         if (error) job?.fail(error);
@@ -83,6 +97,10 @@ type ComposerAgent = {
     removeReferenceNode(nodeId: string): void;
     model: string;
     selectedModel: string;
+    nativeLabel?: string;
+    modelLocked?: boolean;
+    missingSession?: boolean;
+    fromRecord?(): void;
     models: ReturnType<CanvasNodeContext["models"]["listModels"]>;
     setModel(value: string): void;
     settings: ModelSettings["settings"];
@@ -123,7 +141,7 @@ export function NodeAgentPanel({ ctx, inline, agent, attachments, remove, fileTy
     const disabled = running || agent.uploading || agent.settingsSaving;
     const sendDisabled = !running && (disabled || !canSend || (!retrySave && !canContinue && !agent.prompt.trim()));
     const add = (files: File[]) => { if (!disabled && files.length) void agent.addFiles(files); };
-    const submit = () => { if (!running && !sendDisabled) (retrySave ?? send)(); };
+    const submit = () => { if (!running && !sendDisabled && !agent.missingSession) (retrySave ?? send)(); };
     const models = new Map(agent.models.map(option => [option.value, modelOptionDisplay(option)]));
     const statusText = agent.referenceError;
     const actionText = retrySave ? "重试保存" : canContinue ? "继续任务" : "发送";
@@ -161,19 +179,21 @@ export function NodeAgentPanel({ ctx, inline, agent, attachments, remove, fileTy
                 </Button>
                 {PromptLibrary && <PromptLibrary onSelect={agent.setPrompt} disabled={disabled} />}
             </div>
-            <ModelPickerControl className="h-8 min-w-0 rounded-full" fullWidth disabled={disabled} value={agent.selectedModel} onChange={agent.setModel}
+            {agent.nativeLabel ? <span className="col-span-2 truncate text-xs">{agent.nativeLabel}</span> : <>
+            <ModelPickerControl className="h-8 min-w-0 rounded-full" fullWidth disabled={disabled || agent.modelLocked} value={agent.selectedModel} onChange={agent.setModel}
                 options={[...models.keys()]} label={value => models.get(value)?.name ?? value} description={value => models.get(value)?.description ?? ""} />
             <AgentModelSettingsPopover settings={agent.settings} theme={theme} open busy={disabled} canCompact={agent.canCompact} settingsError={agent.settingsError}
                 canvasTrigger
                 update={agent.updateSettings} onCompact={agent.compact} onOpenChange={open => { if (open) agent.refreshSettings(); }}>
                 {agent.model && <PopoverClose asChild><Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={() => agent.setModel("")}>跟随画布文本模型</Button></PopoverClose>}
-            </AgentModelSettingsPopover>
+            </AgentModelSettingsPopover></>}
+            {agent.missingSession ? <Button variant="outline" className="col-span-full" onClick={agent.fromRecord}>基于此记录新建对话</Button> :
             <Button type="button" variant={running ? "destructive" : "default"} className="col-span-full h-9 w-full gap-1.5 rounded-lg px-3 disabled:border disabled:opacity-100"
                 style={sendDisabled ? { background: theme.toolbar.activeBg, borderColor: theme.node.stroke, color: theme.node.faint } : undefined}
                 disabled={sendDisabled} aria-label={running ? "停止任务" : actionText} onClick={running ? stop : submit}>
                 {running ? <><LoaderCircle className="size-4 animate-spin" /><Square className="size-3.5 fill-current" /></> : <Play className="size-4" />}
                 {running ? "停止" : actionText}
-            </Button>
+            </Button>}
         </div>
         {statusText && <p title={statusText} className="thin-scrollbar absolute inset-x-0 top-full m-0 mt-1 max-h-20 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border px-3 py-1.5 text-xs"
             role="alert" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: "var(--destructive)" }}>{statusText}</p>}

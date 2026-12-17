@@ -7,7 +7,8 @@ import { DEFAULT_PLUGIN_REGISTRY, PluginError, pluginJsonSchema } from "@infinit
 import { generationDefaults, generationSystemPrompt } from "@workbench/features/llmroam/system-channel";
 import { bindingFor, sessionModel } from "@workbench/stores/use-agent-engine";
 import { useAgentChatStore } from "@workbench/stores/use-agent-chat-store";
-import { engines, runAgent } from "@workbench/services/agent/runtime";
+import { localRequest } from "@workbench/services/agent/local";
+import { archiveAgent, engines, runAgent } from "@workbench/services/agent/runtime";
 import { storage } from "@workbench/services/storage/runtime";
 import { agentBindingSchema, type AgentSessionBinding } from "@infinite-canvas/shared/agent-runtime";
 import { callScriptsReady } from "@workbench/stores/use-call-script-store";
@@ -85,6 +86,13 @@ export const workspaceTaskMethods: TasksCapability = {
     },
 };
 
+function pluginSession(context: CapabilityCallContext, nodeId: string, threadId: string) {
+    const { pluginId, scope } = capabilityCaller(context);
+    const key = `agent-binding:${JSON.stringify([scope.projectId, nodeId, threadId])}`;
+    const bindings = storage.pluginData(pluginId);
+    return { key, bindings, sessionId: `plugin:${pluginId}:${key}` };
+}
+
 /** 工作区与项目使用同一模型服务，实际请求继续交给当前 ModelAdapter。 */
 export const workspaceModelMethods: ModelsCapability = {
     async generateImage(input, context) {
@@ -127,6 +135,25 @@ export const workspaceModelMethods: ModelsCapability = {
         signal.throwIfAborted();
         return { text };
     },
+    async getAgentSession({ nodeId, threadId }, context) {
+        const session = threadId && pluginSession(context, nodeId, threadId);
+        const saved = session && await session.bindings.getItem<AgentSessionBinding>(session.key);
+        const binding = saved ? agentBindingSchema.parse(saved) : bindingFor(threadId ? {} : undefined);
+        if (binding.engineId === "system") return { model: saved ? binding.textModel : undefined };
+        const nativeLabel = `${engines[binding.engineId].name} · ${binding.model || "待配置"}`;
+        if (!binding.nativeThreadId || !session) return { nativeLabel };
+        const available = await localRequest("session", { binding, sessionId: session.sessionId }, context.signal)
+            .then(response => response.json()).then(result => result.available).catch(() => false);
+        return { nativeLabel, missing: !available };
+    },
+    async archiveAgentSession({ nodeId, threadId }, context) {
+        const session = pluginSession(context, nodeId, threadId);
+        const binding = await session.bindings.getItem<AgentSessionBinding>(session.key);
+        if (!binding) return;
+        context.signal.throwIfAborted();
+        await session.bindings.removeItem(session.key);
+        archiveAgent(session.sessionId, binding);
+    },
     getTextAgentSettings({ model }, { signal }) {
         signal.throwIfAborted();
         return getTextAgentSettings(useConfigStore.getState().config, model);
@@ -145,9 +172,8 @@ export const workspaceModelMethods: ModelsCapability = {
         const { pluginId, scope } = capabilityCaller(context);
         const conversation = input.projectConversation;
         const canvas = scope.projectId;
-        const key = conversation && `agent-binding:${JSON.stringify([canvas, conversation.nodeId, conversation.threadId])}`;
-        const bindings = storage.pluginData(pluginId);
-        const saved = key && await bindings.getItem<AgentSessionBinding>(key);
+        const session = conversation && pluginSession(context, conversation.nodeId, conversation.threadId);
+        const saved = session && await session.bindings.getItem<AgentSessionBinding>(session.key);
         const chat = useAgentChatStore.getState();
         const parent = conversation?.delegated && canvas && chat.run?.projectId === canvas
             ? chat.threads.find(thread => thread.id === chat.run?.threadId && thread.projectId === canvas) : undefined;
@@ -158,7 +184,7 @@ export const workspaceModelMethods: ModelsCapability = {
         signal.throwIfAborted();
         const save = async (binding: AgentSessionBinding) => {
             signal.throwIfAborted();
-            if (key) await bindings.setItem(key, binding);
+            if (session) await session.bindings.setItem(session.key, binding);
         };
         if (!saved) await save(binding);
         const native = engines[binding.engineId].capabilities.nativeSession;
@@ -210,7 +236,7 @@ export const workspaceModelMethods: ModelsCapability = {
         try {
             const result = await runAgent({
                 binding, save, member: canvas ? `canvas:${canvas}` : undefined,
-                approvalId: parent?.id, id: `plugin:${pluginId}:${key ?? crypto.randomUUID()}`,
+                approvalId: parent?.id, id: session?.sessionId ?? `plugin:${pluginId}:${crypto.randomUUID()}`,
                 source: pluginId === "cadcraft" ? "CAD Agent" : pluginId === "sketchup-viewer" ? "SketchUp Agent" : pluginId,
             }, {
                 capability: "text", config: call, messages, tools: { ...tools, ...project?.tools }, signal,

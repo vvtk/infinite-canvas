@@ -236,6 +236,13 @@ export const models = defineCapability<ModelsCapability>({
             input: textInput,
             output: textResult,
         },
+        getAgentSession: {
+            input: z.object({ nodeId: z.string().min(1), threadId: z.string().min(1).optional() }).strict(),
+            output: z.object({ model: z.string().optional(), nativeLabel: z.string().optional(), missing: z.boolean().optional() }),
+        },
+        archiveAgentSession: {
+            input: z.object({ nodeId: z.string().min(1), threadId: z.string().min(1) }).strict(), output: z.void(),
+        },
         getTextAgentSettings: {
             input: z.object({ model: z.string() }).strict(),
             output: agentSettings.extend({ reasoningEffort, gemini: z.boolean() }).optional(),

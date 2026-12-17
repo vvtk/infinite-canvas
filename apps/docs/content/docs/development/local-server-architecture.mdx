@@ -65,7 +65,7 @@ apps/web                       apps/cli
 
 程序从 `~/.infinite-canvas/codex/runtimes/版本/平台/bin` 按绝对路径启动。子进程的 `CODEX_HOME` 位于 `~/.infinite-canvas/codex/homes/工作区摘要/账号渠道摘要`，文件凭据、配置与原生会话留在本机。桌面版由本地服务读取账号授权和系统渠道的 `codexModels`、`defaultCodexModel`。独立 CLI 使用私人渠道，需支持 Responses、流式和工具调用。安装和初始化不发模型请求，「测试连接」会创建临时线程并调用模型。
 
-工作台通过同源 `/api/agent/run` 读取 NDJSON 事件，经 `/api/agent/reply` 提交一次性请求的结果。本地服务通过 stdio JSONL 与 `codex app-server` 通信，无需额外端口。服务核对会话归属，每轮按画布或创作会话的项目归属解析工作目录。权限配置允许写工作目录，将 `.canvas` 声明为只读，额外操作按请求审批。原生线程归属表位于工作区 `private/codex-threads`。复制项目时只带展示记录和绑定信息，缺少原生线程时可从画布或创作页提取对话文字另开会话。
+工作台通过同源 `/api/agent/run` 读取 NDJSON 事件，经 `/api/agent/reply` 提交一次性请求的结果。本地服务通过 stdio JSONL 与 `codex app-server` 通信，无需额外端口。服务核对会话归属，每轮按画布或创作会话的项目归属解析工作目录。权限配置允许写工作目录，将 `.canvas` 声明为只读，额外操作按请求审批。原生线程归属表位于工作区 `private/codex-threads`。复制项目时只带展示记录和绑定信息，缺少原生线程时可从画布、创作页、CAD 或 SketchUp 提取对话文字另开会话。插件通过 `getAgentSession` 读取当前节点会话的模型和可用状态，删除对话时调用 `archiveAgentSession`。
 
 工作区默认为 `~/.infinite-canvas/workspace`，传入 `--data-dir` 时以指定目录为准。无归属的任务使用 `default`，新项目默认放在 `project-folders`。桌面端可以选择已有文件夹，改名保留路径。工作区 `private/project-folders.json` 按稳定项目 ID 记录目录及离线索引。打开原有逻辑项目时，`FsStorage` 将所属记录和素材复制到临时目录，检查项目 ID、记录、资源引用及素材摘要，再切换到项目内的 `.canvas`。原记录保留，失败可重试。
 

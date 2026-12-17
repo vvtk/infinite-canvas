@@ -95,7 +95,7 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
                             <p className="mt-1 text-xs">图纸中的内容会保留。</p>
                             <div className="mt-2 flex justify-end gap-2">
                                 <PopoverClose asChild><Button size="xs" variant="outline">取 消</Button></PopoverClose>
-                                <PopoverClose asChild><Button size="xs" onClick={() => { focusHistory.current = true; void agent.history.remove(thread.id); }}>删 除</Button></PopoverClose>
+                                <PopoverClose asChild><Button size="xs" onClick={() => { focusHistory.current = true; void agent.removeChat(thread.id); }}>删 除</Button></PopoverClose>
                             </div>
                         </PopoverContent>
                     </Popover>
@@ -166,13 +166,14 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
                     {agent.attachments.map(attachment => <AttachmentCard key={attachment.id} attachment={attachment} {...attachmentAccess} disabled={busy} onRemove={() => agent.removeAttachment(attachment)} />)}
                     {agent.textReferences.map(reference => <TextReferenceCard key={reference.id} reference={reference} disabled={busy} onRemove={() => agent.removeReferenceNode(reference.id)} />)}
                 </div>}
-                <NodeAgentPrompt Input={PromptInput} references={agent.promptReferences} signal={agent.signal} readOnly={busy || agent.history.saving} value={agent.prompt} onChange={agent.setPrompt} onSend={() => {
+                <NodeAgentPrompt Input={PromptInput} references={agent.promptReferences} signal={agent.signal} readOnly={busy || agent.history.saving || agent.missingSession} value={agent.prompt} onChange={agent.setPrompt} onSend={() => {
                     if (!ready || busy || agent.history.saving || !agent.history.canSend) return;
                     if (agent.taskProgress) agent.continueTask(); else agent.submit();
                 }} />
                 <div className={agentComposerToolbar}>
                     <input ref={picker} type="file" accept={agent.fileTypes} multiple hidden onChange={event => { referenceInput(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
                     <Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label="添加附件" title="添加附件，也可粘贴或拖入" disabled={uploadDisabled} onClick={() => picker.current?.click()}><Upload className="size-4" /></Button>
+                    {agent.nativeLabel ? <span className="min-w-0 flex-1 truncate text-xs">{agent.nativeLabel}</span> : <>
                     <AgentModelSettingsPopover key={open ? agent.selectedModel : null} settings={agent.settings} theme={theme} open={open}
                         busy={busy || agent.history.saving || agent.settingsSaving} canCompact={agent.canCompact}
                         settingsError={agent.settingsError} compactDisabledReason="至少需要三轮有效对话，且聊天记录可用。"
@@ -182,9 +183,11 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
                             <Button variant="ghost" size="sm" disabled={busy || agent.settingsSaving} onClick={() => agent.setModel("")}>跟随画布文本模型</Button>
                         </PopoverClose>}
                     </AgentModelSettingsPopover>
-                    <div className="min-w-0 flex-1"><ModelPickerControl className={agentComposerModel} disabled={busy || agent.settingsSaving} value={agent.selectedModel} onChange={agent.setModel}
+                    <div className="min-w-0 flex-1"><ModelPickerControl className={agentComposerModel} disabled={busy || agent.settingsSaving || agent.modelLocked} value={agent.selectedModel} onChange={agent.setModel}
                         options={[...modelOptions.keys()]} label={value => modelOptions.get(value)?.name ?? value} description={value => modelOptions.get(value)?.description ?? ""} /></div>
-                    <AgentSend running={busy} disabled={!busy && (agent.history.saving || agent.settingsSaving || (!ready || !agent.history.canSend || (!agent.taskProgress && !agent.prompt.trim())))} onClick={busy ? agent.stop : agent.taskProgress ? agent.continueTask : agent.submit} />
+                    </>}
+                    {agent.missingSession ? <Button size="sm" disabled={busy} onClick={agent.fromRecord}>基于此记录新建对话</Button> :
+                    <AgentSend running={busy} disabled={!busy && (agent.history.saving || agent.settingsSaving || (!ready || !agent.history.canSend || (!agent.taskProgress && !agent.prompt.trim())))} onClick={busy ? agent.stop : agent.taskProgress ? agent.continueTask : agent.submit} />}
                 </div>
             </AgentComposer>
         </div>}

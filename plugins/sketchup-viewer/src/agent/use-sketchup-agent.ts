@@ -1,3 +1,4 @@
+import { useNodeAgentSession } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { agentCanvasAttachmentAccept, attachmentDraftKey, removeAgentReference, attachmentImageReferences, attachmentMimeType, buildAgentPromptSources, decodeDxfText, formatAgentTextReferences, formatAttachmentContext, getAgentReferenceNodes, getAgentUsage, markAgentAttachments, resolveAgentPrompt, retainAgentAttachmentVisibility,
     historicalFileAttachments, isFileAttachment, resolveAttachment, savedAttachments, upstreamAttachments,
@@ -75,8 +76,9 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
     const currentTask = history.active && tasks.current.get(history.active.id);
     const turns = history.active?.turns ?? [];
     const models = ctx.models.listModels({ capability: "text" });
-    const selectedModel = model || ctx.models.defaultModel({ capability: "text" });
-    const settings = ctx.models.getTextAgentSettings?.({ model: selectedModel });
+    const session = useNodeAgentSession(ctx, history.active);
+    const selectedModel = session?.nativeLabel || session?.model || model || ctx.models.defaultModel({ capability: "text" });
+    const settings = session?.nativeLabel ? undefined : ctx.models.getTextAgentSettings?.({ model: selectedModel });
     const storedContext = history.active?.context;
     const upstream = useMemo(() => ctx.getUpstream(), [ctx, snapshot.nodes, snapshot.connections]);
     const referenceNodes = useMemo(() => getAgentReferenceNodes(upstream, snapshot.nodes, ctx.node.id, snapshot.connections), [upstream, snapshot.nodes, snapshot.connections, ctx.node.id]);
@@ -415,7 +417,17 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
             const draft = snapshotDraft();
             if (draft) void sendDraft(draft, signal).catch(() => {});
         },
-        async removeChat(id: string) { if (!running.current && await history.remove(id)) tasks.current.delete(id); },
+        async removeChat(id: string) {
+            if (running.current || !await history.remove(id)) return;
+            tasks.current.delete(id);
+            await ctx.models.archiveAgentSession?.({ nodeId: ctx.node.id, threadId: id }).catch(() => setSettingsError("会话绑定未能移除"));
+        },
+        nativeLabel: session?.nativeLabel, modelLocked: !!session?.model, missingSession: session?.missing,
+        async fromRecord() {
+            if (running.current || uploading || !await history.select(null)) return;
+            setUploads([]);
+            setPrompt(turns.flatMap(turn => [turn.prompt, turn.result?.summary]).filter(Boolean).join("\n\n"));
+        },
         models, model, selectedModel, setModel: (value: string) => { setSettingsError(""); setModel(value); }, settings, settingsError, settingsSaving,
         compactNotice, compact, canCompact: contextTurns.length > 2 && history.canSend && !uploading, refreshSettings: () => undefined,
         async updateSettings(patch: Parameters<typeof ctx.models.setTextAgentSettings>[0]["patch"]) {

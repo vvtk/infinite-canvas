@@ -92,6 +92,8 @@ test("工作区模型契约无需画布，单对象调用保留本次取消与�
         listModels: () => [{ value: "configured", label: "已配置模型" }], defaultModel: () => "configured",
         generateImage: async () => ({ images: ["image"] }), generateVideo: async () => ({ url: "video", mimeType: "video/mp4" }),
         submitVideo: async (input) => { assert.equal(input.workId, task.workId); return { kind: "accepted", handle: task }; },
+        getAgentSession: async () => ({ nativeLabel: "Codex · 模型", missing: true }),
+        archiveAgentSession: async ({ threadId }) => { assert.equal(threadId, "history"); },
         getTextAgentSettings: () => ({ reasoningEffort: "auto", gemini: false }),
         setTextAgentSettings: async ({ model, patch }) => {
             assert.equal(model, "configured");
@@ -117,6 +119,9 @@ test("工作区模型契约无需画布，单对象调用保留本次取消与�
     const handle = registry.getCapability(models, binding(new PluginScope()))!;
     assert.equal(handle.listModels({})[0].value, "configured");
     assert.equal(handle.defaultModel({ capability: "text" }), "configured");
+    assert.deepEqual(await handle.getAgentSession({ nodeId: "cad", threadId: "history" }), { nativeLabel: "Codex · 模型", missing: true });
+    assert.equal(models.methods.archiveAgentSession.input.safeParse({ nodeId: "cad" }).success, false);
+    await handle.archiveAgentSession({ nodeId: "cad", threadId: "history" });
     assert.deepEqual(await handle.submitVideo({ prompt: "镜头", workId: task.workId }), { kind: "accepted", handle: task });
     assert.deepEqual(await handle.generateText({ prompt: "问题", signal: invocation.signal, onDelta: (text) => { deltas.push(text); } }), { text: "问题" });
     assert.equal(receivedSignal, invocation.signal);
