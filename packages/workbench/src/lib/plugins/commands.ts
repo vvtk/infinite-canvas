@@ -4,7 +4,7 @@ import { assertBinding, type RegisteredContribution, type ScopeBinding } from "@
 import type { PluginScope } from "@infinite-canvas/plugin-sdk/scope";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { builtinPlugin, pluginRegistry } from "./registry";
-import { canvasFor } from "./runtime";
+import { agentCallers, canvasFor } from "./runtime";
 
 type CommandOptions = { scope: ScopeBinding; signal?: AbortSignal; session?: CanvasSession; source?: CanvasChangeSource; owner?: PluginScope };
 
@@ -21,6 +21,8 @@ function prepareCommand<I, O>(command: Command<I, O>, input: I, options: Command
     if (!parsed.success) throw new PluginError("PLUGIN_CONTRACT_MISMATCH", { cause: parsed.error });
     const signal = AbortSignal.any([owner.signal, options.scope.signal, entry.signal, ...(options.signal ? [options.signal] : [])]);
     signal.throwIfAborted();
+    const parent = options.signal && agentCallers.get(options.signal);
+    if (parent) agentCallers.set(signal, parent);
     const scope = Object.freeze({ ...options.scope, signal });
     const needsCanvas = command.scope === "project" || command.scope === "view" && scope.projectId;
     const context: CommandContext = { scope, signal, canvas: needsCanvas ? canvasFor(owner, options.source ?? { kind: "ui" }, options.session, scope, entry) : null };

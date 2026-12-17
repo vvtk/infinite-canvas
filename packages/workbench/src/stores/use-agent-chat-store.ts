@@ -1,5 +1,6 @@
 import type { AgentSessionBinding } from "@infinite-canvas/shared/agent-runtime";
 import { bindingFor } from "./use-agent-engine";
+import { agentRun, canvasRuns, chatKey } from "./use-agent-runs";
 import { create } from "zustand";
 import { storage } from "@workbench/services/storage/runtime";
 import { reportStorageError } from "@workbench/services/storage/status";
@@ -19,7 +20,6 @@ type ChatStore = {
     activeThreadIds: Record<string, string>;
     storageError: boolean;
     ready: boolean;
-    run: { projectId: string; threadId?: string; controller: AbortController; done: Promise<void> } | null;
     receiving: ReadonlyMap<string, string>;
     deletions: ReadonlyMap<string, "pending" | "error">;
     createThread: (projectId: string) => string;
@@ -97,8 +97,7 @@ function writeThread(write: ChatWrite, manualDeletion = false) {
             try { saved = await chatStorage.setItem(write.id, write.thread); }
             catch (error) {
                 if (error instanceof StorageError && error.code === "STORAGE_CHAT_DELETED") {
-                    const { run } = useAgentChatStore.getState();
-                    if (run?.threadId === write.id) run.controller.abort();
+                    agentRun(chatKey(write.projectId, write.id))?.controller.abort();
                     dirty.delete(write.id);
                     failed.delete(write.id);
                     receiveThread(write.id, null);
@@ -205,7 +204,6 @@ export const useAgentChatStore = create<ChatStore>((set, get) => ({
     activeThreadIds: {},
     storageError: false,
     ready: false,
-    run: null,
     receiving: new Map(),
     deletions: new Map(),
     createThread: (projectId) => {
@@ -223,7 +221,7 @@ export const useAgentChatStore = create<ChatStore>((set, get) => ({
     deleteThread: (threadId) => {
         const state = get();
         if (!state.ready || state.storageError) return Promise.reject(new StorageError("STORAGE_UNAVAILABLE"));
-        if (state.receiving.has(threadId) || state.run?.threadId === threadId) return Promise.reject(new PluginError("PLUGIN_CHAT_BUSY"));
+        if (state.receiving.has(threadId) || canvasRuns().some(run => !run.nodeId && run.threadId === threadId)) return Promise.reject(new PluginError("PLUGIN_CHAT_BUSY"));
         const active = pending.get(threadId);
         if (active?.write.thread === null) return active.promise;
         const thread = state.threads.find((item) => item.id === threadId);
@@ -291,10 +289,10 @@ export async function readChatSyncRecords() {
     await agentHistoryReady;
     const state = useAgentChatStore.getState();
     if (loadFailed || failed.size) throw new StorageError("STORAGE_UNAVAILABLE");
-    if (state.run || state.receiving.size || dirty.size || pending.size) throw new PluginError("PLUGIN_CHAT_BUSY");
+    if (canvasRuns().length || state.receiving.size || dirty.size || pending.size) throw new PluginError("PLUGIN_CHAT_BUSY");
     const records = await chatStorage.syncRecords();
     const current = useAgentChatStore.getState();
-    if (current.threads !== state.threads || current.run || current.receiving.size || dirty.size || pending.size) throw new PluginError("PLUGIN_CONFLICT");
+    if (current.threads !== state.threads || canvasRuns().length || current.receiving.size || dirty.size || pending.size) throw new PluginError("PLUGIN_CONFLICT");
     // 本机可能已经写入但客户端没收到回执。再次同步时从实存恢复对应会话和选择。
     const visible = new Map(current.threads.map((thread) => [thread.id, thread]));
     const threads = records.flatMap((row) => {
@@ -319,7 +317,7 @@ export async function readChatSyncRecords() {
 export async function applySyncedChat(expected: ChatSyncRecord | null, next: ChatSyncRecord, signal: AbortSignal) {
     signal.throwIfAborted();
     const state = useAgentChatStore.getState();
-    if (state.run?.projectId === next.projectId || state.receiving.has(next.id) || dirty.has(next.id) || pending.has(next.id) || [...drafts.values()].includes(next.id)) throw new PluginError("PLUGIN_CHAT_BUSY");
+    if (canvasRuns(next.projectId).length || state.receiving.has(next.id) || dirty.has(next.id) || pending.has(next.id) || [...drafts.values()].includes(next.id)) throw new PluginError("PLUGIN_CHAT_BUSY");
     if (next.thread && !useCanvasStore.getState().openProject(next.projectId)) throw new PluginError("PLUGIN_CONFLICT");
     useAgentChatStore.setState({ receiving: new Map(state.receiving).set(next.id, next.projectId) });
     try {

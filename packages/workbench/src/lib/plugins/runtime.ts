@@ -1,3 +1,4 @@
+import { liveCanvas } from "@workbench/lib/canvas/live-sessions";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import React from "react";
 import * as reactDom from "react-dom";
@@ -28,6 +29,8 @@ import { usePluginStore } from "@workbench/stores/use-plugin-store";
 
 type Instance = { pkg: PluginPackage; scope: PluginScope; ctx: PluginContext; registrations: RegistryInstance; starting?: Promise<void>; stopping?: Promise<void>; lateCleanup?: () => void | Promise<void> };
 type Handler = (payload: never) => void | Promise<void>;
+// 只沿宿主创建的命令信号传递发起会话，不从工具参数读取归属。
+export const agentCallers = new WeakMap<AbortSignal, string>();
 export const inlineAgentHosts = new WeakMap<AbortSignal, NodeAgentRun>();
 const instances = new Map<string, Instance>();
 const listeners = new Map<string, Set<Handler>>();
@@ -50,9 +53,10 @@ export function bindCanvasScope<T extends ScopeBinding>(binding: T, parent: Abor
 
 export function resolveCanvasScope(binding: ScopeBinding, caller: ScopeBinding, origin = binding.signal) {
     if (binding.signal.aborted) throw new PluginError("PLUGIN_SCOPE_CLOSED");
-    if (!currentCanvas || currentCanvas.signal.aborted || binding.workspaceId !== workspaceBinding.workspaceId || binding.projectId !== currentCanvas.projectId) throw new PluginError("PLUGIN_PROJECT_CHANGED");
-    if (canvasScopeRoots.get(origin) !== currentCanvas.signal || caller.projectId !== undefined && canvasScopeRoots.get(caller.signal) !== currentCanvas.signal) throw new PluginError("PLUGIN_PROJECT_CHANGED");
-    return currentCanvas;
+    const canvas = binding.projectId && liveCanvas(binding.projectId) || currentCanvas;
+    if (!canvas || canvas.signal.aborted || binding.workspaceId !== workspaceBinding.workspaceId || binding.projectId !== canvas.projectId) throw new PluginError("PLUGIN_PROJECT_CHANGED");
+    if (canvasScopeRoots.get(origin) !== canvas.signal || caller.projectId !== undefined && canvasScopeRoots.get(caller.signal) !== canvas.signal) throw new PluginError("PLUGIN_PROJECT_CHANGED");
+    return canvas;
 }
 
 function validateContribution<T>(point: ExtensionPoint<T>, contribution: { id: string; value: T }) {
@@ -179,7 +183,7 @@ export function canvasFor(scope: PluginScope, source: CanvasChangeSource, canvas
     const target = bindCanvasScope(Object.freeze({ ...(binding ?? canvasBinding(canvas)), signal }), canvas.signal);
     const assertCurrent = () => {
         scope.assertActive();
-        if (canvas !== currentCanvas || signal.aborted) throw new PluginError("PLUGIN_PROJECT_CHANGED");
+        if (canvas !== currentCanvas && liveCanvas(canvas.projectId) !== canvas || signal.aborted) throw new PluginError("PLUGIN_PROJECT_CHANGED");
     };
     const assertReadable = () => { scope.assertActive(); signal.throwIfAborted(); };
     const bound: PluginCanvas = {
@@ -203,7 +207,8 @@ export function canvasFor(scope: PluginScope, source: CanvasChangeSource, canvas
             if (!inline || !producer || !node?.type.startsWith(`${producer.pluginId}:`)) {
                 throw new PluginError("PLUGIN_NOT_FOUND");
             }
-            return inline(input, AbortSignal.any([signal, caller]));
+            const parent = binding && agentCallers.get(binding.signal);
+            return inline(input, AbortSignal.any([signal, caller]), parent && `delegate:${parent}`);
         },
         getNodes: () => { assertReadable(); return canvas.getSnapshot().nodes; },
         getConnections: () => { assertReadable(); return canvas.getSnapshot().connections; },
@@ -216,7 +221,7 @@ export function canvasFor(scope: PluginScope, source: CanvasChangeSource, canvas
             };
             const commit = () => tracked(scope, async () => {
                 check();
-                const result = await currentCanvas!.transactWithMedia(ops, { ...structuredClone(transaction), source }, check);
+                const result = await (canvas as WorkbenchCanvasSession).transactWithMedia(ops, { ...structuredClone(transaction), source }, check);
                 check();
                 return result;
             });
@@ -519,7 +524,7 @@ export function getPluginNodeContext(type: string, canvas: CanvasSession, bindin
 }
 
 function capabilityCanvas(context: CapabilityCallContext) {
-    if (currentCanvas?.tutorial && context.callerId !== "builtin") throw new PluginError("PLUGIN_PROJECT_CHANGED");
+    if (currentCanvas?.tutorial && context.scope.projectId === currentCanvas.projectId && context.callerId !== "builtin") throw new PluginError("PLUGIN_PROJECT_CHANGED");
     const caller = capabilityCallers.get(context.callerSignal);
     if (!caller || caller.pluginId !== context.callerId) throw new PluginError("PLUGIN_INACTIVE");
     caller.assertActive();

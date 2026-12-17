@@ -315,6 +315,16 @@ export type CanvasAgentPromptInputProps = {
 };
 export type CanvasInlinePanel = {
     delegation?: NodeAgentDelegation;
+    agentRuns?: {
+        requested?: { key: string; threadId: string };
+        hold(): () => void;
+        show(threadId: string): () => void;
+        status(threadId: string): string | undefined;
+        start(threadId: string, controller: AbortController, delegated: boolean): {
+            status(value: "排队中" | "运行中"): void;
+            finish(value: "已完成" | "失败" | "已停止" | "待确认"): void;
+        };
+    };
     /** 保存参考素材并连接到本节点，供画布与全屏面板共用。 */
     uploadReferences?(files: File[]): Promise<CanvasSnapshot>;
     PromptInput?: ComponentType<CanvasAgentPromptInputProps>;

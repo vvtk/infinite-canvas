@@ -1,4 +1,5 @@
 import { useNodeAgentSession } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
+import { useNodeAgentThreads } from "@infinite-canvas/plugin-sdk/ui/node-agent-threads";
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { agentCanvasAttachmentAccept, attachmentImageReferences, removeAgentReference, buildAgentPromptSources, formatAgentTextReferences, formatAttachmentContext, resolveAgentPrompt, getAgentReferenceNodes, getAgentUsage, historicalFileAttachments, savedAttachments, upstreamAttachments, type AgentAttachment, type AgentTextReference, type CanvasInlinePanel, type NodeAgentRun, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult } from "@infinite-canvas/plugin-sdk";
 import { network as networkCapability } from "@infinite-canvas/plugin-sdk/builtin";
@@ -8,8 +9,8 @@ import { createEzdxfRuntime } from "./generate-dxf";
 import { runCadTask, type CadFileSession, type CadTaskProgress, type CadTaskState } from "./task";
 import { createMaterialLibrary } from "./material-library";
 import { traceCadTools } from "./tool-trace";
-import { createCadTurnParts, type CadTurnPart } from "./turn-parts";
-import { useCadHistory, type Turn, type ThreadContext } from "./use-cad-history";
+import { createCadTurnParts } from "./turn-parts";
+import type { Turn, ThreadContext } from "./use-cad-history";
 
 import { readCadAttachments, snapshotAttachments } from "./attachments";
 
@@ -17,28 +18,24 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     ready: boolean;
     canStart(): boolean;
     openSession(): CadFileSession;
+    inline?: CanvasInlinePanel;
     uploadReferences?: CanvasInlinePanel["uploadReferences"];
 }) {
     const { signal } = ctx.scope;
     const nodeId = ctx.node.id;
-    const history = useCadHistory(ctx);
+    const history = useNodeAgentThreads<Turn, ThreadContext, { state: CadTaskState; session: CadFileSession; text: string; textReferences: AgentTextReference[]; supplements: string[] }, CadTaskProgress>(ctx, options.inline, "agent-history", "CAD");
+    const { running, liveTurn, status, setStatus, compactNotice, setCompactNotice, task, taskProgress, invalidateTask } = history.forThread(history.selected);
     const turns = history.active?.turns ?? [];
-    const [liveTurn, setLiveTurn] = useState<{ id: string; parts: CadTurnPart[] } | null>(null);
     const [model, setModel] = useState("");
     const [, refreshSettings] = useState(0);
     const [settingsError, setSettingsError] = useState("");
     const [settingsSaving, setSettingsSaving] = useState(false);
     const savingSettings = useRef(false);
-    const [compactNotice, setCompactNotice] = useState("");
     const [prompt, setPrompt] = useState("");
-    const [status, setStatus] = useState("");
     const [uploads, setUploads] = useState<AgentAttachment[]>([]);
     const [uploading, setUploading] = useState(false);
     const uploadInFlight = useRef(false);
     const [referenceError, setReferenceError] = useState("");
-    const running = useRef<AbortController | null>(null);
-    const task = useRef<{ state: CadTaskState; session: CadFileSession; text: string; textReferences: AgentTextReference[]; supplements: string[] } | null>(null);
-    const [taskProgress, setTaskProgress] = useState<CadTaskProgress | null>(null);
 
     function removeReferenceNode(sourceNodeId: string) {
         if (running.current) return;
@@ -46,11 +43,6 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         void removeAgentReference(ctx, sourceNodeId).catch(error => { if (!signal.aborted) setReferenceError(errorText(error)); });
     }
 
-    function invalidateTask() {
-        if (!task.current) return;
-        task.current = null;
-        setTaskProgress(null);
-    }
     const snapshot = useSyncExternalStore(ctx.subscribe, ctx.getSnapshot);
     const upstream = useMemo(() => ctx.getUpstream(), [ctx, snapshot.nodes, snapshot.connections]);
     const referenceNodes = useMemo(() => getAgentReferenceNodes(upstream, snapshot.nodes, nodeId, snapshot.connections), [upstream, snapshot.nodes, snapshot.connections, nodeId]);
@@ -73,7 +65,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         : storedContext && ctx.models.getTextAgentSettings?.({ model: storedContext.model })?.contextWindow;
     const boundary = storedContext?.throughTurnId ? turns.findIndex(turn => turn.id === storedContext.throughTurnId) : -1;
     const contextTurns = turns.slice(boundary + 1);
-    const contextMessages = (): NonNullable<RunTextAgentInput["history"]> => contextTurns.flatMap(turn => {
+    const contextMessages = (rows = contextTurns): NonNullable<RunTextAgentInput["history"]> => rows.flatMap(turn => {
         const attachments = savedAttachments(turn);
         return [
             { role: "user" as const, content: turn.prompt + formatAgentTextReferences(turn.textReferences) + formatAttachmentContext("本轮附件", attachments), references: attachmentImageReferences(attachments) },
@@ -81,14 +73,14 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         ];
     });
 
-    function updatedContext(result: RunTextAgentResult, sentTurns: Turn[], runModel = selectedModel): ThreadContext {
+    function updatedContext(result: RunTextAgentResult, sentTurns: Turn[], runModel = selectedModel, previous = storedContext): ThreadContext {
         const compressed = result.compaction;
         const lastCovered = compressed && sentTurns[sentTurns.length - compressed.keptTurns - 1];
         return {
             model: runModel,
             tokens: result.contextTokens,
-            summary: compressed?.summary ?? storedContext?.summary,
-            throughTurnId: lastCovered?.id ?? storedContext?.throughTurnId,
+            summary: compressed?.summary ?? previous?.summary,
+            throughTurnId: lastCovered?.id ?? previous?.throughTurnId,
         };
     }
 
@@ -96,24 +88,31 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         if (!ctx.models.runTextAgent || running.current || savingSettings.current || uploading || !history.canSend || !history.canWrite() || contextTurns.length <= 2 || signal.aborted) return;
         const controller = new AbortController();
         const active = AbortSignal.any([signal, controller.signal]);
-        running.current = controller;
+        const run = history.forThread(history.selected).begin(controller, active, false, false);
+        let saved = false;
         setCompactNotice("");
         setStatus("正在压缩上下文");
         try {
-            const result = await ctx.models.runTextAgent({ prompt: "", projectConversation: { nodeId: ctx.node.id, threadId: history.activeId()!, userText: "" }, tools: {}, model: selectedModel, history: contextMessages(), context: { summary: storedContext?.summary }, compactContext: true, signal: active });
+            const result = await ctx.models.runTextAgent({ prompt: "", projectConversation: { nodeId: ctx.node.id, threadId: history.selected, userText: "" }, tools: {}, model: selectedModel, history: contextMessages(), context: { summary: storedContext?.summary }, compactContext: true, signal: active });
             active.throwIfAborted();
             if (!result.compaction) throw new Error("CAD 对话上下文压缩失败，请重试。");
-            const saved = await history.saveContext(updatedContext(result, contextTurns));
+            saved = await history.saveContext(updatedContext(result, contextTurns));
             if (saved && !signal.aborted) setCompactNotice("已总结较早内容，保留最近两轮原文。完整聊天记录仍可查看。");
         } catch (error) {
             if (!signal.aborted) setCompactNotice(active.aborted ? "已停止压缩上下文。" : errorText(error));
         } finally {
-            running.current = null;
-            if (!signal.aborted) setStatus("");
+            run.finish(saved ? "已完成" : "失败");
         }
     }
 
-    async function start(text: string, delegated: boolean, caller: AbortSignal, resume = false, draft = snapshotDraft("")) {
+    async function start(text: string, delegated: boolean, caller: AbortSignal, resume = false, draft = snapshotDraft(""), threadId = history.selected) {
+        const slot = history.forThread(threadId);
+        const { running, setStatus, setLiveTurn, setCompactNotice, record, task, setTaskProgress, invalidateTask } = slot;
+        const thread = history.threads.find(t => t.id === threadId);
+        const turns = thread?.turns ?? [];
+        const storedContext = thread?.context;
+        const boundary = storedContext?.throughTurnId ? turns.findIndex(turn => turn.id === storedContext.throughTurnId) : -1;
+        const contextTurns = turns.slice(boundary + 1);
         if (!draft) throw new Error("CAD 任务的参考内容不可用");
         if (!options.ready) throw new Error("CAD 图纸尚未就绪");
         if (running.current || savingSettings.current || uploading || !options.canStart()) throw new Error("CAD 有正在执行的任务");
@@ -123,7 +122,8 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         const controller = new AbortController();
         const active = AbortSignal.any([signal, caller, controller.signal]);
         active.throwIfAborted();
-        running.current = controller;
+        const run = slot.begin(controller, active, delegated);
+        let outcome: "已完成" | "失败" | "待确认" = "失败";
         const entry: Turn = { id: crypto.randomUUID(), prompt: resume ? text ? `继续任务：${text}` : "继续任务" : text, delegated };
         const sent = snapshotAttachments(entry.id, draft.attachments);
         if (sent.length) entry.attachments = sent;
@@ -142,7 +142,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         setCompactNotice("");
         setStatus("正在保存消息");
         try {
-            if (!await history.record(entry, "submit")) throw new Error("CAD 消息尚未保存");
+            if (!await record(entry, "submit", undefined, delegated)) throw new Error("CAD 消息尚未保存");
             accepted = true;
             if (!delegated && !currentTask?.state.pendingSave && !currentTask?.state.finalized) setPrompt("");
             if (!delegated) {
@@ -150,7 +150,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
                 setUploads(list => list.filter(item => !sentIds.has(item.id)));
                 setReferenceError("");
             }
-            active.throwIfAborted();
+            await run.wait();
             currentTask ??= { state: { completed: 0 }, session: options.openSession(), text, textReferences: draft.textReferences, supplements: [] };
             task.current = currentTask;
             const attempt = currentTask;
@@ -163,7 +163,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             const result = await runCadTask({
                 prompt: message + formatAttachmentContext("本轮附件", sent)
                     + formatAttachmentContext("已压缩回合的文件附件", historicalFileAttachments(turns.slice(0, boundary + 1), sent)),
-                history: contextMessages(), context: { summary: storedContext?.summary, tokens: contextTokens },
+                history: contextMessages(contextTurns), context: { summary: storedContext?.summary, tokens: contextTokens },
                 references: attachmentImageReferences(sent), model: draft.selectedModel,
                 onDelta: reply => {
                     if (active.aborted) return;
@@ -178,7 +178,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
                 runAgent: async input => {
                     if (!ctx.models.runTextAgent) throw new Error("请更新画布以使用 CAD Agent 工具调用。");
                     const webSearch = ctx.models.getTextAgentSettings?.({ model: draft.selectedModel })?.webSearch;
-                    const projectConversation = { nodeId, threadId: history.activeId()!, delegated, userText: delegated ? "" : text };
+                    const projectConversation = { nodeId, threadId, delegated, userText: delegated ? "" : text };
                     const system = delegated ? `${input.system}\n这是画布主 Agent 委派的执行任务。直接使用节点上游附件，按任务实际绘图、校核并保存。户型描图以可识别尺寸定标为毫米，分层绘制墙体、门窗和阳台，核查重复线、断线与轮廓闭合。缺定标依据时向主 Agent 列出缺项，禁止猜测。只报告已验证的项目和剩余问题。` : input.system;
                     const reply = await ctx.models.runTextAgent(traceCadTools({ ...input, system, projectConversation }, active, call => {
                         parts.onTool(call);
@@ -186,7 +186,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
                     }, webSearch));
                     modelText = reply.text;
                     metrics = { usage: reply.usage, outputTokensPerSecond: reply.outputTokensPerSecond };
-                    nextContext = updatedContext(reply, [...contextTurns, entry], draft.selectedModel);
+                    nextContext = updatedContext(reply, [...contextTurns, entry], draft.selectedModel, storedContext);
                     return reply;
                 },
                 onStatus: setStatus,
@@ -195,7 +195,8 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             if (result.status !== "answered" || (!attempt.state.plan && !attempt.state.pendingSave)) invalidateTask();
             if (!signal.aborted) {
                 parts.finish(result.summary, modelText);
-                const saved = await history.record({ ...entry, result, metrics, parts: parts.snapshot("failed") }, "finish", nextContext);
+                const saved = await record({ ...entry, result, metrics, parts: parts.snapshot("failed") }, "finish", nextContext);
+                if (saved) outcome = attempt.state.pendingSave ? "失败" : attempt.state.plan ? "待确认" : "已完成";
                 if (saved && !signal.aborted && nextContext && nextContext.throughTurnId !== storedContext?.throughTurnId) {
                     setCompactNotice("已总结较早内容，保留最近两轮原文。完整聊天记录仍可查看。");
                 }
@@ -210,18 +211,14 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
                 }
             }
             if (accepted && !signal.aborted) {
-                await history.record({ ...entry, metrics, parts: parts.snapshot(active.aborted ? "stopped" : "failed"),
+                await record({ ...entry, metrics, parts: parts.snapshot(active.aborted ? "stopped" : "failed"),
                     error: active.aborted ? "任务已停止。" : errorText(error) }, "finish");
             }
             throw error;
         } finally {
             active.removeEventListener("abort", showParts);
             ezdxf.dispose();
-            running.current = null;
-            if (!signal.aborted) {
-                setLiveTurn(null);
-                setStatus("");
-            }
+            run.finish(outcome);
         }
     }
 
@@ -240,14 +237,15 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     }
 
     const ready = options.ready && history.ready;
-    const delegate: NodeAgentRun = async ({ prompt, resume }, caller) => {
+    const delegate: NodeAgentRun = async ({ prompt, resume }, caller, threadId = "delegate") => {
+        const { running, task } = history.forThread(threadId);
         if (running.current || uploading || savingSettings.current || !options.canStart()) return { status: "failed", summary: "CAD 正在执行其他操作。" };
         const pending = task.current?.state;
         if (pending && !resume) return { status: "paused", summary: "当前节点有未完成的 CAD 任务，请确认后继续。" };
         if (resume && !pending) return { status: "failed", summary: "原 CAD 任务已结束或失效，请核对节点成果。" };
         const result = await start(prompt, true, caller, resume, {
             text: prompt, attachments: defaults, textReferences, selectedModel, resume: Boolean(resume),
-        });
+        }, threadId);
         const state = task.current?.state;
         if (state?.pendingSave || state?.finalized) return { status: "save_failed", summary: result.summary };
         if (state?.plan) return { status: "paused", summary: result.summary };
@@ -312,11 +310,11 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         history, status, liveTurn, attachments, textReferences, usage, outputTokensPerSecond: latestMetrics?.outputTokensPerSecond, contextTokens: storedContext?.tokens, contextWindow, uploading, referenceError, taskProgress, invalidateTask,
         images: ctx.images, media: ctx.media, readAttachmentFile: ctx.plugin.files.read, signal, removeReferenceNode,
         async removeChat(id: string) {
-            if (running.current || !await history.remove(id)) return;
+            if (!await history.remove(id)) return;
             await ctx.models.archiveAgentSession?.({ nodeId: ctx.node.id, threadId: id }).catch(() => setSettingsError("会话绑定未能移除"));
         },
         async selectChat(id: string | null) {
-            if (running.current || uploading || (task.current?.state.plan || task.current?.state.pendingSave) || !await history.select(id)) return false;
+            if (uploading || !await history.select(id)) return false;
             setPrompt("");
             setUploads([]);
             setReferenceError("");
@@ -324,8 +322,8 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             return true;
         },
         snapshotDraft, delegate,
-        sendDraft: (draft: NonNullable<ReturnType<typeof snapshotDraft>>, caller: AbortSignal) => start(draft.text, false, caller, draft.resume, draft),
-        isRunning: () => Boolean(running.current),
+        sendDraft: (draft: NonNullable<ReturnType<typeof snapshotDraft>>, caller: AbortSignal, threadId?: string) => start(draft.text, false, caller, draft.resume, draft, threadId),
+        isRunning: history.anyRunning,
         stop: () => running.current?.abort(new Error("用户停止了 CAD 任务")),
         continueTask() {
             if (running.current || (!task.current?.state.plan && !task.current?.state.pendingSave) || uploading || !ready || !history.canSend || !history.canWrite() || !options.canStart() || signal.aborted) return;

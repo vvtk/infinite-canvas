@@ -1,0 +1,170 @@
+import { useEffect, useRef, useState } from "react";
+import type { CanvasInlinePanel, CanvasNodeContext } from "../types";
+import { createNodeAgentQueue } from "../node-agent";
+
+type WriteMode = "submit" | "finish";
+type Result = "已完成" | "失败" | "已停止" | "待确认";
+
+export function useNodeAgentThreads<Turn extends { id: string; parts?: unknown[] }, Context, Task = never, Progress = never>(
+    ctx: CanvasNodeContext, inline: CanvasInlinePanel | undefined, prefix: string, label: string,
+) {
+    type Thread = { id: string; updatedAt: number; turns: Turn[]; context?: Context };
+    type History = { activeId: string | null; threads: Thread[] };
+    type Live = { id: string; parts: NonNullable<Turn["parts"]> };
+    const { projectId, signal } = ctx.scope;
+    const key = `${prefix}:${JSON.stringify([projectId, ctx.node.id])}`;
+    const host = inline?.agentRuns;
+    const [history, setHistory] = useState<History>();
+    const current = useRef<History | undefined>(undefined);
+    const [failure, setFailure] = useState<{ message: string; mode?: WriteMode }>();
+    const [saving, setSaving] = useState(false);
+    const writes = useRef<Promise<boolean> | undefined>(undefined);
+    const unsaved = useRef(false);
+    const [enqueue] = useState(createNodeAgentQueue);
+    const [, refresh] = useState(0);
+    const draw = () => { if (!signal.aborted) refresh(value => value + 1); };
+    const [initialId] = useState(() => crypto.randomUUID());
+    const draft = useRef<string>(initialId);
+    const selected = history?.activeId ?? draft.current;
+    const requested = host?.requested;
+    const shown = !!inline?.visible;
+    const anchored = !!inline?.target;
+    useEffect(() => {
+        if (anchored) return host?.show(selected);
+    }, [anchored, selected]);
+    const visited = useRef<string | undefined>(undefined);
+
+    function show(next: History) {
+        current.current = next;
+        setHistory(next);
+    }
+    async function load(cancelled = () => false) {
+        setFailure(undefined);
+        try {
+            const saved = await ctx.storage.get<History>(key);
+            if (!signal.aborted && !cancelled()) show(saved ?? { activeId: null, threads: [] });
+        } catch {
+            if (!signal.aborted && !cancelled()) setFailure({ message: `${label} 聊天记录暂时无法读取。` });
+        }
+    }
+    useEffect(() => {
+        let closed = false;
+        void load(() => closed);
+        return () => { closed = true; };
+    }, [key, signal]);
+    useEffect(() => {
+        if (!requested || visited.current === requested.key || !history?.threads.some(t => t.id === requested.threadId)) return;
+        visited.current = requested.key;
+        show({ ...history, activeId: requested.threadId });
+    }, [requested, history]);
+
+    // 更新内存快照后再串行落盘，迟到回执不能恢复旧的选中项或覆盖其他对话。
+    function persist(next: History, mode?: WriteMode) {
+        if (signal.aborted) return Promise.resolve(false);
+        const before = current.current;
+        show(next);
+        setSaving(true);
+        const write = (writes.current ?? Promise.resolve(true)).then(async () => {
+            if (signal.aborted) return false;
+            try {
+                await ctx.storage.set(key, next);
+                unsaved.current = false;
+                if (!signal.aborted) setFailure(undefined);
+                return !signal.aborted;
+            } catch {
+                if (!signal.aborted) {
+                    if (mode !== "finish" && current.current === next && before) show(before);
+                    else unsaved.current = true;
+                    setFailure({ mode, message: mode === "submit" ? `${label} 消息暂时无法保存，草稿已保留，请重试发送。` : `${label} 聊天记录暂时无法保存。` });
+                }
+                return false;
+            } finally {
+                if (writes.current === write) { writes.current = undefined; if (!signal.aborted) setSaving(false); }
+            }
+        });
+        writes.current = write;
+        return write;
+    }
+    function createSlot(id: string) {
+        const running = { current: null as AbortController | null };
+        const task = { current: null as Task | null };
+        const slot = {
+            running, task, status: "", liveTurn: null as Live | null, compactNotice: "", taskProgress: null as Progress | null,
+            setStatus(value: string) { slot.status = value; draw(); },
+            setLiveTurn(value: Live | null) { slot.liveTurn = value; draw(); },
+            setCompactNotice(value: string) { slot.compactNotice = value; draw(); },
+            setTaskProgress(value: Progress | null) { slot.taskProgress = value; draw(); },
+            invalidateTask() { task.current = null; slot.setTaskProgress(null); },
+            begin(controller: AbortController, active: AbortSignal, delegated = false, modify = true) {
+                if (running.current) throw new Error("当前会话正在运行");
+                const run = host?.start(id, controller, delegated);
+                running.current = controller;
+                const ticket = modify ? enqueue(active) : undefined;
+                if (ticket?.queued) run?.status("排队中");
+                return {
+                    async wait() {
+                        if (ticket?.queued) slot.setStatus("排队中");
+                        await ticket?.wait();
+                        active.throwIfAborted();
+                        run?.status("运行中");
+                        slot.setStatus("生成中");
+                    },
+                    finish(result: Result) {
+                        running.current = null;
+                        slot.status = "";
+                        slot.liveTurn = null;
+                        ticket?.release();
+                        run?.finish(active.aborted ? "已停止" : result);
+                        draw();
+                    },
+                };
+            },
+            record(turn: Turn, mode: WriteMode, context?: Context, delegated = false) {
+                const saved = current.current;
+                if (!saved) return Promise.resolve(false);
+                const thread = saved.threads.find(t => t.id === id);
+                const turns = [...(thread?.turns ?? [])];
+                const index = turns.findIndex(t => t.id === turn.id);
+                if (index < 0) turns.push(turn);
+                else turns[index] = turn;
+                const next = { id, updatedAt: Date.now(), turns, context: context ?? thread?.context };
+                const activeId = mode === "submit" && !delegated && !saved.activeId && draft.current === id ? id : saved.activeId;
+                return persist({ activeId, threads: [next, ...saved.threads.filter(t => t.id !== id)] }, mode);
+            },
+        };
+        return slot;
+    }
+    const slots = useRef(new Map<string, ReturnType<typeof createSlot>>());
+    function forThread(id: string) {
+        let slot = slots.current.get(id);
+        if (!slot) { slot = createSlot(id); slots.current.set(id, slot); }
+        return slot;
+    }
+    function busy(id: string) { return !!slots.current.get(id)?.running.current; }
+    return {
+        selected, forThread, busy, show: shown ? host?.show : undefined, anyRunning: () => [...slots.current.keys()].some(busy),
+        status: (id: string) => host?.status(id), requested,
+        active: history?.threads.find(t => t.id === selected), threads: history?.threads ?? [], ready: !!history, error: failure?.message ?? "", saving,
+        canSend: Boolean(history && (!failure || failure.mode === "submit")),
+        canWrite: () => !!current.current && !unsaved.current,
+        retry: () => unsaved.current && current.current ? persist(current.current, "finish") : history ? setFailure(undefined) : load(),
+        select(id: string | null) {
+            if (!current.current || unsaved.current) return Promise.resolve(false);
+            if (!id) draft.current = crypto.randomUUID();
+            return persist({ ...current.current, activeId: id });
+        },
+        async remove(id: string) {
+            const saved = current.current;
+            if (!saved || unsaved.current || busy(id)) return false;
+            const threads = saved.threads.filter(t => t.id !== id);
+            const ok = await persist({ activeId: saved.activeId === id ? threads[0]?.id ?? null : saved.activeId, threads });
+            if (ok) slots.current.delete(id);
+            return ok;
+        },
+        saveContext(context: Context) {
+            const saved = current.current;
+            if (!saved) return Promise.resolve(false);
+            return persist({ ...saved, threads: saved.threads.map(t => t.id === selected ? { ...t, context } : t) }, "finish");
+        },
+    };
+}

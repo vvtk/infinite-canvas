@@ -2,6 +2,7 @@ import { nativeModelLabel } from "@workbench/services/agent/runtime";
 import { useMissingSession, transcript } from "@workbench/components/agent/use-native-session";
 import { AgentApprovals } from "@workbench/components/agent/agent-approvals";
 import { bindingFor, codexOptions, sessionModel, useAgentEngine } from "@workbench/stores/use-agent-engine";
+import { createKey, useVisibleAgent, startAgentRun, agentRun } from "@workbench/stores/use-agent-runs";
 import { assignProject, ownerOf, useCreativeProjects, useProjectRuns } from "@workbench/stores/use-creative-project-store";
 import { generationDefaults, useSystemChannelStore } from "@workbench/features/llmroam/system-channel";
 import { subscribeCreateSessionsChanged } from "@workbench/lib/create-sessions-events";
@@ -110,14 +111,12 @@ export default function CreatePage() {
         else updateConfig(key, value);
     }, [runtimeModel, updateConfig]);
     const generation = useCreateGeneration({ upsert, update, remove }, pageSignal, generationConfig);
-    const agent = useCreateAgent({ config: generationConfig, openConfigDialog });
+    const agent = useCreateAgent({ config: generationConfig, openConfigDialog, activeSessionId });
     const agentThread = agent.threads.find((thread) => thread.id === activeSessionId);
     const sessions = useMemo(() => mergeSessions(createSessions(logs), agent.threads.map(agentSession)), [logs, agent.threads]);
     const entries = useMemo(() => sessionLogs(logs, activeSessionId), [logs, activeSessionId]);
-    const agentRunning = agent.runningSession === activeSessionId;
-    useEffect(() => {
-        if (agent.runningSession && !agentRunning) agent.stop();
-    }, [activeSessionId, agent.runningSession, agentRunning, agent.stop]);
+    const agentRunning = Boolean(agent.running);
+    useVisibleAgent(type === "agent" ? createKey(activeSessionId) : undefined);
     const engineState = useAgentEngine();
     const engineBinding = bindingFor(agentThread);
     const nativeModels = engineBinding.engineId === "codex"
@@ -128,7 +127,7 @@ export default function CreatePage() {
     const engineLabel = nativeModelLabel(engineBinding);
     const agentModel = sessionModel(engineBinding, effectiveConfig.textModel);
     const contextWindow = engineLabel ? undefined : getTextAgentSettings(effectiveConfig, agentModel)?.contextWindow;
-    const running = useProjectRuns(s => Boolean(s[`session:${activeSessionId}`])) || Boolean(agent.runningSession)
+    const running = useProjectRuns(s => Boolean(s[`session:${activeSessionId}`])) || agentRunning
         || Boolean(agentThread?.items.some(item => item.role === "tool" && item.status === "generating"));
 
     const blank = !agentThread && !entries.length;
@@ -266,14 +265,16 @@ export default function CreatePage() {
         const kind = item.toolName === "generate_video" ? "video" : item.toolName === "generate_audio" ? "audio" : "image";
         touched.current = true;
         const patch = (updater: (current: Extract<CreateAgentItem, { role: "tool" }>) => Extract<CreateAgentItem, { role: "tool" }>) => agent.patchItem(agentThread.id, item.id, (current) => current.role === "tool" ? updater(current) : current);
+        if (agentRun(createKey(agentThread.id))) return;
+        const run = startAgentRun({ threadId: agentThread.id }, agentThread.title);
+        const signal = run.controller.signal;
         patch((current) => ({ ...current, status: "generating" }));
         let logId: string | undefined;
         const options = {
-            prompt: text, sessionId: agentThread.id, references: kind === "audio" ? [] : item.references ?? [], overrides,
+            prompt: text, sessionId: agentThread.id, signal, references: kind === "audio" ? [] : item.references ?? [], overrides,
             onLog: (log: CreateLog) => { logId = log.id; patch((current) => ({ ...current, logId: log.id })); },
         };
         try {
-            const signal = pageAbort();
             const missing = await Promise.all(options.references.map(async (reference) => {
                 if (!reference.storageKey) return null;
                 try { await readReference(reference, signal); return null; }
@@ -293,7 +294,7 @@ export default function CreatePage() {
                 patch((current) => ({ ...current, status: "waiting" }));
                 return;
             }
-            const stored = pageSignal.current.signal.aborted ? null : kind === "image" ? await storage.imageRecords.getItem<ImageLog>(logId)
+            const stored = signal.aborted ? null : kind === "image" ? await storage.imageRecords.getItem<ImageLog>(logId)
                 : kind === "video" ? await storage.videoRecords.getItem<VideoLog>(logId)
                     : await storage.audioRecords.getItem<AudioLog>(logId);
             const label = kind === "image" ? "图片" : kind === "video" ? "视频" : "音频";
@@ -307,7 +308,7 @@ export default function CreatePage() {
             const failed = kind === "image" ? imageLog?.status === "failed" || (Boolean(failureMessage) && !imageLog?.images.length) : videoLog?.status === "failed" || audioLog?.status === "failed";
             // 先把卡片状态落盘，再启动续跑；续跑会以当前会话为快照，晚到的状态更新会被旧快照覆盖。
             patch((current) => ({ ...current, status: "done" }));
-            if (!pageSignal.current.signal.aborted && (completed || failed)) {
+            if (!signal.aborted && (completed || failed)) {
                 const results = kind === "image" && imageLog ? imageLog.images.map((image, index) => ({
                     id: generationImageId(imageLog.id, image.id), number: generationImageNumber(imageLog, image.id, index),
                 })) : [];
@@ -316,11 +317,14 @@ export default function CreatePage() {
                     ? `用户已确认并完成了这次${label}生成，结果已写入创作记录。${resultNote}请继续执行规划中的后续步骤；需要继续生成时直接创建新的待确认卡片。`
                     : `用户确认了这次${label}生成，但生成失败了${failureMessage ? `：${failureMessage}` : ""}。请向用户说明原因并给出可执行的下一步（调整参数、更换模型或重试）；需要重试时重新创建待确认卡片，不要声称已经生成。`;
                 const logs = stored ? [...entries.filter((entry) => entry.id !== logId), { ...stored, kind } as CreateLog] : entries;
+                run.finish(agentThread.items.some(other => other.id !== item.id && other.role === "tool" && other.status === "waiting") ? "待确认" : "运行中");
                 void agent.continueGeneration(agentThread.id, note, { references: [], logs });
             }
         } catch (error) {
             console.error("[create-agent] confirm generation", error);
             patch((current) => ({ ...current, status: logId ? "done" : "failed" }));
+        } finally {
+            run.finish("失败");
         }
     };
 
@@ -488,6 +492,7 @@ export default function CreatePage() {
     };
 
     const deleteSession = async (id: string) => {
+        if (useProjectRuns.getState()[`session:${id}`]) { toast.error("请先停止当前任务"); return; }
         const targets = logs.filter((log) => sessionIdOf(log) === id);
         try {
             for (const kind of ["image", "video", "audio"] as const) {
@@ -601,7 +606,7 @@ export default function CreatePage() {
     };
     const composer = missingSession && type === "agent" ? <div className="space-x-2 p-3 text-sm">本机无法恢复原生会话，历史记录可查看。
         <Button variant="outline" onClick={() => { createSession(); setPrompt(transcript(agentThread?.items ?? [])); }}>基于此记录新建对话</Button>
-    </div> : <><AgentApprovals session={activeSessionId} /><CreateComposer {...composerProps} /></>;
+    </div> : <><AgentApprovals session={createKey(activeSessionId)} /><CreateComposer {...composerProps} /></>;
 
     return (
         <main className="flex h-full min-w-0 overflow-hidden bg-background text-foreground">

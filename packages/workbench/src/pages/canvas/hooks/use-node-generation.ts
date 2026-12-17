@@ -68,7 +68,28 @@ function applyGeneratedVideo(item: CanvasNodeData, video: UploadedFile, extra: C
     };
 }
 
+// 一个工作区只注册一次命令；每次执行按原画布选择处理器。
+const generators = new Map<string, PluginCommand<any, any>>();
+let removeGenerator: (() => void) | undefined;
+function bindGenerator(session: CanvasSession, command: PluginCommand<any, any>) {
+    generators.set(session.projectId, command);
+    removeGenerator ??= builtinPlugin.extensions.contribute(commands, { id: command.command.id, value: {
+        command: command.command, title: command.title,
+        enabled: (input, context) => generators.get(context.canvas!.projectId)?.enabled?.(input, context) ?? false,
+        run: (input, context) => {
+            const handler = generators.get(context.canvas!.projectId);
+            if (!handler) throw new PluginError("PLUGIN_PROJECT_CHANGED");
+            return handler.run(input, context);
+        },
+    } });
+    return () => {
+        if (generators.get(session.projectId) === command) generators.delete(session.projectId);
+        if (!generators.size) { removeGenerator?.(); removeGenerator = undefined; }
+    };
+}
+
 type NodeGenerationOptions = {
+    foreground: boolean;
     containerRef: RefObject<HTMLDivElement | null>;
     setDialogNodeId: Dispatch<SetStateAction<string | null>>;
     capturePanel: (nodeId: string) => OpenNodePanel | null;
@@ -76,7 +97,7 @@ type NodeGenerationOptions = {
     setExpandedBatchNodeIds: Dispatch<SetStateAction<Set<string>>>;
 };
 
-export function useNodeGeneration(session: CanvasSession, { containerRef, setDialogNodeId, capturePanel, setReferencePickerNodeId, setExpandedBatchNodeIds }: NodeGenerationOptions) {
+export function useNodeGeneration(session: CanvasSession, { foreground, containerRef, setDialogNodeId, capturePanel, setReferencePickerNodeId, setExpandedBatchNodeIds }: NodeGenerationOptions) {
     const generatedPositions = useRef(new Map<string, { x: number; y: number }>());
     const placeNodes = useCallback((nodes: CanvasNodeData[], openNodeId?: string) => {
         const snapshot = session.getSnapshot();
@@ -1066,7 +1087,16 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
 
     const handlers = useRef({ handleGenerateNode, handleRetryNode, generateImageFromTextNode, saveNodeAsset, stopGenerationByRunningId, pollVideoNodeTask, effectiveConfig, applyImageResults });
     useLayoutEffect(() => { handlers.current = { handleGenerateNode, handleRetryNode, generateImageFromTextNode, saveNodeAsset, stopGenerationByRunningId, pollVideoNodeTask, effectiveConfig, applyImageResults }; });
+    useLayoutEffect(() => bindGenerator(session, {
+        command: nodeGenerate, title: "生成节点内容",
+        enabled: ({ nodeId }) => !session.signal.aborted && session.getSnapshot().nodes.some(n => n.id === nodeId && n.type !== CanvasNodeType.Group),
+        run: async ({ nodeId, mode, prompt }, context) => {
+            await handlers.current.handleGenerateNode(nodeId, mode, prompt, context);
+            return context.canvas!.getSnapshot();
+        },
+    }), [session]);
     useLayoutEffect(() => {
+        if (!foreground) return;
         const getNode = (nodeId: string, context: CommandContext) => {
             context.signal.throwIfAborted();
             if (session.signal.aborted || context.canvas?.projectId !== session.projectId) throw new PluginError("PLUGIN_PROJECT_CHANGED");
@@ -1075,11 +1105,6 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
             return node;
         };
         const contributions: PluginCommand<any, any>[] = [
-            { command: nodeGenerate, title: "生成节点内容", enabled: ({ nodeId }, context) => getNode(nodeId, context).type !== CanvasNodeType.Group, run: async ({ nodeId, mode, prompt }, context) => {
-                getNode(nodeId, context);
-                await handlers.current.handleGenerateNode(nodeId, mode, prompt, context);
-                return context.canvas!.getSnapshot();
-            } },
             { command: nodeRetry, title: "重试节点生成", enabled: ({ nodeId, slotId }, context) => {
                 const node = getNode(nodeId, context);
                 return node.type !== CanvasNodeType.Group && !generationRequestsRef.current.has(nodeId) && (node.metadata?.videoTrim ? true : slotId === undefined || Boolean(node.metadata?.images?.some((image) => image.id === slotId)));
@@ -1118,7 +1143,7 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
             nodeTogglePanel: ({ nodeId }, context) => { getNode(nodeId, context); setDialogNodeId((current) => current === nodeId ? null : nodeId); },
         }));
         return () => { for (const dispose of disposers) dispose(); };
-    }, [session, placeNodes, setDialogNodeId, setReferencePickerNodeId, presentStop]);
+    }, [session, foreground, placeNodes, setDialogNodeId, setReferencePickerNodeId, presentStop]);
 
     const isGenerating = useCallback((nodeId: string) => runningNodeId === nodeId || Boolean(useVideoTrimJobStore.getState().jobs[nodeId]) || Boolean(generationRequestsRef.current.get(nodeId) && !generationRequestsRef.current.get(nodeId)!.controller.signal.aborted), [runningNodeId]);
     return { stopConfirmation: stopConfirmations[0], runningNodeId, setRunningNodeId, isGenerating, startGenerationRequest, finishGenerationRequest, generationRequestsRef, setGenerationNodes, applyImageResult, task };

@@ -182,3 +182,27 @@ test("画布资产插入校验文件格式与原件引用", () => {
     assert.ok(!accepts("cad", "dwg"));
     assert.ok(!accepts("psd", "glb"));
 });
+
+test("同节点修改按序执行，取消中间项不放行后项，其他节点独立", async () => {
+    const { createNodeAgentQueue } = await import("../src/node-agent");
+    const enqueue = createNodeAgentQueue();
+    const active = new AbortController();
+    const cancel = new AbortController();
+    const first = enqueue(active.signal);
+    const second = enqueue(cancel.signal);
+    const third = enqueue(active.signal);
+    const other = createNodeAgentQueue()(active.signal);
+    const events: string[] = [];
+    const waiting = third.wait().then(() => events.push("third"));
+    const cancelled = second.wait().finally(second.release);
+    cancel.abort();
+    await assert.rejects(cancelled, { name: "AbortError" });
+    await other.wait();
+    other.release();
+    await first.wait();
+    assert.deepEqual(events, []);
+    first.release();
+    await waiting;
+    assert.deepEqual(events, ["third"]);
+    third.release();
+});

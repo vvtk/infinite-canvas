@@ -62,7 +62,7 @@ test("无锚点的委派后台激活，只发送一次，等待回执后在原�
     const record = sessions.getSnapshot().get("cad")!;
     assert.equal(record.active, true);
     assert.equal(record.target, null);
-    assert.equal((await sessions.delegate(definition, input, project.signal)).status, "failed");
+    const queued = sessions.delegate(definition, input, project.signal, "delegate:second");
     let calls = 0;
     record.delegation!.start(async request => {
         assert.deepEqual(request, input);
@@ -72,6 +72,11 @@ test("无锚点的委派后台激活，只发送一次，等待回执后在原�
     record.delegation!.start(async () => { calls++; return { status: "answered", summary: "重复" }; });
     assert.equal((await pending).status, "paused");
     assert.equal(calls, 1);
+    sessions.getSnapshot().get("cad")!.delegation!.start(async (_, __, threadId) => {
+        assert.equal(threadId, "delegate:second");
+        return { status: "saved", summary: "第二个会话" };
+    });
+    assert.equal((await queued).summary, "第二个会话");
     const resume = sessions.delegate(definition, { ...input, resume: true, prompt: "宽 6400 毫米" }, project.signal);
     const next = sessions.getSnapshot().get("cad")!;
     assert.equal(next.signal, record.signal);
@@ -83,7 +88,7 @@ test("无锚点的委派后台激活，只发送一次，等待回执后在原�
     assert.equal(sessions.getSnapshot().get("cad")?.delegation, undefined);
 });
 
-test("加载时停止、加载失败、删除节点和切换项目均解除委派等待", async () => {
+test("加载时停止、加载失败、删除节点和销毁项目均解除委派等待", async () => {
     const project = new AbortController();
     const sessions = createInlineNodeSessions(project.signal);
     const input = { nodeId: "model", prompt: "建模" };

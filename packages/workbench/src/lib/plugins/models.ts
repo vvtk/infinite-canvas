@@ -1,3 +1,4 @@
+import { agentRun, chatKey, runKey } from "@workbench/stores/use-agent-runs";
 import type { ModelMessage } from "ai";
 import type { GenerateVideoInput, ModelsCapability, ModelCapability, RunTextAgentResult, TasksCapability } from "@infinite-canvas/plugin-sdk";
 import { getAgentUsage, type AgentTokenUsage } from "@infinite-canvas/plugin-sdk";
@@ -172,9 +173,10 @@ export const workspaceModelMethods: ModelsCapability = {
         const canvas = scope.projectId;
         const session = conversation && pluginSession(context, conversation.nodeId, conversation.threadId);
         const saved = session && await session.bindings.getItem<AgentSessionBinding>(session.key);
-        const chat = useAgentChatStore.getState();
-        const parent = conversation?.delegated && canvas && chat.run?.projectId === canvas
-            ? chat.threads.find(thread => thread.id === chat.run?.threadId && thread.projectId === canvas) : undefined;
+        const nodeRun = canvas && conversation ? agentRun(runKey({ projectId: canvas, nodeId: conversation.nodeId, threadId: conversation.threadId })) : undefined;
+        const parentRun = nodeRun?.delegated && canvas && nodeRun.threadId.startsWith("delegate:")
+            ? agentRun(chatKey(canvas, nodeRun.threadId.slice("delegate:".length))) : undefined;
+        const parent = parentRun && useAgentChatStore.getState().threads.find(thread => thread.id === parentRun.threadId && thread.projectId === canvas);
         const initial = saved ? bindingFor({ binding: agentBindingSchema.parse(saved) }) : input.history?.length || input.context?.summary ? bindingFor({}, selectedModel) : bindingFor(parent, selectedModel);
         const model = sessionModel(initial, selectedModel);
         const config = generationDefaults(base, model, "text");
@@ -234,7 +236,7 @@ export const workspaceModelMethods: ModelsCapability = {
         try {
             const result = await runAgent({
                 binding, save, member: canvas ? `canvas:${canvas}` : undefined,
-                approvalId: parent?.id, id: session?.sessionId ?? `plugin:${pluginId}:${crypto.randomUUID()}`,
+                approvalId: parentRun?.key ?? nodeRun?.key, id: session?.sessionId ?? `plugin:${pluginId}:${crypto.randomUUID()}`,
                 source: pluginId === "cadcraft" ? "CAD Agent" : pluginId === "sketchup-viewer" ? "SketchUp Agent" : pluginId,
             }, {
                 capability: "text", config: call, messages, tools: { ...tools, ...project?.tools }, signal,

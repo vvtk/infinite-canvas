@@ -1,3 +1,4 @@
+import { agentRun } from "@workbench/stores/use-agent-runs";
 import { asSchema, type ModelMessage, type ToolSet } from "ai";
 import { create } from "zustand";
 import { toast } from "sonner";
@@ -28,14 +29,18 @@ export const useApprovals = create<{ requests: Approval[] }>(() => ({ requests: 
 function requestApproval(session: Session, event: AgentApproval, signal: AbortSignal) {
     return new Promise<boolean>(resolve => {
         signal.throwIfAborted();
+        const key = session.approvalId ?? session.id;
+        const owner = agentRun(key);
         const cancel = () => decide(false);
         const decide = (allow: boolean) => {
             signal.removeEventListener("abort", cancel);
-            useApprovals.setState(state => ({ requests: state.requests.filter(r => r.id !== event.id) }));
+            useApprovals.setState(state => ({ requests: state.requests.filter(r => r.decide !== decide) }));
+            if (!useApprovals.getState().requests.some(r => r.session === key)) owner?.status("运行中");
             resolve(allow);
         };
         signal.addEventListener("abort", cancel, { once: true });
-        useApprovals.setState(state => ({ requests: [...state.requests, { ...event, session: session.approvalId ?? session.id, source: session.source, decide }] }));
+        useApprovals.setState(state => ({ requests: [...state.requests, { ...event, session: key, source: session.source, decide }] }));
+        owner?.status("等待审批");
     });
 }
 const system: AgentRuntime = {

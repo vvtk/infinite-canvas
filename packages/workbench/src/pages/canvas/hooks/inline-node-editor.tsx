@@ -1,4 +1,8 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { AgentApprovals } from "@workbench/components/agent/agent-approvals";
+import { useLocation, useSearchParams } from "react-router-dom";
+import { retainCanvas } from "@workbench/lib/canvas/live-sessions";
+import { runKey, showAgent, startAgentRun, useAgentRuns } from "@workbench/stores/use-agent-runs";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { CanvasPluginHost, CanvasTheme } from "@infinite-canvas/plugin-sdk";
 import type { CanvasNodeData } from "@infinite-canvas/shared/canvas/schema/canvas";
@@ -38,6 +42,22 @@ export function InlineNodeEditor({ node, record, visible, host, theme, activate,
             requestAnimationFrame(() => document.getElementById(`node-agent-open-${node.id}`)?.focus({ preventScroll: true }));
         };
     }, [container, node.id, visible]);
+    const { key } = useLocation();
+    const [params] = useSearchParams();
+    const threadId = visible && params.get("agentNode") === node.id && params.get("agentThread");
+    const statuses = useAgentRuns(state => state.statuses);
+    const projectId = host.canvas.projectId;
+    const target = (threadId: string) => ({ projectId, nodeId: node.id, threadId });
+    const [shown, setShown] = useState<string>();
+    const show = useCallback((id: string) => {
+        const owner = runKey({ projectId, nodeId: node.id, threadId: id });
+        const hide = showAgent(owner);
+        setShown(owner);
+        return () => { hide(); setShown(undefined); };
+    }, [projectId, node.id]);
+    const approvals = shown && <aside className="fixed right-4 bottom-4 z-[1200] max-h-[85dvh] w-[min(380px,90vw)] overflow-auto empty:hidden">
+        <AgentApprovals session={shown} />
+    </aside>;
     const Panel = record.definition.Panel;
     if (!binding || !Panel) return null;
     const ctx = buildNodeContext({ ...host, closePanel: end }, node, theme, host.canvas.getSnapshot().viewport.k, false, binding);
@@ -51,7 +71,15 @@ export function InlineNodeEditor({ node, record, visible, host, theme, activate,
         onClick={event => event.stopPropagation()} onWheel={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
         <Panel ctx={ctx} onClose={end} inline={{
             delegation: record.delegation,
+            agentRuns: {
+                requested: threadId ? { key, threadId } : undefined,
+                hold: () => retainCanvas(projectId),
+                show,
+                status: id => statuses[runKey(target(id))],
+                start: (id, controller, delegated) => startAgentRun({ ...target(id), delegated }, node.title, controller),
+            },
             uploadReferences: async (files) => uploadCanvasReferences(node.id, files, hostContext(resolveCanvasScope(ctx.scope, ctx.scope), ctx.scope.signal), true),
             PromptInput: CanvasAgentPromptInput, PromptLibrary: CanvasPromptLibrary, target: visible ? null : record.target, active: record.active, visible, container, activate, minimize }} />
+        {visible ? approvals : record.target && createPortal(approvals, document.body)}
     </dialog>, document.body);
 }

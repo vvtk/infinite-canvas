@@ -33,51 +33,46 @@ export function useNodeAgentDelegation(job: CanvasInlinePanel["delegation"], rea
     }, [job, ready, error, run]);
 }
 
-export function useInlineAgentRun<Draft>({ ready, error, send, signal }: {
+export function useInlineAgentRun<Draft>({ ready, error, send, signal, inline, threadId }: {
     ready: boolean;
     error?: string;
-    send(draft: Draft, signal: AbortSignal): Promise<unknown>;
+    send(draft: Draft, signal: AbortSignal, threadId?: string): Promise<unknown>;
     signal: AbortSignal;
+    inline?: CanvasInlinePanel;
+    threadId?: string;
 }) {
-    const request = useRef<{ draft: Draft; controller: AbortController; started: boolean } | null>(null);
+    const request = useRef<{ draft: Draft; threadId?: string; release?: () => void } | null>(null);
     const [pending, setPending] = useState(false);
     const [failure, setFailure] = useState("");
+    function clear() {
+        request.current?.release?.();
+        request.current = null;
+        setPending(false);
+    }
+    useEffect(() => () => { request.current?.release?.(); request.current = null; }, [signal]);
     useEffect(() => {
         const job = request.current;
-        if (!job || job.started || signal.aborted || !pending) return;
-        if (error) {
-            request.current = null;
-            setPending(false);
-            setFailure(error);
-        } else if (ready) {
-            job.started = true;
-            const active = AbortSignal.any([signal, job.controller.signal]);
-            void send(job.draft, active).catch(reason => {
-                if (!signal.aborted) setFailure(active.aborted ? "任务已停止。" : reason instanceof Error ? reason.message : String(reason));
-            }).finally(() => {
-                if (request.current === job) request.current = null;
-                if (!signal.aborted) setPending(false);
-            });
+        if (!job || signal.aborted || !pending) return;
+        if (error) { clear(); setFailure(error); }
+        else if (ready) {
+            // send 同步接管项目引用；加载期间的停止按钮不再控制已提交的其他会话。
+            void send(job.draft, signal, job.threadId).catch(() => { /* 运行结果由对应会话记录 */ });
+            clear();
         }
     }, [error, pending, ready, send, signal]);
     return {
-        pending, failure,
+        pending: pending && request.current?.threadId === threadId, failure,
         submit(draft: Draft, activate: () => void) {
             if (request.current || signal.aborted) return;
-            request.current = { draft, controller: new AbortController(), started: false };
+            request.current = { draft, threadId, release: inline?.agentRuns?.hold() };
             setFailure("");
             setPending(true);
             activate();
         },
         stop() {
-            const job = request.current;
-            if (!job) return;
-            job.controller.abort(new Error("任务已停止。"));
-            if (!job.started) {
-                request.current = null;
-                setPending(false);
-                setFailure("任务已停止，草稿已保留。");
-            }
+            if (!request.current || request.current.threadId !== threadId) return;
+            clear();
+            setFailure("任务已停止，草稿已保留。");
         },
     };
 }

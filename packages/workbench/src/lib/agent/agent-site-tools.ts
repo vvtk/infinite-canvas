@@ -35,7 +35,7 @@ export function isSiteTool(name: string): name is SiteToolName {
 }
 
 type SiteToolInput = Record<string, unknown>;
-type SiteToolContext = { sessionId?: string; canvasSnapshot?: CanvasAgentSnapshot | null; signal?: AbortSignal };
+type SiteToolContext = { retained?: import("@workbench/stores/use-agent-store").AgentCanvasContext; sessionId?: string; canvasSnapshot?: CanvasAgentSnapshot | null; signal?: AbortSignal };
 type GenerationStatusItem = { id: string; source: "canvas" | "image" | "video" | "audio"; status: GenerationStatus; kind?: string; taskIds?: string[]; title?: string; updatedAt?: string; successCount?: number; failCount?: number; error?: string };
 
 export async function runSiteTool(name: SiteToolName, input: SiteToolInput, context: SiteToolContext = {}): Promise<unknown> {
@@ -58,7 +58,7 @@ export async function runSiteTool(name: SiteToolName, input: SiteToolInput, cont
         }
         case "canvas_insert_media": {
             if (Boolean(input.assetId) === Boolean(input.storageKey)) throw new Error("INVALID_ARGUMENTS");
-            const original = useAgentStore.getState().canvasContext;
+            const original = context.retained ?? useAgentStore.getState().canvasContext;
             const projectId = context.canvasSnapshot?.projectId;
             if (!projectId || original?.snapshot.projectId !== projectId) throw new Error("CANVAS_CHANGED");
             const signal = context.signal ? AbortSignal.any([original.signal, context.signal]) : original.signal;
@@ -76,14 +76,14 @@ export async function runSiteTool(name: SiteToolName, input: SiteToolInput, cont
                 if (!image) throw new Error("REFERENCE_IMAGE_MISSING");
                 media = imageNode(image.name, image);
             }
-            const current = useAgentStore.getState().canvasContext;
+            const current = context.retained ?? useAgentStore.getState().canvasContext;
             if (current?.applyOps !== original.applyOps || current.snapshot.projectId !== projectId) throw new Error("CANVAS_CHANGED");
             const id = nanoid();
             const next = await current.applyOps([{ type: "add_node", id, ...media, title: input.title as string | undefined ?? media.title, position: { x: input.x as number | undefined ?? nextCanvasX(current.snapshot), y: input.y as number | undefined ?? 0 } }]);
             signal.throwIfAborted();
-            const active = useAgentStore.getState().canvasContext;
+            const active = context.retained ?? useAgentStore.getState().canvasContext;
             if (active?.applyOps !== current.applyOps || active.snapshot.projectId !== projectId) throw new Error("CANVAS_CHANGED");
-            useAgentStore.getState().setCanvasContext({ ...current, snapshot: next });
+            if (!context.retained) useAgentStore.getState().setCanvasContext({ ...current, snapshot: next });
             return { nodeId: id, nodeType: media.nodeType, ...("width" in media ? { width: media.width, height: media.height } : {}) };
         }
         case "canvas_view_image": {

@@ -1,6 +1,5 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import type { AgentChatItem } from "./use-agent-chat-store";
 
 import type { CanvasAgentOp } from "@infinite-canvas/shared/canvas/tools/types";
 import type { CanvasAgentSnapshot } from "@workbench/lib/canvas/canvas-agent-ops";
@@ -12,11 +11,7 @@ type AgentStore = {
     panelClosing: boolean;
     activeTab: "chat" | "history" | "mcp";
     canvasContext: AgentCanvasContext | null;
-    runningThreadId: string;
-    controller: AbortController | null;
-    liveItems: AgentChatItem[];
-    compacting: boolean;
-    setAgentState: (patch: Partial<Pick<AgentStore, "width" | "activeTab" | "runningThreadId" | "controller" | "liveItems" | "compacting">>) => void;
+    setAgentState: (patch: Partial<Pick<AgentStore, "width" | "activeTab">>) => void;
     setCanvasContext: (context: AgentCanvasContext | null) => void;
     openPanel: () => void;
     closePanel: () => void;
@@ -30,10 +25,6 @@ export const useAgentStore = create<AgentStore>()(persist((set, get) => ({
     panelClosing: false,
     activeTab: "chat",
     canvasContext: null,
-    runningThreadId: "",
-    controller: null,
-    liveItems: [],
-    compacting: false,
     setAgentState: (patch) => set(patch),
     setCanvasContext: (canvasContext) => set({ canvasContext }),
     openPanel: () => set({ panelOpen: true, panelClosing: false }),

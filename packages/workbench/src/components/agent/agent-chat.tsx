@@ -2,6 +2,7 @@ import { nativeModelLabel } from "@workbench/services/agent/runtime";
 import { useMissingSession, transcript } from "@workbench/components/agent/use-native-session";
 import { AgentApprovals } from "@workbench/components/agent/agent-approvals";
 import { bindingFor, sessionModel, useAgentEngine } from "@workbench/stores/use-agent-engine";
+import { agentRun, chatKey, useAgentRuns, useVisibleAgent } from "@workbench/stores/use-agent-runs";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useMatch } from "react-router-dom";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
@@ -49,11 +50,13 @@ export function AgentChat() {
     const thread = useAgentChatStore((state) => state.threads.find((item) => item.id === threadId));
     const storageError = useAgentChatStore((state) => state.storageError);
     const threadLocked = useAgentChatStore((state) => state.receiving.has(threadId) || state.deletions.has(threadId));
-    const run = useAgentChatStore((state) => state.run);
-    const runningThreadId = useAgentStore((state) => state.runningThreadId);
-    const liveItems = useAgentStore((state) => state.liveItems);
-    const compacting = useAgentStore((state) => state.compacting);
     const draftThread = useMemo(() => threadId ?? nanoid(), [projectId, threadId]);
+    const key = chatKey(projectId, draftThread);
+    const localRun = useAgentRuns(state => state.runs[key]);
+    const live = useAgentRuns(state => state.live[key]);
+    const compacting = live?.compacting ?? false;
+    const panelOpen = useAgentStore(state => state.panelOpen);
+    useVisibleAgent(panelOpen ? key : undefined);
     const { images, adding, error: imageError, addImages, removeImage, capture } = useAgentImages(projectId, threadId, draftThread);
     const fileRef = useRef<HTMLInputElement>(null);
     const activeImagePreview = useRef<(() => void) | null>(null);
@@ -65,13 +68,12 @@ export function AgentChat() {
     const hasDraft = Boolean(prompt || images.length || adding);
     useLayoutEffect(() => { if (threadId && hasDraft) return holdChatDraft(threadId); }, [threadId, hasDraft]);
     const ready = useAgentChatStore((state) => state.ready);
-    const items = runningThreadId === threadId ? liveItems : thread?.items;
-    const busy = Boolean(run || runningThreadId);
-    const localRun = run && run.projectId === projectId && (run.threadId === threadId || pending.current?.threadId === run.threadId) ? run : null;
-    const saving = Boolean(localRun && !runningThreadId);
+    const items = live?.liveItems ?? thread?.items;
+    const busy = Boolean(localRun);
+    const saving = Boolean(localRun && !live);
     // 替换停止按钮，避免按下时的回复结束后，松开鼠标或空格却激活下一轮。
     const actionKey = useMemo(() => localRun ? crypto.randomUUID() : "send", [localRun]);
-    const thinking = busy && runningThreadId === threadId && !items?.some((item) => item.status === "running" && (item.role === "tool" || item.text));
+    const thinking = busy && !saving && !items?.some((item) => item.status === "running" && (item.role === "tool" || item.text));
     const usage = useMemo(() => getAgentUsage(items?.flatMap((item) => item.usage ? [item.usage] : []) ?? []), [items]);
     const outputTokensPerSecond = items?.findLast((item) => item.usage)?.outputTokensPerSecond;
     useAgentEngine();
@@ -90,7 +92,7 @@ export function AgentChat() {
 
     const send = () => {
         const history = useAgentChatStore.getState();
-        if ((!prompt && !images.length) || busy || adding || !ready || history.run || history.receiving.has(threadId) || history.deletions.has(threadId) || history.activeThreadIds[projectId] !== threadId) return;
+        if ((!prompt && !images.length) || busy || adding || !ready || agentRun(key) || history.receiving.has(threadId) || history.deletions.has(threadId) || history.activeThreadIds[projectId] !== threadId) return;
         const batch = capture();
         if (!batch) return;
         const previous = pending.current;
@@ -154,7 +156,7 @@ export function AgentChat() {
                 {saveError || storageError ? <p role="alert" className="mb-2 text-xs" style={{ color: theme.node.muted }}>{saveError || "聊天记录暂时无法读取或保存，请检查存储后重试。"}{storageError && <Button type="button" variant="ghost" size="xs" onClick={() => void useAgentChatStore.getState().flush().catch((error) => console.error("[agent] retry chat storage", error))}>重试聊天记录</Button>}</p> : null}
                 <AgentUsageBar theme={theme} usage={usage} outputTokensPerSecond={outputTokensPerSecond} contextTokens={thread?.contextTokens} contextWindow={contextWindow} />
                 {imageError || adding ? <p role="status" className="mb-2 text-xs" style={{ color: theme.node.muted }}>{adding ? "正在添加图片…" : imageError}</p> : null}
-                <AgentApprovals session={threadId} />
+                <AgentApprovals session={key} />
                 {missingSession ? <div className="space-y-2 text-xs">本机无法恢复原生会话，历史记录可查看。
                     <Button variant="outline" size="sm" onClick={() => {
                         transferred.current = transcript(thread?.items ?? []);
@@ -169,7 +171,7 @@ export function AgentChat() {
                         {thread?.items.length && model ? <span className="min-w-0 flex-1 truncate text-xs" title="新建对话可更换模型">{modelOptionLabel(config, model)}</span> : <div className="min-w-0 flex-1"><ModelPicker config={config} capability="text" value={config.textModel} onChange={(model) => updateConfig("textModel", model)} className={agentComposerModel} /></div>}</>}
                         <AgentSend key={actionKey} running={Boolean(localRun)} label={saving ? "取消发送" : localRun ? "停止回复" : saveError && pending.current ? "重试发送" : "发送消息"} disabled={!localRun && (busy || (!prompt && !images.length) || adding || !ready || threadLocked)} onClick={localRun ? () => {
                             const history = useAgentChatStore.getState();
-                            if (history.run === localRun && history.activeThreadIds[projectId] === threadId && useAgentStore.getState().canvasContext?.snapshot.projectId === projectId) localRun.controller.abort();
+                            if (agentRun(key) === localRun && history.activeThreadIds[projectId] === threadId && useAgentStore.getState().canvasContext?.snapshot.projectId === projectId) localRun.controller.abort();
                         } : send} />
                     </div>
                 </AgentComposer>}

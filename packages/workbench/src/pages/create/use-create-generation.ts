@@ -29,7 +29,7 @@ type RecordsApi = {
     remove: (ids: string[]) => void;
 };
 
-export type LogOptions = { prompt: string; sessionId: string; references: ReferenceImage[]; onStarted?: () => void; onLog?: (log: CreateLog) => void; overrides?: Partial<AiConfig> };
+export type LogOptions = { signal?: AbortSignal; prompt: string; sessionId: string; references: ReferenceImage[]; onStarted?: () => void; onLog?: (log: CreateLog) => void; overrides?: Partial<AiConfig> };
 type ImageOutcome = { image: ImageLog["images"][number] } | { error: string };
 const savingVideoResults = new Set<string>();
 
@@ -68,7 +68,7 @@ function normalizeResolution(value: string) {
 export function useCreateGeneration(records: RecordsApi, pageSignal: { current: AbortController }, config: AiConfig) {
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
     const unconfirmed = useRef(new Map<string, VideoDelivery>());
-    const generating = useRef(false);
+    const generating = useRef(new Set<string>());
     const activeVideoLogs = useRef(new Set<string>());
 
     const readImageLog = async (id: string) => {
@@ -89,8 +89,8 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
         else records.remove([log.id]);
     };
 
-    async function runImageLog(log: ImageLog, submit: ((slotId: string, signal: AbortSignal | undefined) => Promise<string>) | undefined, onStarted?: () => void) {
-        const signal = pageSignal.current.signal;
+    async function runImageLog(log: ImageLog, submit: ((slotId: string, signal: AbortSignal | undefined) => Promise<string>) | undefined, onStarted?: () => void, agentSignal?: AbortSignal) {
+        const signal = agentSignal ?? pageSignal.current.signal;
         const endRun = beginProjectRun(`session:${sessionIdOf(log)}`);
         records.upsert(log);
         submittingRecords.add(log.id);
@@ -112,7 +112,7 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
                 const started = performance.now();
                 let outcome: ImageOutcome;
                 try {
-                    const observation = log.tasks ? signal : undefined;
+                    const observation = log.tasks ? signal : agentSignal;
                     observation?.throwIfAborted();
                     const url = submit
                         ? await submit(slot.id, observation)
@@ -153,6 +153,7 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
         } finally {
             submittingRecords.delete(log.id);
             endRun();
+            if (agentSignal) notifyCreateSessionsChanged();
         }
     }
 
@@ -168,17 +169,16 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
         options.onLog?.(log);
         if (models.tasks) log.tasks = log.slots.map((slot) => ({ taskId: slot.id }));
         await runImageLog(log, async (slotId, signal) => {
-            const requestOptions = log.tasks ? { taskId: slotId, signal, target: { page: "image" as const, recordId: log.id } } : undefined;
+            const requestOptions = log.tasks ? { taskId: slotId, signal, target: { page: "image" as const, recordId: log.id } } : signal ? { signal } : undefined;
             const requestConfig = { ...activeConfig, model, count: "1" };
             const images = log.references.length
                 ? await requestEdit(requestConfig, options.prompt, log.references, requestOptions)
                 : await requestGeneration(requestConfig, options.prompt, requestOptions);
             return images[0].dataUrl;
-        }, options.onStarted);
+        }, options.onStarted, options.signal);
     }
 
-    async function pollVideoLog(log: VideoLog, justSubmitted = false, immediate?: VideoGenerationResult) {
-        const signal = pageSignal.current.signal;
+    async function pollVideoLog(log: VideoLog, justSubmitted = false, immediate?: VideoGenerationResult, signal = pageSignal.current.signal) {
         if ((!immediate && (signal.aborted || !(log.taskId && models.tasks || log.task))) || activeVideoLogs.current.has(log.id) || savingVideoResults.has(log.id)) return false;
         if (hasUnverifiedVideoTask(log)) return false;
         activeVideoLogs.current.add(log.id);
@@ -249,13 +249,13 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
             openConfigDialog(true, "builtin:channels", model);
             return;
         }
-        if (generating.current) return;
+        if (generating.current.has(options.sessionId)) return;
         const requestConfig = buildVideoConfig({ ...activeConfig, size: activeConfig.videoSize }, model);
         const log = buildVideoLog(options.prompt, model, requestConfig, options.references, options.sessionId);
         options.onLog?.(log);
-        generating.current = true;
+        generating.current.add(options.sessionId);
         const endRun = beginProjectRun(`session:${sessionIdOf(log)}`);
-        const signal = models.tasks ? pageSignal.current.signal : undefined;
+        const signal = options.signal ?? (models.tasks ? pageSignal.current.signal : undefined);
         const taskId = models.tasks ? log.id : undefined;
         log.taskId = taskId;
         records.upsert(log);
@@ -283,8 +283,8 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
                 log.task = remote;
                 records.update(log.id, (current) => current.kind === "video" ? { ...current, task: remote } : current);
             }
-            if (!task.result) submittingRecords.delete(log.id);
-            await pollVideoLog(log, true, task.result);
+            if (!task.result && !options.signal) submittingRecords.delete(log.id);
+            await pollVideoLog(log, true, task.result, options.signal);
         } catch (error) {
             if (!pageSignal.current.signal.aborted) {
                 console.error("[create] save video submission", error);
@@ -292,9 +292,10 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
                 toast.error("视频生成记录未能保存，请重新打开页面查看。", workbenchMessageOptions.error);
             }
         } finally {
-            generating.current = false;
+            generating.current.delete(options.sessionId);
             submittingRecords.delete(log.id);
             endRun();
+            if (options.signal) notifyCreateSessionsChanged();
         }
     }
 
@@ -305,14 +306,14 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
             openConfigDialog(true, "builtin:channels", model);
             return;
         }
-        if (generating.current) return;
+        if (generating.current.has(options.sessionId)) return;
         const log = buildAudioLog(options.prompt, model, activeConfig, options.sessionId);
         options.onLog?.(log);
-        generating.current = true;
+        generating.current.add(options.sessionId);
         const endRun = beginProjectRun(`session:${sessionIdOf(log)}`);
         records.upsert(log);
         submittingRecords.add(log.id);
-        const signal = pageSignal.current.signal;
+        const signal = options.signal ?? pageSignal.current.signal;
         try {
             await storage.audioRecords.setItem(log.id, serializeLog(log));
             notifyCreateSessionsChanged();
@@ -338,9 +339,10 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
             }
             toast.error(detail, workbenchMessageOptions.error);
         } finally {
-            generating.current = false;
+            generating.current.delete(options.sessionId);
             submittingRecords.delete(log.id);
             endRun();
+            if (options.signal) notifyCreateSessionsChanged();
         }
     }
 

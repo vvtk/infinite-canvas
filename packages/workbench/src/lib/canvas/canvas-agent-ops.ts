@@ -1,3 +1,4 @@
+import { liveCanvas, retainCanvas } from "./live-sessions";
 import { nanoid } from "nanoid";
 import { applyOps, type CanvasDocumentOp } from "@infinite-canvas/shared/canvas/ops/apply";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData } from "@infinite-canvas/shared/canvas/schema/canvas";
@@ -111,7 +112,11 @@ export async function executeCanvasAgentOps(session: CanvasSession, title: strin
         await executeCommand(canvasApply, { ops: prepared.documentOps, selection: { nodeIds: prepared.snapshot.selectedNodeIds, connectionId: null }, viewport: prepared.snapshot.viewport }, { scope, session, signal, source: { kind: "agent" } });
         await session.flush();
         signal.throwIfAborted();
-        for (const operation of prepared.generations) void executeCommand(nodeGenerate, operation, { scope, session, signal, source: { kind: "agent" } }).catch((error) => console.error("[canvas] generation command", error));
+        for (const operation of prepared.generations) {
+            const release = liveCanvas(session.projectId) === session ? retainCanvas(session.projectId) : undefined;
+            void executeCommand(nodeGenerate, operation, { scope, session, signal, source: { kind: "agent" } })
+                .catch(error => console.error("[canvas] generation command", error)).finally(release);
+        }
         const current = session.getSnapshot();
         return { projectId: session.projectId, title, nodes: current.nodes, connections: current.connections, selectedNodeIds: current.selection.nodeIds, viewport: current.viewport };
     } finally { unsubscribe(); }

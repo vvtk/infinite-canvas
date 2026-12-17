@@ -81,6 +81,24 @@ test("正式会话能力直接复用快照，修改事件记录调用插件而�
     assert.equal(session.getSnapshot().nodes.length, 2);
 });
 
+test("后台持有的插件会话只写入原画布，释放后拒绝旧命令", async (t) => {
+    const { registerCanvas, retainCanvas } = await import("../src/lib/canvas/live-sessions");
+    const first = await fixture();
+    const leave = registerCanvas(first.session, () => {});
+    const finish = retainCanvas(first.session.projectId);
+    const ctx = await activate("export default {};");
+    const second = await fixture();
+    t.after(async () => { await deactivatePlugin("command-fixture"); setPluginCanvas(null); await second.session.close(); });
+    leave();
+    const input = { ops: [{ type: "add_node" as const, node: node("background") }] };
+    await ctx.commands.execute(canvasApply, input, { scope: first.scope });
+    assert.equal(first.session.getSnapshot().nodes.length, 2);
+    assert.equal(second.session.getSnapshot().nodes.length, 1);
+    finish();
+    await first.session.close();
+    await assert.rejects(ctx.commands.execute(canvasApply, input, { scope: first.scope }));
+});
+
 test("真实项目 ID 配任意信号不能授权会话写入，明确签发的画布范围可用", async (t) => {
     const { session, scope } = await fixture();
     t.after(async () => { await deactivatePlugin("command-fixture"); setPluginCanvas(null); await session.close(); });
