@@ -20,7 +20,7 @@ const key = "agent-engine-v2";
 export function setEngineOptions(patch: Partial<Settings>) {
     const settings = { ...useAgentEngine.getState().settings, ...patch };
     useAgentEngine.setState({ settings });
-    return storage.preferences.setItem(key, settings);
+    return (storage.workspacePreferences ?? storage.preferences).setItem(key, settings);
 }
 export function codexOptions({ status, settings }: State, channels = useConfigStore.getState().config.channels) {
     const cloud = status?.cloud;
@@ -29,7 +29,7 @@ export function codexOptions({ status, settings }: State, channels = useConfigSt
         models: group.models.filter(m => m.capability === "text").map(m => m.name),
     })));
     if (window.canvasDesktop) groups.unshift({ id: "cloud", label: "LLMRoam · 账号授权", ready: !!cloud?.ready, models: cloud?.models ?? [] });
-    const selected = settings.group ? groups.find(g => g.id === settings.group) : groups[0];
+    const selected = settings.group ? groups.find(g => g.id === settings.group) : window.canvasDesktop ? groups[0] : groups.find(g => g.ready && g.models.length) ?? groups[0];
     const model = settings.model || (selected?.id === "cloud" ? cloud?.model : selected?.models[0]);
     const groupId = selected?.id === "cloud" ? cloud?.groupId : selected?.id;
     const reason = storage.kind !== "server" ? "需要桌面端或 CLI 本地服务" : !status ? "正在读取安装状态" : !status.supported ? "当前平台暂不支持" : !status.installed ? "未安装"
@@ -63,9 +63,11 @@ export async function refreshEngine() {
 }
 export async function loadEngine() {
     if (storage.kind !== "server") return;
-    const settings = await storage.preferences.getItem<Settings>(key);
-    if (settings) useAgentEngine.setState({ settings });
-    await refreshEngine();
+    try {
+        const settings = await storage.workspacePreferences!.getItem<Settings>(key);
+        if (settings) useAgentEngine.setState({ settings });
+        await refreshEngine();
+    } catch { useAgentEngine.setState({ error: "未能读取工作区 Agent 设置" }); }
 }
 export async function installEngine() {
     const { settings, status } = useAgentEngine.getState();

@@ -25,6 +25,7 @@ function Choice({ label, value, options, change }: { label: string; value?: stri
 export function ConfigAgents() {
     const [tab, setTab] = useState("agent");
     const [testing, setTesting] = useState(false);
+    const [source, setSource] = useState<string>();
     const state = useAgentEngine();
     const { settings, status, progress, error } = state;
     const channels = useConfigStore(s => s.config.channels);
@@ -78,11 +79,12 @@ export function ConfigAgents() {
             <TabsContent value="codex" className="space-y-6 divide-y [&>section]:space-y-2 [&>section]:pb-5 [&_h3]:mb-3 [&_h3]:font-semibold">
                 {storage.kind !== "server" || !status ? <p role="status">{message}</p> : <>
                     <section><h3>Codex CLI</h3>
-                        <Row label="安装状态">{status.installed ? `已安装 · ${status.version}` : "未安装"}</Row>
+                        <Row label="安装状态">{status.installed ? "已安装" : "未安装"}</Row>
+                        <Row label="当前版本">{status.installed ? status.version : "—"}</Row>
                         <Row label="指定版本">{status.version} · {status.platform}</Row>
                         <Choice label="下载来源" value={settings.source} options={[["cdn", "项目 CDN"], ["official", "官方源"]]} change={value => change({ source: value as "cdn" | "official" })} />
                         <Row label="安装目录"><span className="min-w-0 flex-1 break-all text-right text-xs">{status.runtime}</span><Button size="xs" variant="ghost" disabled={!status.installed} onClick={() => void projectDirectories.open("runtime")}><FolderOpen />打开</Button></Row>
-                        <div className="flex justify-end"><Button size="sm" disabled={!!progress || !status.supported} onClick={installEngine}><Download />{progress || (status.installed ? "重新安装" : "下载安装")}</Button></div>
+                        <div className="flex justify-end"><Button size="sm" disabled={!!progress || !status.supported} onClick={() => { setSource(settings.source); void installEngine(); }}><Download />{progress ? `${source === "official" ? "官方源" : "项目 CDN"} · ${progress}` : (status.installed ? "重新安装" : "下载安装")}</Button></div>
                         {error && <p role="alert" className="break-all text-destructive">{error}</p>}
                     </section>
                     <section><h3>模型配置</h3>
