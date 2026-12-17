@@ -46,7 +46,7 @@ export async function runCodex(run: Run) {
 openai_base_url = ${JSON.stringify(url.href)}
 approval_policy = "on-request"
 default_permissions = "canvas"
-[permissions.canvas.filesystem]
+${process.platform === "win32" ? 'features.prefer_mxc = true\nwindows.sandbox = "unelevated"\n' : ""}[permissions.canvas.filesystem]
 ":root" = "read"
 ":workspace_roots" = "write"
 [permissions.canvas.network]
