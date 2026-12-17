@@ -173,14 +173,14 @@ type AgentEngineDefinition = {
     runtime: AgentRuntime;
     config?: string;
     capabilities: { approvals: boolean; nativeSession: boolean };
-    availability?(state: { ready: boolean; message: string; installed?: boolean }): { ready: boolean; message: string; action: string };
+    availability?(state: { unavailable: string; installed?: boolean }): { message: string; action: string };
 };
 export const engines: Record<AgentEngineId, AgentEngineDefinition> = {
     system: { name: "系统 Agent", description: "使用系统内置 Agent 和现有模型渠道", runtime: system, capabilities: { approvals: false, nativeSession: false } },
     codex: {
         name: "Codex", description: "使用独立的 Codex CLI 执行对话、画布和专业插件任务", config: "codex", runtime: codex,
         capabilities: { approvals: true, nativeSession: true },
-        availability: ({ ready, message, installed }) => ({ ready, message, action: installed === false ? "下载安装" : "配置 Codex" }),
+        availability: ({ unavailable, installed }) => ({ message: unavailable, action: installed === false ? "下载安装" : "配置 Codex" }),
     },
 };
 export function nativeModelLabel(binding: AgentSessionBinding) {

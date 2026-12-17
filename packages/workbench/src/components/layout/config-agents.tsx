@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Check, ChevronRight, Download, FolderOpen } from "lucide-react";
 import { toast } from "sonner";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@infinite-canvas/plugin-sdk/ui/collapsible";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@infinite-canvas/plugin-sdk/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@infinite-canvas/plugin-sdk/ui/select";
@@ -11,14 +12,16 @@ import { streamAgent } from "@workbench/services/agent/local";
 import { projectDirectories } from "@workbench/services/agent/directories";
 import { codexOptions, installEngine, refreshEngine, setEngineOptions, useAgentEngine, useInstallProgress } from "@workbench/stores/use-agent-engine";
 import { useConfigStore } from "@workbench/stores/use-config-store";
+import { useUserStore } from "@workbench/features/llmroam/session";
+import { isSuperAdminRole } from "../../../../../shared/roles";
 import { ConfigExternalAgent } from "./config-external-agent";
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
     return <div className="flex min-h-9 flex-wrap items-center justify-between gap-2"><span className="text-muted-foreground">{label}</span>{children}</div>;
 }
-function Choice({ label, value, options, change }: { label: string; value?: string; options: string[][]; change(value: string): void }) {
+function Choice({ label, value, options, change, placeholder }: { label: string; placeholder?: string; value?: string; options: string[][]; change(value: string): void }) {
     return <Row label={label}><Select value={value ?? ""} onValueChange={change} disabled={!options.length}>
-        <SelectTrigger className="max-w-full sm:max-w-80" aria-label={label}><SelectValue placeholder="暂无可用选项" /></SelectTrigger>
+        <SelectTrigger className="max-w-full sm:max-w-80" aria-label={label}><SelectValue placeholder={placeholder || "暂无可用选项"} /></SelectTrigger>
         <SelectContent>{options.map(([id, title]) => <SelectItem key={id} value={id}>{title}</SelectItem>)}</SelectContent>
     </Select></Row>;
 }
@@ -34,11 +37,21 @@ export function ConfigAgents() {
     const state = useAgentEngine();
     const { settings, status, error } = state;
     const channels = useConfigStore(s => s.config.channels);
-    const { groups, selected, binding, reason } = codexOptions(state, channels);
-    const ready = !reason && state.ready === JSON.stringify(binding);
-    const message = error || reason || (ready ? "已就绪" : "正在初始化…");
+    const user = useUserStore(s => s.user);
+    const { groups, selected, binding, unavailable, loginIssue, modelIssue } = codexOptions(state, channels);
+    const login = state.login?.groupId === binding.groupId ? state.login.success : undefined;
+    const ready = !unavailable && !loginIssue && !modelIssue && login === true;
+    const loginStatus = unavailable || loginIssue || (login === true ? "登录成功" : login === false ? "登录失败" : error ? "状态未知" : "登录中…");
     useEffect(() => { void refreshEngine(); }, []);
-    const change = (patch: Parameters<typeof setEngineOptions>[0]) => void setEngineOptions(patch).then(refreshEngine).catch(e => toast.error(e.message));
+    const change = (patch: Parameters<typeof setEngineOptions>[0]) => {
+        void setEngineOptions(patch).then(() => {
+            if (patch.group || "model" in patch) return refreshEngine();
+        }).catch(e => toast.error(e.message));
+    };
+    const channelChoice = <Choice label="渠道" value={selected?.id} options={groups.map(g => [g.id, g.label])} change={group => change({ group, model: undefined })} />;
+    const models = (selected?.models ?? []).map(model => [model, model]);
+    const cloudDefault = selected?.id === "cloud" && status?.cloud?.model;
+    if (cloudDefault && selected?.models.includes(cloudDefault)) models.unshift(["@default", `跟随云端默认模型 ${cloudDefault}`]);
     const test = async () => {
         setTesting(true);
         try {
@@ -67,13 +80,13 @@ export function ConfigAgents() {
                 {(Object.keys(engines) as AgentEngineId[]).map(id => {
                     const engine = engines[id];
                     const active = settings.engine === id;
-                    const availability = engine.availability?.({ ready, message, installed: status?.installed });
+                    const availability = engine.availability?.({ unavailable, installed: status?.installed });
                     return <div key={id} className={`flex flex-wrap items-center gap-2 rounded-xl border p-4 ${active ? "border-foreground/40 bg-muted/30" : ""}`}>
-                        <button type="button" aria-pressed={active} disabled={availability && !availability.ready} onClick={() => change({ engine: id, pending: false })} className="flex flex-1 items-start gap-3 rounded text-left outline-offset-4 enabled:cursor-pointer">
+                        <button type="button" aria-pressed={active} disabled={!!availability?.message} onClick={() => change({ engine: id, pending: false })} className="flex flex-1 items-start gap-3 rounded text-left outline-offset-4 enabled:cursor-pointer">
                             <span className={`mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border ${active ? "bg-primary text-primary-foreground" : "border-muted-foreground"}`}>{active && <Check className="size-3" />}</span>
                             <span><strong>{engine.name}</strong>{active && <span className="ml-3 text-xs text-muted-foreground">当前使用</span>}
                                 <span className="mt-1 block text-xs text-muted-foreground">{engine.description}</span>
-                                {availability && <span role="status" className="mt-2 block text-xs">{availability.message}</span>}
+                                {availability?.message && <span role="status" className="mt-2 block text-xs">{availability.message}</span>}
                             </span>
                         </button>
                         {engine.config && <Button size="sm" variant="ghost" onClick={() => setTab(engine.config!)}>{availability?.action ?? engine.name}<ChevronRight /></Button>}
@@ -82,7 +95,7 @@ export function ConfigAgents() {
                 <p className="text-xs text-muted-foreground">切换仅影响新对话，已有对话继续使用原引擎。</p>
             </TabsContent>
             <TabsContent value="codex" className="space-y-6 divide-y [&>section]:space-y-2 [&>section]:pb-5 [&_h3]:mb-3 [&_h3]:font-semibold">
-                {storage.kind !== "server" || !status ? <p role="status">{message}</p> : <>
+                {storage.kind !== "server" || !status ? <p role="status">{error || unavailable}</p> : <>
                     <section><h3>Codex CLI</h3>
                         <Row label="安装状态">{status.installed ? "已安装" : "未安装"}</Row>
                         <Row label="当前版本">{status.installed ? status.version : "—"}</Row>
@@ -93,12 +106,20 @@ export function ConfigAgents() {
                         {error && <p role="alert" className="break-all text-destructive">{error}</p>}
                     </section>
                     <section><h3>模型配置</h3>
-                        <Choice label="渠道" value={selected?.id} options={groups.map(g => [g.id, g.label])} change={group => change({ group, model: undefined })} />
-                        <Row label="API 地址">{selected?.id === "cloud" ? "自动配置" : "跟随私人渠道"}</Row>
-                        <Row label="API Key">{selected?.ready ? "已配置" : "未配置"}</Row>
-                        <Choice label="模型" value={settings.model || (selected?.id === "cloud" ? "@default" : binding.model)} options={[...(selected?.id === "cloud" ? [["@default", `跟随云端默认模型 ${status.cloud?.model ?? ""}`]] : []), ...(selected?.models ?? []).map(m => [m, m])]} change={model => change({ model: model === "@default" ? undefined : model })} />
+                        {isSuperAdminRole(user?.role) ? <Collapsible key={user?.id}>
+                            <CollapsibleTrigger asChild>
+                                <Button variant="ghost" size="sm" className="group"><ChevronRight className="group-aria-expanded:rotate-90" />查看渠道配置</Button>
+                            </CollapsibleTrigger>
+                            <CollapsibleContent className="space-y-2 pt-2">
+                                {channelChoice}
+                                <Row label="API 地址">{selected?.id === "cloud" ? "自动配置" : "跟随私人渠道"}</Row>
+                                <Row label="API Key">{selected?.ready ? "已配置" : "未配置"}</Row>
+                            </CollapsibleContent>
+                        </Collapsible> : !window.canvasDesktop && (groups.length > 1 || !selected && groups.length > 0) && channelChoice}
+                        <Choice label="模型" placeholder={modelIssue} value={modelIssue ? "" : settings.model || (selected?.id === "cloud" ? "@default" : binding.model)}
+                            options={models}
+                            change={model => change({ model: model === "@default" ? undefined : model })} />
                         <Choice label="思考强度" value={settings.effort} options={[["auto", "自动"], ["low", "低"], ["medium", "中"], ["high", "高"], ["xhigh", "超高"]]} change={effort => change({ effort })} />
-                        <p className="text-xs text-muted-foreground">私人渠道需支持 Responses、流式输出和工具调用。</p>
                         <Row label="测试会发送真实请求并产生模型用量"><Button size="sm" variant="outline" disabled={!ready || testing} onClick={test}>{testing ? "测试中…" : "测试连接"}</Button></Row>
                     </section>
                     <section><h3>工作目录</h3>{(["fallback", "parent"] as const).map(key => <div className="pb-2" key={key}>
@@ -108,7 +129,7 @@ export function ConfigAgents() {
                         </div></Row><p className="break-all text-xs">{status[key]}</p></div>)}
                         <p className="text-xs text-muted-foreground">修改存放位置仅影响之后自动创建的项目。</p>
                     </section>
-                    <section><h3>运行信息</h3><Row label="认证状态">{message}</Row><Row label="运行状态">{testing || status.running ? "运行中" : "待命"}</Row><Button variant="outline" size="sm" onClick={refreshEngine}>刷新状态</Button></section>
+                    <section><h3>运行信息</h3><Row label="登录状态"><span role="status">{loginStatus}</span></Row><Row label="运行状态">{testing || status.running ? "运行中" : "待命"}</Row><Button variant="outline" size="sm" onClick={refreshEngine}>刷新状态</Button></section>
                 </>}
             </TabsContent>
             <TabsContent value="mcp"><ConfigExternalAgent /></TabsContent>

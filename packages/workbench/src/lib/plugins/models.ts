@@ -137,7 +137,7 @@ export const workspaceModelMethods: ModelsCapability = {
     async getAgentSession({ nodeId, threadId }, context) {
         const session = threadId && pluginSession(context, nodeId, threadId);
         const saved = session && await session.bindings.getItem<AgentSessionBinding>(session.key);
-        const binding = saved ? agentBindingSchema.parse(saved) : bindingFor(threadId ? {} : undefined);
+        const binding = saved ? bindingFor({ binding: agentBindingSchema.parse(saved) }) : bindingFor(threadId ? {} : undefined);
         if (binding.engineId === "system") return { model: saved ? binding.textModel : undefined };
         const nativeLabel = nativeModelLabel(binding);
         if (!binding.nativeThreadId || !session) return { nativeLabel };
@@ -175,7 +175,7 @@ export const workspaceModelMethods: ModelsCapability = {
         const chat = useAgentChatStore.getState();
         const parent = conversation?.delegated && canvas && chat.run?.projectId === canvas
             ? chat.threads.find(thread => thread.id === chat.run?.threadId && thread.projectId === canvas) : undefined;
-        const initial = saved ? agentBindingSchema.parse(saved) : input.history?.length || input.context?.summary ? bindingFor({}, selectedModel) : bindingFor(parent, selectedModel);
+        const initial = saved ? bindingFor({ binding: agentBindingSchema.parse(saved) }) : input.history?.length || input.context?.summary ? bindingFor({}, selectedModel) : bindingFor(parent, selectedModel);
         const model = sessionModel(initial, selectedModel);
         const config = generationDefaults(base, model, "text");
         const binding = !saved && initial.engineId === "codex" ? { ...initial, nativeThreadId: undefined, directoryId: undefined } : initial;

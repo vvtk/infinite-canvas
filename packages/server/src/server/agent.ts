@@ -25,14 +25,14 @@ const inside = (base: string, child: string) => {
 };
 export function mountAgents(app: Express, storage: FsStorage) {
     const replies = new Map<string,(result: unknown) => void>();
-    const running = new Set<AbortController>();
+    const running = new Map<AbortController, z.infer<typeof body>["mode"]>();
     const activeProjects = new Map<AbortController,string>();
     const accountSignals = new WeakSet<AbortSignal>();
     const folders = storage.folders;
     app.get("/api/agent/status", async (_,res) => {
         const account = desktopChannels.get(storage);
         res.json({ installed: Boolean(bundle.sha256) && await installed(), supported: Boolean(bundle.sha256), version, platform, runtime,
-            fallback: folders.local.fallback, parent: folders.local.parent, running: running.size,
+            fallback: folders.local.fallback, parent: folders.local.parent, running: [...running.values()].filter(mode => mode !== "check").length,
             cloud: account && { groupId: `${accountChannelPrefix}${account.userId}:models`, models: account.codexModels, model: account.defaultCodexModel, ready: !!account.apiKey } });
     });
     app.post("/api/agent/folder", async (req,res) => {
@@ -99,9 +99,14 @@ export function mountAgents(app: Express, storage: FsStorage) {
                 const { binding, member } = input;
                 if (!["check", "test"].includes(input.mode) && !input.sessionId) throw Error("缺少应用会话标识");
                 if (binding.engineId !== "codex" || !await installed()) throw Error("请先安装指定版本的 Codex");
-                running.add(controller);
+                running.set(controller, input.mode);
                 const {channel,group,signal:account} = await findChannelGroup(storage,binding.groupId);
-                if (!group.apiKey || !group.models.some(m => m.name === binding.model && m.capability === "text") || account && !desktopChannels.get(storage)?.codexModels?.includes(binding.model)) throw Error("原渠道或模型不可用，请检查 Codex 配置");
+                if (!group.apiKey) throw Error("原账号或渠道未授权，请检查 Codex 配置");
+                // check 只登录，不创建线程或调用模型。
+                if (input.mode !== "check" && (!group.models.some(m => m.name === binding.model && m.capability === "text")
+                    || account && !desktopChannels.get(storage)?.codexModels?.includes(binding.model))) {
+                    throw Error("原渠道或模型不可用，请检查 Codex 配置");
+                }
                 secret = group.apiKey;
                 if (account && !accountSignals.has(account)) {
                     accountSignals.add(account);
@@ -136,5 +141,5 @@ export function mountAgents(app: Express, storage: FsStorage) {
             controller.abort();
         }
     });
-    return () => { for (const run of running) run.abort(); };
+    return () => { for (const run of running.keys()) run.abort(); };
 }
