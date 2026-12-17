@@ -51,6 +51,12 @@ export function codexOptions({ status, settings }: State, channels = useConfigSt
     const binding: CodexBinding = { engineId: "codex", groupId: groupId ?? "", model: modelIssue ? "" : model, effort: settings.effort };
     return { groups, selected, unavailable, loginIssue, modelIssue, binding };
 }
+export function nativeModelsFor(state: State, binding: AgentSessionBinding) {
+    if (binding.engineId !== "codex") return [];
+    return codexOptions(state).groups.find(group =>
+        (group.id === "cloud" ? state.status?.cloud?.groupId : group.id) === binding.groupId
+    )?.models ?? [];
+}
 export function bindingFor(thread?: { binding?: AgentSessionBinding } | null, model?: string): AgentSessionBinding {
     const state = useAgentEngine.getState();
     const saved = thread?.binding;

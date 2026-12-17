@@ -1,7 +1,7 @@
 import { nativeModelLabel } from "@workbench/services/agent/runtime";
 import { useMissingSession, transcript } from "@workbench/components/agent/use-native-session";
 import { AgentApprovals } from "@workbench/components/agent/agent-approvals";
-import { bindingFor, codexOptions, sessionModel, useAgentEngine } from "@workbench/stores/use-agent-engine";
+import { bindingFor, nativeModelsFor, sessionModel, useAgentEngine } from "@workbench/stores/use-agent-engine";
 import { createKey, isAgentVisible, useVisibleAgent, startAgentRun, agentRun } from "@workbench/stores/use-agent-runs";
 import { assignProject, ownerOf, useCreativeProjects, useProjectRuns } from "@workbench/stores/use-creative-project-store";
 import { generationDefaults, useSystemChannelStore } from "@workbench/features/llmroam/system-channel";
@@ -119,9 +119,7 @@ export default function CreatePage() {
     useVisibleAgent(type === "agent" ? createKey(activeSessionId) : undefined);
     const engineState = useAgentEngine();
     const engineBinding = bindingFor(agentThread);
-    const nativeModels = engineBinding.engineId === "codex"
-        ? codexOptions(engineState).groups.find(group => (group.id === "cloud" ? engineState.status?.cloud?.groupId : group.id) === engineBinding.groupId)?.models ?? []
-        : [];
+    const nativeModels = nativeModelsFor(engineState, engineBinding);
     const nativeModel = engineBinding.engineId === "codex" ? (agentThread ? engineBinding.model : draftModels[activeSessionId] || engineBinding.model) : undefined;
     const missingSession = useMissingSession(activeSessionId, engineBinding);
     const engineLabel = nativeModelLabel(engineBinding);
@@ -156,8 +154,10 @@ export default function CreatePage() {
         if (!pending) return;
         if (pending.creativeProjectId && pending.creativeProjectId !== draftProject) return;
         if (pending.type) setType(pending.type);
+        const model = pending.nativeModel;
+        if (model) setDraftModels(current => ({ ...current, [activeSessionId]: model }));
         setReferences(pending.references);
-        // 首页带入的参考图只消费一次。
+        // 首页带入的草稿只消费一次。
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
