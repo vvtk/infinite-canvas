@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { executable, root, runtime } from "./install.js";
@@ -30,8 +30,9 @@ function sessionFile(workspace: string, threadId: string) {
 }
 export async function ownsThread(workspace: string, binding: CodexBinding, sessionId: string) {
     if (!binding.nativeThreadId) return false;
-    const record = await readDiskJson<{ sessionId: string; groupId: string; model: string }>(sessionFile(workspace, binding.nativeThreadId));
-    return record?.sessionId === sessionId && record.groupId === binding.groupId && record.model === binding.model;
+    const record = await readDiskJson<{ sessionId: string; groupId: string; model: string; path?: string }>(sessionFile(workspace, binding.nativeThreadId));
+    if (!record || record.sessionId !== sessionId || record.groupId !== binding.groupId || record.model !== binding.model) return false;
+    return !record.path || await stat(record.path).then(file => file.isFile(), () => false);
 }
 export async function runCodex(run: Run) {
     const { binding, signal, cwd, mode, emit, ask } = run;
@@ -103,16 +104,26 @@ enabled = false
             }
             if (["item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/permissions/requestApproval"].includes(method)) {
                 const permissions = method.includes("permissions");
-                const approved = mode === "run" && await ask({ type: "approval", title: permissions ? "申请额外权限" : p.command ? "执行命令" : "修改文件", detail: JSON.stringify({ command: p.command, reason: p.reason, target: p.grantRoot, permissions: p.permissions, network: p.networkApprovalContext }, null, 2), directory: cwd });
+                const approved = mode === "run" && await ask({ type: "approval", title: permissions ? "申请额外权限" : p.networkApprovalContext ? "访问网络" : p.command ? "执行命令" : "修改文件",
+                    detail: JSON.stringify({ command: p.command, reason: p.reason, target: p.grantRoot, permissions: p.permissions ?? p.additionalPermissions, network: p.networkApprovalContext }, null, 2), directory: p.cwd ?? cwd });
                 signal.throwIfAborted();
                 send({ id, result: permissions ? { permissions: approved ? p.permissions : {}, scope: "turn" } : { decision: approved ? "accept" : "decline" } });
                 return;
             }
             send({ id, error: { code: -32601, message: "此客户端不支持该操作" } });
         } else if (method === "turn/started") turnId = p.turn.id;
-        else if (method === "item/agentMessage/delta") emit({ type: "text-delta", text: p.delta });
+        else if ((method === "item/started" || method === "item/completed") && ["commandExecution", "fileChange"].includes(p.item.type)) {
+            const item = p.item;
+            const command = item.type === "commandExecution";
+            const call = { toolName: command ? "codex_command" : "codex_files", toolCallId: item.id };
+            if (method === "item/started") {
+                emit({ type: "tool-call", ...call, input: command ? { command: item.command } : { files: item.changes.map((change: { path: string }) => path.basename(change.path)) } });
+            } else {
+                emit({ type: "tool-result", ...call, output: { ok: item.status === "completed", status: item.status, exitCode: item.exitCode } });
+            }
+        } else if (method === "item/agentMessage/delta") emit({ type: "text-delta", text: p.delta });
         else if (method === "item/reasoning/summaryTextDelta") emit({ type: "reasoning-delta", text: p.delta });
-        else if (method === "thread/tokenUsage/updated") emit({ type: "usage", usage: p.tokenUsage.last });
+        else if (method === "thread/tokenUsage/updated" && turnId && p.turnId === turnId) emit({ type: "usage", usage: p.tokenUsage.last, total: p.tokenUsage.total.totalTokens });
         else if (method === "error" && !p.willRetry) fail(Error(p.error.message));
         else if (method === "turn/completed" && (!turnId || turnId === p.turn.id)) {
             finish(p.turn.status === "completed" ? undefined : Error(p.turn.error?.message || "Codex 执行中断"));
@@ -137,7 +148,7 @@ enabled = false
         threadId = response.thread.id;
         if (response.model !== binding.model) throw Error("Codex 未使用指定模型");
         if (!binding.nativeThreadId && mode === "run") {
-            await writeDiskJson(sessionFile(run.workspace, threadId), { sessionId: run.sessionId, groupId: binding.groupId, model: binding.model });
+            await writeDiskJson(sessionFile(run.workspace, threadId), { sessionId: run.sessionId, groupId: binding.groupId, model: binding.model, path: response.thread.path });
         }
         signal.throwIfAborted();
         const directoryId = digest(cwd);

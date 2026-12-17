@@ -34,6 +34,8 @@ const toolLabels: Record<string, string> = {
     canvas_create_text_nodes: "创建文本", canvas_create_generation_flow: "创建生成流程",
     generation_get_status: "查看生成进度", prompts_search: "搜索提示词", assets_list: "查看资产", assets_add: "添加资产",
     web_search: "联网搜索",
+    codex_command: "执行命令",
+    codex_files: "修改工作文件",
     canvas_list_references: "查看参考图", canvas_insert_media: "插入素材", canvas_view_image: "查看图片",
 };
 

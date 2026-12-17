@@ -110,7 +110,8 @@ const codex: AgentRuntime = {
         const { signal, onAgentEvent: emit, compactContext, tools = {} } = scenario;
         const started = performance.now();
         let text = "";
-        let usage = { inputTokens: undefined, outputTokens: undefined, cachedInputTokens: undefined, reasoningOutputTokens: undefined };
+        const usage: Partial<Record<"inputTokens" | "outputTokens" | "cachedInputTokens" | "reasoningOutputTokens", number>> = {};
+        let total: number | undefined;
         const controller = new AbortController();
         const active = AbortSignal.any([signal, controller.signal]);
         const instructions = scenario.messages.filter(m => m.role === "system").map(m => m.content).join("\n");
@@ -130,7 +131,12 @@ const codex: AgentRuntime = {
                     scenario.onDelta?.(event.text);
                     emit?.(event);
                 } else if (event.type === "reasoning-delta") scenario.onReasoningDelta?.(event.text);
-                else if (event.type === "usage") usage = event.usage;
+                else if (event.type === "usage" && event.total !== total) {
+                    total = event.total;
+                    for (const key of ["inputTokens", "outputTokens", "cachedInputTokens", "reasoningOutputTokens"] as const) {
+                        if (typeof event.usage[key] === "number") usage[key] = (usage[key] ?? 0) + event.usage[key];
+                    }
+                } else if (event.type === "tool-call" || event.type === "tool-result") emit?.(event);
                 else if (event.type === "tool" || event.type === "approval") {
                     // 保持读取连接，账号撤销或进程退出时立即取消待审批和运行中的工具。
                     const response = event.type === "approval" ? requestApproval(session, event, active)

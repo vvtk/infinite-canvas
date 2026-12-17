@@ -26,6 +26,8 @@ const toolLabels: Record<string, string> = {
     view_session_image: "查看图片",
     search_prompts: "搜索提示词",
     web_search: "联网搜索",
+    codex_command: "执行命令",
+    codex_files: "修改工作文件",
     add_asset: "写入资产",
     update_plan: "任务规划",
 };
