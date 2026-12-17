@@ -7,7 +7,13 @@ export async function localRequest(action: string, body?: unknown, signal?: Abor
         method: body === undefined ? "GET" : "POST", signal,
         headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     });
-    if (!response.ok) throw new LocalAgentError((await response.json().catch(() => null))?.message || "本地服务请求失败，请检查连接");
+    if (!response.ok) {
+        const data = await response.json().catch(() => null);
+        if (action === "show-credential" && response.status === 404 && !data?.message) {
+            throw new LocalAgentError("当前本地服务不支持查看渠道信息，请退出并重新启动桌面客户端");
+        }
+        throw new LocalAgentError(data?.message || "本地服务请求失败，请检查连接");
+    }
     return response;
 }
 
