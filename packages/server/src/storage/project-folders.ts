@@ -3,7 +3,10 @@ import { mkdir, rmdir, realpath, rename, copyFile, lstat, stat } from "node:fs/p
 import { createReadStream } from "node:fs";
 import path from "node:path";
 import { creativeProjectSchema, type CreativeProject } from "@infinite-canvas/shared/creative-project";
-import { assetLibrarySchema, applyAssetEdits } from "@infinite-canvas/shared/sync-records";
+import { archiveResources } from "@infinite-canvas/shared/work-archive";
+import { archiveThreadSchema, chatImageKeys } from "@infinite-canvas/shared/chat";
+import { canvasDocumentSchema } from "@infinite-canvas/shared/canvas/schema/canvas";
+import { assetLibrarySchema, applyAssetEdits, assetResources, generationResources, portableGenerationRecord } from "@infinite-canvas/shared/sync-records";
 import { collectStringValues } from "@infinite-canvas/shared/resource-references";
 import type { StorageRecord } from "@infinite-canvas/shared/storage-data";
 import { readDiskJson, writeDiskJson } from "./records.js";
@@ -18,6 +21,33 @@ type Entry = [string, string];
 type Index = { id: string; entries: Entry[]; files: [string,string,string,string][] };
 type Local = { folders: Record<string,string>; fallback: string; parent: string };
 const indexFile = (folder: string) => path.join(directory(folder), "indexes", "contents.json");
+function verifyReferences(index: Index, rows: StorageRecord[], library: unknown) {
+    const { state } = assetLibrarySchema.parse(library);
+    const files = new Set(index.files.map(([c,k]) => keyOf(c,k)));
+    const required = state.assets.flatMap(assetResources).map(ref => keyOf(ref.collection,ref.key));
+    for (const [at,[c,k]] of index.entries.entries()) {
+        const { key, value } = rows[at];
+        if (key !== k || !value) throw Error("项目记录校验失败");
+        if (c === "projects") {
+            const document = canvasDocumentSchema.parse(value);
+            if (document.id !== k) throw Error("画布编号不匹配");
+            for (const ref of archiveResources({ kind: "canvas", document, threads: [] }).values()) {
+                required.push(keyOf(ref.collection === "plugin-files" ? `plugin-files:${ref.owner}` : ref.collection, ref.key));
+            }
+        } else if (c === "chats") {
+            const thread = archiveThreadSchema.parse(value);
+            if (thread.id !== k) throw Error("聊天编号不匹配");
+            for (const image of chatImageKeys(thread)) required.push(keyOf("images",image));
+        } else if (["imageRecords", "videoRecords", "audioRecords"].includes(c)) {
+            const kind = c === "imageRecords" ? "image" : c === "audioRecords" ? "audio" : "video";
+            for (const ref of generationResources(kind,portableGenerationRecord(kind,value))) required.push(keyOf(ref.collection,ref.key));
+        } else if (c === "agentRecords") {
+            const items = (value as { items?: { references?: {storageKey?: string}[] }[] }).items;
+            for (const item of items ?? []) for (const ref of item.references ?? []) if (ref.storageKey) required.push(keyOf("images",ref.storageKey));
+        }
+    }
+    if (required.some(key => !files.has(key))) throw Error("项目缺少引用素材，请恢复原件后重试");
+}
 async function checksum(filename: string) {
     const digest = createHash("sha256");
     for await (const chunk of createReadStream(filename)) digest.update(chunk);
@@ -194,6 +224,7 @@ export class ProjectFolders {
         }
         if (!/^[\w-]+$/.test(id) || Object.hasOwn(Object.prototype,id)) throw Error("项目编号无效");
         const previous = this.local.folders[id];
+        if (previous && selected && !this.indexes.has(id)) throw Error("请先重新定位原项目目录");
         if (previous && !selected) {
             if (!this.indexes.has(id) || (await readDiskJson<Index>(indexFile(previous)))?.id !== id) throw Error("项目目录已移动，请重新定位");
             return previous;
@@ -206,16 +237,19 @@ export class ProjectFolders {
             const target = path.join(this.local.parent,name);
             folder = await mkdir(target).then(() => target, async error => {
                 if (error.code !== "EEXIST") throw error;
-                const unique = `${target}-${id}`;
+                const unique = `${target}-${randomUUID()}`;
                 await mkdir(unique);
                 return unique;
             });
         }
+        folder = await realpath(folder);
         if (await lstat(directory(folder)).catch(() => null)) throw Error("目录已包含项目，请使用打开项目文件夹");
         const temp = path.join(folder,`.canvas-${randomUUID()}`);
         const index: Index = { id, entries: [], files: [] };
         await this.snapshot(id,temp,index);
-        for (const [c,k] of index.entries) if ((await readDiskJson<StorageRecord>(file(temp,c,k)))?.key !== k) throw Error("项目记录校验失败");
+        const copied = await Promise.all(index.entries.map(([c,k]) => readDiskJson<StorageRecord>(file(temp,c,k))));
+        if (copied.some(row => !row) || !copied.some(row => row?.key === id && creativeProjectSchema.safeParse(row.value).success)) throw Error("项目记录校验失败");
+        verifyReferences(index,copied as StorageRecord[],await readDiskJson(path.join(directory(temp),"assets/library.json")));
         await rename(directory(temp),directory(folder));
         await rmdir(temp);
         await this.configure({ folders: { ...this.local.folders, [id]: folder } });
@@ -229,6 +263,7 @@ export class ProjectFolders {
         if (!index || !/^[\w-]+$/.test(index.id) || Object.hasOwn(Object.prototype,index.id) || expected && index.id !== expected) throw Error("项目编号不匹配");
         const id = index.id;
         if (this.local.folders[id] === folder && this.indexes.has(id)) return id;
+        if (expected && !this.local.folders[id]) throw Error("此项目尚未绑定本地目录");
         if (!expected && (this.local.folders[id] || (await this.storage.read("creativeProjects",id))?.value)) throw Error("项目已注册，请从项目菜单重新定位");
         const rows = new Map<string,StorageRecord>();
         for (const [c,k] of index.entries) {
@@ -245,6 +280,7 @@ export class ProjectFolders {
         const libraryFile = path.join(directory(folder),"assets/library.json");
         await validFile(folder,libraryFile);
         const {state} = assetLibrarySchema.parse(await readDiskJson(libraryFile));
+        verifyReferences(index,[...rows.values()],{state});
         const local = assetLibrarySchema.parse((await this.storage.read("library","state"))?.value ?? {state:{assets:[]}});
         const merged = applyAssetEdits(local, { put: state.assets.filter(asset => !local.state.assets.some(a => a.id === asset.id)), remove: [], folders: { put: (state.folders ?? []).filter(folder => !local.state.folders?.some(f => f.id === folder.id)), remove: [] } });
         for (const [c,k,mime,sha] of index.files) {
