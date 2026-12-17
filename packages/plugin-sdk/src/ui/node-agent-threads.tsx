@@ -64,7 +64,7 @@ export function useNodeAgentThreads<Turn extends { id: string; parts?: unknown[]
         const before = current.current;
         show(next);
         setSaving(true);
-        const write = (writes.current ?? Promise.resolve(true)).then(async () => {
+        const write: Promise<boolean> = (writes.current ?? Promise.resolve(true)).then(async () => {
             if (signal.aborted) return false;
             try {
                 await ctx.storage.set(key, next);

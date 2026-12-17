@@ -71,7 +71,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         ];
     });
 
-    function updatedContext(result: RunTextAgentResult, sentTurns: Turn[], runModel = selectedModel, previous = storedContext): ThreadContext {
+    function updatedContext(result: RunTextAgentResult, sentTurns: Turn[], runModel: string, previous?: ThreadContext): ThreadContext {
         const compressed = result.compaction;
         const lastCovered = compressed && sentTurns[sentTurns.length - compressed.keptTurns - 1];
         return {
@@ -94,7 +94,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             const result = await ctx.models.runTextAgent({ prompt: "", tools: {}, model: selectedModel, history: contextMessages(), context: { summary: storedContext?.summary }, compactContext: true, signal: active });
             active.throwIfAborted();
             if (!result.compaction) throw new Error("CAD 对话上下文压缩失败，请重试。");
-            saved = await history.saveContext(updatedContext(result, contextTurns));
+            saved = await history.saveContext(updatedContext(result, contextTurns, selectedModel, storedContext));
             if (saved && !signal.aborted) setCompactNotice("已总结较早内容，保留最近两轮原文。完整聊天记录仍可查看。");
         } catch (error) {
             if (!signal.aborted) setCompactNotice(active.aborted ? "已停止压缩上下文。" : errorText(error));
