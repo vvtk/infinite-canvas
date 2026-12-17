@@ -6,7 +6,7 @@
   "type": "module",
   "main": "main.mjs",
   "scripts": {
-    "dev": "electron .",
+    "dev": "node dev.mjs",
     "build": "pnpm --filter @basketikun/infinite-canvas build && node build.mjs"
   },
   "devDependencies": {
@@ -17,6 +17,8 @@
     "electron": "45.2.1",
     "electron-builder": "^26.18.0",
     "pnpm": "12.6.0",
-    "semver": "^7.8.5"
+    "semver": "^7.8.5",
+    "vite": "7.3.7",
+    "vite-plugin-electron": "1.2.0"
   }
 }

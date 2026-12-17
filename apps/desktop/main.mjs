@@ -11,6 +11,7 @@ import { parseArgs } from "node:util";
 let host;
 let window;
 let stopping = false;
+let restarting = false;
 let startupError;
 let pendingInstall;
 
@@ -94,7 +95,10 @@ async function openWorkbench(origin) {
             buttons: ["返回工作台", "放弃修改并离开"], defaultId: 0, cancelId: 0,
         });
         if (choice === 1) event.preventDefault();
-        else pendingInstall = undefined;
+        else {
+            restarting = false;
+            pendingInstall = undefined;
+        }
     });
     window.once("ready-to-show", () => window.show());
     const installOnExit = connectUpdates(window, local, tray, install => {
@@ -127,7 +131,12 @@ void app.whenReady().then(() => {
     });
     host.on("message", (message) => {
         if (stopping || !message) return;
-        if (message.type === "failed") {
+        if (!app.isPackaged && message.type === "restart-desktop" && window && process.connected) {
+            if (!restarting) {
+                restarting = true;
+                window.close();
+            }
+        } else if (message.type === "failed") {
             startupError = {
                 WORKSPACE_LOCKED: "这个工作区已被占用。请先退出正在使用它的 CLI 或桌面版，再重新打开。",
                 EADDRINUSE: "启动端口已被占用。请先退出正在运行的工作台，或用 --port 选择其他端口。",
@@ -142,7 +151,9 @@ void app.whenReady().then(() => {
     const hostExited = () => {
         host = undefined;
         if (!stopping) dialog.showErrorBox("本地工作台已停止", startupError ?? "请检查工作区是否可用，然后重新启动。");
-        if (stopping || !window) app.quit();
+        if (stopping && restarting && !pendingInstall && process.connected) {
+            process.send("restart-desktop");
+        } else if (stopping || !window) app.quit();
     };
     host.once("exit", hostExited);
     host.on("error", () => {

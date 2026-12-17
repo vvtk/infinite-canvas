@@ -7,7 +7,9 @@ pnpm install --frozen-lockfile
 pnpm dev:desktop
 ```
 
-桌面版通过 Electron 窗口打开 CLI 工作台，源码开发直接使用 CLI 的 Vite 热更新，并在启动后自动打开独立的开发者工具窗口。聚焦工作台后按 `F12` 或 Windows 的 `Ctrl+Shift+I`、Mac 的 `Cmd+Option+I` 可开关开发者工具，发行版同样支持快捷键。默认使用与 CLI 相同的 `~/.infinite-canvas/workspace` 和端口 17371。使用其他工作区可运行 `pnpm dev:desktop --data-dir /绝对路径 --port 17372`。同一工作区只能由一个服务打开；先退出 CLI 或桌面版，再切换入口。
+`pnpm dev:desktop` 通过 `vite-plugin-electron` 的 `startup` 启动源码版，复用 CLI 工作台的 Vite 监听和 HTTP 端口。修改 React 或样式时由 Vite 热更新；修改 `preload.cjs` 时刷新窗口；修改桌面主进程、CLI 服务、server、shared 或 model-runtime 源码时，先关闭窗口并等待本地服务释放工作区，再沿用原启动参数重启。未保存提示中选择「返回工作台」会取消本次重启，保存后可重新保存源码触发。直接运行 `electron .` 不启用这套自动重启。
+
+桌面版通过 Electron 窗口打开 CLI 工作台，源码开发启动后自动打开独立的开发者工具窗口。聚焦工作台后按 `F12` 或 Windows 的 `Ctrl+Shift+I`、Mac 的 `Cmd+Option+I` 可开关开发者工具，发行版同样支持快捷键。默认使用与 CLI 相同的 `~/.infinite-canvas/workspace` 和端口 17371。使用其他工作区可运行 `pnpm dev:desktop --data-dir /绝对路径 --port 17372`。同一工作区只能由一个服务打开；先退出 CLI 或桌面版，再切换入口。
 
 项目、素材、模型渠道、插件和 MCP 连接都由同一个本地服务处理。窗口关闭且允许离开后，桌面版等待服务退出并释放目录。关闭窗口时，如果画布或设置仍在保存，可以返回工作台等待，或选择放弃修改。
 
