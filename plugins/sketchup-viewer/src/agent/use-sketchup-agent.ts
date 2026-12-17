@@ -126,7 +126,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         setCompactNotice("");
         setStatus("正在压缩上下文");
         try {
-            const result = await ctx.models.runTextAgent({ prompt: "", tools: {}, model: selectedModel, history: contextMessages(), context: { summary: storedContext?.summary }, compactContext: true, signal: active });
+            const result = await ctx.models.runTextAgent({ prompt: "", projectConversation: { nodeId: ctx.node.id, threadId: history.activeId()!, userText: "" }, tools: {}, model: selectedModel, history: contextMessages(), context: { summary: storedContext?.summary }, compactContext: true, signal: active });
             active.throwIfAborted();
             if (!result.compaction) throw new Error("SketchUp Agent 对话上下文压缩失败，请重试。");
             if (await history.saveContext(updatedContext(result, contextTurns))) setCompactNotice("已总结较早内容，保留最近两轮原文。完整聊天记录仍可查看。");
@@ -314,7 +314,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
                 },
             };
             const webSearch = ctx.models.getTextAgentSettings?.({ model: runModel })?.webSearch;
-            const projectConversation = { nodeId: ctx.node.id, threadId, userText: delegated ? "" : text };
+            const projectConversation = { nodeId: ctx.node.id, threadId, delegated, userText: delegated ? "" : text };
             const result = await ctx.models.runTextAgent(traceSketchupTools({ ...input, projectConversation }, active, call => { parts.onTool(call); showParts(); }, webSearch));
             active.throwIfAborted();
             modelText = result.text;

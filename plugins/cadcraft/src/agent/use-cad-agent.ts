@@ -98,7 +98,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         setCompactNotice("");
         setStatus("正在压缩上下文");
         try {
-            const result = await ctx.models.runTextAgent({ prompt: "", tools: {}, model: selectedModel, history: contextMessages(), context: { summary: storedContext?.summary }, compactContext: true, signal: active });
+            const result = await ctx.models.runTextAgent({ prompt: "", projectConversation: { nodeId: ctx.node.id, threadId: history.activeId()!, userText: "" }, tools: {}, model: selectedModel, history: contextMessages(), context: { summary: storedContext?.summary }, compactContext: true, signal: active });
             active.throwIfAborted();
             if (!result.compaction) throw new Error("CAD 对话上下文压缩失败，请重试。");
             const saved = await history.saveContext(updatedContext(result, contextTurns));
@@ -176,7 +176,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
                 runAgent: async input => {
                     if (!ctx.models.runTextAgent) throw new Error("请更新画布以使用 CAD Agent 工具调用。");
                     const webSearch = ctx.models.getTextAgentSettings?.({ model: draft.selectedModel })?.webSearch;
-                    const projectConversation = { nodeId, threadId: history.activeId()!, userText: delegated ? "" : text };
+                    const projectConversation = { nodeId, threadId: history.activeId()!, delegated, userText: delegated ? "" : text };
                     const system = delegated ? `${input.system}\n这是画布主 Agent 委派的执行任务。直接使用节点上游附件，按任务实际绘图、校核并保存。户型描图以可识别尺寸定标为毫米，分层绘制墙体、门窗和阳台，核查重复线、断线与轮廓闭合。缺定标依据时向主 Agent 列出缺项，禁止猜测。只报告已验证的项目和剩余问题。` : input.system;
                     const reply = await ctx.models.runTextAgent(traceCadTools({ ...input, system, projectConversation }, active, call => {
                         parts.onTool(call);

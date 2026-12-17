@@ -1,3 +1,4 @@
+import { PluginApprovals } from "../agent/agent-approvals";
 import { useEffect } from "react";
 import { loadEngine, refreshEngine } from "@workbench/stores/use-agent-engine";
 import { useConfigStore as agentChannels } from "@workbench/stores/use-config-store";
@@ -52,6 +53,7 @@ export function AppProviders({ children }: { children: ReactNode }) {
             <TooltipProvider>
                 <ClientRootInit>{children}</ClientRootInit>
                 <Toaster />
+                <PluginApprovals />
             </TooltipProvider>
         </QueryClientProvider>
     );

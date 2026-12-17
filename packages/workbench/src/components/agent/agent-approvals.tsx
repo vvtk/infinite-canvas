@@ -12,3 +12,12 @@ export function AgentApprovals({ session }: { session?: string }) {
         </section>
     ));
 }
+
+export function PluginApprovals() {
+    const requests = useApprovals(state => state.requests);
+    const sessions = new Set(requests.map(r => r.session).filter(id => id.startsWith("plugin:")));
+    if (!sessions.size) return null;
+    return <aside aria-label="插件操作审批" className="fixed right-4 bottom-4 z-[1200] max-h-[85dvh] w-[min(380px,90vw)] overflow-auto shadow-lg">
+        {[...sessions].map(session => <AgentApprovals key={session} session={session} />)}
+    </aside>;
+}

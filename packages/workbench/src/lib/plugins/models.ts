@@ -5,8 +5,11 @@ import type { CapabilityCallContext } from "@infinite-canvas/plugin-sdk/runtime"
 import type { AiTextMessage } from "@infinite-canvas/shared/model-execution";
 import { DEFAULT_PLUGIN_REGISTRY, PluginError, pluginJsonSchema } from "@infinite-canvas/shared/plugins";
 import { generationDefaults, generationSystemPrompt } from "@workbench/features/llmroam/system-channel";
-import { runModelCall } from "@workbench/services/api/model-plugin";
-import type { TextAgentResult } from "@workbench/services/api/text-agent";
+import { bindingFor } from "@workbench/stores/use-agent-engine";
+import { useAgentChatStore } from "@workbench/stores/use-agent-chat-store";
+import { engines, runAgent } from "@workbench/services/agent/runtime";
+import { storage } from "@workbench/services/storage/runtime";
+import { agentBindingSchema, type AgentSessionBinding } from "@infinite-canvas/shared/agent-runtime";
 import { callScriptsReady } from "@workbench/stores/use-call-script-store";
 import { requestEdit, requestGeneration, requestImageQuestion } from "@workbench/services/api/image";
 import { requestVideoGeneration, storeGeneratedVideo } from "@workbench/services/api/video";
@@ -140,9 +143,26 @@ export const workspaceModelMethods: ModelsCapability = {
         const base = useConfigStore.getState().config;
         const model = input.model || base.textModel;
         const config = generationDefaults(base, model, "text");
-        const call = resolveModelRequestConfig(config, model);
-        call.systemPrompt = generationSystemPrompt(config, model, "text");
-        call.reasoningEffort = input.reasoningEffort ?? call.agentSettings?.reasoningEffort ?? config.reasoningEffort;
+        const { pluginId, scope } = capabilityCaller(context);
+        const conversation = input.projectConversation;
+        const canvas = scope.projectId;
+        const key = conversation && `agent-binding:${JSON.stringify([canvas, conversation.nodeId, conversation.threadId])}`;
+        const bindings = storage.pluginData(pluginId);
+        const saved = key && await bindings.getItem<AgentSessionBinding>(key);
+        const chat = useAgentChatStore.getState();
+        const parent = conversation?.delegated && canvas && chat.run?.projectId === canvas
+            ? chat.threads.find(thread => thread.id === chat.run?.threadId && thread.projectId === canvas) : undefined;
+        const initial = saved ? agentBindingSchema.parse(saved) : input.history?.length || input.context?.summary ? bindingFor({}) : bindingFor(parent);
+        const binding = !saved && initial.engineId === "codex" ? { ...initial, nativeThreadId: undefined, directoryId: undefined } : initial;
+        signal.throwIfAborted();
+        const save = async (binding: AgentSessionBinding) => {
+            signal.throwIfAborted();
+            if (key) await bindings.setItem(key, binding);
+        };
+        if (!saved) await save(binding);
+        const native = engines[binding.engineId].capabilities.nativeSession;
+        const call = native ? undefined : resolveModelRequestConfig(config, model);
+        if (call) call.reasoningEffort = input.reasoningEffort ?? call.agentSettings?.reasoningEffort ?? config.reasoningEffort;
         const images = await Promise.all((input.references ?? []).map(async ({ storageKey, url }) => {
             const blob = await readImageBlob(storageKey, url, { signal });
             return { type: "file" as const, mediaType: blob.type || "image/png", data: new Uint8Array(await blob.arrayBuffer()) };
@@ -156,7 +176,7 @@ export const workspaceModelMethods: ModelsCapability = {
             return { role: "user" as const, content: [{ type: "text" as const, text: message.content }, ...files] };
         }));
         const messages: ModelMessage[] = [
-            { role: "system", content: [call.systemPrompt, input.system].filter(Boolean).join("\n") },
+            { role: "system", content: [generationSystemPrompt(config, model, "text"), input.system].filter(Boolean).join("\n") },
             ...(input.context?.summary ? [{ role: "system" as const, content: input.context.summary }] : []),
             ...history,
         ];
@@ -187,8 +207,12 @@ export const workspaceModelMethods: ModelsCapability = {
         if (project?.prompt) messages[0] = { role: "system", content: `${messages[0].content}\n${project.prompt}` };
         let started = false;
         try {
-            const result = await runModelCall<TextAgentResult | string>({
-                capability: "text", script: call.script, config: call, messages, tools: { ...tools, ...project?.tools }, signal,
+            const result = await runAgent({
+                binding, save, member: canvas ? `canvas:${canvas}` : undefined,
+                id: parent?.id ?? `plugin:${pluginId}:${key ?? crypto.randomUUID()}`,
+                source: pluginId === "cadcraft" ? "CAD Agent" : pluginId === "sketchup-viewer" ? "SketchUp Agent" : pluginId,
+            }, {
+                capability: "text", config: call, messages, tools: { ...tools, ...project?.tools }, signal,
                 contextTokens: input.context?.tokens,
                 compactContext: input.compactContext,
                 canSearchWeb: () => !stopped,
@@ -213,6 +237,7 @@ export const workspaceModelMethods: ModelsCapability = {
                     agentContext.compaction = { summary, keptTurns: compacted.filter(message => message.role === "user").length };
                 } : undefined,
                 onDelta: input.onDelta,
+                stopAfterTool: () => stopped,
                 stopWhen: () => stopped,
             });
             if (input.compactContext && agentContext.compaction) return { text: "", ...agentContext };
