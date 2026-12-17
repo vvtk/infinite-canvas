@@ -1,7 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Check, ChevronRight, Download, FolderOpen } from "lucide-react";
 import { toast } from "sonner";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@infinite-canvas/plugin-sdk/ui/collapsible";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@infinite-canvas/plugin-sdk/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@infinite-canvas/plugin-sdk/ui/select";
@@ -37,7 +36,7 @@ export function ConfigAgents() {
     const state = useAgentEngine();
     const { settings, status, error } = state;
     const channels = useConfigStore(s => s.config.channels);
-    const user = useUserStore(s => s.user);
+    const isSuperAdmin = useUserStore(s => isSuperAdminRole(s.user?.role));
     const { groups, selected, binding, unavailable, loginIssue, modelIssue } = codexOptions(state, channels);
     const login = state.login?.groupId === binding.groupId ? state.login.success : undefined;
     const ready = !unavailable && !loginIssue && !modelIssue && login === true;
@@ -106,16 +105,11 @@ export function ConfigAgents() {
                         {error && <p role="alert" className="break-all text-destructive">{error}</p>}
                     </section>
                     <section><h3>模型配置</h3>
-                        {isSuperAdminRole(user?.role) ? <Collapsible key={user?.id}>
-                            <CollapsibleTrigger asChild>
-                                <Button variant="ghost" size="sm" className="group"><ChevronRight className="group-aria-expanded:rotate-90" />查看渠道配置</Button>
-                            </CollapsibleTrigger>
-                            <CollapsibleContent className="space-y-2 pt-2">
-                                {channelChoice}
-                                <Row label="API 地址">{selected?.id === "cloud" ? "自动配置" : "跟随私人渠道"}</Row>
-                                <Row label="API Key">{selected?.ready ? "已配置" : "未配置"}</Row>
-                            </CollapsibleContent>
-                        </Collapsible> : !window.canvasDesktop && (groups.length > 1 || !selected && groups.length > 0) && channelChoice}
+                        {isSuperAdmin ? <>
+                            {channelChoice}
+                            <Row label="API 地址">{selected?.id === "cloud" ? "自动配置" : "跟随私人渠道"}</Row>
+                            <Row label="API Key">{selected?.ready ? "已配置" : "未配置"}</Row>
+                        </> : !window.canvasDesktop && (groups.length > 1 || !selected && groups.length > 0) && channelChoice}
                         <Choice label="模型" placeholder={modelIssue} value={modelIssue ? "" : settings.model || (selected?.id === "cloud" ? "@default" : binding.model)}
                             options={models}
                             change={model => change({ model: model === "@default" ? undefined : model })} />
