@@ -83,11 +83,11 @@ export function AgentPrompt({ onSend, onKeyDown, ...props }: ComponentProps<"tex
 }
 
 export function AgentSend({ running, label = running ? "停止回复" : "发送消息", ...props }: { running: boolean; label?: string; disabled?: boolean; onClick: () => void }) {
-    return <Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label={label} {...props}>{running ? <Square className="size-4" /> : <ArrowUp className="size-4" />}</Button>;
+    return <Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label={label} title={label} {...props}>{running ? <Square className="size-4" /> : <ArrowUp className="size-4" />}</Button>;
 }
 
-export const agentComposerToolbar = "mt-2 flex items-center gap-2";
-export const agentComposerModel = "!min-w-0 !border-0 !px-1 !shadow-none";
+export const agentComposerToolbar = "-mx-1 mt-2 flex items-center gap-2";
+export const agentComposerModel = "!min-w-0 !border-0 !px-1 !shadow-none rounded-lg bg-current/5 hover:bg-current/10";
 
 export function AgentHistoryRow({ title, date, selected, disabled, onSelect, status, children, theme }: { title: string; date: string; selected: boolean; disabled?: boolean; onSelect: () => void; status?: string; children: ReactNode; theme: CanvasTheme }) {
     return <div className="group flex items-center gap-1 rounded-lg px-2 hover:bg-black/5 dark:hover:bg-white/10" style={{ background: selected ? theme.toolbar.activeBg : undefined }}>
