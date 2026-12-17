@@ -226,6 +226,7 @@ export class FsStorage {
     }
 
     private async replace(collection: string, record: StorageRecord, clientId: string) {
+        await this.folders.checkWrite(collection,record.key);
         const prior = this.folders.lookup(collection,record.key);
         if (prior && !record.value) await writeDiskJson(this.baseRecordPath(collection,record.key),record);
         await writeDiskJson(this.recordPath(collection, record.key), record);
