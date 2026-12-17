@@ -1,39 +1,40 @@
 ---
 title: MCP 连接与画布聊天
-description: 外部 Agent 和渠道文本模型共用画布工具
+description: 系统 Agent、内嵌 Codex 和外部 MCP 共用画布工具
 ---
 
 # MCP 连接与画布聊天
 
-CLI 启动同源网页、磁盘存储与 MCP 连接服务，其中 MCP 部分为外部 Agent 提供工具和网页连接，不运行 Codex、Claude Code 或其他 Agent 进程。画布右侧聊天使用渠道设置中的文本模型，在网页中直接执行工具。两种入口共用一份工具定义和画布执行逻辑，内置聊天无需本地服务。
+「设置 → Agent配置」提供三个标签页。「Agent 设置」选择新会话的默认引擎，「Codex 配置」管理本地程序、模型及目录，「外部 MCP 连接」管理外部客户端与网页的绑定。MCP 服务只转发业务工具调用。内嵌 Codex 由本地服务单独启动，使用独立程序和凭据。
 
 ## 调用路径
 
 ```text
-内置聊天 → 渠道文本模型 → AI SDK ToolLoopAgent → 网页画布工具
+系统 Agent → 渠道文本模型 → AI SDK ToolLoopAgent → 网页画布工具
+内嵌 Codex → 同源本地服务 → stdio app-server → 动态工具 → 网页画布工具
 外部 Agent → stdio MCP → 本机 /api/tools → CanvasSession → 网页画布工具
 
-两条路径共用 packages/shared/src/canvas/tools/ 中的工具定义与编排逻辑
+三条路径共用 packages/shared/src/canvas/tools/ 中的工具定义与编排逻辑
 ```
 
-右侧聊天只在 `/canvas/:id` 显示，保留聊天、历史和新对话。外部连接统一放在顶部「设置 → Agent配置」，直接展示手动配置步骤与「复制配置说明」入口，可将完整说明交给 AI 协助连接。首页和其他页面不显示聊天面板；已经建立的网页连接仍可服务外部 Agent 的页面导航、素材及工作台工具。
+右侧聊天只在 `/canvas/:id` 显示，保留聊天、历史和新对话。外部连接统一放在顶部「设置 → Agent配置 → 外部 MCP 连接」，直接展示手动配置步骤与「复制配置说明」入口，可将完整说明交给 AI 协助连接。首页和其他页面不显示聊天面板；已经建立的网页连接仍可服务外部 Agent 的页面导航、素材及工作台工具。
 
 ## 启动
 
-只使用内置聊天时，安装网页依赖并启动网页，配置支持工具调用的渠道文本模型即可：
+只使用系统 Agent 时，安装网页依赖并启动网页，配置支持工具调用的渠道文本模型即可：
 
 ```bash
 pnpm install --frozen-lockfile
 pnpm dev:web
 ```
 
-接入外部 Agent 时，改用本地版启动（需要 Node.js 22 或更高版本）：
+使用内嵌 Codex 或接入外部 Agent 时，改用本地版启动（需要 Node.js 22 或更高版本）：
 
 ```bash
 pnpm dev --open
 ```
 
-本地服务托管的网页自动连接同一服务，默认地址为 `http://127.0.0.1:17371`。外部 Agent 只能操作本地服务打开的网页；纯 Web 的「设置 → Agent配置」只提示改用本地版。
+本地服务托管的网页自动连接同一服务，默认地址为 `http://127.0.0.1:17371`。外部 Agent 只能操作本地服务打开的网页；纯 Web 的「设置 → Agent配置 → 外部 MCP 连接」只提示改用本地版。
 
 外部客户端注册 stdio MCP：
 
@@ -94,7 +95,11 @@ Codex / ZCode 插件启动本地服务后打开 `<打开地址>/canvas?mode=new`
 
 ## 内置聊天
 
-`agent-chat.ts` 负责会话、流式展示、取消与历史保存；`text-agent.ts` 使用 AI SDK `ToolLoopAgent` 管理连续模型请求和工具执行，不再手写循环。工具由 `packages/workbench/src/lib/agent/canvas-tools.ts` 创建，直接调用网页操作，无需读取 MCP 清单或连接本机服务。右侧聊天只操作当前画布，不提供跨项目导航或工作台工具。
+工作台的 `services/agent/runtime.ts` 按会话绑定选择适配器。画布、创作和插件 `runTextAgent` 分别提供场景提示和工具。应用会话 ID、执行引擎、渠道模型及原生线程 ID 随业务记录保存。旧会话使用系统 Agent，委派新插件任务时继承主会话引擎，并创建独立的原生线程。
+
+Codex 首次创建线程时注册 `list_canvas_tools` 和 `call_canvas_tool`。恢复原生线程时沿用工具入口，工作台在调用时重新解析当前场景的工具、校验参数并执行。`item/tool/call` 的结果与审批决定经同源请求交还原运行。命令和文件变更显示为工具进度。停止对话会中断该轮并取消待审批操作。外部 MCP 断开不影响该流程。
+
+`agent-chat.ts` 负责会话、流式展示、取消与历史保存。系统 Agent 的 `text-agent.ts` 使用 AI SDK `ToolLoopAgent` 管理连续模型请求和工具执行，不再手写循环。工具由 `packages/workbench/src/lib/agent/canvas-tools.ts` 创建，直接调用网页操作，无需建立外部 MCP 连接。右侧聊天只操作当前画布，不提供跨项目导航或工作台工具。
 
 AI SDK 处理 Responses、Chat Completions、Anthropic 和 Gemini 的流式工具参数及消息结构，Agnes 使用 Chat Completions。既有普通文本生成保留原脚本路径；收到 `params.tools` 工具对象时，内置文本脚本调用 `params.utils.runTextAgent(protocol)`，返回 `{ text, messages }`。`messages` 包含所有已完成轮次的工具调用与结果，自定义文本脚本可使用同一辅助方法。工具仍串行执行，沿用无额外轮次上限的行为，模型不再调用工具时结束，用户可随时停止。
 
