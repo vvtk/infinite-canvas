@@ -62,8 +62,8 @@ export function mountAgents(app: Express, storage: FsStorage) {
             } else {
                 target = action === "runtime" ? runtime : action === "parent" ? folders.local.parent : await storage.projectOperation(f => f.ensure(id));
                 if (action === "parent") await mkdir(target,{recursive:true});
-                const command = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open";
-                const child = spawn(command,[target],{windowsHide:true,detached:true,stdio:"ignore"});
+                const command = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer.exe" : "xdg-open";
+                const child = spawn(command, [target], { detached: true, stdio: "ignore" });
                 await new Promise<void>((resolve,reject) => { child.once("spawn",resolve);child.once("error",reject); });
                 child.unref();
             }

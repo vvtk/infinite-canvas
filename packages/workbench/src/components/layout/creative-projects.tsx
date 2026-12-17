@@ -94,7 +94,7 @@ export function ProjectDialog({ project, initialName, close, created, remove }: 
 export function ProjectMenu({ project, sidebar }: { project: CreativeProject; sidebar?: boolean }) {
     const { createProject, creating } = useCanvasProjectActions(`project-menu:${project.id}`);
     const navigate = useNavigate();
-    const [dialog, setDialog] = useState<"edit" | "remove">();
+    const [remove, setRemove] = useState(false);
     const toggle = (key: "pinned" | "archived") => void saveProject({ id: project.id, [key]: !project[key] }).catch(() => toast.error("项目未保存，请重试"));
     const item = "cursor-pointer rounded px-3 py-2 text-sm outline-none data-highlighted:bg-accent";
     return <>
@@ -108,19 +108,16 @@ export function ProjectMenu({ project, sidebar }: { project: CreativeProject; si
                     if (id) navigate(`/canvas/${id}`);
                 }}>新建画布</DropdownMenu.Item>
                 <DropdownMenu.Separator className="my-1 border-t" />
-                {storage.kind === "server" && <DropdownMenu.Item className={item} onSelect={() => void projectDirectories.open("open", project.id)}>打开项目文件夹</DropdownMenu.Item>}
-                <DropdownMenu.Item className={item} onSelect={() => setDialog("edit")}>项目设置</DropdownMenu.Item>
-                {window.canvasDesktop && <>
-                    <DropdownMenu.Item className={item} onSelect={() => void projectDirectories.open("change", project.id)}>更改项目目录</DropdownMenu.Item>
-                    <DropdownMenu.Item className={item} onSelect={() => void projectDirectories.open("relocate", project.id)}>重新定位</DropdownMenu.Item>
+                {storage.kind === "server" && <>
+                    <DropdownMenu.Item className={item} onSelect={() => void projectDirectories.open("open", project.id)}>打开项目文件夹</DropdownMenu.Item>
+                    <DropdownMenu.Separator className="my-1 border-t" />
                 </>}
-                <DropdownMenu.Separator className="my-1 border-t" />
                 <DropdownMenu.Item className={item} onSelect={() => toggle("pinned")}>{project.pinned ? "取消置顶" : "置顶"}</DropdownMenu.Item>
                 <DropdownMenu.Item className={item} onSelect={() => toggle("archived")}>{project.archived ? "恢复项目" : "归档"}</DropdownMenu.Item>
-                <DropdownMenu.Item className={item + " text-destructive"} onSelect={() => setDialog("remove")}>删除项目</DropdownMenu.Item>
+                <DropdownMenu.Item className={item + " text-destructive"} onSelect={() => setRemove(true)}>删除项目</DropdownMenu.Item>
             </DropdownMenu.Content></DropdownMenu.Portal>
         </DropdownMenu.Root>
-        {dialog && <ProjectDialog project={project} remove={dialog === "remove"} close={() => setDialog(undefined)} />}
+        {remove && <ProjectDialog project={project} remove close={() => setRemove(false)} />}
     </>;
 }
 

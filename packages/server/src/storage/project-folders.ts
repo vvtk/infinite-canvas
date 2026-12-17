@@ -339,7 +339,7 @@ export class ProjectFolders {
         const id = index.id;
         if (this.local.folders[id] === folder && this.indexes.has(id)) return id;
         if (expected && !this.local.folders[id]) throw Error("此项目尚未绑定本地目录");
-        if (!expected && (this.local.folders[id] || (await this.storage.read("creativeProjects",id))?.value)) throw Error("项目已注册，请从项目菜单重新定位");
+        if (!expected && (this.local.folders[id] || (await this.storage.read("creativeProjects",id))?.value)) throw Error("项目已注册，请从原项目工作台检查目录");
         const rows = new Map<string,StorageRecord>();
         for (const [c,k] of index.entries) {
             if (!Object.hasOwn(sections,c) && !c.startsWith("plugin:") || typeof k !== "string") throw Error("未知项目数据");
