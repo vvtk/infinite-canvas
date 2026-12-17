@@ -5,7 +5,8 @@ import { z } from "zod";
 import { defineCommand } from "@infinite-canvas/plugin-sdk";
 import { canvasApply, canvasUndo, canvasRedo, commands, canvasSession } from "@infinite-canvas/plugin-sdk/builtin";
 import { PluginScope } from "@infinite-canvas/plugin-sdk/scope";
-import { PluginError, type PluginPackage } from "@infinite-canvas/shared/plugins";
+import { getPluginErrorMessage, pluginErrorMessages, PluginError, type PluginPackage } from "@infinite-canvas/shared/plugins";
+import { ModelExecutionError } from "@infinite-canvas/shared/model-http";
 import { createMemoryCollection, createMemoryStorage } from "./helpers/storage";
 import { initializeStorage } from "../src/services/storage/runtime";
 
@@ -131,6 +132,38 @@ test("命令准备和输入校验回调失败受固定错误边界约束，取�
     const cancelling = defineCommand({ ...canvasApply, input: canvasApply.input.transform(value => { controller.abort("private-reason"); return value; }) });
     await assert.rejects(executeCommand(cancelling, { ops: [{ type: "add_node", node: node("two") }] }, { scope, session, signal: controller.signal }), { code: "PLUGIN_INACTIVE" });
     assert.equal(session.getSnapshot(), before);
+});
+
+test("生成命令失败保留模型提示，内部异常仍使用固定文案", async (t) => {
+    const { session, scope } = await fixture();
+    t.mock.method(console, "error", () => {});
+    t.after(async () => { await deactivatePlugin("command-fixture"); setPluginCanvas(null); await session.close(); });
+    const ctx = await activate("export default {};");
+    const command = defineCommand({ id: "command-fixture:generation-error", scope: "project", input: z.void(), output: z.void() });
+    const failures = [
+        new ModelExecutionError("SCRIPT_IMAGE_VIDEO_UNSUPPORTED"),
+        new ModelExecutionError("MODEL_BUSY", "当前模型不接受 video/webm"),
+        new Error("private-internal-detail"),
+    ];
+    for (const failure of failures) {
+        const release = ctx.extensions.contribute(commands, { id: command.id, value: { command, title: "生成失败", run: async () => { throw failure; } } });
+        try {
+            await assert.rejects(executeCommand(command, undefined, { scope, session }), error => {
+                assert.ok(error instanceof PluginError);
+                assert.equal(error.code, "PLUGIN_OPERATION_FAILED");
+                assert.equal(error.cause, failure);
+                const expected = failure instanceof ModelExecutionError ? failure.message : pluginErrorMessages.PLUGIN_OPERATION_FAILED;
+                assert.equal(getPluginErrorMessage(error), expected);
+                assert.equal(getPluginErrorMessage(failure), expected);
+                return true;
+            });
+        } finally { release(); }
+    }
+    const cancelled = new PluginError("PLUGIN_INACTIVE", { cause: failures[0] });
+    assert.equal(getPluginErrorMessage(cancelled), pluginErrorMessages.PLUGIN_INACTIVE);
+    const altered = new PluginError("PLUGIN_OPERATION_FAILED", { cause: failures[2] });
+    altered.message = "private-mutable-message";
+    assert.equal(getPluginErrorMessage(altered), pluginErrorMessages.PLUGIN_OPERATION_FAILED);
 });
 
 test("命令双方分别校验原值，同一契约被独立打包也不会串联转换", async (t) => {

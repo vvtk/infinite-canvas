@@ -591,6 +591,7 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
 
                     let hasFailure = false;
                     let firstError = "";
+                    let firstFailure: unknown;
                     const completed = await Promise.allSettled(
                         imageIds.map(async (imageId, index) => {
                             const write = writes[index];
@@ -619,6 +620,7 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
                                 if (signal.aborted || isGenerationCanceled(error)) return false;
                                 const errorDetails = generationErrorMessage(error);
                                 if (!firstError) firstError = errorDetails;
+                                if (!hasFailure) firstFailure = error;
                                 hasFailure = true;
                                 setGenerationNodes((prev) => prev.map((node) => {
                                     if (node.id !== rootId) return node;
@@ -642,10 +644,10 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
                     );
                     if (writes[0]) await session.flush();
                     if (failedReceipt) throw failedReceipt.reason;
-                    if (hasFailure) toast.error(resultAccepted ? "部分图片生成失败" : firstError || "生成失败", workbenchMessageOptions.error);
+                    if (hasFailure && resultAccepted) toast.error("部分图片生成失败", workbenchMessageOptions.error);
                     if (!resultAccepted) {
                         if (splitSource && firstError) throw new ModelExecutionError("MODEL_RESULT_MISSING", firstError);
-                        throw new PluginError("PLUGIN_OPERATION_FAILED");
+                        throw firstFailure;
                     }
                     return;
                 }
@@ -687,6 +689,7 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
                     textReplaceIds: regenerate === "overwrite" && previousTexts.length ? previousTexts.map((text) => text.id) : undefined,
                 });
                 setDialogNodeId(nodeId);
+                let firstTextFailure: unknown;
                 const results = await Promise.all(
                     textIds.map(async (textId): Promise<CanvasNodeText | null> => {
                         let streamed = "";
@@ -734,6 +737,7 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
                             return { id: textId, status: NODE_STATUS_SUCCESS, content } satisfies CanvasNodeText;
                         } catch (error) {
                             if (controller.signal.aborted || isGenerationCanceled(error)) return null;
+                            firstTextFailure ??= error;
                             const errorDetails = generationErrorMessage(error);
                             setGenerationNodes((prev) => prev.map((node) => (node.id === rootId ? { ...node, metadata: { ...node.metadata, texts: node.metadata?.texts?.map((item) => (item.id === textId ? { ...item, status: NODE_STATUS_ERROR, errorDetails } : item)) } } : node)));
                             return { id: textId, status: NODE_STATUS_ERROR, content: "", errorDetails } satisfies CanvasNodeText;
@@ -745,7 +749,7 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
                 const failedTexts = results.filter((item) => item?.status === NODE_STATUS_ERROR);
                 const firstText = completedTexts[0];
                 if ((regenerate === "append" || !firstText ? previousTexts.length : 0) + completedTexts.length <= 1) setExpandedBatchNodeIds((current) => new Set([...current].filter((id) => id !== rootId)));
-                if (failedTexts.length) toast.error(firstText ? "部分文本生成失败" : failedTexts[0]?.errorDetails || "生成失败", workbenchMessageOptions.error);
+                if (failedTexts.length && firstText) toast.error("部分文本生成失败", workbenchMessageOptions.error);
                 setGenerationNodes((prev) =>
                     prev.map((node) => {
                         if (node.id === rootId) {
@@ -767,7 +771,7 @@ export function useNodeGeneration(session: CanvasSession, { containerRef, setDia
                         return node;
                     }),
                 );
-                if (!firstText) throw new PluginError("PLUGIN_OPERATION_FAILED");
+                if (!firstText) throw firstTextFailure ?? new PluginError("PLUGIN_OPERATION_FAILED");
             } catch (error) {
                 if (webVideoSubmissionId) {
                     releaseWebSubmission(rootId, webVideoSubmissionId, error);
