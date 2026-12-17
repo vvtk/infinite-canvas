@@ -1,3 +1,6 @@
+import { bindingFor } from "@workbench/stores/use-agent-engine";
+import { engines, runAgent } from "@workbench/services/agent/runtime";
+import { LocalAgentError } from "@workbench/services/agent/local";
 import { beginProjectRun } from "@workbench/stores/use-creative-project-store";
 import { projectContext } from "@workbench/lib/agent/project-tools";
 import { persistentMessages, temporaryTool } from "@workbench/services/api/agent-context";
@@ -16,8 +19,6 @@ import { channelWrites, resolveModelRequestConfig, useConfigStore } from "@workb
 import { callScriptsReady } from "@workbench/stores/use-call-script-store";
 import { delegationInstructions } from "@workbench/lib/agent/professional-agents";
 import { createCanvasTools } from "@workbench/lib/agent/canvas-tools";
-import { runModelCall } from "./model-plugin";
-import type { TextAgentResult } from "./text-agent";
 
 const instructions = "你是无限画布助手。先用 canvas_get_state 读取精简概览，需要完整内容时用 canvas_get_nodes 按 ID 查询；选中内容用 selectedOnly，批量修改用 canvas_apply_ops。写操作只返回本次变化，无需每次再读取全图。用 canvas_list_models 查询模型，不猜模型名；普通图像、视频、音频和文本生成用 canvas_create_generation_flow，autoRun=true 提交生成，false 只创建流程。只操作当前项目，尊重节点原始内容与图片比例。需要分组时用 canvas_apply_ops 的 group_nodes 创建真实组，不要用文本标题代替；成员用 set_group_members 调整，ungroup_nodes 解散。移动组会带动成员，删除组会保留成员。用户上传的参考图可以直接查看；将原图或「我的素材」放入画布时用 canvas_insert_media（参考图传 storageKey，素材传 assetId），不要重画、编造图片地址或编码。需要早先的参考图时用 canvas_list_references；要判断图片内容或生成结果时用 canvas_view_image；插入后返回的节点 ID 可以用于生成流程的 referenceNodeIds。生成任务提交后使用 generation_get_status 查询结果，不要把已提交说成已完成。工具失败或操作中断后先确认画布实际状态，不重复提交付费生成。不要向用户暴露密钥、内部错误或工具的原始响应。使用中文回答。";
 
@@ -132,18 +133,20 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
         signal.throwIfAborted();
         const base = useConfigStore.getState().config;
         const config = generationDefaults(base, base.textModel, "text");
-        const requestConfig = resolveModelRequestConfig(config, config.textModel);
-        requestConfig.systemPrompt = generationSystemPrompt(config, config.textModel, "text");
-        requestConfig.reasoningEffort = requestConfig.agentSettings?.reasoningEffort ?? config.reasoningEffort;
+        const binding = bindingFor(thread);
+        const requestConfig = engines[binding.engineId].capabilities.nativeSession ? undefined : resolveModelRequestConfig(config, config.textModel);
+        if (requestConfig) requestConfig.reasoningEffort = requestConfig.agentSettings?.reasoningEffort ?? config.reasoningEffort;
         failureMessage = "本次回复未完成，请稍后重试，或在渠道设置中检查模型与调用方式。";
         const project = options.compact ? undefined : await projectContext(`canvas:${projectId}`,
             { agent: "画布助手", canvasId: projectId, threadId }, items.findLast(item => item.role === "user")?.text ?? "", signal);
         const waitingForCad = new Set<string>();
         let tools = { ...await createCanvasTools(projectId, signal, waitingForCad), ...project?.tools };
-        const systemPrompt = () => `${instructions}\n${delegationInstructions(tools)}\n当前画布 ID：${projectId}\n${requestConfig.systemPrompt}\n${project?.prompt ?? ""}`;
-        const result = await runModelCall<TextAgentResult>({
+        const systemPrompt = () => `${instructions}\n${delegationInstructions(tools)}\n当前画布 ID：${projectId}\n${generationSystemPrompt(config, config.textModel, "text")}\n${project?.prompt ?? ""}`;
+        const result = await runAgent({
+            binding, id: threadId, member: `canvas:${projectId}`,
+            save: async binding => { history.updateThread(threadId, { binding }); await history.flush(); },
+        }, {
             capability: "text",
-            script: requestConfig.script,
             config: requestConfig,
             tools,
             prepareAgentTools: async (activeTools) => {
@@ -239,6 +242,7 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
         if (error instanceof Error && error.message === "CHAT_CONTEXT_TOO_RECENT") failureMessage = "最近两轮内容需要保留，目前没有更早的内容可以压缩。请新建对话，或选择上下文容量更大的模型。";
         if (error instanceof Error && error.message === "CHAT_REFERENCE_MISSING") failureMessage = "参考图暂时无法读取，请重新添加图片后发送。";
         if (error instanceof Error && error.message === "TEXT_REASONING_UNSUPPORTED") failureMessage = "当前模型的调用方式不支持所选思考强度，请选择自动或其他档位。";
+        if (error instanceof LocalAgentError) failureMessage = error.message;
         const text = signal.aborted ? "已停止本次回复，已完成的画布操作会保留。" : failureMessage;
         items = items.map((item) => item.status === "running" ? { ...item, status: "failed" } : item);
         items.push({ id: nanoid(), role: "error", text });

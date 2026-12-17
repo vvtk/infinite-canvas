@@ -25,7 +25,8 @@ const createTypes = [["agent", "Agent 模式", Bot], ["image", "图片生成", I
 
 type UpdateAiConfig = <K extends Exclude<keyof AiConfig, "channels">>(key: K, value: AiConfig[K]) => unknown;
 
-export function CreateComposer({ projectId, sessionId, onProjectChange, blocked, type, onTypeChange, prompt, onPromptChange, references, running, config, updateConfig, onGenerate, onAddFiles, onRemoveReference, onPreviewReference, onOpenPrompts, onOpenAssets, openConfigDialog, onStop, inline = false }: {
+export function CreateComposer({ engineLabel, projectId, sessionId, onProjectChange, blocked, type, onTypeChange, prompt, onPromptChange, references, running, config, updateConfig, onGenerate, onAddFiles, onRemoveReference, onPreviewReference, onOpenPrompts, onOpenAssets, openConfigDialog, onStop, inline = false }: {
+    engineLabel?: string;
     projectId?: string;
     sessionId?: string;
     blocked?: boolean;
@@ -127,15 +128,15 @@ export function CreateComposer({ projectId, sessionId, onProjectChange, blocked,
                             </SelectGroup>
                         </SelectContent>
                     </Select>
-                    <ModelPicker
+                    {type === "agent" && engineLabel ? <span className="truncate text-sm">{engineLabel}</span> : <ModelPicker
                         config={config}
                         value={type === "agent" ? config.textModel : config[modelKey] || config.model}
                         capability={type === "agent" ? "text" : type}
                         onChange={(model) => updateConfig(modelKey, model)}
                         className="min-w-28 max-w-[min(100%,220px)] flex-1 sm:flex-none"
                         onMissingConfig={() => openConfigDialog(false)}
-                    />
-                    {type === "agent" ? <CreateAgentSettings /> : <Popover>
+                    />}
+                    {type === "agent" ? !engineLabel && <CreateAgentSettings /> : <Popover>
                         <PopoverTrigger asChild>
                             <Button type="button" variant="outline" aria-label="生成参数" className="h-8 shrink-0 rounded-full px-2.5 font-normal sm:px-3">
                                 <SlidersHorizontal data-icon="inline-start" />

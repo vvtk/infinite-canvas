@@ -13,6 +13,7 @@ export type CreateAgentItem =
     | { id: string; role: "error"; text: string; createdAt: number };
 
 export type CreateAgentThread = {
+    binding?: import("@infinite-canvas/shared/agent-runtime").AgentSessionBinding;
     id: string;
     title: string;
     createdAt: number;

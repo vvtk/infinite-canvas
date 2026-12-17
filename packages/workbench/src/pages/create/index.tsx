@@ -1,3 +1,5 @@
+import { AgentApprovals } from "@workbench/components/agent/agent-approvals";
+import { bindingFor, useAgentEngine } from "@workbench/stores/use-agent-engine";
 import { assignProject, ownerOf, useCreativeProjects, useProjectRuns } from "@workbench/stores/use-creative-project-store";
 import { generationDefaults, useSystemChannelStore } from "@workbench/features/llmroam/system-channel";
 import { subscribeCreateSessionsChanged } from "@workbench/lib/create-sessions-events";
@@ -110,7 +112,13 @@ export default function CreatePage() {
     const sessions = useMemo(() => mergeSessions(createSessions(logs), agent.threads.map(agentSession)), [logs, agent.threads]);
     const entries = useMemo(() => sessionLogs(logs, activeSessionId), [logs, activeSessionId]);
     const agentRunning = agent.runningSession === activeSessionId;
-    const contextWindow = getTextAgentSettings(effectiveConfig, effectiveConfig.textModel)?.contextWindow;
+    useEffect(() => {
+        if (agent.runningSession && !agentRunning) agent.stop();
+    }, [activeSessionId, agent.runningSession, agentRunning, agent.stop]);
+    useAgentEngine();
+    const engineBinding = bindingFor(agentThread);
+    const engineLabel = "model" in engineBinding ? `Codex · ${engineBinding.model || "待配置"}` : undefined;
+    const contextWindow = engineLabel ? undefined : getTextAgentSettings(effectiveConfig, effectiveConfig.textModel)?.contextWindow;
     const running = useProjectRuns(s => Boolean(s[`session:${activeSessionId}`])) || Boolean(agent.runningSession)
         || Boolean(agentThread?.items.some(item => item.role === "tool" && item.status === "generating"));
 
@@ -538,6 +546,7 @@ export default function CreatePage() {
 
     const session = sessions.find((item) => item.id === activeSessionId);
     const composerProps = {
+        engineLabel,
         projectId: creativeProjectId,
         sessionId: blank && !savedProject ? undefined : activeSessionId,
         onProjectChange: chooseProject,
@@ -570,7 +579,7 @@ export default function CreatePage() {
         openConfigDialog,
         onStop: agentRunning ? agent.stop : undefined,
     };
-    const composer = <CreateComposer {...composerProps} />;
+    const composer = <><AgentApprovals session={activeSessionId} /><CreateComposer {...composerProps} /></>;
 
     return (
         <main className="flex h-full min-w-0 overflow-hidden bg-background text-foreground">

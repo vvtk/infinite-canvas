@@ -1,0 +1,14 @@
+import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
+import { useApprovals } from "@workbench/services/agent/runtime";
+
+export function AgentApprovals({ session }: { session?: string }) {
+    const requests = useApprovals(state => state.requests);
+    return requests.filter(r => r.session === session).map(r => (
+        <section key={r.id} aria-live="polite" className="my-2 rounded-lg border bg-popover p-3 text-sm text-popover-foreground">
+            <strong>{r.source || "Codex"} 请求{r.title}</strong>
+            <p className="my-1 break-all text-xs text-muted-foreground">工作目录 {r.directory}</p>
+            <details><summary className="cursor-pointer">查看详情</summary><pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all text-xs">{r.detail}</pre></details>
+            <div className="mt-2 flex justify-end gap-2"><Button variant="outline" size="sm" onClick={() => r.decide(false)}>拒绝</Button><Button size="sm" onClick={() => r.decide(true)}>允许</Button></div>
+        </section>
+    ));
+}

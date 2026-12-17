@@ -1,3 +1,5 @@
+import type { AgentSessionBinding } from "@infinite-canvas/shared/agent-runtime";
+import { bindingFor } from "./use-agent-engine";
 import { create } from "zustand";
 import { storage } from "@workbench/services/storage/runtime";
 import { reportStorageError } from "@workbench/services/storage/status";
@@ -11,7 +13,7 @@ import type { AgentTokenUsage } from "@infinite-canvas/plugin-sdk";
 
 export type AgentChatImage = { storageKey: string; name: string; width: number; height: number; bytes: number; mimeType: string };
 export type AgentChatItem = { id: string; role: "user" | "assistant" | "tool" | "error" | "notice"; text: string; images?: AgentChatImage[]; toolName?: string; toolInput?: unknown; toolOutput?: unknown; status?: "running" | "done" | "failed"; usage?: AgentTokenUsage; outputTokensPerSecond?: number };
-export type AgentThread = { id: string; projectId: string; title: string; updatedAt: string; items: AgentChatItem[]; messages: ModelMessage[]; contextMessages?: ModelMessage[]; contextTokens?: number };
+export type AgentThread = { binding?: AgentSessionBinding; id: string; projectId: string; title: string; updatedAt: string; items: AgentChatItem[]; messages: ModelMessage[]; contextMessages?: ModelMessage[]; contextTokens?: number };
 type ChatStore = {
     threads: AgentThread[];
     activeThreadIds: Record<string, string>;
@@ -25,7 +27,7 @@ type ChatStore = {
     deleteThread: (threadId: string) => Promise<void>;
     flush: (projectId?: string) => Promise<void>;
     deleteProjectThreads: (projectIds: readonly string[]) => Promise<void>;
-    updateThread: (threadId: string, patch: Partial<Pick<AgentThread, "title" | "items" | "messages" | "contextMessages" | "contextTokens">>) => void;
+    updateThread: (threadId: string, patch: Partial<Pick<AgentThread, "binding" | "title" | "items" | "messages" | "contextMessages" | "contextTokens">>) => void;
 };
 const chatStorage = storage.chats;
 type ChatWrite = { id: string; projectId: string } & ({ thread: AgentThread } | { thread: null; deletedAt: string });
@@ -61,7 +63,7 @@ export async function confirmChatSubmission(submission: ChatSubmission, signal: 
             const before = submission.base !== undefined ? submission.base : local ? storedChatSyncRecord({ key: threadId, value: local }) : null;
             const source = before?.thread as AgentThread | undefined;
             const thread: AgentThread = {
-                ...source, id: threadId, projectId, updatedAt: nextRecordUpdatedAt(source?.updatedAt),
+                ...source, binding: bindingFor(source), id: threadId, projectId, updatedAt: nextRecordUpdatedAt(source?.updatedAt),
                 title: source?.messages.length ? source.title : (item.text || item.images![0].name).slice(0, 40),
                 items: [...(source?.items ?? []), item], messages: [...(source?.messages ?? []), message],
                 contextMessages: [...(source?.contextMessages ?? source?.messages ?? []), message],
@@ -210,7 +212,7 @@ export const useAgentChatStore = create<ChatStore>((set, get) => ({
         if (!get().ready || get().storageError) throw new Error("CHAT_STORAGE_UNAVAILABLE");
         if (!useCanvasStore.getState().openProject(projectId)) throw new PluginError("PLUGIN_NOT_FOUND");
         const id = nanoid();
-        const thread: AgentThread = { id, projectId, title: "新对话", updatedAt: new Date().toISOString(), items: [], messages: [] };
+        const thread: AgentThread = { binding: bindingFor(), id, projectId, title: "新对话", updatedAt: new Date().toISOString(), items: [], messages: [] };
         set((state) => ({ threads: [thread, ...state.threads], activeThreadIds: { ...state.activeThreadIds, [projectId]: id } }));
         saveThread(thread);
         return id;
@@ -229,7 +231,7 @@ export const useAgentChatStore = create<ChatStore>((set, get) => ({
         const previous = dirty.get(threadId);
         const write = previous?.thread === null ? previous : { id: threadId, projectId: thread.projectId, thread: null, deletedAt: nextRecordUpdatedAt(thread.updatedAt) };
         dirty.set(threadId, write);
-        return writeThread(write, true);
+        return writeThread(write, true).then(async () => { if (thread.binding) (await import("@workbench/services/agent/runtime")).archiveAgent(thread.binding); });
     },
     flush: flushChatWrites,
     deleteProjectThreads: async (projectIds) => {

@@ -1,3 +1,6 @@
+import { bindingFor } from "@workbench/stores/use-agent-engine";
+import { engines, runAgent, archiveAgent } from "@workbench/services/agent/runtime";
+import { LocalAgentError } from "@workbench/services/agent/local";
 import { beginProjectRun } from "@workbench/stores/use-creative-project-store";
 import { projectContext } from "@workbench/lib/agent/project-tools";
 import { persistentMessages, temporaryTool } from "@workbench/services/api/agent-context";
@@ -7,10 +10,8 @@ import { nanoid } from "nanoid";
 import { channelWrites, getModelConfigIssue, resolveModelRequestConfig, type AiConfig } from "@workbench/stores/use-config-store";
 import { callScriptsReady } from "@workbench/stores/use-call-script-store";
 import type { AgentTokenUsage } from "@infinite-canvas/plugin-sdk";
-import { runModelCall } from "@workbench/services/api/model-plugin";
 import { toModelError } from "@infinite-canvas/model-runtime/execute";
 import type { FilePart, ModelMessage } from "ai";
-import type { TextAgentResult } from "@workbench/services/api/text-agent";
 import type { ReferenceImage } from "@workbench/types/image";
 import { agentTitle, deleteAgentThread, readAgentThreads, saveAgentThread, type CreateAgentItem, type CreateAgentThread } from "@workbench/services/create/agent-logs";
 import { readImageBlob } from "@workbench/services/image-storage";
@@ -96,7 +97,7 @@ export function useCreateAgent({ config, openConfigDialog }: {
         const messages = [...(current?.messages ?? []), message];
         const now = Date.now();
         const thread: CreateAgentThread = {
-            id: sessionId,
+            id: sessionId, binding: bindingFor(current),
             title: current?.title || agentTitle(text),
             createdAt: current?.createdAt ?? now,
             updatedAt: now,
@@ -122,13 +123,13 @@ export function useCreateAgent({ config, openConfigDialog }: {
         try {
             await Promise.all([callScriptsReady, channelWrites.flush()]);
             signal.throwIfAborted();
-            if (getModelConfigIssue(config, config.textModel)) {
+            if (!engines[thread.binding!.engineId].capabilities.nativeSession && getModelConfigIssue(config, config.textModel)) {
                 openConfigDialog(true);
                 throw new Error("TEXT_CONFIG_MISSING");
             }
-            const requestConfig = resolveModelRequestConfig(config, config.textModel);
-            requestConfig.systemPrompt = generationSystemPrompt(config, config.textModel, "text");
-            requestConfig.reasoningEffort = requestConfig.agentSettings?.reasoningEffort ?? config.reasoningEffort;
+            const binding = bindingFor(thread);
+            const requestConfig = engines[binding.engineId].capabilities.nativeSession ? undefined : resolveModelRequestConfig(config, config.textModel);
+            if (requestConfig) requestConfig.reasoningEffort = requestConfig.agentSettings?.reasoningEffort ?? config.reasoningEffort;
             const images = collectCreateAgentImages(sessionId, items, options.logs);
             const attachments = new Map<string, { name: string; part: FilePart }>();
             const loadImage = async (reference: ReferenceImage, imageSignal = signal) => {
@@ -169,9 +170,11 @@ export function useCreateAgent({ config, openConfigDialog }: {
                 attachments.set(reference.id, attachment);
                 return true;
             }, [...attachments.keys()], sessionId, project.current);
-            const result = await runModelCall<TextAgentResult>({
+            const result = await runAgent({
+                binding, id: sessionId, member: `session:${sessionId}`,
+                save: async binding => { latest = { ...latest, binding }; commit(latest, false); await saveAgentThread(latest); },
+            }, {
                 capability: "text",
-                script: requestConfig.script,
                 config: requestConfig,
                 tools: { ...project.tools, ...creation.tools },
                 // Chat Completions 工具响应会转换为文字。图片放在当轮用户消息里，原件不写入消息历史。
@@ -187,8 +190,9 @@ export function useCreateAgent({ config, openConfigDialog }: {
                         ])] : text,
                     });
                 },
+                stopAfterTool: isGenerationConfirmation,
                 stopWhen: ({ steps }) => steps.at(-1)?.toolResults.some(({ output }) => isGenerationConfirmation(output)) ?? false,
-                messages: [{ role: "system", content: [createAgentSystemPrompt, project.current && projectImagePrompt, requestConfig.systemPrompt, project.prompt].filter(Boolean).join("\n\n") }, ...messages],
+                messages: [{ role: "system", content: [createAgentSystemPrompt, project.current && projectImagePrompt, generationSystemPrompt(config, config.textModel, "text"), project.prompt].filter(Boolean).join("\n\n") }, ...messages],
                 contextTokens: latest.contextTokens,
                 signal,
                 onAgentCompacting: (value) => setCompacting(value),
@@ -287,7 +291,7 @@ export function useCreateAgent({ config, openConfigDialog }: {
                     : error instanceof Error && error.message === "TEXT_CONFIG_MISSING" ? "请先在渠道设置中选择可用的文本模型。"
                         : error instanceof Error && error.message === "CHAT_COMPACTION_FAILED" ? "上下文压缩没有完成，本次运行已停止。可稍后重试，或新建对话继续。"
                             : error instanceof Error && error.message === "CHAT_CONTEXT_TOO_RECENT" ? "最近两轮内容需要保留，目前没有更早的内容可以压缩，请新建对话后继续。"
-                                : modelError instanceof Error ? modelError.message : "本次 Agent 运行没有完成，请检查模型与渠道设置后重试。";
+                                : error instanceof LocalAgentError ? error.message : modelError instanceof Error ? modelError.message : "本次 Agent 运行没有完成，请检查模型与渠道设置后重试。";
             const nextItems = latest.items.map((item) => (item.role === "assistant" || item.role === "tool") && item.status === "running" ? { ...item, status: "failed" as const } : item);
             latest = { ...latest, items: [...nextItems, { id: nanoid(), role: "error", text: message, createdAt: Date.now() }] };
             commit(latest, true);
@@ -309,10 +313,11 @@ export function useCreateAgent({ config, openConfigDialog }: {
     const stop = useCallback(() => runRef.current?.abort(), []);
 
     const remove = useCallback(async (sessionId: string) => {
+        const removed = threadsRef.current.find(t => t.id === sessionId);
         removedRef.current.add(sessionId);
         threadsRef.current = threadsRef.current.filter((item) => item.id !== sessionId);
         setThreads(threadsRef.current);
-        try { await deleteAgentThread(sessionId); } catch (error) { console.error("[create-agent] delete thread", error); }
+        try { await deleteAgentThread(sessionId); archiveAgent(removed?.binding); } catch (error) { console.error("[create-agent] delete thread", error); }
         if (runningSession === sessionId) runRef.current?.abort();
     }, [runningSession]);
 
