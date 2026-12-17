@@ -1,29 +1,73 @@
-import { LoaderCircle, Maximize2, Pin, PinOff, Play, Plus, Square } from "lucide-react";
+import { LoaderCircle, Maximize2, Pin, PinOff, Play, Plus, Settings2, Square } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import type { NodeAgentRun } from "../node-agent";
 import type { AgentAttachment } from "../agent-attachments";
 import type { AgentTextReference } from "../agent-prompt-references";
-import type { CanvasAgentPromptInputProps, CanvasInlinePanel, CanvasNodeContext } from "../types";
+import type { CanvasAgentPromptInputProps, CanvasInlinePanel, CanvasNodeContext, CodexSelection, NodeAgentSession } from "../types";
 import { AttachmentCard, TextReferenceCard } from "./agent-attachment";
 import { AgentPrompt } from "./agent-panel";
-import { AgentModelSettingsPopover } from "./agent-model-settings";
+import { AgentModelSettingsPopover, effortLabels } from "./agent-model-settings";
 import { Button } from "./button";
 import { ModelPickerControl, modelOptionDisplay } from "./model-picker";
 import { PopoverClose } from "./popover";
+import { Select, SelectContent, SelectItem, SelectTrigger } from "./select";
 
-export function useNodeAgentSession(ctx: CanvasNodeContext, thread?: { id: string; updatedAt: number }) {
-    const { models, node: { id: nodeId } } = ctx;
-    const threadId = thread?.id;
-    const [session, setSession] = useState<{ threadId?: string; model?: string; nativeLabel?: string; missing?: boolean }>();
+export function useNodeAgentSession(ctx: CanvasNodeContext, history: {
+    selected: string; active?: { id: string; updatedAt: number }; ready: boolean; busy(id: string): boolean;
+}, inline?: CanvasInlinePanel) {
+    const { models } = ctx.plugin;
+    const nodeId = ctx.node.id;
+    const { selected, active: thread, ready } = history;
+    const running = history.busy(selected);
+    const [loaded, setLoaded] = useState<{ id: string; session?: NodeAgentSession }>();
+    const [choice, setChoice] = useState<{ id: string; selection: CodexSelection; saving: boolean }>();
+    const [failed, setFailed] = useState<string>();
+    const [revision, refresh] = useState(0);
+    const subscribe = inline?.subscribeAgentSettings;
+    useEffect(() => subscribe?.(() => refresh(value => value + 1)), [subscribe]);
+    const current = loaded?.id === selected ? loaded : undefined;
+    const session = current?.session;
+    const saving = choice?.id === selected && choice.saving;
+    // 首轮消息先入历史，稍后才建立原生绑定；运行期间保留本轮已选的模型。
+    const hold = saving || (running && !!session);
     useEffect(() => {
+        if (!ready || hold) return;
         let active = true;
-        void models.getAgentSession?.({ nodeId, threadId }).then(result => {
-            if (active) setSession({ threadId, ...result });
-        }).catch(() => { if (active) setSession(undefined); });
+        void models.getAgentSession({ nodeId, threadId: thread?.id }).then(result => {
+            if (active) setLoaded({ id: selected, session: result });
+        }).catch(() => { if (active) setLoaded({ id: selected }); });
         return () => { active = false; };
-    }, [models, nodeId, threadId, thread?.updatedAt]);
-    return session?.threadId === threadId ? session : undefined;
+    }, [models, nodeId, selected, thread?.id, thread?.updatedAt, ready, hold, revision]);
+
+    const codex = session?.codex;
+    const selection = codex && (choice?.id === selected && (!thread || running || saving) ? choice.selection
+        : { model: session.model ?? "", effort: codex.effort });
+    const unavailable = !!selection && !codex?.models.includes(selection.model);
+    async function updateCodex(patch: Partial<CodexSelection>) {
+        if (!selection || saving || history.busy(selected) || session?.missing) return;
+        const next = { ...selection, ...patch };
+        if (!codex?.models.includes(next.model)) return;
+        setFailed(undefined);
+        setChoice({ id: selected, selection: next, saving: !!thread });
+        if (!thread) return;
+        try {
+            await models.setCodexSession({ nodeId, threadId: selected, selection: next });
+            setLoaded(previous => previous?.id === selected ? { id: selected, session: {
+                ...session, model: next.model, codex: { ...codex, effort: next.effort },
+            } } : previous);
+        } catch {
+            setFailed(selected);
+        } finally {
+            setChoice(previous => previous?.id === selected ? undefined : previous);
+        }
+    }
+    const error = current && !session ? "会话设置读取失败，请重新打开面板。" : failed === selected ? "模型设置未保存，请重试。"
+        : unavailable ? "模型不可用，请检查 Codex 配置" : "";
+    return {
+        session, selection, updateCodex, error, saving, unavailable,
+        codexDraft: !thread ? selection : undefined,
+    };
 }
 
 export function useNodeAgentDelegation(job: CanvasInlinePanel["delegation"], ready: boolean, error: string, run: NodeAgentRun) {
@@ -92,7 +136,7 @@ type ComposerAgent = {
     removeReferenceNode(nodeId: string): void;
     model: string;
     selectedModel: string;
-    nativeLabel?: string;
+    agentSession: ReturnType<typeof useNodeAgentSession>;
     modelLocked?: boolean;
     missingSession?: boolean;
     fromRecord?(): void;
@@ -134,11 +178,13 @@ export function NodeAgentPanel({ ctx, inline, agent, attachments, remove, fileTy
     const { PromptInput, PromptLibrary } = inline;
     const pinned = Boolean(ctx.node.metadata?.panelPinned);
     const disabled = running || agent.uploading || agent.settingsSaving;
-    const sendDisabled = !running && (disabled || !canSend || (!retrySave && !canContinue && !agent.prompt.trim()));
+    const { session, selection, updateCodex, unavailable, error } = agent.agentSession;
+    const controlsDisabled = disabled || !session || !!agent.missingSession;
+    const sendDisabled = !running && (disabled || !canSend || (!retrySave && (!session || unavailable || (!canContinue && !agent.prompt.trim()))));
     const add = (files: File[]) => { if (!disabled && files.length) void agent.addFiles(files); };
     const submit = () => { if (!running && !sendDisabled && !agent.missingSession) (retrySave ?? send)(); };
     const models = new Map(agent.models.map(option => [option.value, modelOptionDisplay(option)]));
-    const statusText = agent.referenceError;
+    const statusText = agent.referenceError || error;
     const actionText = retrySave ? "重试保存" : canContinue ? "继续任务" : "发送";
     return createPortal(<div data-canvas-shortcuts-ignore data-canvas-no-zoom
         className="relative isolate rounded-2xl border p-3 shadow-2xl backdrop-blur"
@@ -174,13 +220,23 @@ export function NodeAgentPanel({ ctx, inline, agent, attachments, remove, fileTy
                 </Button>
                 {PromptLibrary && <PromptLibrary onSelect={agent.setPrompt} disabled={disabled} />}
             </div>
-            <ModelPickerControl className="h-8 min-w-0 rounded-full" fullWidth disabled={disabled || agent.modelLocked} value={agent.selectedModel} onChange={agent.setModel}
-                options={[...models.keys()]} label={value => models.get(value)?.name ?? value} description={value => models.get(value)?.description ?? ""} />
-            <AgentModelSettingsPopover settings={agent.settings} theme={theme} open busy={disabled} canCompact={agent.canCompact} settingsError={agent.settingsError}
+            <ModelPickerControl className="h-8 min-w-0 rounded-full" fullWidth disabled={controlsDisabled || (!selection && agent.modelLocked)} value={agent.selectedModel}
+                onChange={selection ? model => void updateCodex({ model }) : agent.setModel} options={session?.codex?.models ?? [...models.keys()]}
+                label={value => models.get(value)?.name ?? value} description={value => models.get(value)?.description ?? ""}
+                triggerTitle={selection?.model || undefined} unavailableLabel={selection?.model ? `${selection.model}（当前不可用）` : undefined} />
+            {selection ? <Select value={selection.effort} disabled={controlsDisabled || unavailable} onValueChange={effort => void updateCodex({ effort: effort as CodexSelection["effort"] })}>
+                <SelectTrigger hideChevron className="h-8 w-full min-w-0 justify-start rounded-full border-0 pl-2.5 pr-1 font-medium"
+                    style={{ background: theme.node.fill, color: theme.node.text }} aria-label="思考强度" title={`思考强度：${effortLabels[selection.effort]}`}>
+                    <Settings2 className="size-3.5" /><span className="truncate">推理 · {effortLabels[selection.effort]}</span>
+                </SelectTrigger>
+                <SelectContent side="top" align="start" data-canvas-shortcuts-ignore data-canvas-no-zoom>
+                    {Object.entries(effortLabels).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
+                </SelectContent>
+            </Select> : <AgentModelSettingsPopover settings={agent.settings} theme={theme} open busy={disabled} canCompact={agent.canCompact} settingsError={agent.settingsError}
                 canvasTrigger
                 update={agent.updateSettings} onCompact={agent.compact} onOpenChange={open => { if (open) agent.refreshSettings(); }}>
                 {agent.model && <PopoverClose asChild><Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={() => agent.setModel("")}>跟随画布文本模型</Button></PopoverClose>}
-            </AgentModelSettingsPopover>
+            </AgentModelSettingsPopover>}
             {agent.missingSession ? <Button variant="outline" className="col-span-full" onClick={agent.fromRecord}>基于此记录新建对话</Button> :
             <Button type="button" variant={running ? "destructive" : "default"} className="col-span-full h-9 w-full gap-1.5 rounded-lg px-3 disabled:border disabled:opacity-100"
                 style={sendDisabled ? { background: theme.toolbar.activeBg, borderColor: theme.node.stroke, color: theme.node.faint } : undefined}

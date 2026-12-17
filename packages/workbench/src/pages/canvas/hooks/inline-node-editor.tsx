@@ -1,4 +1,6 @@
 import { AgentApprovals } from "@workbench/components/agent/agent-approvals";
+import { useAgentEngine } from "@workbench/stores/use-agent-engine";
+import { useConfigStore } from "@workbench/stores/use-config-store";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { retainCanvas } from "@workbench/lib/canvas/live-sessions";
 import { runKey, showAgent, startAgentRun, useAgentRuns } from "@workbench/stores/use-agent-runs";
@@ -14,6 +16,16 @@ import { resolveCanvasScope } from "@workbench/lib/plugins/runtime";
 import { CanvasAgentPromptInput } from "@workbench/components/canvas/canvas-agent-prompt-input";
 import { CanvasPromptLibrary } from "@workbench/components/canvas/canvas-prompt-library";
 import type { InlineNodeSession } from "./inline-node-sessions";
+
+function subscribeAgentSettings(refresh: () => void) {
+    const engine = useAgentEngine.subscribe((next, prev) => {
+        if (next.settings !== prev.settings || next.status?.cloud !== prev.status?.cloud) refresh();
+    });
+    const channels = useConfigStore.subscribe((next, prev) => {
+        if (next.config.channels !== prev.config.channels) refresh();
+    });
+    return () => { engine(); channels(); };
+}
 
 export function InlineNodeEditor({ node, record, visible, host, theme, activate, minimize, end }: {
     node: CanvasNodeData;
@@ -71,6 +83,7 @@ export function InlineNodeEditor({ node, record, visible, host, theme, activate,
         onClick={event => event.stopPropagation()} onWheel={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
         <Panel ctx={ctx} onClose={end} inline={{
             delegation: record.delegation,
+            subscribeAgentSettings,
             agentRuns: {
                 enqueue: record.enqueue,
                 requested: threadId ? { key, threadId } : undefined,

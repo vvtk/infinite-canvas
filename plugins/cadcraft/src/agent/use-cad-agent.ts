@@ -52,12 +52,13 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     const textReferences = referenceNodes.flatMap(node => node.type === "text" && node.metadata?.content
         ? [{ id: node.id, title: node.title, text: node.metadata.content }]
         : []);
-    const models = ctx.models.listModels({ capability: "text" });
     const materialNetwork = ctx.plugin.capabilities.get(networkCapability, ctx.plugin.scope);
     const materialLibrary = materialNetwork ? createMaterialLibrary(materialNetwork) : undefined;
-    const session = useNodeAgentSession(ctx, history.active);
-    const selectedModel = session?.model || model || ctx.models.defaultModel({ capability: "text" });
-    const settings = session?.nativeLabel ? undefined : ctx.models.getTextAgentSettings?.({ model: selectedModel });
+    const agentSession = useNodeAgentSession(ctx, history, options.inline);
+    const { session, selection, codexDraft } = agentSession;
+    const models = session?.codex?.models.map(value => ({ value, label: value })) ?? ctx.models.listModels({ capability: "text" });
+    const selectedModel = selection?.model ?? (session?.model || model || ctx.models.defaultModel({ capability: "text" }));
+    const settings = session && !session.nativeLabel ? ctx.models.getTextAgentSettings?.({ model: selectedModel }) : undefined;
     const storedContext = history.active?.context;
     const usage = useMemo(() => getAgentUsage(history.active?.turns.flatMap(turn => turn.metrics?.usage ? [turn.metrics.usage] : []) ?? []), [history.active?.turns]);
     const latestMetrics = turns.findLast(turn => turn.metrics)?.metrics;
@@ -178,7 +179,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
                 runAgent: async input => {
                     if (!ctx.models.runTextAgent) throw new Error("请更新画布以使用 CAD Agent 工具调用。");
                     const webSearch = ctx.models.getTextAgentSettings?.({ model: draft.selectedModel })?.webSearch;
-                    const projectConversation = { nodeId, threadId, delegated, userText: delegated ? "" : text };
+                    const projectConversation = { nodeId, threadId, delegated, userText: delegated ? "" : text, codexDraft: draft.codexDraft };
                     const system = delegated ? `${input.system}\n这是画布主 Agent 委派的执行任务。直接使用节点上游附件，按任务实际绘图、校核并保存。户型描图以可识别尺寸定标为毫米，分层绘制墙体、门窗和阳台，核查重复线、断线与轮廓闭合。缺定标依据时向主 Agent 列出缺项，禁止猜测。只报告已验证的项目和剩余问题。` : input.system;
                     const reply = await ctx.models.runTextAgent(traceCadTools({ ...input, system, projectConversation }, active, call => {
                         parts.onTool(call);
@@ -224,12 +225,13 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
 
     function snapshotDraft(input = prompt) {
         if (task.current?.state.pendingSave || task.current?.state.finalized) {
-            return { text: "", attachments: [], textReferences: [], resume: true, selectedModel };
+            return { text: "", attachments: [], textReferences: [], resume: true, selectedModel, codexDraft };
         }
+        if (!session || agentSession.saving || agentSession.unavailable) return null;
         const resume = Boolean(task.current?.state.plan);
         try {
             const draft = resolveAgentPrompt(input.trim(), promptSources, attachments, textReferences, id => ctx.getNode(id)?.title);
-            return { ...draft, resume, selectedModel };
+            return { ...draft, resume, selectedModel, codexDraft };
         } catch (error) {
             setReferenceError(errorText(error));
             return null;
@@ -244,7 +246,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         if (pending && !resume) return { status: "paused", summary: "当前节点有未完成的 CAD 任务，请确认后继续。" };
         if (resume && !pending) return { status: "failed", summary: "原 CAD 任务已结束或失效，请核对节点成果。" };
         const result = await start(prompt, true, caller, resume, {
-            text: prompt, attachments: defaults, textReferences, selectedModel, resume: Boolean(resume),
+            text: prompt, attachments: defaults, textReferences, selectedModel, codexDraft: undefined, resume: Boolean(resume),
         }, threadId);
         const state = task.current?.state;
         if (state?.pendingSave || state?.finalized) return { status: "save_failed", summary: result.summary };
@@ -280,14 +282,14 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     }
 
     return {
-        nativeLabel: session?.nativeLabel, modelLocked: !!session?.model, missingSession: session?.missing,
+        agentSession, modelLocked: !!selection || !!session?.model, missingSession: session?.missing,
         async fromRecord() {
             if (running.current || uploading || !await history.select(null)) return;
             setUploads([]);
             setPrompt(turns.flatMap(turn => [turn.prompt, turn.result?.summary]).filter(Boolean).join("\n\n"));
         },
         models, model, selectedModel, setModel: (value: string) => { setSettingsError(""); setModel(value); }, prompt, setPrompt(value: string) { setPrompt(value); setReferenceError(""); }, promptReferences: [...promptSources.values()],
-        settings, settingsError, settingsSaving, compactNotice, compact, canCompact: contextTurns.length > 2 && history.canSend && !uploading,
+        settings, settingsError, settingsSaving: settingsSaving || agentSession.saving, compactNotice, compact, canCompact: contextTurns.length > 2 && history.canSend && !uploading,
         refreshSettings: () => refreshSettings(revision => revision + 1),
         async updateSettings(patch: Parameters<typeof ctx.models.setTextAgentSettings>[0]["patch"]) {
             if (!ctx.models.setTextAgentSettings || !selectedModel || running.current || savingSettings.current) return;

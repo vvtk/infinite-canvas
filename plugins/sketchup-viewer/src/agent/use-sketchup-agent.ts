@@ -3,7 +3,7 @@ import { useNodeAgentThreads } from "@infinite-canvas/plugin-sdk/ui/node-agent-t
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { agentCanvasAttachmentAccept, attachmentDraftKey, removeAgentReference, attachmentImageReferences, attachmentMimeType, buildAgentPromptSources, decodeDxfText, formatAgentTextReferences, formatAttachmentContext, getAgentReferenceNodes, getAgentUsage, markAgentAttachments, resolveAgentPrompt, retainAgentAttachmentVisibility,
     historicalFileAttachments, isFileAttachment, resolveAttachment, savedAttachments, upstreamAttachments,
-    type AgentAttachment, type AgentAttachmentVisibility, type AgentTextReference, type CanvasInlinePanel, type NodeAgentRun, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult, type TextAgentToolResult } from "@infinite-canvas/plugin-sdk";
+    type AgentAttachment, type AgentAttachmentVisibility, type AgentTextReference, type CanvasInlinePanel, type CodexSelection, type NodeAgentRun, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult, type TextAgentToolResult } from "@infinite-canvas/plugin-sdk";
 import { z } from "zod";
 import type { Axis, DisplayState } from "../session";
 import type { ViewerBridge } from "./viewer-bridge";
@@ -71,10 +71,11 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
     const [, renderTask] = useState(0);
     const currentTask = history.active && tasks.current.get(history.active.id);
     const turns = history.active?.turns ?? [];
-    const models = ctx.models.listModels({ capability: "text" });
-    const session = useNodeAgentSession(ctx, history.active);
-    const selectedModel = session?.model || model || ctx.models.defaultModel({ capability: "text" });
-    const settings = session?.nativeLabel ? undefined : ctx.models.getTextAgentSettings?.({ model: selectedModel });
+    const agentSession = useNodeAgentSession(ctx, history, options.inline);
+    const { session, selection, codexDraft } = agentSession;
+    const models = session?.codex?.models.map(value => ({ value, label: value })) ?? ctx.models.listModels({ capability: "text" });
+    const selectedModel = selection?.model ?? (session?.model || model || ctx.models.defaultModel({ capability: "text" }));
+    const settings = session && !session.nativeLabel ? ctx.models.getTextAgentSettings?.({ model: selectedModel }) : undefined;
     const storedContext = history.active?.context;
     const upstream = useMemo(() => ctx.getUpstream(), [ctx, snapshot.nodes, snapshot.connections]);
     const referenceNodes = useMemo(() => getAgentReferenceNodes(upstream, snapshot.nodes, ctx.node.id, snapshot.connections), [upstream, snapshot.nodes, snapshot.connections, ctx.node.id]);
@@ -239,17 +240,18 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
     }
 
     function snapshotDraft() {
+        if (!session || agentSession.saving || agentSession.unavailable) return null;
         const task = currentTask?.snapshot();
         try {
             const draft = resolveAgentPrompt(prompt.trim() || (task && !task.done ? "继续任务" : ""), promptSources, references, textReferences, id => ctx.getNode(id)?.title);
-            return { ...draft, selectedModel };
+            return { ...draft, selectedModel, codexDraft };
         } catch (error) {
             setReferenceError(errorText(error));
             return null;
         }
     }
 
-    async function start(text: string, caller: AbortSignal, draftReferences: AgentAttachment[], runModel: string, textReferences: AgentTextReference[], retry = false, delegated = false, threadId = history.selected) {
+    async function start(text: string, caller: AbortSignal, draftReferences: AgentAttachment[], runModel: string, textReferences: AgentTextReference[], retry = false, delegated = false, threadId = history.selected, codexDraft?: CodexSelection) {
         const slot = history.forThread(threadId);
         const { running, setStatus, setLiveTurn, setCompactNotice, record } = slot;
         const thread = history.threads.find(t => t.id === threadId);
@@ -321,7 +323,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
                 },
             };
             const webSearch = ctx.models.getTextAgentSettings?.({ model: runModel })?.webSearch;
-            const projectConversation = { nodeId: ctx.node.id, threadId, delegated, userText: delegated ? "" : text };
+            const projectConversation = { nodeId: ctx.node.id, threadId, delegated, userText: delegated ? "" : text, codexDraft };
             const result = await ctx.models.runTextAgent(traceSketchupTools({ ...input, projectConversation }, active, call => { parts.onTool(call); showParts(); }, webSearch));
             active.throwIfAborted();
             modelText = result.text;
@@ -412,7 +414,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
     };
 
     function sendDraft(draft: NonNullable<ReturnType<typeof snapshotDraft>>, caller: AbortSignal, threadId?: string) {
-        return start(draft.text, caller, draft.attachments, draft.selectedModel, draft.textReferences, false, false, threadId);
+        return start(draft.text, caller, draft.attachments, draft.selectedModel, draft.textReferences, false, false, threadId, draft.codexDraft);
     }
 
     function removeReferenceNode(sourceNodeId: string) {
@@ -433,13 +435,13 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
             tasks.current.delete(id);
             await ctx.models.archiveAgentSession?.({ nodeId: ctx.node.id, threadId: id }).catch(() => setSettingsError("会话绑定未能移除"));
         },
-        nativeLabel: session?.nativeLabel, modelLocked: !!session?.model, missingSession: session?.missing,
+        agentSession, modelLocked: !!selection || !!session?.model, missingSession: session?.missing,
         async fromRecord() {
             if (running.current || uploading || !await history.select(null)) return;
             setUploads([]);
             setPrompt(turns.flatMap(turn => [turn.prompt, turn.result?.summary]).filter(Boolean).join("\n\n"));
         },
-        models, model, selectedModel, setModel: (value: string) => { setSettingsError(""); setModel(value); }, settings, settingsError, settingsSaving,
+        models, model, selectedModel, setModel: (value: string) => { setSettingsError(""); setModel(value); }, settings, settingsError, settingsSaving: settingsSaving || agentSession.saving,
         compactNotice, compact, canCompact: contextTurns.length > 2 && history.canSend && !uploading, refreshSettings: () => undefined,
         async updateSettings(patch: Parameters<typeof ctx.models.setTextAgentSettings>[0]["patch"]) {
             if (!ctx.models.setTextAgentSettings || !selectedModel || running.current || settingsSaving) return;

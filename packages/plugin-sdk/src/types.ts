@@ -324,6 +324,7 @@ export type CanvasAgentPromptInputProps = {
 };
 export type CanvasInlinePanel = {
     delegation?: NodeAgentDelegation;
+    subscribeAgentSettings?(refresh: () => void): () => void;
     agentRuns?: {
         enqueue: ReturnType<typeof createNodeAgentQueue>;
         requested?: { key: string; threadId: string };
