@@ -56,7 +56,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     const materialNetwork = ctx.plugin.capabilities.get(networkCapability, ctx.plugin.scope);
     const materialLibrary = materialNetwork ? createMaterialLibrary(materialNetwork) : undefined;
     const session = useNodeAgentSession(ctx, history.active);
-    const selectedModel = session?.nativeLabel || session?.model || model || ctx.models.defaultModel({ capability: "text" });
+    const selectedModel = session?.model || model || ctx.models.defaultModel({ capability: "text" });
     const settings = session?.nativeLabel ? undefined : ctx.models.getTextAgentSettings?.({ model: selectedModel });
     const storedContext = history.active?.context;
     const usage = useMemo(() => getAgentUsage(history.active?.turns.flatMap(turn => turn.metrics?.usage ? [turn.metrics.usage] : []) ?? []), [history.active?.turns]);

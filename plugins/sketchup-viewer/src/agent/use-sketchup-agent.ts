@@ -73,7 +73,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
     const turns = history.active?.turns ?? [];
     const models = ctx.models.listModels({ capability: "text" });
     const session = useNodeAgentSession(ctx, history.active);
-    const selectedModel = session?.nativeLabel || session?.model || model || ctx.models.defaultModel({ capability: "text" });
+    const selectedModel = session?.model || model || ctx.models.defaultModel({ capability: "text" });
     const settings = session?.nativeLabel ? undefined : ctx.models.getTextAgentSettings?.({ model: selectedModel });
     const storedContext = history.active?.context;
     const upstream = useMemo(() => ctx.getUpstream(), [ctx, snapshot.nodes, snapshot.connections]);

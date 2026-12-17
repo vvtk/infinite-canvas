@@ -174,14 +174,13 @@ export function NodeAgentPanel({ ctx, inline, agent, attachments, remove, fileTy
                 </Button>
                 {PromptLibrary && <PromptLibrary onSelect={agent.setPrompt} disabled={disabled} />}
             </div>
-            {agent.nativeLabel ? <span className="col-span-2 truncate text-xs">{agent.nativeLabel}</span> : <>
             <ModelPickerControl className="h-8 min-w-0 rounded-full" fullWidth disabled={disabled || agent.modelLocked} value={agent.selectedModel} onChange={agent.setModel}
                 options={[...models.keys()]} label={value => models.get(value)?.name ?? value} description={value => models.get(value)?.description ?? ""} />
             <AgentModelSettingsPopover settings={agent.settings} theme={theme} open busy={disabled} canCompact={agent.canCompact} settingsError={agent.settingsError}
                 canvasTrigger
                 update={agent.updateSettings} onCompact={agent.compact} onOpenChange={open => { if (open) agent.refreshSettings(); }}>
                 {agent.model && <PopoverClose asChild><Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={() => agent.setModel("")}>跟随画布文本模型</Button></PopoverClose>}
-            </AgentModelSettingsPopover></>}
+            </AgentModelSettingsPopover>
             {agent.missingSession ? <Button variant="outline" className="col-span-full" onClick={agent.fromRecord}>基于此记录新建对话</Button> :
             <Button type="button" variant={running ? "destructive" : "default"} className="col-span-full h-9 w-full gap-1.5 rounded-lg px-3 disabled:border disabled:opacity-100"
                 style={sendDisabled ? { background: theme.toolbar.activeBg, borderColor: theme.node.stroke, color: theme.node.faint } : undefined}
