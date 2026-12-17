@@ -15,7 +15,7 @@ import { usePluginStore } from "@workbench/stores/use-plugin-store";
 import { getPluginErrorMessage, PluginError } from "@infinite-canvas/shared/plugins";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type SetStateAction } from "react";
 import type { DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams, useLocation } from "react-router-dom";
 import { Group, LoaderCircle, Video } from "lucide-react";
 import { saveAs } from "file-saver";
 
@@ -1210,17 +1210,18 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest, runtime }:
     }, []);
     const [params] = useSearchParams();
     const openedAgent = useRef("");
+    const { key: locationKey } = useLocation();
     useEffect(() => {
         const nodeId = params.get("agentNode"), thread = params.get("agentThread");
-        if (!view || !nodeId || !thread || session.tutorial || openedAgent.current === params.toString()) return;
+        if (!view || !nodeId || !thread || session.tutorial || openedAgent.current === locationKey) return;
         const node = session.getSnapshot().nodes.find(n => n.id === nodeId);
         if (node?.type !== "cadcraft:drawing" && node?.type !== "sketchup-viewer:model") return;
-        openedAgent.current = params.toString();
+        openedAgent.current = locationKey;
         setSelectedNodeIds(new Set([nodeId]));
         void executeCommand(nodeOpenPanel, { nodeId }, commandOptions).catch(() => {
             if (!session.signal.aborted) toast.error("无法打开对应的 Agent，请检查插件是否已启用");
         });
-    }, [view, params, commandOptions, session, setSelectedNodeIds]);
+    }, [view, params, locationKey, commandOptions, session, setSelectedNodeIds]);
     const handleNodeContextMenu = useCallback((event: ReactMouseEvent, nodeId: string) => {
         event.preventDefault();
         event.stopPropagation();

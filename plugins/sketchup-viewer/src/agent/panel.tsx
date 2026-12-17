@@ -58,11 +58,14 @@ export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClos
     const threadId = agent.history.active?.id;
     const busy = Boolean(agent.status);
     const modelOptions = new Map(agent.models.map(option => [option.value, modelOptionDisplay(option)] as const));
-    const historyDisabled = busy || agent.history.saving || !agent.history.ready || Boolean(agent.history.error);
+    const historyDisabled = agent.uploading || agent.history.saving || !agent.history.ready || Boolean(agent.history.error);
     const uploadDisabled = !ready || busy || agent.uploading;
     const referenceInput = (files: File[]) => { if (!uploadDisabled) void agent.addFiles(files); };
 
-    useEffect(() => { if (busy) setTab("chat"); }, [busy]);
+    useEffect(() => { if (agent.history.requested) setTab("chat"); }, [agent.history.requested?.key]);
+    useEffect(() => {
+        if (open && tab === "chat" && threadId) return agent.history.show?.(threadId);
+    }, [open, tab, threadId, agent.history.show]);
     useEffect(() => { if (open && tab === "chat") end.current?.scrollIntoView({ block: "nearest" }); }, [open, tab, threadId, agent.turns.length, agent.status, agent.liveTurn, agent.compactNotice]);
     useEffect(() => {
         if (!focusHistory.current || agent.history.saving) return;
@@ -108,8 +111,8 @@ export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClos
             {!agent.history.threads.length && <AgentEmptyHistory theme={theme} />}
             {agent.history.threads.map(thread => {
                 const title = thread.turns[0]?.prompt ?? "新对话";
-                return <AgentHistoryRow key={thread.id} title={title} date={dateFormat.format(thread.updatedAt)} theme={theme} selected={thread.id === threadId} disabled={historyDisabled} onSelect={async () => { if (await agent.selectChat(thread.id)) setTab("chat"); }}>
-                    <Popover><PopoverTrigger asChild><Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label={`删除对话：${title}`} disabled={historyDisabled}><Trash2 className="size-3.5" /></Button></PopoverTrigger><PopoverContent container={container} side="top" role="alertdialog" aria-label="删除这段对话？" className="agent-history-confirm generation-workspace-controls workbench-dialog" onKeyDown={event => event.stopPropagation()}><strong className="font-semibold">删除这段对话？</strong><p className="mt-1 text-xs">模型和图纸内容会保留。</p><div className="mt-2 flex justify-end gap-2"><PopoverClose asChild><Button size="xs" variant="outline">取 消</Button></PopoverClose><PopoverClose asChild><Button size="xs" onClick={() => { focusHistory.current = true; void agent.removeChat(thread.id); }}>删 除</Button></PopoverClose></div></PopoverContent></Popover>
+                return <AgentHistoryRow key={thread.id} title={title} date={[agent.history.status(thread.id), dateFormat.format(thread.updatedAt)].filter(Boolean).join(" · ")} theme={theme} selected={thread.id === threadId} disabled={historyDisabled} onSelect={async () => { if (await agent.selectChat(thread.id)) setTab("chat"); }}>
+                    <Popover><PopoverTrigger asChild><Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label={`删除对话：${title}`} disabled={historyDisabled || agent.history.busy(thread.id)}><Trash2 className="size-3.5" /></Button></PopoverTrigger><PopoverContent container={container} side="top" role="alertdialog" aria-label="删除这段对话？" className="agent-history-confirm generation-workspace-controls workbench-dialog" onKeyDown={event => event.stopPropagation()}><strong className="font-semibold">删除这段对话？</strong><p className="mt-1 text-xs">模型和图纸内容会保留。</p><div className="mt-2 flex justify-end gap-2"><PopoverClose asChild><Button size="xs" variant="outline">取 消</Button></PopoverClose><PopoverClose asChild><Button size="xs" onClick={() => { focusHistory.current = true; void agent.removeChat(thread.id); }}>删 除</Button></PopoverClose></div></PopoverContent></Popover>
                 </AgentHistoryRow>;
             })}
         </div> : <>

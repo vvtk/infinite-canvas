@@ -1,3 +1,4 @@
+import { useNodeAgentThreads } from "@infinite-canvas/plugin-sdk/ui/node-agent-threads";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { agentCanvasAttachmentAccept, attachmentDraftKey, removeAgentReference, attachmentImageReferences, attachmentMimeType, buildAgentPromptSources, decodeDxfText, formatAgentTextReferences, formatAttachmentContext, getAgentReferenceNodes, getAgentUsage, markAgentAttachments, resolveAgentPrompt, retainAgentAttachmentVisibility,
     historicalFileAttachments, isFileAttachment, resolveAttachment, savedAttachments, upstreamAttachments,
@@ -8,9 +9,8 @@ import type { ViewerBridge } from "./viewer-bridge";
 import { missingCadOriginal } from "../commands/delegate";
 import { savedModel } from "../nodes/model-resource";
 import { readDxf, summarizeDxf } from "./dxf";
-import { useSketchupHistory, type SketchupTurn } from "./history";
+import type { SketchupTurn, SketchupThreadContext } from "./history";
 import { createSketchupTurnParts } from "./turn-parts";
-import type { SketchupTurnPart } from "./turn-parts";
 import { traceSketchupTools } from "./tool-trace";
 import { createSketchupTask, stepIdSchema, type SketchupTask } from "./task";
 import { generateAgentGlb, readModel } from "../viewer/parse-model";
@@ -52,24 +52,20 @@ function isModelBusy(error: unknown) {
     return message.includes("model_busy") || message.includes("503") || message.includes("overloaded") || message.includes("service unavailable");
 }
 
-export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: React.MutableRefObject<ViewerBridge | null>; ready: boolean; uploadReferences?: CanvasInlinePanel["uploadReferences"] }) {
+export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: React.MutableRefObject<ViewerBridge | null>; ready: boolean; inline?: CanvasInlinePanel; uploadReferences?: CanvasInlinePanel["uploadReferences"] }) {
     const { projectId, signal } = ctx.scope;
     const snapshot = useSyncExternalStore(ctx.subscribe, ctx.getSnapshot);
-    const history = useSketchupHistory(ctx);
+    const history = useNodeAgentThreads<SketchupTurn, SketchupThreadContext>(ctx, options.inline, "sketchup-agent-history", "SketchUp Agent");
+    const { running, liveTurn, status, setStatus, compactNotice, setCompactNotice } = history.forThread(history.selected);
     const [prompt, setPrompt] = useState("");
     const [model, setModel] = useState("");
-    const [status, setStatus] = useState("");
     const [settingsError, setSettingsError] = useState("");
     const [settingsSaving, setSettingsSaving] = useState(false);
-    const [compactNotice, setCompactNotice] = useState("");
-    const [liveTurn, setLiveTurn] = useState<{ id: string; parts: SketchupTurnPart[] } | null>(null);
     const [uploads, setUploads] = useState<AgentAttachment[]>([]);
     const [hiddenDefaults, setHiddenDefaults] = useState<AgentAttachmentVisibility>(() => new Map());
     const [uploading, setUploading] = useState(false);
     const uploadInFlight = useRef(false);
     const [referenceError, setReferenceError] = useState("");
-    const running = useRef<AbortController | null>(null);
-    useEffect(() => () => running.current?.abort(), [signal]);
     const tasks = useRef(new Map<string, SketchupTask>());
     const [, renderTask] = useState(0);
     const currentTask = history.active && tasks.current.get(history.active.id);
@@ -103,7 +99,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
     const contextWindow = storedContext?.model === selectedModel ? settings?.contextWindow : storedContext && ctx.models.getTextAgentSettings?.({ model: storedContext.model })?.contextWindow;
     const boundary = storedContext?.throughTurnId ? turns.findIndex(turn => turn.id === storedContext.throughTurnId) : -1;
     const contextTurns = turns.slice(boundary + 1).filter(turn => turn.result || turn.images?.length || turn.attachments?.length || turn.error);
-    const contextMessages = (): NonNullable<RunTextAgentInput["history"]> => contextTurns.flatMap(turn => [
+    const contextMessages = (rows = contextTurns): NonNullable<RunTextAgentInput["history"]> => rows.flatMap(turn => [
         {
             role: "user" as const,
             content: `${turn.prompt}${formatAgentTextReferences(turn.textReferences)}${turn.attachments?.length ? `\n附件：${turn.attachments.map(attachment => `${attachment.name}（${attachment.mimeType}）`).join("、")}` : ""}`,
@@ -112,29 +108,30 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         ...(turn.result ? [{ role: "assistant" as const, content: turn.result.summary }] : turn.error ? [{ role: "assistant" as const, content: turn.error }] : []),
     ]);
 
-    function updatedContext(result: RunTextAgentResult, sentTurns: SketchupTurn[], runModel = selectedModel) {
+    function updatedContext(result: RunTextAgentResult, sentTurns: SketchupTurn[], runModel = selectedModel, previous = storedContext) {
         const compressed = result.compaction;
         const lastCovered = compressed && sentTurns[sentTurns.length - compressed.keptTurns - 1];
-        return { model: runModel, tokens: result.contextTokens, summary: compressed?.summary ?? storedContext?.summary, throughTurnId: lastCovered?.id ?? storedContext?.throughTurnId };
+        return { model: runModel, tokens: result.contextTokens, summary: compressed?.summary ?? previous?.summary, throughTurnId: lastCovered?.id ?? previous?.throughTurnId };
     }
 
     async function compact() {
         if (!ctx.models.runTextAgent || running.current || settingsSaving || uploading || !history.canSend || !history.canWrite() || contextTurns.length <= 2 || signal.aborted) return;
         const controller = new AbortController();
         const active = AbortSignal.any([signal, controller.signal]);
-        running.current = controller;
+        const run = history.forThread(history.selected).begin(controller, active, false, false);
+        let saved = false;
         setCompactNotice("");
         setStatus("正在压缩上下文");
         try {
             const result = await ctx.models.runTextAgent({ prompt: "", tools: {}, model: selectedModel, history: contextMessages(), context: { summary: storedContext?.summary }, compactContext: true, signal: active });
             active.throwIfAborted();
             if (!result.compaction) throw new Error("SketchUp Agent 对话上下文压缩失败，请重试。");
-            if (await history.saveContext(updatedContext(result, contextTurns))) setCompactNotice("已总结较早内容，保留最近两轮原文。完整聊天记录仍可查看。");
+            saved = await history.saveContext(updatedContext(result, contextTurns));
+            if (saved) setCompactNotice("已总结较早内容，保留最近两轮原文。完整聊天记录仍可查看。");
         } catch (error) {
             if (!signal.aborted) setCompactNotice(active.aborted ? "已停止压缩上下文。" : errorText(error));
         } finally {
-            running.current = null;
-            if (!signal.aborted) setStatus("");
+            run.finish(saved ? "已完成" : "失败");
         }
     }
 
@@ -250,7 +247,15 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         }
     }
 
-    async function start(text: string, caller: AbortSignal, draftReferences: AgentAttachment[], runModel: string, textReferences: AgentTextReference[], retry = false, delegated = false) {
+    async function start(text: string, caller: AbortSignal, draftReferences: AgentAttachment[], runModel: string, textReferences: AgentTextReference[], retry = false, delegated = false, threadId = history.selected) {
+        const slot = history.forThread(threadId);
+        const { running, setStatus, setLiveTurn, setCompactNotice, record } = slot;
+        const thread = history.threads.find(t => t.id === threadId);
+        const turns = thread?.turns ?? [];
+        const storedContext = thread?.context;
+        const boundary = storedContext?.throughTurnId ? turns.findIndex(turn => turn.id === storedContext.throughTurnId) : -1;
+        const contextTurns = turns.slice(boundary + 1).filter(turn => turn.result || turn.images?.length || turn.attachments?.length || turn.error);
+        const currentTask = tasks.current.get(threadId);
         if (!options.ready) throw new Error("SketchUp 查看器尚未就绪");
         if (!ctx.models.runTextAgent || running.current || settingsSaving || uploading || !history.canWrite() || !history.canSend) throw new Error("SketchUp Agent 当前不可用");
         const controller = new AbortController();
@@ -262,7 +267,8 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         const parts = createSketchupTurnParts();
         const showParts = () => { if (!signal.aborted) setLiveTurn({ id: entry.id, parts: parts.snapshot(active.aborted ? "stopped" : undefined) }); };
         active.addEventListener("abort", showParts, { once: true });
-        running.current = controller;
+        const run = slot.begin(controller, active, delegated);
+        let outcome: "已完成" | "失败" | "待确认" = "失败";
         let accepted = false;
         let task: SketchupTask | undefined;
         const alreadyCompleted = currentTask?.snapshot();
@@ -274,7 +280,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         try {
             const turnReferences = retry ? draftReferences : draftReferences.map((attachment, index) => ({ ...attachment, id: `${entry.id}:${index + 1}` }));
             entry.attachments = turnReferences;
-            if (!await history.record(entry, "submit")) throw new Error("SketchUp Agent 消息尚未保存");
+            if (!await record(entry, "submit", undefined, delegated)) throw new Error("SketchUp Agent 消息尚未保存");
             accepted = true;
             if (!retry && !delegated) {
                 setPrompt("");
@@ -283,8 +289,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
                 setHiddenDefaults(current => markAgentAttachments(current, draftReferences.filter(item => item.source === "current"), "sent"));
                 setReferenceError("");
             }
-            active.throwIfAborted();
-            const threadId = history.activeId()!;
+            await run.wait();
             task = tasks.current.get(threadId);
             if (!task) {
                 task = createSketchupTask(() => { if (!signal.aborted) renderTask(value => value + 1); }, (file, active) => {
@@ -305,7 +310,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
                 prompt: `${text}${formatAgentTextReferences(textReferences)}${attachmentText}${modelSourceText}${task.describe()}`,
                 model: runModel,
                 system: delegated ? `${system}\n这是画布主 Agent 委派的执行任务。户型三维还原先读取上游 DXF 原件，核实单位、图层、墙体轮廓和门窗位置。依据已知高度建模并预留洞口，检查尺寸和空间关系。缺少必要高度时暂停并集中列出缺项，未经允许不得估算。不要把平面线稿转换当成三维还原。按计划导入、验收并保存 GLB 和视角预览。` : system,
-                history: contextMessages(),
+                history: contextMessages(contextTurns),
                 context: { summary: storedContext?.summary, tokens: storedContext?.tokens },
                 references: attachmentImageReferences(turnReferences),
                 tools: createTools(active, [...turnReferences, ...historyFiles].filter(isFileAttachment), task),
@@ -319,10 +324,11 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
             active.throwIfAborted();
             modelText = result.text;
             metrics = { usage: result.usage, outputTokensPerSecond: result.outputTokensPerSecond };
-            nextContext = updatedContext(result, [...contextTurns, entry], runModel);
+            nextContext = updatedContext(result, [...contextTurns, entry], runModel, storedContext);
             if (!signal.aborted) {
                 parts.finish(result.text, modelText);
-                await history.record({ ...entry, result: { summary: result.text }, metrics, parts: parts.snapshot("failed") }, "finish", nextContext);
+                const saved = await record({ ...entry, result: { summary: result.text }, metrics, parts: parts.snapshot("failed") }, "finish", nextContext);
+                if (saved) outcome = task.snapshot()?.retrySave ? "失败" : task.snapshot()?.paused ? "待确认" : "已完成";
             }
             return result;
         } catch (error) {
@@ -332,18 +338,18 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
                 const busy = !stopped && isModelBusy(error);
                 if (task?.snapshot()?.done && task.snapshot() !== alreadyCompleted) {
                     const summary = "最终 GLB 和视角已保存到节点。";
-                    await history.record({ ...entry, metrics, parts: parts.snapshot(stopped ? "stopped" : "failed"), result: { summary } }, "finish");
+                    await record({ ...entry, metrics, parts: parts.snapshot(stopped ? "stopped" : "failed"), result: { summary } }, "finish");
+                    outcome = "已完成";
                     return { text: summary };
                 }
-                await history.record({ ...entry, metrics, parts: parts.snapshot(stopped ? "stopped" : "failed"), error: stopped ? "任务已停止。" : busy ? `服务繁忙，请稍后重试（原始错误：${detail}）` : detail, ...(busy ? { retryable: true } : {}) }, "finish");
+                await record({ ...entry, metrics, parts: parts.snapshot(stopped ? "stopped" : "failed"), error: stopped ? "任务已停止。" : busy ? `服务繁忙，请稍后重试（原始错误：${detail}）` : detail, ...(busy ? { retryable: true } : {}) }, "finish");
             }
             throw error;
         } finally {
             task?.end(active.aborted ? "任务已停止，可以从下一步继续。" : "任务尚未完成，可以继续执行。");
             active.removeEventListener("abort", showParts);
+            run.finish(outcome);
             controller.abort();
-            running.current = null;
-            if (!signal.aborted) { setLiveTurn(null); setStatus(""); }
         }
     }
 
@@ -352,45 +358,50 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         if (!currentTask || !retry || !options.ready || running.current || !history.canWrite() || signal.aborted) return;
         const controller = new AbortController();
         const active = AbortSignal.any([signal, controller.signal]);
-        running.current = controller;
-        setStatus("正在重试导入 GLB");
-        currentTask.begin();
-        try { await importArtifact(currentTask, options.bridge.current, retry.artifactId, retry.stepId, active); }
-        catch (error) { currentTask.end(active.aborted ? "导入已停止。" : errorText(error)); }
-        finally {
+        const run = history.forThread(history.selected).begin(controller, active);
+        let imported = false;
+        try {
+            await run.wait();
+            setStatus("正在重试导入 GLB");
+            currentTask.begin();
+            await importArtifact(currentTask, options.bridge.current, retry.artifactId, retry.stepId, active);
+            imported = true;
             currentTask.end("GLB 已导入，可以继续执行后续步骤。");
-            running.current = null;
-            if (!signal.aborted) setStatus("");
-        }
+        } catch (error) { currentTask.end(active.aborted ? "导入已停止。" : errorText(error)); }
+        finally { run.finish(imported ? "已完成" : "失败"); }
     }
 
-    async function retrySave(caller = signal) {
-        if (!currentTask?.snapshot()?.retrySave || !options.ready || running.current || signal.aborted) return;
+    async function retrySave(caller = signal, threadId = history.selected) {
+        const task = tasks.current.get(threadId);
+        const slot = history.forThread(threadId);
+        if (!task?.snapshot()?.retrySave || !options.ready || slot.running.current || signal.aborted) return;
         const controller = new AbortController();
-        running.current = controller;
-        setStatus("正在保存到节点");
-        try { await currentTask.saveFinal(AbortSignal.any([signal, caller, controller.signal])); }
-        catch { /* 保存状态由任务回执更新 */ }
-        finally {
-            running.current = null;
-            if (!signal.aborted) setStatus("");
-        }
+        const active = AbortSignal.any([signal, caller, controller.signal]);
+        const run = slot.begin(controller, active, caller !== signal);
+        try {
+            await run.wait();
+            slot.setStatus("正在保存到节点");
+            await task.saveFinal(active);
+        } catch { /* 保存状态由任务回执更新 */ }
+        finally { run.finish(task.snapshot()?.done ? "已完成" : "失败"); }
     }
 
-    const delegate: NodeAgentRun = async ({ prompt, resume }, caller) => {
+    const delegate: NodeAgentRun = async ({ prompt, resume }, caller, threadId = "delegate") => {
+        const { running } = history.forThread(threadId);
+        const currentTask = tasks.current.get(threadId);
         const before = currentTask?.snapshot();
         if (before && !before.done && !resume) return { status: "paused", summary: "当前节点有未完成的 SketchUp 任务，请确认后继续。" };
         if (resume && (!before || before.done)) return { status: "failed", summary: "原 SketchUp 任务已结束或失效，请核对节点成果。" };
         if (running.current || uploading || settingsSaving) return { status: "failed", summary: "SketchUp 正在执行其他操作。" };
         let summary = "GLB 已重新保存到节点。";
-        if (before?.retrySave) await retrySave(caller);
+        if (before?.retrySave) await retrySave(caller, threadId);
         else {
             if (missingCadOriginal(referenceNodes, defaultReferences)) return { status: "failed", summary: "上游 CAD 节点尚未保存 DXF 原件，请先完成 CAD 交付。" };
-            const result = await start(prompt, caller, defaultReferences, selectedModel, textReferences, false, true);
+            const result = await start(prompt, caller, defaultReferences, selectedModel, textReferences, false, true, threadId);
             summary = result.text;
         }
         caller.throwIfAborted();
-        const state = tasks.current.get(history.activeId()!)?.snapshot();
+        const state = tasks.current.get(threadId)?.snapshot();
         if (state?.retrySave) return { status: "save_failed", summary: state.reason || "GLB 已验收，保存未完成。" };
         if (state && !state.done) return { status: "paused", summary: [state.reason, summary].filter(Boolean).join("\n") };
         if (!state || state === before) return { status: "answered", summary };
@@ -398,8 +409,8 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         return file ? { status: "saved", summary, fileName: file.name } : { status: "failed", summary: "未找到已保存的 GLB 原件。" };
     };
 
-    function sendDraft(draft: NonNullable<ReturnType<typeof snapshotDraft>>, caller: AbortSignal) {
-        return start(draft.text, caller, draft.attachments, draft.selectedModel, draft.textReferences);
+    function sendDraft(draft: NonNullable<ReturnType<typeof snapshotDraft>>, caller: AbortSignal, threadId?: string) {
+        return start(draft.text, caller, draft.attachments, draft.selectedModel, draft.textReferences, false, false, threadId);
     }
 
     function removeReferenceNode(sourceNodeId: string) {
@@ -415,7 +426,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
             const draft = snapshotDraft();
             if (draft) void sendDraft(draft, signal).catch(() => {});
         },
-        async removeChat(id: string) { if (!running.current && await history.remove(id)) tasks.current.delete(id); },
+        async removeChat(id: string) { if (await history.remove(id)) tasks.current.delete(id); },
         models, model, selectedModel, setModel: (value: string) => { setSettingsError(""); setModel(value); }, settings, settingsError, settingsSaving,
         compactNotice, compact, canCompact: contextTurns.length > 2 && history.canSend && !uploading, refreshSettings: () => undefined,
         async updateSettings(patch: Parameters<typeof ctx.models.setTextAgentSettings>[0]["patch"]) {
@@ -429,7 +440,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         prompt, setPrompt(value: string) { setPrompt(value); setReferenceError(""); }, promptReferences: [...promptSources.values()], textReferences, turns, history, status, liveTurn, references, usage, outputTokensPerSecond: latestMetrics?.outputTokensPerSecond, contextTokens: storedContext?.tokens, contextWindow,
         uploading, referenceError, signal, images: ctx.images, media: ctx.media, readAttachmentFile: ctx.plugin.files.read, removeReferenceNode,
         async selectChat(id: string | null) {
-            if (running.current || !await history.select(id)) return false;
+            if (uploading || !await history.select(id)) return false;
             setPrompt("");
             setUploads([]);
             setHiddenDefaults(new Map());
@@ -439,7 +450,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         },
         snapshotDraft,
         sendDraft,
-        isRunning: () => Boolean(running.current),
+        isRunning: history.anyRunning,
         stop: () => running.current?.abort(new Error("用户停止了 SketchUp Agent 任务")),
         submit() {
             if (!prompt.trim() || running.current) return;

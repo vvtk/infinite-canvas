@@ -56,12 +56,15 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
     const busy = Boolean(agent.status);
     const progress = agent.taskProgress;
     const modelOptions = new Map(agent.models.map(option => [option.value, modelOptionDisplay(option)] as const));
-    const historyDisabled = Boolean(agent.taskProgress) || busy || agent.uploading || agent.history.saving || !agent.history.ready || Boolean(agent.history.error);
+    const historyDisabled = agent.uploading || agent.history.saving || !agent.history.ready || Boolean(agent.history.error);
     const uploadDisabled = !ready || busy || agent.uploading;
     const attachmentAccess = { images: agent.images, media: agent.media, readAttachmentFile: agent.readAttachmentFile, signal: agent.signal };
     const referenceInput = (files: File[]) => { if (!uploadDisabled) void agent.addFiles(files); };
 
-    useEffect(() => { if (busy) setTab("chat"); }, [busy]);
+    useEffect(() => { if (agent.history.requested) setTab("chat"); }, [agent.history.requested?.key]);
+    useEffect(() => {
+        if (open && tab === "chat" && threadId) return agent.history.show?.(threadId);
+    }, [open, tab, threadId, agent.history.show]);
     useEffect(() => {
         if (open && tab === "chat") end.current?.scrollIntoView({ block: "nearest" });
     }, [open, tab, threadId, agent.turns.length, agent.status, agent.liveTurn, agent.compactNotice, progress]);
@@ -86,10 +89,10 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
             {!agent.history.threads.length && <AgentEmptyHistory theme={theme} />}
             {agent.history.threads.map(thread => {
                 const title = thread.turns[0].prompt;
-                return <AgentHistoryRow key={thread.id} title={title} date={dateFormat.format(thread.updatedAt)} theme={theme}
+                return <AgentHistoryRow key={thread.id} title={title} date={[agent.history.status(thread.id), dateFormat.format(thread.updatedAt)].filter(Boolean).join(" · ")} theme={theme}
                     selected={thread.id === threadId} disabled={historyDisabled} onSelect={async () => { if (await agent.selectChat(thread.id)) setTab("chat"); }}>
                     <Popover>
-                        <PopoverTrigger asChild><Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label={`删除对话：${title}`} disabled={historyDisabled}><Trash2 className="size-3.5" /></Button></PopoverTrigger>
+                        <PopoverTrigger asChild><Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label={`删除对话：${title}`} disabled={historyDisabled || agent.history.busy(thread.id)}><Trash2 className="size-3.5" /></Button></PopoverTrigger>
                         <PopoverContent container={container} side="top" role="alertdialog" aria-label="删除这段对话？" className="agent-history-confirm generation-workspace-controls workbench-dialog" onKeyDown={event => event.stopPropagation()}>
                             <strong className="font-semibold">删除这段对话？</strong>
                             <p className="mt-1 text-xs">图纸中的内容会保留。</p>

@@ -1,12 +1,12 @@
 import { create } from "zustand";
 import { useLayoutEffect } from "react";
 import { toast } from "sonner";
-import { getSessionSignal } from "@workbench/features/llmroam/session-context";
+import { getSession, getSessionSignal, subscribe } from "@workbench/features/llmroam/session-context";
 import type { AgentChatItem } from "./use-agent-chat-store";
 import { beginProjectRun } from "./use-creative-project-store";
 import { retainCanvas } from "@workbench/lib/canvas/live-sessions";
 
-type Target = { threadId: string; projectId?: string; nodeId?: string };
+type Target = { threadId: string; projectId?: string; nodeId?: string; delegated?: boolean };
 type Status = "运行中" | "排队中" | "等待审批" | "待确认" | "已完成" | "失败" | "已停止";
 export const runKey = ({ projectId, nodeId, threadId }: Target) => JSON.stringify([projectId, nodeId, threadId]);
 export const createKey = (threadId: string) => runKey({ threadId });
@@ -15,11 +15,14 @@ const visible = new Set<string>();
 let openThread: (url: string) => void;
 export function bindAgentNavigation(navigate: (url: string) => void) { openThread = navigate; }
 export function isAgentVisible(key: string) { return visible.has(key) && !document.hidden; }
+export function showAgent(key: string) {
+    visible.add(key);
+    return () => { visible.delete(key); };
+}
 export function useVisibleAgent(key?: string) {
     useLayoutEffect(() => {
         if (!key) return;
-        visible.add(key);
-        return () => { visible.delete(key); };
+        return showAgent(key);
     }, [key]);
 }
 export type AgentRun = Target & {
@@ -45,6 +48,8 @@ export function startAgentRun(target: Target, title: string, controller = new Ab
     const end = beginProjectRun(projectId ? `canvas:${projectId}` : `session:${threadId}`);
     const account = getSessionSignal();
     const stop = () => controller.abort();
+    const owner = getSession();
+    const unsubscribe = subscribe(() => { if (getSession() !== owner) stop(); });
     account.addEventListener("abort", stop, { once: true });
     if (account.aborted) stop();
     let resolve!: () => void;
@@ -60,13 +65,14 @@ export function startAgentRun(target: Target, title: string, controller = new Ab
         status(status) {
             if (agentRun(key) !== run || useAgentRuns.getState().statuses[key] === status) return;
             useAgentRuns.setState(s => ({ statuses: { ...s.statuses, [key]: status } }));
-            if (!account.aborted && !isAgentVisible(key) && ["等待审批", "待确认", "已完成", "失败"].includes(status)) {
+            if (!target.delegated && !account.aborted && !isAgentVisible(key) && ["等待审批", "待确认", "已完成", "失败"].includes(status)) {
                 toast(`${title} · ${status}`, { action: { label: "返回会话", onClick: () => { if (!account.aborted) openThread(url); } } });
             }
         },
         finish(status = "已完成") {
             if (agentRun(key) !== run) return;
             run.status(controller.signal.aborted ? "已停止" : status);
+            unsubscribe();
             account.removeEventListener("abort", stop);
             useAgentRuns.setState(state => {
                 const runs = { ...state.runs }, live = { ...state.live };

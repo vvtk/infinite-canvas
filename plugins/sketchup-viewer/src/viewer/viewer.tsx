@@ -49,6 +49,7 @@ export function Viewer({ ctx, request, scope, agent, bridgeRef, onReadyChange, i
     const session = useRef<AbortSignal | null>(null);
     const [ready, setReady] = useState(false);
     const [agentOpen, setAgentOpen] = useState(true);
+    useEffect(() => { if (inline?.agentRuns?.requested) setAgentOpen(true); }, [inline?.agentRuns?.requested?.key]);
     const [agentResizing, setAgentResizing] = useState(false);
     const [downloadOpen, setDownloadOpen] = useState(false);
     const [hasThumbnail, setHasThumbnail] = useState(false);
@@ -154,6 +155,7 @@ export function Viewer({ ctx, request, scope, agent, bridgeRef, onReadyChange, i
         if (!signal.aborted) downloadTrigger.current?.focus();
     }
     async function closeViewer() {
+        if (inline && agent.isRunning()) { inline.minimize(); return; }
         if (busyLock.current || agent.status || scope.aborted) return;
         const source = activeSource.current;
         if (needsSave && !(source?.pending && source.original === stagedArtifact.current)) { try { await run("正在保存节点…", save, "模型与视角已保存到节点"); } catch { return; } }
@@ -161,7 +163,7 @@ export function Viewer({ ctx, request, scope, agent, bridgeRef, onReadyChange, i
     }
     function openModel(file: File) { void run("正在加载模型…", async () => { await showNewFile(file); onReadyChange(true); }).catch(() => {}); }
     function chooseFile(file: File) {
-        if (busyLock.current || agent.status) return;
+        if (busyLock.current || agent.isRunning()) return;
         if (!isModelFile(file.name)) { setNotice({ text: "请选择 .skp 或 .glb 文件", error: true }); return; }
         if (!dirty) openModel(file); else { setReplacement(file); dialog.current!.showModal(); }
     }
@@ -289,7 +291,7 @@ export function Viewer({ ctx, request, scope, agent, bridgeRef, onReadyChange, i
         return () => controller.abort();
     }, [ready, request, scope, onReadyChange]);
 
-    const controlsLocked = Boolean(busy || agent.status);
+    const controlsLocked = Boolean(busy || agent.status || agent.isRunning());
 
     return <div className="sketchup-workspace" style={{ background: "var(--canvas-canvas-background, var(--background))", color: "var(--canvas-node-text, var(--foreground))" }}>
         <main ref={root} tabIndex={-1} className="sketchup-viewer" onKeyDown={event => {
@@ -309,7 +311,7 @@ export function Viewer({ ctx, request, scope, agent, bridgeRef, onReadyChange, i
                     {!agentOpen && <button ref={openAgent} type="button" className="agent-open" title="展开 SketchUp Agent" aria-label="展开 SketchUp Agent" onClick={() => { focusToggle.current = true; setAgentOpen(true); }}><PanelRightOpen /></button>}
                 </div>
                 {inline && <button type="button" className="close" title="返回画布" aria-label="返回画布" onClick={inline.minimize}><Minimize2 /><span>返回画布</span></button>}
-                <button type="button" className="close" title={inline ? "结束编辑" : "返回画布"} aria-label={inline ? "结束编辑" : "返回画布"} disabled={controlsLocked} onClick={() => void closeViewer()}><X /></button>
+                <button type="button" className="close" title={inline ? "结束编辑" : "返回画布"} aria-label={inline ? "结束编辑" : "返回画布"} disabled={!!busy} onClick={() => void closeViewer()}><X /></button>
             </header>
             <div className="stage" style={{ pointerEvents: agentResizing ? "none" : undefined }} onDragOver={event => { if (!event.dataTransfer.types.includes("Files")) return; event.preventDefault(); event.dataTransfer.dropEffect = controlsLocked ? "none" : "copy"; setDragging(true); }} onDragLeave={event => { if (event.currentTarget === event.target || !event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false); }} onDrop={event => { event.preventDefault(); setDragging(false); const file = event.dataTransfer.files[0]; if (file) chooseFile(file); }}>
                 <div className="surface"><PascalViewer selectionManager="custom" presentation={null} useBvh={false} daylight={false} disablePostFx transparent onRenderError={onRenderError}><ViewportScene connect={connect} onCameraChange={onCameraChange} onSelection={onSelection} /></PascalViewer></div>

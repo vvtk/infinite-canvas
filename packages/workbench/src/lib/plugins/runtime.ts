@@ -29,6 +29,8 @@ import { usePluginStore } from "@workbench/stores/use-plugin-store";
 
 type Instance = { pkg: PluginPackage; scope: PluginScope; ctx: PluginContext; registrations: RegistryInstance; starting?: Promise<void>; stopping?: Promise<void>; lateCleanup?: () => void | Promise<void> };
 type Handler = (payload: never) => void | Promise<void>;
+// 只沿宿主创建的命令信号传递发起会话，不从工具参数读取归属。
+export const agentCallers = new WeakMap<AbortSignal, string>();
 export const inlineAgentHosts = new WeakMap<AbortSignal, NodeAgentRun>();
 const instances = new Map<string, Instance>();
 const listeners = new Map<string, Set<Handler>>();
@@ -205,7 +207,8 @@ export function canvasFor(scope: PluginScope, source: CanvasChangeSource, canvas
             if (!inline || !producer || !node?.type.startsWith(`${producer.pluginId}:`)) {
                 throw new PluginError("PLUGIN_NOT_FOUND");
             }
-            return inline(input, AbortSignal.any([signal, caller]));
+            const parent = binding && agentCallers.get(binding.signal);
+            return inline(input, AbortSignal.any([signal, caller]), parent && `delegate:${parent}`);
         },
         getNodes: () => { assertReadable(); return canvas.getSnapshot().nodes; },
         getConnections: () => { assertReadable(); return canvas.getSnapshot().connections; },

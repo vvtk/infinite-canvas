@@ -11,6 +11,7 @@ import { toModelError } from "@infinite-canvas/model-runtime/execute";
 
 import { useAgentStore } from "@workbench/stores/use-agent-store";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
+import { agentCallers } from "@workbench/lib/plugins/runtime";
 import { agentHistoryReady, confirmChatSubmission, useAgentChatStore, type AgentChatImage, type AgentChatItem, type ChatSubmission } from "@workbench/stores/use-agent-chat-store";
 import { channelWrites, resolveModelRequestConfig, useConfigStore } from "@workbench/stores/use-config-store";
 import { callScriptsReady } from "@workbench/stores/use-call-script-store";
@@ -74,6 +75,7 @@ export async function sendAgentMessage(projectId: string, prompt: string, option
         succeeded = await runAgentMessage(projectId, threadId, options, run);
         await history.flush(projectId);
     } catch (error) {
+        succeeded = false;
         if (!controller.signal.aborted) {
             console.error("[agent] message failed", error);
             if (submission && !submission.started) {
@@ -97,6 +99,7 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
     let contextMessages = [...(thread.contextMessages ?? thread.messages)];
     let contextTokens = thread.contextTokens;
     const { signal } = controller;
+    agentCallers.set(signal, threadId);
     const toolItemIds = new Map<string, string>();
     let assistantId = "";
     let compacted = false;

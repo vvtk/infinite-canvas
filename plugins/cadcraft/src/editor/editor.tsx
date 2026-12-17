@@ -70,10 +70,10 @@ export default function Editor({ ctx, onClose, inline }: CanvasNodePanelProps) {
         ready: ready && !!request,
         canStart: () => !currentAction.current && !confirm,
         openSession: () => openFileSession(request!),
-        uploadReferences: inline?.uploadReferences,
+        inline, uploadReferences: inline?.uploadReferences,
     });
 
-    const queue = useInlineAgentRun({ ready: ready && Boolean(request) && !busy && !confirm, error: loadError, send: agent.sendDraft, signal });
+    const queue = useInlineAgentRun({ inline, threadId: agent.history.selected, ready: ready && Boolean(request) && !busy && !confirm, error: loadError, send: agent.sendDraft, signal });
     useNodeAgentDelegation(inline?.delegation, ready && Boolean(request) && agent.history.ready,
         loadError || (!agent.history.ready ? agent.history.error : ""), agent.delegate);
     const agentStatus = agent.status || (queue.pending ? "正在加载 CAD 编辑器…" : "");
@@ -92,8 +92,8 @@ export default function Editor({ ctx, onClose, inline }: CanvasNodePanelProps) {
         if (draft && inline) queue.submit(draft, inline.activate);
     };
     useEffect(() => {
-        if (inline?.visible || agent.status === "正在读取图纸") setAgentOpen(true);
-    }, [agent.status, inline?.visible]);
+        if (inline?.visible) setAgentOpen(true);
+    }, [inline?.visible, inline?.agentRuns?.requested?.key]);
     useLayoutEffect(() => {
         if (!focusToggle.current) return;
         focusToggle.current = false;
@@ -344,7 +344,8 @@ export default function Editor({ ctx, onClose, inline }: CanvasNodePanelProps) {
 
     function close() {
         if (currentAction.current) return;
-        const end = () => { stop(); onClose(); };
+        if (queue.pending || agent.isRunning()) { inline?.minimize(); return; }
+        const end = onClose;
         if (dirty) setConfirm({ text: "当前图纸还有修改未保存到节点。离开后会丢弃这些修改。", run: end });
         else end();
     }

@@ -11,6 +11,7 @@ import { canvasThemes } from "@workbench/lib/canvas-theme";
 import type { CanvasNodeDefinition, CanvasNodeToolbarItem, CanvasPluginHost } from "@infinite-canvas/plugin-sdk";
 import type { CanvasNodeData } from "@infinite-canvas/shared/canvas/schema/canvas";
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
+import { canvasRuns } from "@workbench/stores/use-agent-runs";
 import { inlineAgentHosts } from "@workbench/lib/plugins/runtime";
 import { createInlineNodeSessions } from "./inline-node-sessions";
 import { InlineNodeEditor } from "./inline-node-editor";
@@ -72,11 +73,11 @@ export function usePluginHost({ session, nodesById, onMinimizeInline, theme, dia
     }), [session, setDialogNodeId, isGenerating, expandedNodeIds, setExpandedNodeIds]);
     const inline = useMemo(() => createInlineNodeSessions(session.signal), [session]);
     useLayoutEffect(() => {
-        inlineAgentHosts.set(session.signal, (input, signal) => {
+        inlineAgentHosts.set(session.signal, (input, signal, threadId) => {
             const node = session.getSnapshot().nodes.find(item => item.id === input.nodeId);
             const definition = node && getNodeDefinition(node.type);
             if (!definition?.inlinePanel || !definition.Panel) throw new Error("节点不支持后台委派");
-            return inline.delegate(definition, input, signal);
+            return inline.delegate(definition, input, signal, threadId);
         });
         return () => { inlineAgentHosts.delete(session.signal); };
     }, [inline, session]);
@@ -109,6 +110,7 @@ export function usePluginHost({ session, nodesById, onMinimizeInline, theme, dia
             if (!ownsSession()) return;
             const target = inline.getSnapshot().get(node.id)?.target;
             minimize();
+            if (record.delegation || canvasRuns(session.projectId).some(run => run.nodeId === node.id)) return;
             inline.remove(node.id, record.signal);
             if (target?.isConnected) inline.update(node.id, record.definition, { target });
         };

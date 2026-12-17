@@ -81,8 +81,8 @@ export default function ViewerPanel({ ctx, onClose, inline }: CanvasNodePanelPro
                 close();
         }
     }, []);
-    const agent = useSketchupAgent(ctx, { bridge, ready: viewerReady, uploadReferences: inline?.uploadReferences });
-    const queue = useInlineAgentRun({ ready: viewerReady && !busy, error: loadError, send: agent.sendDraft, signal: ctx.scope.signal });
+    const agent = useSketchupAgent(ctx, { bridge, ready: viewerReady, inline, uploadReferences: inline?.uploadReferences });
+    const queue = useInlineAgentRun({ inline, threadId: agent.history.selected, ready: viewerReady && !busy, error: loadError, send: agent.sendDraft, signal: ctx.scope.signal });
     useNodeAgentDelegation(inline?.delegation, viewerReady && !busy && agent.history.ready,
         loadError || (!agent.history.ready ? agent.history.error : ""), agent.delegate);
     const agentStatus = agent.status || (queue.pending ? "正在加载 SketchUp 查看器…" : "");

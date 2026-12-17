@@ -9,6 +9,7 @@ export type InlineNodeSession = {
     target: HTMLElement | null;
     active: boolean;
     delegation?: NodeAgentDelegation;
+    pending?: NodeAgentDelegation[];
 };
 
 export function createInlineNodeSessions(projectSignal: AbortSignal) {
@@ -34,13 +35,12 @@ export function createInlineNodeSessions(projectSignal: AbortSignal) {
             }));
         }
     }
-    async function delegate(definition: CanvasNodeDefinition, input: NodeAgentInput, caller: AbortSignal): Promise<NodeAgentResult> {
+    async function delegate(definition: CanvasNodeDefinition, input: NodeAgentInput, caller: AbortSignal, threadId?: string): Promise<NodeAgentResult> {
         const id = input.nodeId;
         caller.throwIfAborted();
         projectSignal.throwIfAborted();
         update(id, definition, { active: true });
         const record = sessions.get(id)!;
-        if (record.delegation) return { status: "failed", summary: "该节点正在执行委派任务。" };
         const signal = AbortSignal.any([record.signal, caller]);
         signal.throwIfAborted();
         let started = false;
@@ -53,7 +53,7 @@ export function createInlineNodeSessions(projectSignal: AbortSignal) {
                 start(run) {
                     if (started || signal.aborted || sessions.get(id)?.delegation !== job) return;
                     started = true;
-                    void run(input, signal).then(resolve, error => {
+                    void run(input, signal, threadId).then(resolve, error => {
                         if (signal.aborted) reject(signal.reason);
                         else {
                             console.error("[plugins] node agent", definition.type, error);
@@ -67,11 +67,15 @@ export function createInlineNodeSessions(projectSignal: AbortSignal) {
                     resolve({ status: "failed", summary });
                 },
             };
-            publish(new Map(sessions).set(id, { ...record, delegation: job }));
+            publish(new Map(sessions).set(id, record.delegation
+                ? { ...record, pending: [...(record.pending ?? []), job] } : { ...record, delegation: job }));
         }).finally(() => {
             signal.removeEventListener("abort", abort);
             const current = sessions.get(id);
-            if (current?.delegation === job) publish(new Map(sessions).set(id, { ...current, delegation: undefined }));
+            if (!current || current.signal !== record.signal) return;
+            const pending = (current.pending ?? []).filter(item => item !== job);
+            const delegation = current.delegation === job ? pending.shift() : current.delegation;
+            publish(new Map(sessions).set(id, { ...current, delegation, pending }));
         });
     }
     function remove(id: string, owner: AbortSignal) {

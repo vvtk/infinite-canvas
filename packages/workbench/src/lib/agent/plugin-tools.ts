@@ -3,7 +3,7 @@ import { agentTools, commands } from "@infinite-canvas/plugin-sdk/builtin";
 import { agentToolCallSchema, agentToolDescriptorSchema } from "@infinite-canvas/shared/canvas/tools/plugin-tools";
 import { pluginJsonSchema } from "@infinite-canvas/shared/plugins";
 import { pluginRegistry, workspaceBinding } from "@workbench/lib/plugins/registry";
-import { getPluginContributions, pluginProjectBinding } from "@workbench/lib/plugins/runtime";
+import { agentCallers, getPluginContributions, pluginProjectBinding } from "@workbench/lib/plugins/runtime";
 import { usePluginStore } from "@workbench/stores/use-plugin-store";
 
 const catalogs = new WeakMap<object, WeakMap<object, { command: object; token: string }>>();
@@ -14,7 +14,7 @@ function agentBinding(projectId?: string) {
     return pluginProjectBinding;
 }
 
-function available(binding: ReturnType<typeof agentBinding>, retained = false) {
+function available(binding: ReturnType<typeof agentBinding>, retained = false, parent?: string) {
     let tokens = catalogs.get(binding);
     if (!tokens) { tokens = new WeakMap(); catalogs.set(binding, tokens); }
     const targets = pluginRegistry.query(commands, binding);
@@ -43,6 +43,7 @@ function available(binding: ReturnType<typeof agentBinding>, retained = false) {
                 if (pluginProjectBinding !== binding) project.abort(new Error("CANVAS_CHANGED"));
             }) : undefined;
             const signal = AbortSignal.any([entry.signal, target.signal, project.signal, ...(caller ? [caller] : [])]);
+            if (parent) agentCallers.set(signal, parent);
             try {
                 return await pluginRegistry.track(entry, async () => {
                     const result = await ctx.commands.execute(item.command, input, { scope: ctx.scope, signal });
@@ -59,7 +60,7 @@ function available(binding: ReturnType<typeof agentBinding>, retained = false) {
 export async function discoverAgentTools(projectId?: string, signal?: AbortSignal, retained?: ReturnType<typeof agentBinding>) {
     signal?.throwIfAborted();
     if (retained && (retained.projectId !== projectId || retained.signal.aborted)) throw new Error("CANVAS_CHANGED");
-    return available(retained ?? agentBinding(projectId), !!retained);
+    return available(retained ?? agentBinding(projectId), !!retained, signal && agentCallers.get(signal));
 }
 
 export function callDiscoveredAgentTool(name: string, args: unknown, projectId?: string, signal?: AbortSignal) {
