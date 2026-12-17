@@ -16,7 +16,7 @@ export type SystemPreferences = {
     generationOptions?: SystemGenerationOptions;
     systemPrompt?: string;
 };
-export type SystemChannelConfig = { models: SystemModel[]; enabledModels: string[]; defaults: SystemPreferences };
+export type SystemChannelConfig = { codexModels?: string[]; defaultCodexModel?: string; models: SystemModel[]; enabledModels: string[]; defaults: SystemPreferences };
 export type SystemChannelSnapshot = { data: SystemChannelConfig; revision: number };
 export const systemModelKeys = ["imageModel", "videoModel", "textModel", "audioModel", "layerSplitModel"] as const;
 export const systemModelCapabilities = { imageModel: "image", videoModel: "video", textModel: "text", audioModel: "audio", layerSplitModel: "image" } as const;
@@ -43,5 +43,7 @@ export function pruneSystemModels(data: SystemChannelConfig): SystemChannelConfi
     const defaults = { ...data.defaults };
     for (const key of systemModelKeys) if (!data.models.some(model => model.name === defaults[key] && enabledModels.includes(model.name) && model.capability === systemModelCapabilities[key])) defaults[key] = "";
     if (!data.defaults.layerSplitModel) defaults.layerSplitModel = data.models.find(model => model.capability === "image" && enabledModels.includes(model.name) && isDefaultLayerSplitModel(model.name))?.name ?? "";
-    return { ...data, enabledModels, defaults };
+    if (!data.codexModels) return { ...data, enabledModels, defaults };
+    const codexModels = data.codexModels.filter(name => enabledModels.includes(name) && data.models.some(model => model.name === name && model.capability === "text"));
+    return { ...data, enabledModels, defaults, codexModels, defaultCodexModel: codexModels.includes(data.defaultCodexModel ?? "") ? data.defaultCodexModel : "" };
 }

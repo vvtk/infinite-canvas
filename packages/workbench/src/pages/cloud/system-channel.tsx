@@ -90,6 +90,18 @@ export function SystemChannelPage({ modelsOnly = false }: { modelsOnly?: boolean
             </div>
             {!draft.models.length && <p className="text-sm text-muted-foreground">请先在系统渠道模型中配置模型。</p>}
             {selectOpen && <AdminModelSelect channel={null} catalog={draft.models.map(model => model.name)} selectedNames={draft.enabledModels} onConfirm={enabledModels => setDraft(current => current && pruneSystemModels({ ...current, enabledModels }))} onClose={() => setSelectOpen(false)} />}
+            <section className="space-y-4 border-t border-border pt-6">
+                <h2 className="text-base font-semibold">Codex 模型配置</h2>
+                {draft.codexModels ? <>
+                    <p className="text-sm text-muted-foreground">仅勾选支持 Responses 流式输出和工具调用的文本模型。</p>
+                    <div className="flex flex-wrap gap-4">{draft.models.filter(m => m.capability === "text" && draft.enabledModels.includes(m.name)).map(({ name }) => {
+                        const models = draft.codexModels!;
+                        return <label key={name} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={models.includes(name)} onChange={event => setDraft(pruneSystemModels({ ...draft, codexModels: event.target.checked ? [...models, name] : models.filter(m => m !== name) }))} />{name}</label>;
+                    })}</div>
+                    <label htmlFor="codex-default" className="block text-sm">默认 Codex 模型</label>
+                    <ModelPicker id="codex-default" fullWidth catalog={draft.codexModels} value={draft.defaultCodexModel ?? ""} onChange={defaultCodexModel => setDraft({ ...draft, defaultCodexModel })} />
+                </> : <p className="text-sm text-muted-foreground">升级云端 API 后可配置 Codex。</p>}
+            </section>
             <section aria-label="生成偏好" className="generation-workspace-controls space-y-6 border-t border-border pt-6">
                 <h2 className="text-base font-semibold">生成偏好</h2>
                 <GenerationPreferences value={{ ...draft.defaults, systemPrompt: draft.defaults.systemPrompt ?? draft.defaults.textSystemPrompt }}

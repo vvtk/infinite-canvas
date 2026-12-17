@@ -116,7 +116,11 @@ export function mountDesktopCloud(app: Express, storage: FsStorage) {
                 channel.baseUrl = data.baseUrl;
                 return void res.json({ baseUrl: channel.baseUrl, hasApiKey: true });
             }
-            if (channel && response.ok && path === "/api/system-channel") channel.models = data.data.models.filter((model: { name: string }) => data.data.enabledModels.includes(model.name));
+            if (channel && response.ok && path === "/api/system-channel") {
+                channel.models = data.data.models.filter((model: { name: string }) => data.data.enabledModels.includes(model.name));
+                channel.codexModels = data.data.codexModels;
+                channel.defaultCodexModel = data.data.defaultCodexModel;
+            }
             if (response.ok && path === "/api/auth/revoke-credentials") expire();
             res.status(response.status).json(data);
         } catch {

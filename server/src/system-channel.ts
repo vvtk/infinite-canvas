@@ -32,9 +32,14 @@ export const systemPreferencesSchema = z.object({
     systemPrompt: z.string().optional(),
 }).strict();
 export const systemChannelSchema = z.object({
+    codexModels: z.array(z.string().min(1)).default([]), defaultCodexModel: z.string().default(""),
     models: z.array(z.object({ name: z.string().trim().min(1), capability: z.enum(["image", "video", "text", "audio"]), script: z.string().optional(), scriptName: z.string().optional() }).strict()),
     enabledModels: z.array(z.string().trim().min(1)), defaults: systemPreferencesSchema,
 }).strict().superRefine((data, ctx) => {
+    const allowed = new Set(data.codexModels);
+    if (allowed.size !== data.codexModels.length || data.codexModels.some(name => !data.enabledModels.includes(name) || !data.models.some(model => model.name === name && model.capability === "text")) || (data.defaultCodexModel && !allowed.has(data.defaultCodexModel))) {
+        ctx.addIssue({ code: "custom", message: "Codex 只允许已开放的文本模型，默认模型必须在允许列表内" });
+    }
     const names = new Set(data.models.map(model => model.name));
     if (names.size !== data.models.length || new Set(data.enabledModels).size !== data.enabledModels.length || data.enabledModels.some(name => !names.has(name))) ctx.addIssue({ code: "custom", message: "模型不能重复，开放模型必须存在于目录中" });
     for (const key of systemModelKeys) if (data.defaults[key] && !data.models.some(model => model.name === data.defaults[key] && data.enabledModels.includes(model.name) && model.capability === systemModelCapabilities[key])) ctx.addIssue({ code: "custom", path: ["defaults", key], message: "默认模型必须已开放且能力匹配" });
