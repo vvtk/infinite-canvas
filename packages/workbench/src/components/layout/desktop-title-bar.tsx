@@ -21,6 +21,7 @@ declare global {
         canvasDesktop?: {
             update(action: "check" | "recheck" | "skip" | "close" | "download" | "cancel" | "install" | "show"): void;
             onUpdate(callback: (state: UpdateState) => void): () => void;
+            selectFolder(): Promise<string | undefined>;
             login(): Promise<string>;
             tray?: {
                 recent(entries: { kind: "canvas" | "session"; id: string; label: string }[]): void;

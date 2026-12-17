@@ -36,9 +36,17 @@ export function mountAgents(app: Express, storage: FsStorage) {
     });
     app.post("/api/agent/folder", async (req,res) => {
         try {
-            const {action, id, selected} = z.object({action:z.enum(["ensure","open","change","import","relocate","fallback","parent","runtime"]), id:z.string().regex(/^[\w-]+$/).optional(),selected:z.string().optional()}).parse(req.body);
+            const {action, id, selected} = z.object({action:z.enum(["detach","inspect","ensure","open","change","import","relocate","fallback","parent","runtime"]), id:z.string().regex(/^[\w-]+$/).optional(),selected:z.string().optional()}).parse(req.body);
             let target = selected && await realpath(selected);
             if (target && (!path.isAbsolute(selected!) || inside(target,storage.directory) || inside(root,target) || inside(target,root) || inside(path.join(storage.directory,"private"),target) || target.split(path.sep).includes(".canvas"))) throw Error("请选择独立的工作文件夹");
+            if (action === "detach" && id) {
+                await storage.projectOperation(f => f.detach(id));
+                return void res.json({});
+            }
+            if (action === "inspect" && target) {
+                const project = await realpath(path.join(target,".canvas")).catch(() => null);
+                return void res.json({project: !!project});
+            }
             if (target && (action === "fallback" || action === "parent")) await storage.projectOperation(f => f.configure({ [action]: target }));
             else if (action === "import" || action === "relocate") {
                 if (!target || action === "relocate" && !id) throw Error("请选择项目目录");

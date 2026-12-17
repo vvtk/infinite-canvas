@@ -76,7 +76,8 @@ export class FsStorage {
 
     async pluginCollections(files: boolean) {
         const names = await readNames(path.join(this.directory, files ? pluginFiles : pluginData));
-        return names.map(name => `${files ? "plugin-files" : "plugin"}:${name}`);
+        const prefix = files ? "plugin-files:" : "plugin:";
+        return [...new Set([...names.map(name => prefix + name), ...this.folders.collections(prefix)])];
     }
 
     projectOperation<T>(action: (folders: ProjectFolders) => Promise<T>) {
@@ -148,12 +149,7 @@ export class FsStorage {
 
     /** 插件设置的正文不参与盘点，只解析以同步域信封开头的记录。 */
     private async listSyncDomains(collection: string) {
-        const directory = this.collectionPath(collection), header = `{\n  "key": "${pluginSyncStoragePrefix}`;
-        const texts = await Promise.all((await readNames(directory)).filter((name) => name.endsWith(".json")).map((name) => readFile(path.join(directory, name), "utf8")));
-        return texts.filter((text) => text.startsWith(header)).map((text) => {
-            try { return JSON.parse(text) as StorageRecord; }
-            catch { throw new StorageError("STORAGE_INVALID"); }
-        });
+        return (await this.list(collection)).filter(row => row.key.startsWith(pluginSyncStoragePrefix));
     }
 
     async inspectReferences(resource: ArchiveResource, signal?: AbortSignal) {
@@ -203,7 +199,7 @@ export class FsStorage {
         return this.commit(async () => {
             const subdirectories = async (parent: string) => (await readNames(path.join(this.directory, parent))).map((name) => path.join(parent, name));
             const [dataDirectories, fileDirectories] = await Promise.all([subdirectories(pluginData), subdirectories(pluginFiles)]);
-            const used = new Set<string>();
+            const used = new Set(this.folders.referencedFiles());
             for (const directory of [...recordDirectories, ...dataDirectories]) {
                 for (const { row } of await readRows(path.join(this.directory, directory))) collectStringValues(row.value, used);
             }

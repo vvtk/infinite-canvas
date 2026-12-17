@@ -1,3 +1,4 @@
+import { projectDirectories } from "@workbench/services/agent/directories";
 import { create } from "zustand";
 import { nanoid } from "nanoid";
 import { creativeProjectSchema, projectMemberSchema, type CreativeProject, type ProjectMember, type ProjectMemberKey } from "@infinite-canvas/shared/creative-project";
@@ -132,6 +133,7 @@ export function deleteProject(id: string) {
     return projectWrite(async () => {
         const db = projectStorage(), state = store.getState();
         if (Object.keys(useProjectRuns.getState()).some(key => ownerOf(key as ProjectMemberKey)?.id === id)) throw new Error("请先停止项目中的任务");
+        if (storage.kind === "server") await projectDirectories.request("detach", id);
         const members = { ...state.members };
         for (const collection of [db.projectMemories, db.projectMemoryRevisions, db.projectConversationIndex, db.creativeProjectMembers]) {
             const keys: string[] = [];

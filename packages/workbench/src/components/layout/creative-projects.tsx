@@ -1,3 +1,7 @@
+import { projectDirectories } from "@workbench/services/agent/directories";
+import { useAgentEngine } from "@workbench/stores/use-agent-engine";
+import { useCanvasProjectActions } from "@workbench/hooks/use-canvas-project-actions";
+import { storage } from "@workbench/services/storage/runtime";
 import { useState, type ReactNode } from "react";
 import { Link, useMatch, useNavigate } from "react-router-dom";
 import { Ellipsis, Folder, FolderOpen, Pin, SquarePen } from "lucide-react";
@@ -14,6 +18,19 @@ export function ProjectDialog({ project, initialName, close, created, remove }: 
 }) {
     const [busy, setBusy] = useState(false);
     const navigate = useNavigate();
+    const parent = useAgentEngine(state => state.status?.parent);
+    const [folder, setFolder] = useState<string>();
+    const [name, setName] = useState(initialName || "");
+    const [existing, setExisting] = useState(false);
+    const choose = async () => {
+        const selected = await window.canvasDesktop?.selectFolder();
+        if (!selected) return;
+        try {
+            const { project } = await projectDirectories.request("inspect", undefined, selected);
+            setExisting(!!project);
+            setFolder(selected);
+        } catch (error) { toast.error((error as Error).message); }
+    };
     const match = useMatch("/projects/:id");
     return <Dialog open onOpenChange={open => { if (!open && !busy) close(); }}>
         <DialogContent className="sm:max-w-md">
@@ -27,6 +44,10 @@ export function ProjectDialog({ project, initialName, close, created, remove }: 
                 const data = new FormData(event.currentTarget);
                 setBusy(true);
                 try {
+                    if (existing) {
+                        await projectDirectories.open("import", undefined, folder);
+                        return;
+                    }
                     if (remove && project) {
                         await deleteProject(project.id);
                         if (match?.params.id === project.id) navigate("/projects", { replace: true });
@@ -34,6 +55,14 @@ export function ProjectDialog({ project, initialName, close, created, remove }: 
                         const saved = await saveProject({ ...(project && { id: project.id }), name: String(data.get("name")), description: String(data.get("description")).trim(),
                             memory: data.has("memory"), autoRecord: data.has("autoRecord"), searchHistory: data.has("searchHistory") });
                         if (!project) {
+                            if (storage.kind === "server") {
+                                try { await projectDirectories.request(folder ? "change" : "ensure", saved.id, folder); }
+                                catch (error) {
+                                    toast.error(`项目已保存，目录创建失败。${(error as Error).message}`);
+                                    close();
+                                    return;
+                                }
+                            }
                             if (created) created(saved.id);
                             else navigate(`/projects/${saved.id}`);
                         }
@@ -43,18 +72,28 @@ export function ProjectDialog({ project, initialName, close, created, remove }: 
                 finally { setBusy(false); }
             }}>
                 {!remove && <>
-                    <Input name="name" aria-label="项目名称" autoFocus required pattern=".*\S.*" defaultValue={project?.name ?? initialName} placeholder="项目名称" />
+                    <Input name="name" aria-label="项目名称" autoFocus disabled={existing} onChange={event => setName(event.target.value)} required pattern=".*\S.*" defaultValue={project?.name ?? initialName} placeholder="项目名称" />
                     <textarea className="w-full resize-y rounded-lg border bg-transparent p-3" name="description" aria-label="项目说明" placeholder="项目说明（可选）" defaultValue={project?.description} />
+                    {!project && storage.kind === "server" && <div className="space-y-1.5">
+                        <div className="flex items-center justify-between"><span>项目目录</span>
+                            {window.canvasDesktop && <Button type="button" size="sm" variant="outline" onClick={choose}><FolderOpen />选择</Button>}
+                        </div>
+                        <p className="break-all text-xs text-muted-foreground">{folder || (parent ? `${parent}${parent.includes("\\") ? "\\" : "/"}${name.trim().replace(/[<>:"/\\|?*]/g, "_") || "项目名称"}` : "自动创建项目文件夹")}</p>
+                        {existing && <p role="status">此文件夹已有项目，请直接打开。</p>}
+                        {folder && <Button type="button" variant="ghost" size="xs" onClick={() => { setFolder(undefined); setExisting(false); }}>改为自动创建</Button>}
+                    </div>}
                     {!project && <p className="text-xs text-muted-foreground">自动创建同名资产文件夹</p>}
                     {([["memory", "共享项目记忆"], ["autoRecord", "自动记录记忆"], ["searchHistory", "允许 Agent 检索项目历史"]] as const).map(([key, label]) => <label key={key} className="flex items-center gap-2"><input type="checkbox" name={key} defaultChecked={project?.[key] ?? true} />{label}</label>)}
                 </>}
-                <DialogFooter><Button type="button" variant="ghost" disabled={busy} onClick={close}>取消</Button><Button type="submit" disabled={busy} variant={remove ? "destructive" : "default"}>{remove ? "确认删除" : project ? "保存" : "创建项目"}</Button></DialogFooter>
+                <DialogFooter><Button type="button" variant="ghost" disabled={busy} onClick={close}>取消</Button><Button type="submit" disabled={busy} variant={remove ? "destructive" : "default"}>{existing ? "打开项目" : remove ? "确认删除" : project ? "保存" : "创建项目"}</Button></DialogFooter>
             </form>
         </DialogContent>
     </Dialog>;
 }
 
 export function ProjectMenu({ project, sidebar }: { project: CreativeProject; sidebar?: boolean }) {
+    const { createProject, creating } = useCanvasProjectActions(`project-menu:${project.id}`);
+    const navigate = useNavigate();
     const [dialog, setDialog] = useState<"edit" | "remove">();
     const toggle = (key: "pinned" | "archived") => void saveProject({ id: project.id, [key]: !project[key] }).catch(() => toast.error("项目未保存，请重试"));
     const item = "cursor-pointer rounded px-3 py-2 text-sm outline-none data-highlighted:bg-accent";
@@ -63,7 +102,19 @@ export function ProjectMenu({ project, sidebar }: { project: CreativeProject; si
             <DropdownMenu.Trigger asChild><Button size="icon-xs" variant="ghost" aria-label={`管理项目 ${project.name}`}><Ellipsis /></Button></DropdownMenu.Trigger>
             <DropdownMenu.Portal><DropdownMenu.Content align="end" className="z-[1100] min-w-36 rounded-xl border bg-popover p-1 text-popover-foreground shadow-md">
                 {sidebar && <DropdownMenu.Item asChild className={item + " block"}><Link to={`/projects/${project.id}`}>打开项目工作台</Link></DropdownMenu.Item>}
+                <DropdownMenu.Item asChild className={item + " block"}><Link to={`/create?project=${project.id}`}>新建对话</Link></DropdownMenu.Item>
+                <DropdownMenu.Item className={item} disabled={creating} onSelect={async () => {
+                    const id = await createProject(project.name, project.id);
+                    if (id) navigate(`/canvas/${id}`);
+                }}>新建画布</DropdownMenu.Item>
+                <DropdownMenu.Separator className="my-1 border-t" />
+                {storage.kind === "server" && <DropdownMenu.Item className={item} onSelect={() => void projectDirectories.open("open", project.id)}>打开项目文件夹</DropdownMenu.Item>}
                 <DropdownMenu.Item className={item} onSelect={() => setDialog("edit")}>项目设置</DropdownMenu.Item>
+                {window.canvasDesktop && <>
+                    <DropdownMenu.Item className={item} onSelect={() => void projectDirectories.open("change", project.id)}>更改项目目录</DropdownMenu.Item>
+                    <DropdownMenu.Item className={item} onSelect={() => void projectDirectories.open("relocate", project.id)}>重新定位</DropdownMenu.Item>
+                </>}
+                <DropdownMenu.Separator className="my-1 border-t" />
                 <DropdownMenu.Item className={item} onSelect={() => toggle("pinned")}>{project.pinned ? "取消置顶" : "置顶"}</DropdownMenu.Item>
                 <DropdownMenu.Item className={item} onSelect={() => toggle("archived")}>{project.archived ? "恢复项目" : "归档"}</DropdownMenu.Item>
                 <DropdownMenu.Item className={item + " text-destructive"} onSelect={() => setDialog("remove")}>删除项目</DropdownMenu.Item>

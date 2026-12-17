@@ -1,5 +1,6 @@
 const { contextBridge, ipcRenderer } = require("electron");
 if (process.isMainFrame) contextBridge.exposeInMainWorld("canvasDesktop", {
+    selectFolder: () => ipcRenderer.invoke("canvas:select-folder"),
     tray: process.platform === "win32" ? {
         recent: entries => ipcRenderer.send("canvas:tray-recent", entries),
         onNavigate(callback) {

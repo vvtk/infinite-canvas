@@ -46,6 +46,28 @@ export class ProjectFolders {
         this.indexes.set(id,index);
         for (const [c,k] of index.entries) this.owners.set(keyOf(c,k),id);
     }
+    collections(prefix: string) {
+        return [...this.indexes.values()].flatMap(index => index.entries.map(([c]) => c).filter(c => c.startsWith(prefix)));
+    }
+    referencedFiles() {
+        if (Object.keys(this.local.folders).length !== this.indexes.size) throw Error("请先重新定位缺失的项目目录");
+        return [...this.indexes.values()].flatMap(index => index.files.map(([,key]) => key));
+    }
+    async detach(id: string) {
+        const index = this.indexes.get(id);
+        if (!this.local.folders[id]) return;
+        if (!index) throw Error("请先重新定位项目目录");
+        for (const [c,k] of index.entries) {
+            const row = await this.storage.read(c,k);
+            if (!row) throw Error("项目记录缺失，请检查项目目录");
+            await writeDiskJson(this.storage.baseRecordPath(c,k),row);
+        }
+        const folders = { ...this.local.folders };
+        delete folders[id];
+        await this.configure({ folders });
+        this.indexes.delete(id);
+        for (const [c,k] of index.entries) this.owners.delete(keyOf(c,k));
+    }
     async configure(patch: Partial<Local>) {
         const next = { ...this.local, ...patch };
         await writeDiskJson(this.configFile, next);
@@ -126,9 +148,6 @@ export class ProjectFolders {
     async changed(c: string, row: StorageRecord) {
         if (!this.indexes.size || (!Object.hasOwn(sections,c) && !c.startsWith("plugin:") && c !== "library")) return;
         const previous = this.owners.get(keyOf(c,row.key));
-        if (previous && !row.value && c !== "creativeProjects") {
-            await writeDiskJson(this.storage.baseRecordPath(c,row.key),row);
-        }
         if (c === "creativeProjectMembers" && previous && previous !== (row.value as any)?.creativeProjectId) {
             const index = this.indexes.get(previous)!;
             for (const [kind,key] of index.entries) {
@@ -151,7 +170,17 @@ export class ProjectFolders {
             }
             const members = index.entries.filter(([kind]) => kind === "creativeProjectMembers").map(([,key]) => key);
             if (previous !== id && c !== "library" && !this.match(c,row,id,members)) continue;
-            if (previous === id && row.value && c === "creativeProjects") continue;
+            if (previous === id && row.value && c !== "creativeProjectMembers") {
+                const rows = await Promise.all(index.entries.map(([kind,key]) => this.storage.read(kind,key)));
+                if (rows.some(record => !record)) throw Error("项目数据缺失");
+                const updated = { ...index };
+                await this.resources(this.local.folders[id],updated,rows as StorageRecord[],members);
+                if (JSON.stringify(updated.files) !== JSON.stringify(index.files)) {
+                    await writeDiskJson(indexFile(this.local.folders[id]),updated);
+                    this.indexes.set(id,updated);
+                }
+                continue;
+            }
             const next = { ...index };
             await this.snapshot(id,this.local.folders[id],next);
             for (const [kind,key] of index.entries) if (this.owners.get(keyOf(kind,key)) === id) this.owners.delete(keyOf(kind,key));
@@ -200,13 +229,14 @@ export class ProjectFolders {
         if (!index || !/^[\w-]+$/.test(index.id) || Object.hasOwn(Object.prototype,index.id) || expected && index.id !== expected) throw Error("项目编号不匹配");
         const id = index.id;
         if (this.local.folders[id] === folder && this.indexes.has(id)) return id;
-        if (this.indexes.has(id) && !expected) throw Error("项目已注册，请从项目菜单重新定位");
+        if (!expected && (this.local.folders[id] || (await this.storage.read("creativeProjects",id))?.value)) throw Error("项目已注册，请从项目菜单重新定位");
         const rows = new Map<string,StorageRecord>();
         for (const [c,k] of index.entries) {
             if (!Object.hasOwn(sections,c) && !c.startsWith("plugin:") || typeof k !== "string") throw Error("未知项目数据");
             await validFile(folder,file(folder,c,k));
             const row = await readDiskJson<StorageRecord>(file(folder,c,k));
             if (row?.key !== k || this.owners.has(keyOf(c,k)) && this.owners.get(keyOf(c,k)) !== id) throw Error("项目记录冲突");
+            if (rows.has(keyOf(c,k)) || (!expected && (await this.storage.read(c,k))?.value)) throw Error("项目记录已存在，请检查项目编号");
             rows.set(keyOf(c,k), row);
         }
         if (creativeProjectSchema.parse(rows.get(keyOf("creativeProjects",id))?.value).id !== id) throw Error("项目清单不完整");

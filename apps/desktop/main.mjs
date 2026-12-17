@@ -53,6 +53,11 @@ async function openWorkbench(origin) {
     const local = (url) => URL.canParse(url) && new URL(url).origin === origin;
     if (process.platform !== "darwin") window.removeMenu();
     const tray = process.platform === "win32" ? createWorkbenchTray(window, local) : undefined;
+    contents.ipc.handle("canvas:select-folder", async event => {
+        if (event.senderFrame !== contents.mainFrame || !local(contents.getURL())) return;
+        const result = await dialog.showOpenDialog(window, { properties: ["openDirectory", "createDirectory"] });
+        return result.filePaths[0];
+    });
     contents.ipc.on("canvas:titlebar", (event, action, value) => {
         if (event.senderFrame !== contents.mainFrame || !local(contents.getURL())) return;
         if (action === "theme" && process.platform !== "darwin" && typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value)) {
