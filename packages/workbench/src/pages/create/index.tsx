@@ -1,7 +1,7 @@
 import { nativeModelLabel } from "@workbench/services/agent/runtime";
 import { useMissingSession, transcript } from "@workbench/components/agent/use-native-session";
 import { AgentApprovals } from "@workbench/components/agent/agent-approvals";
-import { bindingFor, sessionModel, useAgentEngine } from "@workbench/stores/use-agent-engine";
+import { bindingFor, codexOptions, sessionModel, useAgentEngine } from "@workbench/stores/use-agent-engine";
 import { assignProject, ownerOf, useCreativeProjects, useProjectRuns } from "@workbench/stores/use-creative-project-store";
 import { generationDefaults, useSystemChannelStore } from "@workbench/features/llmroam/system-channel";
 import { subscribeCreateSessionsChanged } from "@workbench/lib/create-sessions-events";
@@ -70,6 +70,7 @@ export default function CreatePage() {
     const projectsReady = useCreativeProjects(s => s.ready);
     const savedProject = useCreativeProjects(s => ownerOf(`session:${activeSessionId}`, s));
     const [binding, setBinding] = useState(false);
+    const [draftModels, setDraftModels] = useState<Record<string, string>>({});
     const submitting = useRef(false);
     const currentSession = useRef(activeSessionId);
     currentSession.current = activeSessionId;
@@ -117,8 +118,12 @@ export default function CreatePage() {
     useEffect(() => {
         if (agent.runningSession && !agentRunning) agent.stop();
     }, [activeSessionId, agent.runningSession, agentRunning, agent.stop]);
-    useAgentEngine();
+    const engineState = useAgentEngine();
     const engineBinding = bindingFor(agentThread);
+    const nativeModels = engineBinding.engineId === "codex"
+        ? codexOptions(engineState).groups.find(group => (group.id === "cloud" ? engineState.status?.cloud?.groupId : group.id) === engineBinding.groupId)?.models ?? []
+        : [];
+    const nativeModel = engineBinding.engineId === "codex" ? (agentThread ? engineBinding.model : draftModels[activeSessionId] || engineBinding.model) : undefined;
     const missingSession = useMissingSession(activeSessionId, engineBinding);
     const engineLabel = nativeModelLabel(engineBinding);
     const agentModel = sessionModel(engineBinding, effectiveConfig.textModel);
@@ -356,7 +361,7 @@ export default function CreatePage() {
             const text = prompt;
             const sent = references;
             clearComposer();
-            void agent.send(activeSessionId, text, { references: sent, logs: entries });
+            void agent.send(activeSessionId, text, { references: sent, logs: entries, model: nativeModel });
             return;
         }
         void runGeneration(type, prompt, clearComposer);
@@ -551,6 +556,16 @@ export default function CreatePage() {
     const session = sessions.find((item) => item.id === activeSessionId);
     const composerProps = {
         engineLabel,
+        nativeModel,
+        nativeModels,
+        onNativeModelChange: (model: string) => {
+            if (!agentThread) {
+                setDraftModels(current => ({ ...current, [activeSessionId]: model }));
+                return;
+            }
+            setBinding(true);
+            void agent.setModel(activeSessionId, model).catch(() => toast.error("模型选择未保存，请重试。")).finally(() => setBinding(false));
+        },
         boundModel: agentThread ? agentModel : undefined,
         projectId: creativeProjectId,
         sessionId: blank && !savedProject ? undefined : activeSessionId,

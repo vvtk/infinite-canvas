@@ -19,7 +19,7 @@ import type { CreateLog } from "@workbench/services/create/logs";
 import { createAgentSystemPrompt, createCreateAgentTools, isGenerationConfirmation, projectImagePrompt } from "./create-agent-tools";
 import { collectCreateAgentImages, referenceSource } from "./create-agent-images";
 
-type SendOptions = { references: ReferenceImage[]; logs: CreateLog[] };
+type SendOptions = { references: ReferenceImage[]; logs: CreateLog[]; model?: string };
 type RunOptions = SendOptions & { visible?: boolean; notice?: string };
 
 function usageOf(usage: { inputTokens?: number; outputTokens?: number; outputTokenDetails?: { reasoningTokens?: number }; inputTokenDetails?: { cacheReadTokens?: number } }): AgentTokenUsage {
@@ -96,8 +96,9 @@ export function useCreateAgent({ config, openConfigDialog }: {
         const message: ModelMessage = { role: "user", content: text };
         const messages = [...(current?.messages ?? []), message];
         const now = Date.now();
+        const sessionBinding = bindingFor(current);
         const thread: CreateAgentThread = {
-            id: sessionId, binding: bindingFor(current),
+            id: sessionId, binding: sessionBinding.engineId === "codex" && options.model ? { ...sessionBinding, model: options.model } : sessionBinding,
             title: current?.title || agentTitle(text),
             createdAt: current?.createdAt ?? now,
             updatedAt: now,
@@ -314,6 +315,14 @@ export function useCreateAgent({ config, openConfigDialog }: {
 
     const stop = useCallback(() => runRef.current?.abort(), []);
 
+    const setModel = useCallback(async (sessionId: string, model: string) => {
+        const current = threadsRef.current.find(thread => thread.id === sessionId);
+        if (!current || current.binding?.engineId !== "codex") return;
+        const updated = { ...current, binding: { ...current.binding, model } };
+        await saveAgentThread(updated);
+        commit(updated, false);
+    }, [commit]);
+
     const remove = useCallback(async (sessionId: string) => {
         const removed = threadsRef.current.find(t => t.id === sessionId);
         removedRef.current.add(sessionId);
@@ -323,5 +332,5 @@ export function useCreateAgent({ config, openConfigDialog }: {
         if (runningSession === sessionId) runRef.current?.abort();
     }, [runningSession]);
 
-    return { threads, ready, runningSession, compacting, send, continueGeneration, stop, remove, patchItem };
+    return { threads, ready, runningSession, compacting, send, continueGeneration, stop, remove, patchItem, setModel };
 }

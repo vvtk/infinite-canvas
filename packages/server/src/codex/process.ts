@@ -31,7 +31,7 @@ function sessionFile(workspace: string, threadId: string) {
 export async function ownsThread(workspace: string, binding: CodexBinding, sessionId: string) {
     if (!binding.nativeThreadId) return false;
     const record = await readDiskJson<{ sessionId: string; groupId: string; model: string; path?: string }>(sessionFile(workspace, binding.nativeThreadId));
-    if (!record || record.sessionId !== sessionId || record.groupId !== binding.groupId || record.model !== binding.model) return false;
+    if (!record || record.sessionId !== sessionId || record.groupId !== binding.groupId) return false;
     return !record.path || await stat(record.path).then(file => file.isFile(), () => false);
 }
 export async function runCodex(run: Run) {

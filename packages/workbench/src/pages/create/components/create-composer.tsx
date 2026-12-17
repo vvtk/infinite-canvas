@@ -11,6 +11,7 @@ import { CreateAgentSettings } from "./create-agent-settings";
 import { ImageSettingsPanel, imageSizeLabel } from "@workbench/components/image-settings-panel";
 import { ImageThumbnail } from "@workbench/components/image-thumbnail";
 import { ModelPicker } from "@workbench/components/model-picker";
+import { ModelPickerControl } from "@infinite-canvas/plugin-sdk/ui/model-picker";
 import { VideoSettingsPanel, videoResolutionLabel, videoSecondsLabel, videoSizeLabel } from "@workbench/components/video-settings-panel";
 import { audioFormatLabel, audioSpeedLabel, audioVoiceLabel } from "@workbench/lib/audio-generation";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
@@ -25,8 +26,11 @@ const createTypes = [["agent", "Agent 模式", Bot], ["image", "图片生成", I
 
 type UpdateAiConfig = <K extends Exclude<keyof AiConfig, "channels">>(key: K, value: AiConfig[K]) => unknown;
 
-export function CreateComposer({ engineLabel, boundModel, projectId, sessionId, onProjectChange, blocked, type, onTypeChange, prompt, onPromptChange, references, running, config, updateConfig, onGenerate, onAddFiles, onRemoveReference, onPreviewReference, onOpenPrompts, onOpenAssets, openConfigDialog, onStop, inline = false }: {
+export function CreateComposer({ engineLabel, nativeModel, nativeModels, onNativeModelChange, boundModel, projectId, sessionId, onProjectChange, blocked, type, onTypeChange, prompt, onPromptChange, references, running, config, updateConfig, onGenerate, onAddFiles, onRemoveReference, onPreviewReference, onOpenPrompts, onOpenAssets, openConfigDialog, onStop, inline = false }: {
     engineLabel?: string;
+    nativeModel?: string;
+    nativeModels: string[];
+    onNativeModelChange: (model: string) => void;
     boundModel?: string;
     projectId?: string;
     sessionId?: string;
@@ -129,7 +133,8 @@ export function CreateComposer({ engineLabel, boundModel, projectId, sessionId, 
                             </SelectGroup>
                         </SelectContent>
                     </Select>
-                    {type === "agent" && (engineLabel || boundModel) ? <span className="truncate text-sm" title="新建对话可更换模型">{engineLabel || modelOptionLabel(config, boundModel!)}</span> : <ModelPicker
+                    {type === "agent" && engineLabel ? <ModelPickerControl value={nativeModel} options={nativeModels} label={model => model} onChange={onNativeModelChange} disabled={running || blocked} placeholder="选择模型" unavailableLabel={nativeModel ? `${nativeModel}（当前不可用）` : "暂无可用模型"} className="min-w-28 max-w-[min(100%,220px)] flex-1 sm:flex-none" />
+                    : type === "agent" && boundModel ? <span className="truncate text-sm" title="新建对话可更换模型">{modelOptionLabel(config, boundModel)}</span> : <ModelPicker
                         config={config}
                         value={type === "agent" ? config.textModel : config[modelKey] || config.model}
                         capability={type === "agent" ? "text" : type}
