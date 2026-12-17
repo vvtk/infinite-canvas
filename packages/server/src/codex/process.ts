@@ -112,6 +112,7 @@ enabled = false
             }
             send({ id, error: { code: -32601, message: "此客户端不支持该操作" } });
         } else if (method === "turn/started") turnId = p.turn.id;
+        else if (method === "item/started" && p.item.type === "agentMessage") emit({ type: "message-start" });
         else if ((method === "item/started" || method === "item/completed") && ["commandExecution", "fileChange"].includes(p.item.type)) {
             const item = p.item;
             const command = item.type === "commandExecution";

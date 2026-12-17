@@ -188,7 +188,7 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
                 if ("toolName" in event && typeof event.toolName === "string" && temporaryTool(event.toolName)) return;
                 if (event.type === "start-step") {
                     assistantId = nanoid();
-                    items = [...items, { id: assistantId, role: "assistant", text: "", status: "running" }];
+                    items = [...items.map(item => item.role === "assistant" && item.status === "running" ? { ...item, status: "done" as const } : item), { id: assistantId, role: "assistant", text: "", status: "running" }];
                     agent.setAgentState({ liveItems: items });
                 } else if (event.type === "finish-step") {
                     contextTokens = event.usage.inputTokens !== undefined && event.usage.outputTokens !== undefined ? event.usage.inputTokens + event.usage.outputTokens : undefined;

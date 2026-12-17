@@ -232,7 +232,7 @@ export function useCreateAgent({ config, openConfigDialog }: {
                         assistantId = nanoid();
                         const reasoning = pendingReasoning || undefined;
                         pendingReasoning = "";
-                        update([...latest.items, { id: assistantId, role: "assistant", text: "", reasoning, status: "running", createdAt: Date.now() }]);
+                        update([...latest.items.map(item => item.role === "assistant" && item.status === "running" ? { ...item, status: "done" as const } : item), { id: assistantId, role: "assistant", text: "", reasoning, status: "running", createdAt: Date.now() }]);
                     } else if (event.type === "text-delta") {
                         update(latest.items.map((item) => item.id === assistantId && item.role === "assistant" ? { ...item, text: item.text + event.text } : item));
                     } else if (event.type === "reasoning-delta") {

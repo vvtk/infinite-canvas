@@ -112,7 +112,17 @@ const codex: AgentRuntime = {
     async send(session, scenario) {
         const { binding } = session;
         if (binding.engineId !== "codex" || !binding.groupId || !binding.model) throw new LocalAgentError("请先完成 Codex 配置");
-        const { signal, onAgentEvent: emit, compactContext, tools = {} } = scenario;
+        const { signal, compactContext, tools = {} } = scenario;
+        let needsStep = false, hasContent = false;
+        const emit = (event: AgentEvent) => {
+            if (event.type === "tool-call") needsStep = true;
+            scenario.onAgentEvent?.(event);
+        };
+        const startContent = () => {
+            if (needsStep) emit({ type: "start-step" });
+            needsStep = false;
+            hasContent = true;
+        };
         const started = performance.now();
         let text = "";
         const usage: Partial<Record<"inputTokens" | "outputTokens" | "cachedInputTokens" | "reasoningOutputTokens", number>> = {};
@@ -131,11 +141,17 @@ const codex: AgentRuntime = {
                     await session.save(event.binding);
                     active.throwIfAborted();
                     if (!compactContext) emit?.({ type: "start-step" });
+                } else if (event.type === "message-start") {
+                    if (hasContent) needsStep = true;
                 } else if (event.type === "text-delta") {
+                    startContent();
                     text += event.text;
                     scenario.onDelta?.(event.text);
                     emit?.(event);
-                } else if (event.type === "reasoning-delta") scenario.onReasoningDelta?.(event.text);
+                } else if (event.type === "reasoning-delta") {
+                    startContent();
+                    scenario.onReasoningDelta?.(event.text);
+                }
                 else if (event.type === "usage" && event.total !== total) {
                     total = event.total;
                     for (const key of ["inputTokens", "outputTokens", "cachedInputTokens", "reasoningOutputTokens"] as const) {
@@ -145,7 +161,7 @@ const codex: AgentRuntime = {
                 else if (event.type === "tool" || event.type === "approval") {
                     // 保持读取连接，账号撤销或进程退出时立即取消待审批和运行中的工具。
                     const response = event.type === "approval" ? requestApproval(session, event, active)
-                        : callTool(event, { ...scenario, signal: active }, tools);
+                        : callTool(event, { ...scenario, signal: active, onAgentEvent: emit }, tools);
                     void response.then(result => {
                         active.throwIfAborted();
                         return localRequest("reply", { id: event.id, result }, active);
