@@ -1,0 +1,238 @@
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, rmdir, realpath, rename, copyFile, lstat, stat } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import path from "node:path";
+import { creativeProjectSchema, type CreativeProject } from "@infinite-canvas/shared/creative-project";
+import { assetLibrarySchema, applyAssetEdits } from "@infinite-canvas/shared/sync-records";
+import { collectStringValues } from "@infinite-canvas/shared/resource-references";
+import type { StorageRecord } from "@infinite-canvas/shared/storage-data";
+import { readDiskJson, writeDiskJson } from "./records.js";
+import type { FsStorage } from "./fs-storage.js";
+
+const sections: Record<string,string> = { creativeProjects: "project", creativeProjectMembers: "indexes", projects: "canvases", chats: "conversations", agentRecords: "conversations", projectMemories: "memories", projectMemoryRevisions: "memories", projectConversationIndex: "indexes", imageRecords: "records", videoRecords: "records", audioRecords: "records" };
+const hash = (text: string) => createHash("sha256").update(text).digest("hex");
+const keyOf = (c: string, k: string) => JSON.stringify([c, k]);
+const directory = (folder: string) => path.join(folder, ".canvas");
+const file = (folder: string, c: string, k: string) => path.join(directory(folder), c === "creativeProjects" ? "project.json" : `${sections[c] ?? "plugins"}/${hash(keyOf(c,k))}.json`);
+type Entry = [string, string];
+type Index = { id: string; entries: Entry[]; files: [string,string,string,string][] };
+type Local = { folders: Record<string,string>; fallback: string; parent: string };
+const indexFile = (folder: string) => path.join(directory(folder), "indexes", "contents.json");
+async function checksum(filename: string) {
+    const digest = createHash("sha256");
+    for await (const chunk of createReadStream(filename)) digest.update(chunk);
+    return digest.digest("hex");
+}
+async function validFile(folder: string, filename: string) {
+    if (await realpath(filename) !== path.resolve(filename) || !(await lstat(filename)).isFile() || !filename.startsWith(directory(folder) + path.sep)) throw Error("项目文件无效");
+}
+export class ProjectFolders {
+    private indexes = new Map<string,Index>();
+    private owners = new Map<string,string>();
+    private configFile: string;
+    local: Local;
+    constructor(private storage: FsStorage) {
+        this.configFile = path.join(storage.directory, "private", "project-folders.json");
+        this.local = { folders: {}, fallback: path.join(storage.directory,"default"), parent: path.join(storage.directory,"project-folders") };
+    }
+    async load() {
+        this.local = await readDiskJson<Local>(this.configFile) ?? this.local;
+        for (const [id, folder] of Object.entries(this.local.folders)) {
+            const index = await readDiskJson<Index>(indexFile(folder)).catch(() => null);
+            if (index?.id === id) this.track(id, index);
+        }
+    }
+    private track(id: string, index: Index) {
+        this.indexes.set(id,index);
+        for (const [c,k] of index.entries) this.owners.set(keyOf(c,k),id);
+    }
+    async configure(patch: Partial<Local>) {
+        const next = { ...this.local, ...patch };
+        await writeDiskJson(this.configFile, next);
+        this.local = next;
+    }
+    lookup(c: string, k: string) {
+        const id = this.owners.get(keyOf(c,k));
+        return id && file(this.local.folders[id],c,k);
+    }
+    async rows(c: string, original: StorageRecord[]) {
+        const rows = new Map(original.map(row => [row.key,row]));
+        for (const [id, index] of this.indexes) for (const [collection,k] of index.entries) {
+            if (collection !== c) continue;
+            const row = await readDiskJson<StorageRecord>(file(this.local.folders[id],c,k));
+            if (row) rows.set(k,row);
+        }
+        return [...rows.values()];
+    }
+    private match(c: string, row: StorageRecord, id: string, members: string[]) {
+        const value = row.value as any;
+        if (!value) return false;
+        if (c === "creativeProjects" || c === "projectConversationIndex") return row.key === id;
+        if (c === "projects") return members.includes(`canvas:${row.key}`);
+        if (c === "chats") return members.includes(`canvas:${value.projectId}`);
+        if (c === "agentRecords") return members.includes(`session:${row.key}`);
+        if (c.startsWith("plugin:")) return members.some(key => key.startsWith("canvas:") && (row.key.includes(JSON.stringify(key.slice(7))) || value.projectId === key.slice(7)));
+        if (c.endsWith("Records")) return members.includes(`session:${value.sessionId || `record:${value.id}`}`);
+        return value.creativeProjectId === id;
+    }
+    private async resources(folder: string, index: Index, rows: StorageRecord[], members: string[]) {
+        const project = rows.find(row => row.key === index.id && (row.value as any)?.defaultFolder)?.value as CreativeProject;
+        if (!project) throw Error("项目资料缺失");
+        const library = assetLibrarySchema.parse((await this.storage.read("library", "state"))?.value ?? { state: { assets: [] } });
+        const roots = new Set([project.defaultFolder, ...project.folders]);
+        const folders = library.state.folders ?? [];
+        for (let previous = -1; previous !== roots.size;) {
+            previous = roots.size;
+            for (const f of folders) if (f.parentId && roots.has(f.parentId)) roots.add(f.id);
+        }
+        const refs = collectStringValues(rows);
+        const assets = library.state.assets.filter(a => roots.has(a.folderId ?? "") || refs.has(a.id) || members.some(key => key.startsWith("asset:") && key.endsWith(`:${a.id}`)));
+        collectStringValues(assets, refs);
+        await writeDiskJson(path.join(directory(folder), "assets/library.json"), { state: { assets, folders: folders.filter(f => roots.has(f.id)) } });
+        const saved = new Map(index.files.map(entry => [keyOf(entry[0],entry[1]),entry]));
+        const files: Index["files"] = [];
+        for (const c of ["images", "media", "previews", ...await this.storage.pluginCollections(true)]) {
+            for (const { key, value } of await this.storage.list(c)) {
+                if (!refs.has(key) || !value) continue;
+                const old = saved.get(keyOf(c,key));
+                const target = path.join(directory(folder), "assets", hash(keyOf(c,key)));
+                if (old && await stat(target).catch(() => null)) { files.push(old); continue; }
+                const mime = (value as { mime: string }).mime;
+                const source = this.storage.binaryPath(c,key,mime);
+                await copyFile(source,target);
+                const sha = await checksum(target);
+                if (sha !== await checksum(source)) throw Error("项目素材校验失败");
+                files.push([c,key,mime,sha]);
+            }
+        }
+        index.files = files;
+    }
+    private async snapshot(id: string, folder: string, index: Index) {
+        const members = (await this.storage.list("creativeProjectMembers")).filter(r => (r.value as any)?.creativeProjectId === id).map(r => r.key);
+        const rows: StorageRecord[] = [], entries: Entry[] = [];
+        for (const c of [...Object.keys(sections), ...await this.storage.pluginCollections(false)]) {
+            for (const row of await this.storage.list(c)) {
+                if (!this.match(c,row,id,members)) continue;
+                const destination = file(folder,c,row.key);
+                if (this.lookup(c,row.key) !== destination) await writeDiskJson(destination,row);
+                entries.push([c,row.key]);
+                rows.push(row);
+            }
+        }
+        await this.resources(folder,index,rows,members);
+        index.entries = entries;
+        await writeDiskJson(indexFile(folder),index);
+    }
+    async changed(c: string, row: StorageRecord) {
+        if (!this.indexes.size || (!Object.hasOwn(sections,c) && !c.startsWith("plugin:") && c !== "library")) return;
+        const previous = this.owners.get(keyOf(c,row.key));
+        if (previous && !row.value && c !== "creativeProjects") {
+            await writeDiskJson(this.storage.baseRecordPath(c,row.key),row);
+        }
+        if (c === "creativeProjectMembers" && previous && previous !== (row.value as any)?.creativeProjectId) {
+            const index = this.indexes.get(previous)!;
+            for (const [kind,key] of index.entries) {
+                const data = await this.storage.read(kind,key);
+                if (data && (kind === c && key === row.key || this.match(kind,data,previous,[row.key]) && !["creativeProjects","projectMemories","projectMemoryRevisions","projectConversationIndex","creativeProjectMembers"].includes(kind))) {
+                    await writeDiskJson(this.storage.baseRecordPath(kind,key),data);
+                    this.owners.delete(keyOf(kind,key));
+                }
+            }
+        }
+        for (const [id,index] of this.indexes) {
+            if (c === "creativeProjects" && row.key === id && !row.value) {
+                const folders = { ...this.local.folders };
+                delete folders[id];
+                await writeDiskJson(this.storage.baseRecordPath(c,id),row);
+                await this.configure({folders});
+                this.indexes.delete(id);
+                for (const [kind,key] of index.entries) this.owners.delete(keyOf(kind,key));
+                continue;
+            }
+            const members = index.entries.filter(([kind]) => kind === "creativeProjectMembers").map(([,key]) => key);
+            if (previous !== id && c !== "library" && !this.match(c,row,id,members)) continue;
+            if (previous === id && row.value && c === "creativeProjects") continue;
+            const next = { ...index };
+            await this.snapshot(id,this.local.folders[id],next);
+            for (const [kind,key] of index.entries) if (this.owners.get(keyOf(kind,key)) === id) this.owners.delete(keyOf(kind,key));
+            this.track(id,next);
+        }
+    }
+    async ensure(id?: string, selected?: string) {
+        if (!id) {
+            await mkdir(this.local.fallback,{ recursive: true });
+            return realpath(this.local.fallback);
+        }
+        if (!/^[\w-]+$/.test(id) || Object.hasOwn(Object.prototype,id)) throw Error("项目编号无效");
+        const previous = this.local.folders[id];
+        if (previous && !selected) {
+            if (!this.indexes.has(id) || (await readDiskJson<Index>(indexFile(previous)))?.id !== id) throw Error("项目目录已移动，请重新定位");
+            return previous;
+        }
+        const project = creativeProjectSchema.parse((await this.storage.read("creativeProjects",id))?.value);
+        let folder = selected && await realpath(selected);
+        if (!folder) {
+            await mkdir(this.local.parent,{recursive:true});
+            const name = project.name.replace(/[<>:"/\\|?*\x00-\x1f]/g,"_").replace(/[. ]+$/, "") || id;
+            const target = path.join(this.local.parent,name);
+            folder = await mkdir(target).then(() => target, async error => {
+                if (error.code !== "EEXIST") throw error;
+                const unique = `${target}-${id}`;
+                await mkdir(unique);
+                return unique;
+            });
+        }
+        if (await lstat(directory(folder)).catch(() => null)) throw Error("目录已包含项目，请使用打开项目文件夹");
+        const temp = path.join(folder,`.canvas-${randomUUID()}`);
+        const index: Index = { id, entries: [], files: [] };
+        await this.snapshot(id,temp,index);
+        for (const [c,k] of index.entries) if ((await readDiskJson<StorageRecord>(file(temp,c,k)))?.key !== k) throw Error("项目记录校验失败");
+        await rename(directory(temp),directory(folder));
+        await rmdir(temp);
+        await this.configure({ folders: { ...this.local.folders, [id]: folder } });
+        this.track(id,index);
+        return folder;
+    }
+    async open(selected: string, expected?: string) {
+        const folder = await realpath(selected);
+        await validFile(folder,indexFile(folder));
+        const index = await readDiskJson<Index>(indexFile(folder));
+        if (!index || !/^[\w-]+$/.test(index.id) || Object.hasOwn(Object.prototype,index.id) || expected && index.id !== expected) throw Error("项目编号不匹配");
+        const id = index.id;
+        if (this.local.folders[id] === folder && this.indexes.has(id)) return id;
+        if (this.indexes.has(id) && !expected) throw Error("项目已注册，请从项目菜单重新定位");
+        const rows = new Map<string,StorageRecord>();
+        for (const [c,k] of index.entries) {
+            if (!Object.hasOwn(sections,c) && !c.startsWith("plugin:") || typeof k !== "string") throw Error("未知项目数据");
+            await validFile(folder,file(folder,c,k));
+            const row = await readDiskJson<StorageRecord>(file(folder,c,k));
+            if (row?.key !== k || this.owners.has(keyOf(c,k)) && this.owners.get(keyOf(c,k)) !== id) throw Error("项目记录冲突");
+            rows.set(keyOf(c,k), row);
+        }
+        if (creativeProjectSchema.parse(rows.get(keyOf("creativeProjects",id))?.value).id !== id) throw Error("项目清单不完整");
+        const memberKeys = index.entries.filter(([c]) => c === "creativeProjectMembers").map(([,k]) => k);
+        for (const [c,k] of index.entries) if (!this.match(c,rows.get(keyOf(c,k))!,id,memberKeys)) throw Error("项目归属不匹配");
+        const libraryFile = path.join(directory(folder),"assets/library.json");
+        await validFile(folder,libraryFile);
+        const {state} = assetLibrarySchema.parse(await readDiskJson(libraryFile));
+        const local = assetLibrarySchema.parse((await this.storage.read("library","state"))?.value ?? {state:{assets:[]}});
+        const merged = applyAssetEdits(local, { put: state.assets.filter(asset => !local.state.assets.some(a => a.id === asset.id)), remove: [], folders: { put: (state.folders ?? []).filter(folder => !local.state.folders?.some(f => f.id === folder.id)), remove: [] } });
+        for (const [c,k,mime,sha] of index.files) {
+            if (!["images","media","previews"].includes(c) && !c.startsWith("plugin-files:")) throw Error("素材类型无效");
+            const from = path.join(directory(folder), "assets", hash(keyOf(c,k)));
+            await validFile(folder,from);
+            if (await checksum(from) !== sha) throw Error("素材校验失败");
+            const to = this.storage.binaryPath(c,k,mime);
+            await mkdir(path.dirname(to), { recursive:true });
+            if (await stat(to).catch(() => null)) {
+                if (await checksum(to) !== sha) throw Error("同名素材内容不一致");
+            } else await copyFile(from,to,1);
+            await writeDiskJson(this.storage.baseRecordPath(c,k),{ key:k,value:{mime} });
+        }
+        await writeDiskJson(this.storage.baseRecordPath("library","state"),{key:"state",value:merged});
+        await this.configure({folders:{ ...this.local.folders,[id]:folder }});
+        for (const [k,v] of this.owners) if (v === id) this.owners.delete(k);
+        this.track(id,index);
+        return id;
+    }
+}

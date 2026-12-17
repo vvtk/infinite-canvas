@@ -1,3 +1,4 @@
+import { ProjectFolders } from "./project-folders.js";
 import { createHash, randomUUID } from "node:crypto";
 import { constants, createWriteStream } from "node:fs";
 import { mkdir, open, readFile, readdir, rename, rm, stat, statfs, writeFile, type FileHandle } from "node:fs/promises";
@@ -70,7 +71,17 @@ export class FsStorage {
     private queue: Promise<unknown> = Promise.resolve();
     private listeners = new Set<(event: StorageChange) => void>();
     private closing = false;
-    private constructor(readonly directory: string, private readonly lock: FileHandle) {}
+    readonly folders: ProjectFolders;
+    private constructor(readonly directory: string, private readonly lock: FileHandle) { this.folders = new ProjectFolders(this); }
+
+    async pluginCollections(files: boolean) {
+        const names = await readNames(path.join(this.directory, files ? pluginFiles : pluginData));
+        return names.map(name => `${files ? "plugin-files" : "plugin"}:${name}`);
+    }
+
+    projectOperation<T>(action: (folders: ProjectFolders) => Promise<T>) {
+        return this.commit(() => action(this.folders));
+    }
 
     static async open(directory: string) {
         await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -85,7 +96,9 @@ export class FsStorage {
                 if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
                 await writeFile(manifest, JSON.stringify({ schemaVersion: 1, id: randomUUID() }, null, 2), { mode: 0o600 });
             }
-            return new FsStorage(directory, lock);
+            const storage = new FsStorage(directory, lock);
+            await storage.folders.load();
+            return storage;
         } catch (error) {
             await lock.close();
             throw error;
@@ -99,11 +112,15 @@ export class FsStorage {
     }
 
     private recordPath(collection: string, key: string) {
+        return this.folders.lookup(collection,key) || this.baseRecordPath(collection,key);
+    }
+
+    baseRecordPath(collection: string, key: string) {
         if (collection === "projects" && !/^[\w-]+$/.test(key)) throw new StorageError("STORAGE_INVALID");
         return path.join(this.collectionPath(collection), `${collection === "projects" ? key : safeName(key)}.json`);
     }
 
-    private binaryPath(collection: string, key: string, mime: string) {
+    binaryPath(collection: string, key: string, mime: string) {
         return binaryFile(this.recordPath(collection, key).slice(0, -5), mime);
     }
 
@@ -112,7 +129,7 @@ export class FsStorage {
     }
 
     async list(collection: string) {
-        return (await readRows(this.collectionPath(collection))).map(({ row }) => row);
+        return this.folders.rows(collection, (await readRows(this.collectionPath(collection))).map(({ row }) => row));
     }
 
     async inspectEntries(collection: string) {
@@ -213,7 +230,10 @@ export class FsStorage {
     }
 
     private async replace(collection: string, record: StorageRecord, clientId: string) {
+        const prior = this.folders.lookup(collection,record.key);
+        if (prior && !record.value) await writeDiskJson(this.baseRecordPath(collection,record.key),record);
         await writeDiskJson(this.recordPath(collection, record.key), record);
+        await this.folders.changed(collection,record);
         this.notify(collection, record.key, clientId);
         return record;
     }
