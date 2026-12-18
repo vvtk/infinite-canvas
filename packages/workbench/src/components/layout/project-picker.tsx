@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useImperativeHandle, useState, type Ref } from "react";
 import { Check, ChevronDown, Folder, FolderInput, Plus, Search, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
@@ -10,13 +10,14 @@ import { assignProject, ownerOf, useCreativeProjects, useProjectRuns } from "@wo
 import { ProjectDialog } from "./creative-projects";
 
 type PickerProps = {
+    chooseRef?: Ref<(id: string) => void>;
     member?: ProjectMemberKey;
     draft?: string;
     onChange?: (id: string) => void;
     disabled?: boolean;
     compact?: boolean;
 };
-export function ProjectPicker({ member, draft, onChange, disabled, compact }: PickerProps) {
+export function ProjectPicker({ chooseRef, member, draft, onChange, disabled, compact }: PickerProps) {
     const state = useCreativeProjects();
     const running = useProjectRuns(s => Boolean(member && s[member]));
     const id = member ? ownerOf(member, state)?.id : draft;
@@ -34,6 +35,7 @@ export function ProjectPicker({ member, draft, onChange, disabled, compact }: Pi
         if (member) setTarget(next);
         else onChange?.(next);
     };
+    useImperativeHandle(chooseRef, () => choose);
     const row = "flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-accent focus-visible:bg-accent aria-pressed:bg-muted [&_svg]:size-4 [&_svg]:shrink-0";
     const canvas = member?.startsWith("canvas:");
     return <>

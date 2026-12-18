@@ -5,7 +5,7 @@ import { AgentComposer, AgentEmptyChat, AgentEmptyHistory, AgentHistoryRow, Agen
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@infinite-canvas/plugin-sdk/ui/collapsible";
 import { NodeAgentTurn, useAgentFeed } from "@infinite-canvas/plugin-sdk/ui/agent-process";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
-import { NodeAgentModelControls, NodeAgentPrompt } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
+import { nodeAgentCommands, NodeAgentModelControls, NodeAgentPrompt } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
 import { savedAttachments } from "@infinite-canvas/plugin-sdk";
 import { AttachmentCard, TextReferenceCard } from "@infinite-canvas/plugin-sdk/ui/agent-attachment";
@@ -117,7 +117,7 @@ export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClos
                     {agent.references.map(reference => <AttachmentCard key={`${threadId ?? ""}:${reference.id}`} attachment={reference} images={agent.images} media={agent.media} readAttachmentFile={agent.readAttachmentFile} signal={agent.signal} disabled={busy} onRemove={() => agent.removeReference(reference)} />)}
                     {agent.textReferences.map(reference => <TextReferenceCard key={reference.id} reference={reference} disabled={busy} onRemove={() => agent.removeReferenceNode(reference.id)} />)}
                 </div>}
-                <NodeAgentPrompt Input={PromptInput} references={agent.promptReferences} signal={agent.signal} readOnly={busy || agent.history.saving || agent.missingSession} value={agent.prompt} onChange={agent.setPrompt} onSend={() => { if (ready && !busy && !agent.history.saving && agent.history.canSend && !agent.task?.retrySave) agent.submit(); }} />
+                <NodeAgentPrompt commands={nodeAgentCommands(agent, () => setTab("history"))} Input={PromptInput} references={agent.promptReferences} signal={agent.signal} readOnly={busy || agent.history.saving || agent.missingSession} value={agent.prompt} onChange={agent.setPrompt} onSend={() => { if (ready && !busy && !agent.history.saving && agent.history.canSend && !agent.task?.retrySave) agent.submit(); }} />
                 <div className={agentComposerToolbar}>
                     <input ref={picker} type="file" accept={agent.fileTypes} multiple hidden onChange={event => { referenceInput(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
                     <Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label="添加附件" title="添加附件，也可粘贴或拖入" disabled={uploadDisabled} onClick={() => picker.current?.click()}><Upload className="size-4" /></Button>

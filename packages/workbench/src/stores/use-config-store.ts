@@ -102,7 +102,7 @@ export const defaultConfig: AiConfig = {
 };
 
 export type AccountSettingsSection = "usage" | "permissions" | "authorization";
-type ConfigSelection = { tab: string; channelId?: string; groupId?: string; accountSection?: AccountSettingsSection; preferenceField?: "layerSplitModel" };
+type ConfigSelection = { tab: string; agentTab?: "agent" | "mcp"; channelId?: string; groupId?: string; accountSection?: AccountSettingsSection; preferenceField?: "layerSplitModel" };
 
 type ConfigStore = {
     config: AiConfig;

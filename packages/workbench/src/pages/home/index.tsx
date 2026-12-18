@@ -136,6 +136,7 @@ export default function HomePage() {
             <motion.section key={mode} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2, ease: HOME_SECTION_EASE }} className="mt-8" aria-label={mode === "create" ? "开始创作" : "最近画布"}>
                 {mode === "create" ? <CreateComposer
                     inline
+                    commands={{ history: () => navigate("/create/history") }}
                     engineLabel={nativeModelLabel(engineBinding)}
                     nativeModels={nativeModels}
                     nativeModel={nativeModel}

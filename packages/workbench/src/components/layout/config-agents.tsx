@@ -112,7 +112,7 @@ function InstallButton() {
     </Dialog>;
 }
 export function ConfigAgents() {
-    const [tab, setTab] = useState("agent");
+    const [tab, setTab] = useState<string>(() => useConfigStore.getState().configSelection.agentTab ?? "agent");
     const [testing, setTesting] = useState(false);
     const state = useAgentEngine();
     const { settings, status, error } = state;

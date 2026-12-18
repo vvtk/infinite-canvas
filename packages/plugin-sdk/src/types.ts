@@ -319,7 +319,21 @@ export type ImageMaskEditParams = {
 };
 
 export type CanvasNodeContentProps = { ctx: CanvasNodeContext };
+export type AgentCommandControls = {
+    model?: string;
+    models?: { value: string; label: string; checked: boolean; choose(): void }[];
+    effort?: ReasoningEffort;
+    gemini?: boolean;
+    setEffort?(effort: ReasoningEffort): void;
+    create?(): void;
+    history?(): void;
+    compact?(): void;
+    usage?: AgentTokenUsage;
+    contextTokens?: number;
+    contextWindow?: number;
+};
 export type CanvasAgentPromptInputProps = {
+    commands?: AgentCommandControls;
     value: string;
     references: readonly AgentPromptReference[];
     readOnly?: boolean;

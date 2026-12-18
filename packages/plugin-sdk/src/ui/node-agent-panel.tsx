@@ -132,6 +132,10 @@ export function NodeAgentPrompt({ Input, ...props }: CanvasAgentPromptInputProps
 
 type ModelSettings = Parameters<typeof AgentModelSettingsPopover>[0];
 type ComposerAgent = {
+    usage: NonNullable<CanvasAgentPromptInputProps["commands"]>["usage"];
+    contextTokens?: number;
+    contextWindow?: number;
+    selectChat(id: string | null, keepDraft?: boolean): Promise<boolean>;
     prompt: string;
     setPrompt(value: string): void;
     promptReferences: CanvasAgentPromptInputProps["references"];
@@ -159,6 +163,24 @@ type ComposerAgent = {
     signal: AbortSignal;
     addFiles(files: File[]): Promise<void>;
 };
+
+export function nodeAgentCommands(agent: ComposerAgent, history?: () => void): CanvasAgentPromptInputProps["commands"] {
+    const { session, selection, updateCodex, unavailable } = agent.agentSession;
+    const enabled = session && !agent.settingsSaving && !agent.missingSession;
+    const options = selection ? session?.codex?.models.map(value => ({ value, label: value })) : agent.models.map(option => ({ value: option.value, label: modelOptionDisplay(option).name }));
+    return {
+        model: options?.find(m => m.value === agent.selectedModel)?.label ?? agent.selectedModel,
+        models: enabled && (selection || !session?.model) ? options?.map(m => ({ ...m, checked: m.value === agent.selectedModel,
+            choose: () => selection ? void updateCodex({ model: m.value }) : agent.setModel(m.value),
+        })) : undefined,
+        effort: selection?.effort ?? agent.settings?.reasoningEffort, gemini: agent.settings?.gemini,
+        setEffort: !enabled || unavailable ? undefined : selection ? effort => void updateCodex({ effort })
+            : agent.settings ? reasoningEffort => agent.updateSettings({ reasoningEffort }) : undefined,
+        compact: enabled && agent.canCompact ? agent.compact : undefined,
+        create: enabled && !agent.uploading ? () => void agent.selectChat(null, true) : undefined, history,
+        usage: agent.usage, contextTokens: agent.contextTokens, contextWindow: agent.contextWindow,
+    };
+}
 
 export function NodeAgentModelControls({ agent, theme, busy, canvas = false, container }: {
     agent: ComposerAgent;
@@ -243,7 +265,7 @@ export function NodeAgentPanel({ ctx, inline, agent, attachments, remove, fileTy
                 <input ref={picker} hidden type="file" accept={fileTypes} multiple onChange={event => { add(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
             </div>
         </div>
-        <NodeAgentPrompt compact Input={PromptInput} value={agent.prompt} references={agent.promptReferences} signal={agent.signal}
+        <NodeAgentPrompt compact commands={nodeAgentCommands(agent)} Input={PromptInput} value={agent.prompt} references={agent.promptReferences} signal={agent.signal}
             readOnly={running} onChange={agent.setPrompt} onSend={submit} />
         <div className="mt-2 grid min-w-0 grid-cols-[auto_minmax(0,1fr)_minmax(0,1.15fr)] items-center gap-2">
             <div className="flex shrink-0 items-center gap-1">

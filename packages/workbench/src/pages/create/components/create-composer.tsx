@@ -1,3 +1,5 @@
+import { agentCommands, modelControls } from "@workbench/components/agent/slash-commands";
+import type { AgentCommandControls } from "@infinite-canvas/plugin-sdk";
 import { AudioLines, Bot, ImageIcon, Video, BookOpen, FolderPlus, LoaderCircle, Plus, Send, SlidersHorizontal, Square, X } from "lucide-react";
 import { useRef, type ReactNode } from "react";
 import { ProjectPicker } from "@workbench/components/layout/project-picker";
@@ -28,7 +30,8 @@ const createTypes = [["agent", "Agent 模式", Bot], ["image", "图片生成", I
 
 type UpdateAiConfig = <K extends Exclude<keyof AiConfig, "channels">>(key: K, value: AiConfig[K]) => unknown;
 
-export function CreateComposer({ engineLabel, nativeModel, nativeModels, onNativeModelChange, agentReasoningEffort, onAgentReasoningChange, boundModel, projectId, sessionId, onProjectChange, blocked, type, onTypeChange, prompt, onPromptChange, references, running, config, updateConfig, onGenerate, onAddFiles, onRemoveReference, onPreviewReference, onOpenPrompts, onOpenAssets, openConfigDialog, onStop, inline = false }: {
+export function CreateComposer({ commands, engineLabel, nativeModel, nativeModels, onNativeModelChange, agentReasoningEffort, onAgentReasoningChange, boundModel, projectId, sessionId, onProjectChange, blocked, type, onTypeChange, prompt, onPromptChange, references, running, config, updateConfig, onGenerate, onAddFiles, onRemoveReference, onPreviewReference, onOpenPrompts, onOpenAssets, openConfigDialog, onStop, inline = false }: {
+    commands: AgentCommandControls;
     engineLabel?: string;
     nativeModel?: string;
     nativeModels: string[];
@@ -58,6 +61,7 @@ export function CreateComposer({ engineLabel, nativeModel, nativeModels, onNativ
     onStop?: () => void;
     inline?: boolean;
 }) {
+    const chooseProject = useRef<(id: string) => void>(null);
     const fileInput = useRef<HTMLInputElement>(null);
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const { config: videoConfig, settings } = useVideoSettings({ ...config, model: config.videoModel || config.model });
@@ -71,7 +75,7 @@ export function CreateComposer({ engineLabel, nativeModel, nativeModels, onNativ
     const modelKey = type === "agent" ? "textModel" : type === "image" ? "imageModel" : type === "video" ? "videoModel" : "audioModel";
     return (
         <div className={inline ? "relative w-full" : "pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-background via-background to-transparent px-3 pb-3 pt-12 sm:px-6 sm:pb-5"}>
-            <div className="pointer-events-auto mx-auto max-w-[1000px] rounded-[24px] border bg-card px-3 pb-3 pt-3 sm:px-4 shadow-[0_16px_50px_rgba(0,0,0,0.09)]">
+            <div data-agent-composer className="pointer-events-auto mx-auto max-w-[1000px] rounded-[24px] border bg-card px-3 pb-3 pt-3 sm:px-4 shadow-[0_16px_50px_rgba(0,0,0,0.09)]">
                 <div
                     className="flex min-h-[84px] items-center gap-3 overflow-x-auto px-1 py-2"
                     onDragOver={(event) => event.preventDefault()}
@@ -120,6 +124,13 @@ export function CreateComposer({ engineLabel, nativeModel, nativeModels, onNativ
                     </TooltipProvider>
                 </div>
                 <CreationPromptEditor
+                    slash={type === "agent" ? { items: () => agentCommands({
+                        ...commands,
+                        ...modelControls(config, engineLabel ? nativeModel || "" : boundModel || config.textModel, running || !!blocked,
+                            engineLabel ? onNativeModelChange : boundModel ? undefined : model => updateConfig("textModel", model),
+                            engineLabel ? { models: nativeModels, effort: agentReasoningEffort, update: onAgentReasoningChange } : undefined),
+                        project: running || blocked ? undefined : { id: projectId, choose: id => chooseProject.current?.(id) },
+                    }) } : undefined}
                     value={prompt}
                     references={references}
                     placeholder={type === "agent" ? "描述你想完成的任务，Agent 会先给出生成卡片，确认后再生成…" : type === "image" ? "描述画面主体、风格、构图、光线和用途，输入 @ 引用参考图…" : type === "video" ? "描述镜头运动、主体动作、场景氛围和画面风格，输入 @ 引用参考图…" : "描述要生成的声音内容、语气和用途，例如温暖自然的中文旁白…"}
@@ -127,7 +138,7 @@ export function CreateComposer({ engineLabel, nativeModel, nativeModels, onNativ
                     onSubmit={onGenerate}
                 />
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5 sm:gap-2">
-                    <ProjectPicker key={sessionId || "draft"} draft={projectId} member={sessionId ? `session:${sessionId}` : undefined} disabled={running || blocked} onChange={onProjectChange} />
+                    <ProjectPicker chooseRef={chooseProject} key={sessionId || "draft"} draft={projectId} member={sessionId ? `session:${sessionId}` : undefined} disabled={running || blocked} onChange={onProjectChange} />
                     <Select value={type} onValueChange={value => onTypeChange(value as CreateMode)}>
                         <SelectTrigger aria-label="创作类型" className="h-8 shrink-0 rounded-lg border-0 bg-muted/50 shadow-none data-[state=open]:bg-accent [&[data-state=open]>.canvas-select-chevron]:rotate-180"><SelectValue /></SelectTrigger>
                         <SelectContent side="top" align="start" className="w-56 rounded-xl p-0.5">

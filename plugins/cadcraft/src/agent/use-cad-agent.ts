@@ -309,10 +309,9 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             if (!await history.remove(id)) return;
             await ctx.models.archiveAgentSession?.({ nodeId: ctx.node.id, threadId: id }).catch(() => setSettingsError("会话绑定未能移除"));
         },
-        async selectChat(id: string | null) {
+        async selectChat(id: string | null, keepDraft = false) {
             if (uploading || !await history.select(id)) return false;
-            setPrompt("");
-            setUploads([]);
+            if (!keepDraft) { setPrompt(""); setUploads([]); }
             setReferenceError("");
             setCompactNotice("");
             return true;

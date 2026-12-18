@@ -1,5 +1,8 @@
+import { useSlashMenu } from "./slash-menu";
+import { agentCommands, modelControls } from "./slash-commands";
 import { ArtifactContext, ArtifactList } from "@workbench/components/agent/agent-files";
 import { AgentMarkdown } from "@workbench/components/agent/agent-markdown";
+import type { ReasoningEffort } from "@infinite-canvas/shared/model-execution";
 import type { CodexBinding } from "@infinite-canvas/shared/agent-runtime";
 import { useMissingSession, transcript } from "@workbench/components/agent/use-native-session";
 import { AgentApprovals } from "@workbench/components/agent/agent-approvals";
@@ -60,12 +63,13 @@ export function AgentChat() {
     const localRun = useAgentRuns(state => state.runs[key]);
     const live = useAgentRuns(state => state.live[key]);
     const compacting = live?.compacting ?? false;
-    const panelOpen = useAgentStore(state => state.panelOpen);
+    const panelOpen = useAgentStore(state => state.panelOpen && state.activeTab === "chat");
     useVisibleAgent(panelOpen ? key : undefined);
     const { images, adding, error: imageError, addImages, removeImage, capture } = useAgentImages(projectId, threadId, draftThread);
     const fileRef = useRef<HTMLInputElement>(null);
     const activeImagePreview = useRef<(() => void) | null>(null);
     const [prompt, setPrompt] = useState("");
+    const editor = useRef<HTMLTextAreaElement>(null);
     const transferred = useRef("");
     const pending = useRef<ChatSubmission | undefined>(undefined);
     const [notice, setNotice] = useState<{ threadId?: string; text: string }>();
@@ -135,6 +139,20 @@ export function AgentChat() {
         } });
     };
 
+    const slash = useSlashMenu({ theme, items: () => agentCommands({
+        ...modelControls(config, codex?.model ?? model, !!settingsDisabled,
+            codex ? model => updateCodex({ model }) : thread?.items.length ? undefined : model => updateConfig("textModel", model),
+            codex ? { models: nativeModelsFor(engineState, codex), effort: codex.effort as ReasoningEffort, update: effort => updateCodex({ effort }) } : undefined),
+        usage, contextTokens: thread?.contextTokens, contextWindow,
+        history: () => useAgentStore.getState().setAgentState({ activeTab: "history" }),
+        mcp: () => useAgentStore.getState().setAgentState({ activeTab: "mcp" }),
+        create: ready && !storageError ? () => {
+            transferred.current = editor.current?.value ?? "";
+            useAgentChatStore.getState().createThread(projectId);
+        } : undefined,
+        compact: !settingsDisabled && threadId && items?.some(i => i.role === "user") ? () => void sendAgentMessage(projectId, "", { compact: true }) : undefined,
+    }) });
+
     const renderItem = (item: AgentChatItem) => {
         const card = item.role === "tool" ? delegationCard(item) : undefined;
         const delegated = item.toolName === cadTool || item.toolName === sketchupTool;
@@ -194,7 +212,8 @@ export function AgentChat() {
                         useAgentChatStore.getState().createThread(projectId);
                     }}>基于此记录新建对话</Button></div> : <AgentComposer theme={theme} onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.stopPropagation(); } }} onDrop={(event) => { if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); void addImages(Array.from(event.dataTransfer.files)); } }} onPaste={(event) => { const files = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith("image/")); if (files.length) { event.preventDefault(); event.stopPropagation(); void addImages(files); } }}>
                     {images.length ? <AgentChatImages key={`${projectId}:${threadId}`} images={images} activePreview={activeImagePreview} onRemove={removeImage} removeDisabled={saving} /> : null}
-                    <AgentPrompt readOnly={threadLocked || saving} value={prompt} onChange={(event) => setPrompt(event.target.value)} onSend={send} />
+                    {slash.menu}
+                    <AgentPrompt ref={editor} {...slash.handlers} readOnly={threadLocked || saving} value={prompt} onChange={(event) => setPrompt(event.target.value)} onSend={send} />
                     <div key={draftThread} className={`${agentComposerToolbar} -mx-1`}>
                         <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(event) => { void addImages(Array.from(event.target.files!)); event.target.value = ""; }} />
                         <Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label="添加参考图" title="添加参考图，也可粘贴或拖入" disabled={busy || threadLocked || adding || !ready || storageError} onClick={() => fileRef.current?.click()}><Upload className="size-4" /></Button>

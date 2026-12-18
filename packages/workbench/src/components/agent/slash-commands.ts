@@ -1,0 +1,51 @@
+import { Brain, CircleGauge, Cpu, Folder, History, Minimize2, Plug, Plus, Settings2 } from "lucide-react";
+import { toast } from "sonner";
+import type { AgentCommandControls } from "@infinite-canvas/plugin-sdk";
+import type { ReasoningEffort } from "@infinite-canvas/shared/model-execution";
+import { generationLevelLabels } from "@workbench/constant/labels";
+import { useCreativeProjects } from "@workbench/stores/use-creative-project-store";
+import { getTextAgentSettings, modelOptionLabel, selectableModelsByCapability, setTextAgentSettings, useConfigStore, type AiConfig } from "@workbench/stores/use-config-store";
+import type { SlashItem } from "./slash-menu";
+
+export function modelControls(config: AiConfig, model: string, disabled: boolean, change?: (value: string) => void,
+    native?: { models: string[]; effort?: ReasoningEffort; update?: (value: ReasoningEffort) => void }): AgentCommandControls {
+    const settings = native ? undefined : getTextAgentSettings(config, model);
+    return {
+        model: native ? model : modelOptionLabel(config, model),
+        models: !disabled && change ? (native?.models ?? selectableModelsByCapability(config, "text")).map(value => ({
+            value, label: native ? value : modelOptionLabel(config, value), checked: value === model, choose: () => change(value),
+        })) : undefined,
+        effort: native?.effort ?? settings?.reasoningEffort ?? "auto", gemini: settings?.gemini,
+        setEffort: disabled ? undefined : native ? native.update : settings ? reasoningEffort => {
+            void setTextAgentSettings(model, { reasoningEffort }).catch(() => toast.error("思考强度未保存，请重试。"));
+        } : undefined,
+    };
+}
+
+export function agentCommands(c: AgentCommandControls & { project?: { id?: string; choose(id: string): void }; mcp?: () => void }) {
+    const items: SlashItem[] = [];
+    const settings = (agentTab: "agent" | "mcp") => useConfigStore.getState().openConfigDialog(false, { tab: "builtin:external-agent", agentTab });
+    if (c.create) items.push({ id: "new", label: "新建对话", detail: "开始一个新的对话", icon: Plus, run: c.create });
+    if (c.history) items.push({ id: "history", label: "历史记录", detail: "查看之前的对话", icon: History, run: c.history });
+    items.push({ id: "mcp", label: "MCP", detail: "查看外部 MCP 连接", icon: Plug, children: [
+        { id: "connection", label: "外部 MCP 连接", icon: Plug, run: c.mcp ?? (() => settings("mcp")) },
+    ] });
+    if (c.models?.length) items.push({ id: "model", label: "模型", detail: c.model, icon: Cpu,
+        children: c.models.map(m => ({ id: m.value, label: m.label, checked: m.checked, run: m.choose, icon: Cpu })) });
+    if (c.project) {
+        const projects = useCreativeProjects.getState().projects.filter(p => !p.archived);
+        items.push({ id: "project", label: "项目", detail: projects.find(p => p.id === c.project?.id)?.name || "选择创作项目", icon: Folder,
+            children: [...projects, { id: "", name: "不在项目中工作" }].map(p => ({ id: p.id, label: p.name, icon: Folder, checked: p.id === (c.project?.id || ""), run: () => c.project?.choose(p.id) })) });
+    }
+    if (c.setEffort) items.push({ id: "reasoning", label: "思考强度", detail: generationLevelLabels[c.effort ?? "auto"], icon: Brain,
+        children: (["auto", "low", "medium", "high", "xhigh"] as const).filter(value => !c.gemini || value !== "xhigh").map(value => ({
+            id: value, label: generationLevelLabels[value], checked: value === c.effort, icon: Brain, run: () => c.setEffort?.(value),
+        })) });
+    if (c.usage) items.push({ id: "status", label: "状态", detail: "查看当前对话和上下文用量", icon: CircleGauge, run: () => {
+        const count = (n?: number) => n?.toLocaleString() ?? "暂无";
+        toast(c.model || "当前对话", { description: `输入 ${count(c.usage?.inputTokens)} · 输出 ${count(c.usage?.outputTokens)} · 上下文 ${count(c.contextTokens)}${c.contextWindow ? ` / ${count(c.contextWindow)}` : ""}` });
+    } });
+    if (c.compact) items.push({ id: "compact", label: "压缩上下文", detail: "压缩当前对话记录", icon: Minimize2, run: c.compact });
+    items.push({ id: "settings", label: "Agent 设置", detail: "打开 Agent 配置", icon: Settings2, run: () => settings("agent") });
+    return items;
+}

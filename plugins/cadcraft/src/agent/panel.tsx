@@ -6,7 +6,7 @@ import { NodeAgentTurn, useAgentFeed } from "@infinite-canvas/plugin-sdk/ui/agen
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { AttachmentCard, TextReferenceCard } from "@infinite-canvas/plugin-sdk/ui/agent-attachment";
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
-import { NodeAgentModelControls, NodeAgentPrompt } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
+import { nodeAgentCommands, NodeAgentModelControls, NodeAgentPrompt } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
 import type { CadAgent } from "./use-cad-agent";
 import { toolLabels } from "./tool-trace";
 
@@ -138,7 +138,7 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
                     {agent.attachments.map(attachment => <AttachmentCard key={attachment.id} attachment={attachment} {...attachmentAccess} disabled={busy} onRemove={() => agent.removeAttachment(attachment)} />)}
                     {agent.textReferences.map(reference => <TextReferenceCard key={reference.id} reference={reference} disabled={busy} onRemove={() => agent.removeReferenceNode(reference.id)} />)}
                 </div>}
-                <NodeAgentPrompt Input={PromptInput} references={agent.promptReferences} signal={agent.signal} readOnly={busy || agent.history.saving || agent.missingSession} value={agent.prompt} onChange={agent.setPrompt} onSend={() => {
+                <NodeAgentPrompt commands={nodeAgentCommands(agent, () => setTab("history"))} Input={PromptInput} references={agent.promptReferences} signal={agent.signal} readOnly={busy || agent.history.saving || agent.missingSession} value={agent.prompt} onChange={agent.setPrompt} onSend={() => {
                     if (!ready || busy || agent.history.saving || !agent.history.canSend) return;
                     if (agent.taskProgress) agent.continueTask(); else agent.submit();
                 }} />

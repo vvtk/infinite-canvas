@@ -486,10 +486,9 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         },
         prompt, setPrompt(value: string) { setPrompt(value); setReferenceError(""); }, promptReferences: [...promptSources.values()], textReferences, turns, history, status, liveTurn, references, usage, outputTokensPerSecond: latestMetrics?.outputTokensPerSecond, contextTokens: storedContext?.tokens, contextWindow,
         uploading, referenceError, signal, images: ctx.images, media: ctx.media, readAttachmentFile: ctx.plugin.files.read, removeReferenceNode,
-        async selectChat(id: string | null) {
+        async selectChat(id: string | null, keepDraft = false) {
             if (uploading || !await history.select(id)) return false;
-            setPrompt("");
-            setUploads([]);
+            if (!keepDraft) { setPrompt(""); setUploads([]); }
             setHiddenDefaults(new Map());
             setReferenceError("");
             setCompactNotice("");

@@ -1,3 +1,4 @@
+import { useSlashMenu, type SlashOptions } from "@workbench/components/agent/slash-menu";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { CSSProperties, KeyboardEvent, MouseEvent, PointerEvent } from "react";
 import { createPortal } from "react-dom";
@@ -20,6 +21,7 @@ export type PromptChipReference = Omit<CanvasResourceReference, "kind"> & {
 };
 
 type Props = {
+    slash?: SlashOptions;
     value: string;
     references: PromptChipReference[];
     onChange: (value: string) => void;
@@ -42,8 +44,9 @@ type Token =
 
 // Prompt-panel contentEditable input: @ references embed thumbnail chips instead of plain label text.
 // Serialization uses the stored token, which defaults to the display label in generation panels.
-export function CanvasPromptChipInput({ value, references, onChange, onSubmit, className, style, placeholder, ariaLabel, readOnly }: Props) {
+export function CanvasPromptChipInput({ slash, value, references, onChange, onSubmit, className, style, placeholder, ariaLabel, readOnly }: Props) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const { menu, handlers } = useSlashMenu(slash);
     const editorRef = useRef<HTMLDivElement>(null);
     const composingRef = useRef(false);
     // Track the last value emitted to the parent. An identical focused value is this component's own echo,
@@ -160,12 +163,14 @@ export function CanvasPromptChipInput({ value, references, onChange, onSubmit, c
 
     return (
         <div className="relative w-full">
+            {menu}
             {showPlaceholder && placeholder ? (
                 <div className="pointer-events-none absolute left-3 top-2 text-sm leading-5" style={{ color: theme.node.placeholder }}>
                     {placeholder}
                 </div>
             ) : null}
             <div
+                {...handlers}
                 ref={editorRef}
                 contentEditable={!readOnly}
                 tabIndex={0}

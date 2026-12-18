@@ -1,3 +1,4 @@
+import { getAgentUsage } from "@infinite-canvas/plugin-sdk";
 import { nativeModelLabel } from "@workbench/services/agent/runtime";
 import { useMissingSession, transcript } from "@workbench/components/agent/use-native-session";
 import { AgentApprovals } from "@workbench/components/agent/agent-approvals";
@@ -477,13 +478,12 @@ export default function CreatePage() {
         else await generation.generateAudio({ prompt: log.prompt, sessionId: activeSessionId, references: [] });
     };
 
-    const createSession = () => {
+    const createSession = (keepDraft = false) => {
         touched.current = true;
         preview?.close();
         const id = createSessionId();
         setActiveSessionId(id);
-        setPrompt("");
-        setReferences([]);
+        if (!keepDraft) clearComposer();
         setSearchParams({ session: id, ...(creativeProjectId ? { project: creativeProjectId } : {}) }, { replace: true });
     };
 
@@ -564,6 +564,11 @@ export default function CreatePage() {
 
     const session = sessions.find((item) => item.id === activeSessionId);
     const composerProps = {
+        commands: {
+            create: blocked ? undefined : () => createSession(true), history: () => setHistoryOpen(true),
+            usage: agentThread && getAgentUsage(agentThread.items.flatMap(item => item.role === "assistant" && item.usage ? [item.usage] : [])),
+            contextTokens: agentThread?.contextTokens, contextWindow,
+        },
         engineLabel,
         nativeModel,
         nativeModels,
@@ -643,7 +648,7 @@ export default function CreatePage() {
                             <div className="mb-10 flex items-center justify-between gap-4">
                                 <h2 className="min-w-0 truncate text-[26px] font-semibold tracking-[-0.03em]">{session?.title || "新对话"}</h2>
                                 <div className="flex shrink-0 items-center gap-2">
-                                    <Button variant="outline" size="sm" onClick={createSession}><Plus data-icon="inline-start" />新建对话</Button>
+                                    <Button variant="outline" size="sm" onClick={() => createSession()}><Plus data-icon="inline-start" />新建对话</Button>
                                     <Button variant="outline" size="sm" onClick={() => setHistoryOpen(true)}><History data-icon="inline-start" />创作记录</Button>
                                 </div>
                             </div>

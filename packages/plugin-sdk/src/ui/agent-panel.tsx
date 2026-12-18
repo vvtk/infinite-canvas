@@ -69,7 +69,7 @@ export function AgentEmptyChat({ title, prompts, disabled, onSelect, theme }: { 
 }
 
 export function AgentComposer({ theme, ...props }: ComponentProps<"div"> & { theme: CanvasTheme }) {
-    return <div className="rounded-2xl border px-3 pb-2 pt-2" style={{ borderColor: theme.node.stroke }} {...props} />;
+    return <div data-agent-composer className="rounded-2xl border px-3 pb-2 pt-2" style={{ borderColor: theme.node.stroke }} {...props} />;
 }
 
 export function AgentPrompt({ onSend, onKeyDown, ...props }: ComponentProps<"textarea"> & { onSend: () => void }) {

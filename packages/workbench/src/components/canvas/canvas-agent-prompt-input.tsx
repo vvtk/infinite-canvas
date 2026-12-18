@@ -1,9 +1,13 @@
+import { agentCommands } from "@workbench/components/agent/slash-commands";
+import { useThemeStore } from "@workbench/stores/use-theme-store";
+import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { useMemo } from "react";
 import type { CanvasAgentPromptInputProps } from "@infinite-canvas/plugin-sdk";
 import { parseComposerTokens } from "@infinite-canvas/shared/canvas/config-references";
 import { CanvasPromptChipInput, type PromptChipReference } from "./canvas-prompt-chip-input";
 
-export function CanvasAgentPromptInput({ value, references, onChange, onSend, readOnly, compact, signal }: CanvasAgentPromptInputProps) {
+export function CanvasAgentPromptInput({ commands, value, references, onChange, onSend, readOnly, compact, signal }: CanvasAgentPromptInputProps) {
+    const theme = canvasThemes[useThemeStore(state => state.theme)];
     const candidates = useMemo(() => references.map((reference): PromptChipReference => ({
         id: reference.id,
         nodeId: reference.id,
@@ -30,7 +34,7 @@ export function CanvasAgentPromptInput({ value, references, onChange, onSend, re
         }
         return missing.size ? [...candidates, ...missing.values()] : candidates;
     }, [candidates, signal, value]);
-    return <CanvasPromptChipInput value={value} references={displayed} onChange={onChange} onSubmit={onSend} readOnly={readOnly}
+    return <CanvasPromptChipInput slash={{ theme, items: () => agentCommands(commands ?? {}) }} value={value} references={displayed} onChange={onChange} onSubmit={onSend} readOnly={readOnly}
         ariaLabel="聊天内容" placeholder="输入提示词，按 @ 引用已连接的素材或组"
         className={compact
             ? "block h-20 w-full box-border thin-scrollbar overscroll-contain rounded-xl border border-transparent px-3 py-2 text-sm leading-5 focus-within:border-[var(--agent-input-border)]"
