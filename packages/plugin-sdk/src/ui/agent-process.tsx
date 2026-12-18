@@ -37,17 +37,18 @@ function details(value: unknown) {
     if (entries.length) return JSON.stringify(Object.fromEntries(entries), null, 2);
 }
 
-export function AgentAction({ name, label, title, status, input, output }: Omit<AgentOperation, "id" | "input" | "output"> & { title?: string; input?: unknown; output?: unknown }) {
+export function AgentAction({ name, label, title, status, input, output, children, initiallyOpen }: Omit<AgentOperation, "id" | "input" | "output"> & { title?: string; input?: unknown; output?: unknown; children?: ReactNode; initiallyOpen?: boolean }) {
     const Icon = status === "running" ? LoaderCircle : status === "failed" ? CircleAlert : status === "stopped" ? CircleStop : Check;
     const action = label ?? nativeLabels[name] ?? "执行操作";
     const state = { running: "正在", done: "已", stopped: "已停止 · ", failed: "失败 · " }[status];
     const params = details(input), result = details(output);
-    return <details className="group/action min-w-0 text-xs leading-6 text-muted-foreground">
+    return <details open={initiallyOpen} className="group/action min-w-0 text-xs leading-6 text-muted-foreground">
         <summary className="flex cursor-pointer list-none items-center gap-2 rounded-sm text-left hover:text-foreground focus-visible:outline-ring">
             <Icon aria-hidden className={`size-3.5 shrink-0 ${status === "running" ? "motion-safe:animate-spin" : status === "failed" ? "text-destructive" : ""}`} />
             <span className="wrap-anywhere">{name === "codex_approval" ? (status === "running" ? "等待审批" : status === "done" ? "已批准" : status === "failed" ? "未批准" : "审批已停止") : title ?? `${state}${action}`}</span>
             <ChevronDown aria-hidden className="size-3.5 shrink-0 group-open/action:rotate-180" />
         </summary>
+        {children}
         <div className="ml-1.5 max-h-64 overflow-auto border-l border-border pl-4">
             {params && <pre className="whitespace-pre-wrap wrap-anywhere">参数：{params}</pre>}
             {result && <pre className="whitespace-pre-wrap wrap-anywhere">结果：{result}</pre>}

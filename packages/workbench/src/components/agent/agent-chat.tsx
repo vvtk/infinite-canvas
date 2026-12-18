@@ -24,7 +24,7 @@ import { useThemeStore } from "@workbench/stores/use-theme-store";
 import { modelOptionLabel, findGroupModel, useConfigStore } from "@workbench/stores/use-config-store";
 import { useAgentStore } from "@workbench/stores/use-agent-store";
 import { holdChatDraft, useAgentChatStore, type AgentChatItem, type ChatSubmission } from "@workbench/stores/use-agent-chat-store";
-import { delegationCard } from "@workbench/lib/agent/professional-agents";
+import { cadTool, sketchupTool, delegationCard } from "@workbench/lib/agent/professional-agents";
 import { createChatSubmission, sendAgentMessage } from "@workbench/services/api/agent-chat";
 import { AgentChatSettings, AgentReasoningSelect } from "./agent-chat-settings";
 import { AgentChatImages } from "./agent-chat-images";
@@ -135,11 +135,13 @@ export function AgentChat() {
 
     const renderItem = (item: AgentChatItem) => {
         const card = item.role === "tool" ? delegationCard(item) : undefined;
+        const delegated = item.toolName === cadTool || item.toolName === sketchupTool;
         return item.role === "tool" ? (
             <div key={item.id} className="min-w-0">
-                <AgentAction name={item.toolName ?? ""} title={card?.title} label={toolLabels[item.toolName!]}
-                    status={item.status ?? "done"} input={item.toolInput} output={item.toolOutput} />
-                {item.childParts?.length ? <div className="ml-2 space-y-2 border-l border-border pl-3"><AgentParts parts={item.childParts} /></div> : null}
+                <AgentAction initiallyOpen={delegated && busy && item.status === "running"} name={item.toolName ?? ""} title={card?.title} label={toolLabels[item.toolName!]}
+                    status={item.status ?? "done"} input={item.toolInput} output={item.toolOutput}>
+                    {item.childParts?.length ? <div className="ml-2 space-y-2 border-l border-border pl-3 text-sm text-foreground"><AgentParts parts={item.childParts} /></div> : null}
+                </AgentAction>
             </div>
         ) : item.role === "user" ? (
             <Message key={item.id} from="user" className="max-w-[85%]">
