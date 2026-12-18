@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { NodeAgentTurn } from "../src/ui/agent-process";
 import { createAgentParts, elapsedTime, nodeProgress } from "../src/agent-progress";
 
 test("过程说明和最终答复按消息分段，原生操作原位更新，业务操作不重复", () => {
@@ -32,4 +35,23 @@ test("未标阶段的多条消息只移除最后答复，审批与停止状态�
     assert.equal(nodeProgress("生成中", trace.snapshot()), "等待审批");
     const last = trace.snapshot("stopped").at(-1);
     assert.ok(last?.kind === "tool" && last.call.status === "stopped");
+});
+
+
+test("节点时间线运行时展开且不输出命令或密钥，结束后只露出结果和耗时，简单回答无空过程", () => {
+    const trace = createAgentParts({});
+    trace.onProgress({ type: "text", phase: "commentary", text: "先核对图纸。" });
+    trace.onTool({ id: 1, name: "codex_command", status: "running", input: { command: "private-command", token: "private-token" } });
+    const live = renderToStaticMarkup(createElement(NodeAgentTurn, { running: true, round: { startedAt: Date.now() }, parts: trace.snapshot(), labels: {} }));
+    assert.match(live, /正在处理/);
+    assert.match(live, /先核对图纸。.*正在执行命令/s);
+    assert.doesNotMatch(live, /private-/);
+    const round = { startedAt: 1000, endedAt: 74000, outcome: "done" as const };
+    const props = { running: false, round, labels: {}, summary: "图纸已保存。" };
+    const saved = renderToStaticMarkup(createElement(NodeAgentTurn, { ...props, parts: trace.snapshot() }));
+    assert.match(saved, /已处理.*1分13秒.*图纸已保存。/s);
+    assert.doesNotMatch(saved, /先核对图纸/);
+    const simple = renderToStaticMarkup(createElement(NodeAgentTurn, props));
+    assert.match(simple, /图纸已保存/);
+    assert.doesNotMatch(simple, /已处理|button/);
 });

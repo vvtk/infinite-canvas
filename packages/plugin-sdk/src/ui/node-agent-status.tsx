@@ -58,12 +58,12 @@ export function NodeAgentStatus({ ctx }: { ctx: CanvasNodeContext }) {
     const { text, running, error } = activity;
     const { theme } = ctx;
     return <div className={running
-        ? "pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 rounded-[inherit] px-4 text-center"
+        ? "pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 overflow-hidden rounded-[inherit] px-4 text-center"
         : "pointer-events-none absolute inset-x-2 bottom-2 z-10 rounded-md px-2 py-1 text-center"}
         role={error ? "alert" : "status"} title={text}
         style={{ background: running ? theme.node.fill : theme.toolbar.panel, color: error ? "var(--destructive)" : theme.node.text }}>
-        {running && <div aria-hidden className="size-10 rounded-full border-2 motion-safe:animate-spin" style={{ borderColor: theme.node.stroke, borderTopColor: theme.node.activeStroke }} />}
-        <span className="line-clamp-3 max-w-full break-words text-[10px] tracking-[0.1em]">{text}</span>
+        {running && <div aria-hidden className="size-10 shrink-0 rounded-full border-2 motion-safe:animate-spin" style={{ borderColor: theme.node.stroke, borderTopColor: theme.node.activeStroke }} />}
+        <span className={`${running ? "overflow-hidden" : "line-clamp-3"} min-h-0 max-w-full wrap-anywhere text-[10px] tracking-[0.1em]`}>{text}</span>
         {running && activity.startedAt !== undefined && <span className="-mt-2 text-[10px]" style={{ color: theme.node.muted }}>
             已用时 <AgentElapsed startedAt={activity.startedAt} />
         </span>}

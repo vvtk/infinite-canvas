@@ -1,17 +1,17 @@
-import { ChevronDown, History, ImagePlus, MessageSquare, PanelRightClose, Plus, Trash2, Upload, Wrench } from "lucide-react";
+import { ChevronDown, History, ImagePlus, MessageSquare, PanelRightClose, Plus, Trash2, Upload } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type Ref } from "react";
 import type { CanvasInlinePanel, CanvasTheme } from "@infinite-canvas/plugin-sdk";
 import { AgentComposer, AgentEmptyChat, AgentEmptyHistory, AgentHistoryRow, AgentPanelAction, AgentPanelTabs, AgentResizeHandle, AgentSend, AgentUsageBar, agentComposerToolbar, agentHistoryList } from "@infinite-canvas/plugin-sdk/ui/agent-panel";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@infinite-canvas/plugin-sdk/ui/collapsible";
+import { NodeAgentTurn, useAgentFeed } from "@infinite-canvas/plugin-sdk/ui/agent-process";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { NodeAgentModelControls, NodeAgentPrompt } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
 import { savedAttachments } from "@infinite-canvas/plugin-sdk";
 import { AttachmentCard, TextReferenceCard } from "@infinite-canvas/plugin-sdk/ui/agent-attachment";
 import type { SketchupAgent } from "./use-sketchup-agent";
-import { toolLabels, type SketchupToolTrace } from "./tool-trace";
+import { toolLabels } from "./tool-trace";
 
-const toolStatus = { running: "执行中", done: "完成", failed: "失败", stopped: "已停止" };
 const tabs = [
     { value: "chat", label: "聊天", icon: <MessageSquare className="size-4" /> },
     { value: "history", label: "历史", icon: <History className="size-4" /> },
@@ -19,29 +19,6 @@ const tabs = [
 const suggestions = ["生成一个 500 毫米宽的座椅并打开查看器", "概括当前模型和可见对象", "读取上游 DXF 的图层和实体统计", "把当前模型切换到前视图并打开材质显示"];
 const dateFormat = new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeStyle: "medium" });
 
-function errorText(error: unknown) {
-    return error instanceof Error ? error.message : String(error);
-}
-function renderAgentText(text: string) {
-    const parts = text.split(/\[([^\]\r\n]+)\]\((https?:\/\/[^\s)]+)\)/g);
-    return parts.map((part, index) => index % 3 === 0 ? part : index % 3 === 1
-        ? <a key={index} className="underline underline-offset-2" href={parts[index + 1]} target="_blank" rel="noreferrer">{part}</a>
-        : null);
-}
-function ToolCard({ call }: { call: SketchupToolTrace }) {
-    return <Collapsible className="group rounded-md border border-border">
-        <CollapsibleTrigger className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-xs hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">
-            <Wrench className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-            <span className="flex-1 font-medium">{toolLabels[call.name as keyof typeof toolLabels] ?? call.name}</span>
-            <span className={call.status === "failed" ? "text-destructive" : "text-muted-foreground"}>{toolStatus[call.status]}</span>
-            <ChevronDown className="size-3.5 shrink-0 text-muted-foreground group-data-[state=open]:rotate-180" aria-hidden />
-        </CollapsibleTrigger>
-        <CollapsibleContent className="max-h-64 space-y-2 overflow-auto px-3 pb-3 text-xs">
-            {Object.keys(call.input).length > 0 && <div><span className="text-muted-foreground">参数</span><pre className="m-0 whitespace-pre-wrap wrap-anywhere">{JSON.stringify(call.input, null, 2)}</pre></div>}
-            {call.output && <div><span className="text-muted-foreground">结果</span><pre className="m-0 whitespace-pre-wrap wrap-anywhere">{JSON.stringify(call.output, null, 2)}</pre></div>}
-        </CollapsibleContent>
-    </Collapsible>;
-}
 export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClose, onResizingChange, container, PromptInput }: {
     container?: HTMLElement | null;
     PromptInput?: CanvasInlinePanel["PromptInput"];
@@ -49,11 +26,11 @@ export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClos
 }) {
     const [tab, setTab] = useState<"chat" | "history">("chat");
     const [width, setWidth] = useState(440);
-    const end = useRef<HTMLDivElement>(null);
     const picker = useRef<HTMLInputElement>(null);
     const historyList = useRef<HTMLDivElement>(null);
     const focusHistory = useRef(false);
     const threadId = agent.history.active?.id;
+    const feed = useAgentFeed(open && tab === "chat", threadId);
     const busy = Boolean(agent.status);
     const settingsError = agent.agentSession.error || agent.settingsError;
     const modelPending = !agent.agentSession.session || agent.agentSession.unavailable || agent.settingsSaving;
@@ -65,7 +42,6 @@ export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClos
     useEffect(() => {
         if (open && tab === "chat" && threadId) return agent.history.show?.(threadId);
     }, [open, tab, threadId, agent.history.show]);
-    useEffect(() => { if (open && tab === "chat") end.current?.scrollIntoView({ block: "nearest" }); }, [open, tab, threadId, agent.turns.length, agent.status, agent.liveTurn, agent.compactNotice]);
     useEffect(() => {
         if (!focusHistory.current || agent.history.saving) return;
         focusHistory.current = false;
@@ -115,20 +91,20 @@ export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClos
                 </AgentHistoryRow>;
             })}
         </div> : <>
-            {!agent.turns.length && !agent.status ? <div className="flex min-h-0 flex-1 overflow-y-auto"><div className="flex min-h-fit w-full flex-col"><AgentEmptyChat title="生成模型，或读取参考图和附件" prompts={suggestions} theme={theme} disabled={busy} onSelect={agent.setPrompt} /></div></div> : <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-5 text-sm" aria-live="polite">
+            {!agent.turns.length && !agent.status ? <div className="flex min-h-0 flex-1 overflow-y-auto"><div className="flex min-h-fit w-full flex-col"><AgentEmptyChat title="生成模型，或读取参考图和附件" prompts={suggestions} theme={theme} disabled={busy} onSelect={agent.setPrompt} /></div></div> : <div {...feed} className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-5 text-sm" aria-live="polite">
                 {agent.turns.map(turn => {
                     const parts = turn.parts ?? (turn.id === agent.liveTurn?.id ? agent.liveTurn.parts : undefined);
                     const attachments = savedAttachments(turn);
                     return <div key={turn.id} className="space-y-2">
                         {attachments.length ? <div className="ml-auto flex max-w-[85%] flex-wrap justify-end gap-2">{attachments.map(attachment => <AttachmentCard key={attachment.id} attachment={attachment} images={agent.images} media={agent.media} readAttachmentFile={agent.readAttachmentFile} signal={agent.signal} />)}</div> : null}
                         <p className="ml-auto w-fit max-w-[85%] rounded-lg bg-secondary px-4 py-3 whitespace-pre-wrap wrap-anywhere leading-7 text-foreground">{turn.prompt}</p>
-                        {parts ? parts.map((part, index) => part.kind === "tool" ? <ToolCard key={`tool:${part.call.id}`} call={part.call} /> : part.text.trim() && <div key={`text:${index}`} className="whitespace-pre-wrap wrap-anywhere leading-7">{renderAgentText(part.text)}</div>) : turn.result && <div className="whitespace-pre-wrap wrap-anywhere leading-7">{renderAgentText(turn.result.summary)}</div>}
+                        <NodeAgentTurn round={turn.round} parts={parts} labels={toolLabels}
+                            running={turn.id === agent.liveTurn?.id && !turn.round?.endedAt} summary={turn.result?.summary} />
                         {turn.error && <p className="m-0 wrap-anywhere px-1 text-destructive" role="alert">{turn.error}{turn.retryable && <Button type="button" size="xs" variant="ghost" className="ml-2" disabled={busy || agent.history.saving || modelPending || agent.missingSession} onClick={() => agent.retry(turn)}>重试</Button>}</p>}
                     </div>;
                 })}
                 {agent.compactNotice && <p role="status" className="m-0 px-1 text-xs text-muted-foreground">{agent.compactNotice}</p>}
-                {agent.status && <p className="m-0 px-1 text-xs text-muted-foreground" role="status">{agent.status}</p>}
-                <div ref={end} />
+                {agent.status && (!agent.liveTurn?.parts.length || agent.status !== "生成中") && <p className="m-0 px-1 text-xs text-muted-foreground" role="status">{agent.status}</p>}
             </div>}
         </>}
         {agent.history.error && <p className="px-3 pb-2 text-xs" role="alert" style={{ color: theme.node.muted }}>{agent.history.error}<Button type="button" size="xs" variant="ghost" disabled={agent.history.saving} onClick={() => void agent.history.retry()}>重试聊天记录</Button></p>}

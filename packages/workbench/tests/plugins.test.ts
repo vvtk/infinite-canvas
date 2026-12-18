@@ -625,6 +625,7 @@ test("插件 Agent 将工具结果送回模型，并在停止时拦截同轮排�
     let omitFinalOutput = false;
     const calls: string[] = [];
     const deltas: string[] = [];
+    const progress: import("@infinite-canvas/plugin-sdk").AgentProgress[] = [];
     t.mock.method(modelRuntime.models, "fetchText", async (_config, _protocol, _url, init: RequestInit) => {
         const body = JSON.parse(String(init.body));
         assert.equal(body.model, "writer");
@@ -640,11 +641,13 @@ test("插件 Agent 将工具结果送回模型，并在停止时拦截同轮排�
             completion_tokens_details: requests === 2 && omitFinalOutput ? undefined : { reasoning_tokens: requests },
         };
         const chunk = (value: object, finish_reason: string | null) => `data: ${JSON.stringify({ id: "completion", object: "chat.completion.chunk", model: "writer", created: 1, choices: [{ index: 0, delta: value, finish_reason }], usage: finish_reason ? usage : undefined })}\n\n`;
-        return new Response(chunk(delta, null) + chunk({}, "tool_calls" in delta ? "tool_calls" : "stop") + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
+        const note = !reject && requests === 1 ? chunk({ content: "先读取图纸。" }, null) : "";
+        return new Response(note + chunk(delta, null) + chunk({}, "tool_calls" in delta ? "tool_calls" : "stop") + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
     });
     const handle = pluginRegistry.getCapability(points.models, workspaceBinding)!;
     const input = {
         prompt: "读图", context: {}, onDelta: (text: string) => deltas.push(text),
+        onProgress: (event: typeof progress[number]) => progress.push(event),
         tools: {
             read: { description: "读图", inputSchema: z.object({}).strict(), execute: async () => { calls.push("read"); return { ok: true as const, result: "图层-A" }; } },
             write: { description: "写入", inputSchema: z.object({}).strict(), execute: async () => { calls.push("write"); return { ok: false as const, stop: true, error: "已拒绝" }; } },
@@ -657,7 +660,9 @@ test("插件 Agent 将工具结果送回模型，并在停止时拦截同轮排�
     assert.equal(first.usage?.cacheReadTokens, 0);
     assert.equal(first.usage?.reasoningTokens, 3);
     assert.equal(first.contextTokens, 210);
-    assert.deepEqual(deltas, ["图纸有一个图层。"]);
+    assert.deepEqual(deltas, ["先读取图纸。", "先读取图纸。图纸有一个图层。"]);
+    assert.deepEqual(progress.map(event => event.type === "text" ? event.text : event.type === "tool" ? `${event.name}:${event.status}` : "step"),
+        ["step", "先读取图纸。", "read:running", "read:done", "step", "图纸有一个图层。"]);
     assert.equal(requests, 2);
     assert.deepEqual(calls, ["read"]);
     reject = true;

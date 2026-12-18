@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, ChevronDown, CircleAlert, CircleStop, LoaderCircle } from "lucide-react";
 import { elapsedTime, nativeLabels, type AgentOperation, type AgentPart, type AgentRound } from "../agent-progress";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./collapsible";
@@ -25,13 +25,14 @@ export function AgentProcess({ round, running, children }: { round: AgentRound; 
 }
 
 // 仅展示可以公开的业务字段，不将命令、文件内容、请求头或模型上下文直接打印出来。
-const fields = new Set(["status", "ok", "exitCode", "count", "width", "height", "mode", "unit", "lineCount", "entityCount", "fileName", "saved", "loaded", "segments", "meshes", "triangles", "nodeType", "error", "summary"]);
+const fields = new Set(["status", "ok", "exitCode", "count", "width", "height", "mode", "unit", "lineCount", "entityCount", "fileName", "saved", "savedToNode", "loaded", "segments", "meshes", "triangles", "nodeType", "error", "summary"]);
 function details(value: unknown) {
     if (typeof value === "string") {
         try { value = JSON.parse(value); } catch { return; }
     }
     if (!value || typeof value !== "object") return;
-    const entries = Object.entries(value).filter(([key, field]) => fields.has(key) && (typeof field === "number" || typeof field === "boolean" ||
+    const payload = "result" in value && value.result && typeof value.result === "object" ? value.result : value;
+    const entries = Object.entries(payload).filter(([key, field]) => fields.has(key) && (typeof field === "number" || typeof field === "boolean" ||
         typeof field === "string" && !/(?:bearer|api[_-]?key|password|secret|token|sk-|https?:|data:|[A-Z]:\\)/i.test(field)));
     if (entries.length) return JSON.stringify(Object.fromEntries(entries), null, 2);
 }
@@ -58,4 +59,40 @@ export function AgentAction({ name, label, title, status, input, output }: Omit<
 export function AgentParts({ parts, renderText }: { parts: AgentPart[]; renderText?: (text: string) => ReactNode }) {
     return parts.map((part, index) => part.kind === "tool" ? <AgentAction key={`tool:${part.call.id}`} {...part.call} />
         : part.text.trim() && <div key={index} className="whitespace-pre-wrap wrap-anywhere leading-7">{renderText ? renderText(part.text) : part.text}</div>);
+}
+
+function renderAgentText(text: string) {
+    const parts = text.split(/\[([^\]\r\n]+)\]\((https?:\/\/[^\s)]+)\)/g);
+    return parts.map((part, index) => index % 3 === 0 ? part : index % 3 === 1
+        ? <a key={index} className="underline underline-offset-2" href={parts[index + 1]} target="_blank" rel="noreferrer">{part}</a>
+        : null);
+}
+
+export function NodeAgentTurn({ round, parts = [], summary, running, labels }: {
+    round?: AgentRound; parts?: AgentPart[]; summary?: string; running: boolean; labels: Record<string, string>;
+}) {
+    const tail = parts.at(-1);
+    const liveAnswer = running && tail?.kind === "text" && tail.phase !== "commentary" ? tail.text : undefined;
+    const process = liveAnswer !== undefined ? parts.slice(0, -1) : parts;
+    const answer = liveAnswer ?? (round || !parts.some(part => part.kind === "text") ? summary : undefined);
+    return <>
+        {round && process.length > 0 ? <AgentProcess round={round} running={running}>
+            <AgentParts parts={process} renderText={renderAgentText} />
+        </AgentProcess> : !round && <AgentParts parts={parts.map(part => part.kind === "tool"
+            ? { ...part, call: { ...part.call, label: labels[part.call.name] } } : part)} renderText={renderAgentText} />}
+        {answer && <div className="whitespace-pre-wrap wrap-anywhere leading-7">{renderAgentText(answer)}</div>}
+    </>;
+}
+
+export function useAgentFeed(visible: boolean, threadId?: string) {
+    const ref = useRef<HTMLDivElement>(null);
+    const follow = useRef(true);
+    useEffect(() => { follow.current = true; }, [visible, threadId]);
+    useEffect(() => {
+        if (visible && follow.current && ref.current) ref.current.scrollTop = ref.current.scrollHeight;
+    });
+    return { ref, onScroll() {
+        const el = ref.current;
+        if (el) follow.current = Math.ceil(el.scrollTop + el.clientHeight) >= el.scrollHeight;
+    } };
 }

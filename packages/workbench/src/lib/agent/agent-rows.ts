@@ -16,10 +16,10 @@ export function agentRows<T extends Item>(items: T[], busy: boolean, keep: (item
         while (index < items.length && !items[index].round && items[index].role !== "user") index++;
         const running = busy && index === items.length && !round.endedAt;
         const body = items.slice(start, index);
-        const last = body.findLast(entry => entry.role === "tool" || entry.role === "assistant" && entry.text?.trim());
+        const last = body.findLast(entry => entry.role === "tool" || entry.role === "assistant" && entry.phase !== "commentary" && entry.text?.trim());
         const process: T[] = [], visible: T[] = [];
         for (const entry of body) {
-            const answer = entry === last && entry.role === "assistant" && entry.phase !== "commentary";
+            const answer = entry === last && entry.role === "assistant";
             if (answer || keep(entry) || entry.role !== "assistant" && entry.role !== "tool") visible.push(entry);
             else if (entry.role === "tool" || entry.text?.trim()) process.push(entry);
         }

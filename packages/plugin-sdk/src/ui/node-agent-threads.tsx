@@ -89,7 +89,7 @@ export function useNodeAgentThreads<Turn extends { id: string; parts?: unknown[]
         const running = { current: null as AbortController | null };
         const task = { current: null as Task | null };
         const slot = {
-            id, startedAt: 0, queued: false, running, task, status: "", liveTurn: null as Live | null, compactNotice: "", taskProgress: null as Progress | null,
+            id, startedAt: 0, queued: false, active: undefined as AbortSignal | undefined, running, task, status: "", liveTurn: null as Live | null, compactNotice: "", taskProgress: null as Progress | null,
             setStatus(value: string) { slot.status = value; draw(); },
             setLiveTurn(value: Live | null) { slot.liveTurn = value; draw(); },
             setCompactNotice(value: string) { slot.compactNotice = value; draw(); },
@@ -99,6 +99,7 @@ export function useNodeAgentThreads<Turn extends { id: string; parts?: unknown[]
                 if (running.current) throw new Error("当前会话正在运行");
                 const run = host?.start(id, controller, delegated);
                 running.current = controller;
+                slot.active = active;
                 slot.startedAt = Date.now();
                 // 委派在到达宿主时已排队，手动修改共用该节点的队列。
                 const ticket = modify && !(delegated && host) ? enqueue(active) : undefined;
@@ -114,6 +115,7 @@ export function useNodeAgentThreads<Turn extends { id: string; parts?: unknown[]
                         slot.setStatus("生成中");
                     },
                     finish(result: Result) {
+                        slot.active = undefined;
                         running.current = null;
                         slot.status = "";
                         slot.liveTurn = null;
@@ -146,7 +148,7 @@ export function useNodeAgentThreads<Turn extends { id: string; parts?: unknown[]
     }
     function busy(id: string) { return !!slots.current.get(id)?.running.current; }
     // 节点跟随实际执行的会话，切换历史不会把排队项或空闲会话当作当前进度。
-    const runningSlots = [...slots.current.values()].filter(slot => slot.running.current && !slot.running.current.signal.aborted);
+    const runningSlots = [...slots.current.values()].filter(slot => slot.active && !slot.active.aborted);
     const activity = runningSlots.find(slot => !slot.queued) ?? runningSlots[0];
     return {
         activity, selected, forThread, busy, show: shown ? host?.show : undefined, anyRunning: () => [...slots.current.keys()].some(busy),

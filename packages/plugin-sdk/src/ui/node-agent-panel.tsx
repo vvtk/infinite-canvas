@@ -87,7 +87,7 @@ export function useInlineAgentRun<Draft>({ ready, error, send, signal, inline, t
     inline?: CanvasInlinePanel;
     threadId?: string;
 }) {
-    const request = useRef<{ draft: Draft; threadId?: string; release?: () => void } | null>(null);
+    const request = useRef<{ draft: Draft; threadId?: string; startedAt: number; release?: () => void } | null>(null);
     const [pending, setPending] = useState(false);
     const [failure, setFailure] = useState("");
     function clear() {
@@ -108,9 +108,10 @@ export function useInlineAgentRun<Draft>({ ready, error, send, signal, inline, t
     }, [error, pending, ready, send, signal]);
     return {
         pending: pending && request.current?.threadId === threadId, failure,
+        loading: pending && request.current?.threadId ? { id: request.current.threadId, startedAt: request.current.startedAt } : undefined,
         submit(draft: Draft, activate: () => void) {
             if (request.current || signal.aborted) return;
-            request.current = { draft, threadId, release: inline?.agentRuns?.hold() };
+            request.current = { draft, threadId, startedAt: Date.now(), release: inline?.agentRuns?.hold() };
             setFailure("");
             setPending(true);
             activate();

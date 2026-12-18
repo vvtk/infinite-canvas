@@ -6,7 +6,8 @@ import { probeGeometry } from "../viewer/geometry-probe";
 import { createSketchupTask, planSchema } from "./task";
 import { inspectGlbMaterials } from "./glb-materials";
 import { createTaskTools, importArtifact } from "./task-tools";
-import type { AgentAttachment } from "@infinite-canvas/plugin-sdk";
+import { toolLabels, traceSketchupTools } from "./tool-trace";
+import { createNodeAgentProgress, nodeProgress, type AgentPart, type AgentAttachment } from "@infinite-canvas/plugin-sdk";
 
 import type { ViewerBridge } from "./viewer-bridge";
 
@@ -381,4 +382,30 @@ test("合并遇到失效来源或停止时保留当前场景", async () => {
     assert.deepEqual(stopped.task.snapshot()?.completed, {});
     assert.deepEqual(stopped.attempts, []);
     assert.equal(stopped.currentScene(), "原模型.glb");
+});
+
+
+test("SketchUp 工具与原生审批交错仍按真实顺序显示，保存优先于步骤且不重复结果", async () => {
+    const live: AgentPart[][] = [];
+    const progress = createNodeAgentProgress(toolLabels, active, Date.now(), parts => live.push(parts));
+    const { tools } = traceSketchupTools({ prompt: "建模", tools: {
+        sketchup_generate_glb: { description: "生成 GLB", inputSchema: planSchema, async execute() {
+            assert.equal(nodeProgress("生成中", live.at(-1)), "正在生成 GLB…");
+            progress.onProgress({ type: "tool", id: "1", name: "codex_approval", status: "running" });
+            assert.equal(nodeProgress("正在保存到节点", live.at(-1)), "等待审批");
+            progress.onProgress({ type: "tool", id: "1", name: "codex_approval", status: "done" });
+            assert.equal(nodeProgress("正在保存到节点", live.at(-1)), "正在保存到节点");
+            return { ok: true, result: { meshes: 3 } };
+        } },
+    } }, active, progress.onTool);
+    progress.onProgress({ type: "text", phase: "commentary", text: "准备生成" });
+    progress.onProgress({ type: "tool", id: "g", name: "sketchup_generate_glb", status: "running" });
+    await tools.sketchup_generate_glb.execute({}, active);
+    assert.equal(nodeProgress("生成中", live.at(-1), "导入预览"), "导入预览");
+    progress.onProgress({ type: "text", phase: "final_answer", text: "建模完成" });
+    const saved = progress.finish("done", "建模完成");
+    assert.deepEqual(saved.parts.map(part => part.kind === "text" ? part.text : part.call.label), ["准备生成", "生成 GLB", "权限审批"]);
+    const last = live.at(-1);
+    progress.onProgress({ type: "text", text: "迟到的消息" });
+    assert.equal(live.at(-1), last);
 });

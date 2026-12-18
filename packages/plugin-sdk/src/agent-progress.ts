@@ -52,10 +52,49 @@ export function createAgentParts(labels: Record<string, string>) {
     };
 }
 
+/** 同一份过程快照同时驱动节点、编辑器和发起委派的操作行。 */
+export function createNodeAgentProgress(labels: Record<string, string>, signal: AbortSignal, startedAt: number,
+    show: (parts: AgentPart[]) => void, report?: (parts: AgentPart[]) => void) {
+    const trace = createAgentParts(labels);
+    let ended = false;
+    function publish() {
+        const parts = trace.snapshot(signal.aborted ? "stopped" : undefined);
+        show(parts);
+        // 子任务单独停止时，主对话还在运行，也需要收到最后一次停止快照。
+        report?.(parts);
+    }
+    signal.addEventListener("abort", publish, { once: true });
+    function dispose() {
+        ended = true;
+        signal.removeEventListener("abort", publish);
+    }
+    return {
+        onProgress(event: AgentProgress) {
+            if (ended || signal.aborted) return;
+            trace.onProgress(event);
+            if (event.type !== "step") publish();
+        },
+        onTool(call: AgentOperation) {
+            if (ended || signal.aborted) return;
+            trace.onTool(call);
+            publish();
+        },
+        finish(outcome: NonNullable<AgentRound["outcome"]>, finalText = "") {
+            dispose();
+            trace.finish(finalText);
+            const parts = trace.snapshot(outcome === "stopped" ? "stopped" : "failed");
+            if (!signal.aborted) report?.(parts);
+            return { round: { startedAt, endedAt: Date.now(), outcome }, parts };
+        },
+        dispose,
+    };
+}
+
 export function nodeProgress(status: string, parts: AgentPart[] = [], step?: string) {
     const active = parts.findLast(part => part.kind === "tool" && part.call.status === "running");
-    if (active?.kind === "tool" && active.call.name === "codex_approval") return "等待审批";
-    if (/排队|保存|交付|加载|等待|压缩/.test(status)) return status;
+    if (parts.some(part => part.kind === "tool" && part.call.name === "codex_approval" && part.call.status === "running")) return "等待审批";
+    if (/排队|保存|交付|加载|等待|压缩|重试导入/.test(status)) return status;
+    if (!parts.length && status.startsWith("正在读取")) return status;
     if (active?.kind === "tool") return `正在${active.call.label ?? "执行操作"}…`;
     const tail = parts.at(-1);
     const text = tail?.kind === "text" && tail.phase !== "final_answer" ? tail.text.trim().split("\n").at(-1) : "";

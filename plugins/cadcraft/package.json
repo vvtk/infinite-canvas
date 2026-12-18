@@ -1,6 +1,6 @@
 {
   "name": "canvas-plugin-cadcraft",
-  "version": "1.0.19",
+  "version": "1.0.20",
   "type": "module",
   "files": ["dist", "plugin.json", "icon.svg", "GUIDE.md"],
   "scripts": {

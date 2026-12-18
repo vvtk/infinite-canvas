@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CanvasNodePanelProps } from "@infinite-canvas/plugin-sdk";
+import { nodeProgress, type CanvasNodePanelProps } from "@infinite-canvas/plugin-sdk";
 import { canvasImportMedia } from "@infinite-canvas/plugin-sdk/builtin";
 import { savingNodeStatus, useNodeAgentStatus } from "@infinite-canvas/plugin-sdk/ui/node-agent-status";
 import { NodeAgentPanel, useInlineAgentRun, useNodeAgentDelegation } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
@@ -85,15 +85,22 @@ export default function ViewerPanel({ ctx, onClose, inline }: CanvasNodePanelPro
     const queue = useInlineAgentRun({ inline, threadId: agent.history.selected, ready: viewerReady && !busy, error: loadError, send: agent.sendDraft, signal: ctx.scope.signal });
     useNodeAgentDelegation(inline?.delegation, viewerReady && !busy && agent.history.ready,
         loadError || (!agent.history.ready ? agent.history.error : ""), agent.delegate);
-    const agentStatus = agent.status || (queue.pending ? "正在加载 SketchUp 查看器…" : "");
-    const lastTurn = agent.turns.at(-1);
+    const loading = "正在加载 SketchUp 查看器…";
+    const agentStatus = agent.status || (queue.pending ? loading : "");
+    const nodeRun = agent.history.activity;
+    const nodeActivity = nodeRun ?? queue.loading;
+    const latest = agent.history.threads[0];
+    const lastTurn = latest?.turns.at(-1);
     const continuing = Boolean(agent.task && !agent.task.done);
-    const step = agent.task?.steps.find(step => step.id === agent.task?.running);
-    const taskStatus = continuing && agent.task?.reason ? `${agent.task.retrySave ? "保存未完成" : agent.task.paused ? "等待补充" : "任务暂停"} · ${agent.task.reason}` : "";
-    const taskError = agent.history.error || loadError || (agent.task?.done && lastTurn?.error === "任务已停止。" ? "" : queue.failure || lastTurn?.error);
-    const runningMessage = agent.task?.saving || agentStatus === savingNodeStatus ? savingNodeStatus : step?.title ?? "";
-    const idleMessage = agent.task?.retrySave ? taskStatus || taskError : taskError || taskStatus;
-    useNodeAgentStatus(ctx, agentStatus ? runningMessage : idleMessage, Boolean(agentStatus), Boolean(!agentStatus && (taskError || agent.task?.retrySave)));
+    const nodeTask = agent.nodeTask;
+    const step = nodeTask && !nodeTask.paused && !nodeTask.done ? nodeTask.steps.find(step => nodeTask.running
+        ? step.id === nodeTask.running : !Object.hasOwn(nodeTask.completed, step.id))?.title : undefined;
+    const taskStatus = nodeTask && !nodeTask.done && nodeTask.reason ? `${nodeTask.retrySave ? "保存未完成，请重试保存" : nodeTask.paused ? "等待补充" : "任务暂停"} · ${nodeTask.reason}` : "";
+    const taskError = agent.history.error || loadError || (nodeTask?.done && lastTurn?.error === "任务已停止。" ? "" : queue.failure || lastTurn?.error);
+    const status = nodeRun?.queued ? "排队中" : nodeTask?.saving ? savingNodeStatus : nodeRun?.status;
+    const idle = nodeTask?.retrySave ? taskStatus || taskError : taskError || taskStatus;
+    const message = nodeRun ? nodeProgress(status ?? "", nodeRun.liveTurn?.parts, step) : queue.loading ? loading : idle;
+    useNodeAgentStatus(ctx, message || "", Boolean(nodeActivity), !nodeActivity && Boolean(taskError || nodeTask?.retrySave), nodeActivity);
     const stop = () => { queue.stop(); agent.stop(); };
     const panelAgent = { ...agent, status: agentStatus, stop };
     return <>
