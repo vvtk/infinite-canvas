@@ -30,7 +30,8 @@ import { usePluginStore } from "@workbench/stores/use-plugin-store";
 type Instance = { pkg: PluginPackage; scope: PluginScope; ctx: PluginContext; registrations: RegistryInstance; starting?: Promise<void>; stopping?: Promise<void>; lateCleanup?: () => void | Promise<void> };
 type Handler = (payload: never) => void | Promise<void>;
 // 只沿宿主创建的命令信号传递发起会话，不从工具参数读取归属。
-export const agentCallers = new WeakMap<AbortSignal, string>();
+export type AgentCaller = { threadId: string; callId?: string; report(callId: string, parts: import("@infinite-canvas/plugin-sdk").AgentPart[]): void };
+export const agentCallers = new WeakMap<AbortSignal, AgentCaller>();
 export const inlineAgentHosts = new WeakMap<AbortSignal, NodeAgentRun>();
 const instances = new Map<string, Instance>();
 const listeners = new Map<string, Set<Handler>>();
@@ -208,7 +209,15 @@ export function canvasFor(scope: PluginScope, source: CanvasChangeSource, canvas
                 throw new PluginError("PLUGIN_NOT_FOUND");
             }
             const parent = binding && agentCallers.get(binding.signal);
-            return inline(input, AbortSignal.any([signal, caller]), parent && `delegate:${parent}`);
+            const active = AbortSignal.any([signal, caller]);
+            const callId = parent?.callId;
+            return inline(input, active, parent && `delegate:${parent.threadId}`, parent && callId ? parts => {
+                if (!active.aborted) parent.report(callId, parts.map(part => {
+                    if (part.kind === "text") return { kind: "text", text: part.text, phase: part.phase };
+                    const { id, name, label, status } = part.call;
+                    return { kind: "tool", call: { id, name, label, status, input: {} } };
+                }));
+            } : undefined);
         },
         getNodes: () => { assertReadable(); return canvas.getSnapshot().nodes; },
         getConnections: () => { assertReadable(); return canvas.getSnapshot().connections; },

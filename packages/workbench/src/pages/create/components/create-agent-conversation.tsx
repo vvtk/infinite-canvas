@@ -14,8 +14,9 @@ import { CreateEntry, type CreateEntryActions } from "./create-entry";
 import { ImageThumbnail } from "@workbench/components/image-thumbnail";
 import { Shimmer } from "@workbench/components/ai-elements/shimmer";
 import { Message, MessageContent, MessageResponse } from "@workbench/components/ai-elements/message";
-import { Reasoning, ReasoningContent, ReasoningTrigger } from "@workbench/components/ai-elements/reasoning";
-import { Tool, ToolContent, ToolHeader, ToolInput, ToolOutput } from "@workbench/components/ai-elements/tool";
+import { AgentAction, AgentProcess } from "@infinite-canvas/plugin-sdk/ui/agent-process";
+import { agentRows } from "@workbench/lib/agent/agent-rows";
+import { Tool, ToolContent, ToolHeader } from "@workbench/components/ai-elements/tool";
 
 const toolLabels: Record<string, string> = {
     generate_image: "生成图片",
@@ -52,25 +53,32 @@ export function CreateAgentConversation({ thread, logs, actions, running, agentM
     // 生成结果已经挂在发起它的工具卡片里，不再作为独立记录重复插入时间线。
     const attached = new Set(thread.items.flatMap((item) => item.role === "tool" && item.logId ? [item.logId] : []));
     const timeline = [
-        ...thread.items.map((item) => ({ time: item.createdAt, order: 0, item })),
+        ...agentRows(thread.items, running, item => item.role === "tool" && generationTools.has(item.toolName) || item.role === "assistant" && !!item.references?.length)
+            .map(row => ({ time: row.item.createdAt, order: 0, ...row })),
         ...logs.filter((log) => !attached.has(log.id)).map((log) => ({ time: log.createdAt, order: 1, log })),
     ].sort((left, right) => left.time - right.time || left.order - right.order);
     const lastUser = thread.items.findLastIndex((item) => item.role === "user");
     const usage = getAgentUsage(thread.items.slice(Math.max(0, lastUser)).flatMap((item) => item.role === "assistant" && item.usage ? [item.usage] : []));
     const activeTool = thread.items.findLast((item) => item.role === "tool" && item.status === "running");
     const streaming = thread.items.findLast((item) => item.role === "assistant" && item.status === "running");
-    const showStatus = Boolean(compacting) || (running && !activeTool && !(streaming?.role === "assistant" && (streaming.text || streaming.reasoning)));
+    const showStatus = Boolean(compacting) || (running && !activeTool && !(streaming?.role === "assistant" && streaming.text));
     // 只在 Agent 真正给出回复、并且本轮没有等待确认或仍在执行的工具时展示本轮汇总。
     const roundItems = thread.items.slice(Math.max(0, lastUser));
     const pending = roundItems.some((item) => item.role === "tool" && (item.status === "running" || item.status === "waiting" || item.status === "generating"));
     const lastAnswered = roundItems.findLast((item) => item.role === "assistant" && item.status === "done" && Boolean(item.text || item.references?.length));
     const answered = agentMode && !running && !pending && Boolean(lastAnswered);
     const waiting = roundItems.some((item) => item.role === "tool" && item.status === "waiting");
+    const renderItem = (item: CreateAgentItem) => <AgentItem key={item.id} item={item} logs={logs} config={config} actions={actions} referencePicker={referencePicker} onConfirmGeneration={onConfirmGeneration} onRejectGeneration={onRejectGeneration} />;
     return (
         <div className="flex flex-col gap-5 pb-8">
             {timeline.map((entry) => "log" in entry
                 ? <CreateEntry key={entry.log.id} log={entry.log} actions={actions} />
-                : <AgentItem key={entry.item.id} item={entry.item} logs={logs} config={config} actions={actions} referencePicker={referencePicker} onConfirmGeneration={onConfirmGeneration} onRejectGeneration={onRejectGeneration} />)}
+                : !entry.process ? renderItem(entry.item) : (
+                    <div key={`process:${entry.item.id}`} className="min-w-0 space-y-3">
+                        <AgentProcess round={entry.process.round} running={entry.process.running}>{entry.process.items.map(renderItem)}</AgentProcess>
+                        {entry.process.receipt?.role === "tool" && <p className="text-sm">{toolLabels[entry.process.receipt.toolName] ?? "操作"}{entry.process.receipt.status === "done" ? "已完成" : "未完成"}</p>}
+                    </div>
+                ))}
             {waiting && !running ? <p role="status" className="text-sm text-muted-foreground">等待你在生成卡片中确认后继续…</p> : null}
             {showStatus ? <AgentStatus label={compacting ? "正在压缩上下文…" : "正在思考…"} /> : null}
             {answered ? <UsageSummary usage={usage} contextTokens={thread.contextTokens} contextWindow={contextWindow} /> : null}
@@ -125,11 +133,10 @@ function AgentItem({ item, logs, config, actions, referencePicker, onConfirmGene
         </div>
     );
     if (item.role === "tool") return <ToolItem item={item} logs={logs} config={config} actions={actions} referencePicker={referencePicker} onConfirmGeneration={onConfirmGeneration} onRejectGeneration={onRejectGeneration} />;
-    // 只调用工具、没有文字和思考的步骤不渲染空消息，用量统一累计到本轮汇总。
-    if (!item.text && !item.reasoning && !item.references?.length) return null;
+    // 只调用工具、没有文字和图片的步骤不渲染空消息，用量统一累计到本轮汇总。
+    if (!item.text && !item.references?.length) return null;
     return (
         <Message from="assistant" className="max-w-full">
-            {item.reasoning ? <Reasoning isStreaming={item.status === "running"}><ReasoningTrigger /><ReasoningContent>{item.reasoning}</ReasoningContent></Reasoning> : null}
             {item.text ? <MessageResponse className="agent-streamdown" isAnimating={item.status === "running"} lineNumbers={false} controls={{ code: { copy: true, download: false }, table: { copy: true, download: false, fullscreen: false } }} translations={{ copyCode: "复制代码", copied: "已复制", copyLink: "复制链接" }}>{item.text}</MessageResponse> : null}
             {item.references?.length ? <div className={cn("grid w-full gap-3", item.references.length > 1 ? "max-w-2xl sm:grid-cols-2" : "max-w-lg")}>
                 {item.references.map(ref => <figure key={ref.id} className="min-w-0 overflow-hidden rounded-xl border bg-background" title={ref.name}>
@@ -167,15 +174,8 @@ function ToolItem({ item, logs, config, actions, referencePicker, onConfirmGener
         log={logs.find((log) => log.id === item.logId)} actions={actions} running={referencePicker.running} images={referencePicker.images}
         onChange={patch => referencePicker.onChangeCard(item.id, patch)}
         onConfirm={(overrides) => onConfirmGeneration(item, overrides)} onReject={() => onRejectGeneration(item)} />;
-    return (
-        <Tool defaultOpen className="mb-0">
-            <ToolHeader type={`tool-${item.toolName}`} state={toolStates[item.status]} title={toolLabels[item.toolName] ?? item.toolName} />
-            <ToolContent>
-                {item.input !== undefined && item.input !== null ? <ToolInput input={item.input as object} /> : null}
-                <ToolOutput output={item.output} errorText={undefined} />
-            </ToolContent>
-        </Tool>
-    );
+    return <AgentAction name={item.toolName} label={toolLabels[item.toolName]} input={item.input} output={item.output}
+        status={item.status === "failed" ? "failed" : item.status === "rejected" ? "stopped" : item.status === "done" ? "done" : "running"} />;
 }
 
 type PromptSearchRow = { title: string; prompt: string; category?: string; tags: string[] };

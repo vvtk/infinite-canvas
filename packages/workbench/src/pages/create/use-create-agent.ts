@@ -99,6 +99,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
         const entry: CreateAgentItem = options.visible === false
             ? { id: nanoid(), role: "notice", text: options.notice || "继续执行后续步骤。", createdAt: Date.now() }
             : { id: nanoid(), role: "user", text, createdAt: Date.now(), references: options.references };
+        entry.round = { startedAt: entry.createdAt };
         const items = [...(current?.items ?? []), entry];
         const message: ModelMessage = { role: "user", content: text };
         const messages = [...(current?.messages ?? []), message];
@@ -124,7 +125,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
         const { signal } = controller;
         const toolItemIds = new Map<string, string>();
         let assistantId = "";
-        let pendingReasoning = "";
+
         try {
             await Promise.all([commit(thread, true), callScriptsReady, channelWrites.flush()]);
             signal.throwIfAborted();
@@ -213,11 +214,8 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
                     };
                     commit(latest, true);
                 },
-                onReasoningDelta: (text) => {
-                    if (!assistantId) { pendingReasoning += text; return; }
-                    update(latest.items.map((item) => item.id === assistantId && item.role === "assistant" ? { ...item, reasoning: (item.reasoning ?? "") + text } : item));
-                },
                 onAgentEvent: (event) => {
+                    if (signal.aborted) return;
                     if ("toolName" in event && event.toolName === "send_images") {
                         if (event.type !== "tool-result") return;
                         const result = event.output;
@@ -234,13 +232,9 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
                     if ("toolName" in event && typeof event.toolName === "string" && temporaryTool(event.toolName)) return;
                     if (event.type === "start-step") {
                         assistantId = nanoid();
-                        const reasoning = pendingReasoning || undefined;
-                        pendingReasoning = "";
-                        update([...latest.items.map(item => item.role === "assistant" && item.status === "running" ? { ...item, status: "done" as const } : item), { id: assistantId, role: "assistant", text: "", reasoning, status: "running", createdAt: Date.now() }]);
+                        update([...latest.items.map(item => item.role === "assistant" && item.status === "running" ? { ...item, status: "done" as const } : item), { id: assistantId, role: "assistant", text: "", status: "running", createdAt: Date.now() }]);
                     } else if (event.type === "text-delta") {
-                        update(latest.items.map((item) => item.id === assistantId && item.role === "assistant" ? { ...item, text: item.text + event.text } : item));
-                    } else if (event.type === "reasoning-delta") {
-                        update(latest.items.map((item) => item.id === assistantId && item.role === "assistant" ? { ...item, reasoning: (item.reasoning ?? "") + event.text } : item));
+                        update(latest.items.map((item) => item.id === assistantId && item.role === "assistant" ? { ...item, text: item.text + event.text, phase: event.phase } : item));
                     } else if (event.type === "tool-call") {
                         // 每次 update_plan 都在当前时间线位置新增一张规划卡片，不回头改写之前的计划。
                         const id = nanoid();
@@ -304,8 +298,12 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
             latest = { ...latest, items: [...nextItems, { id: nanoid(), role: "error", text: message, createdAt: Date.now() }] };
             commit(latest, true);
         } finally {
-            try { await writes.get(sessionId); } catch { failed = true; }
-            run.finish(failed ? "失败" : latest.items.some(item => item.role === "tool" && item.status === "waiting") ? "待确认" : "已完成");
+            const waiting = latest.items.slice(items.length).some(item => item.role === "tool" && item.status === "waiting");
+            const round = { startedAt: entry.createdAt, endedAt: Date.now(),
+                outcome: signal.aborted ? "stopped" : failed ? "failed" : waiting ? "paused" : "done" } as const;
+            latest = { ...latest, items: latest.items.map(item => item.id === entry.id ? { ...item, round } : item) };
+            try { await commit(latest, true); } catch { failed = true; }
+            run.finish(failed ? "失败" : waiting ? "待确认" : "已完成");
         }
     }, [commit, config, openConfigDialog]);
 

@@ -315,8 +315,13 @@ test("切换画布中止前台插件命令，后台委派保留原会话并独�
     t.after(release);
     setPluginCanvas(session);
     const first = new AbortController(), second = new AbortController();
+    const updates: string[] = [];
     const delegated = async (thread: string, { signal }: AbortController) => {
-        agentCallers.set(signal, thread);
+        agentCallers.set(signal, { threadId: thread, report(callId, parts) {
+            assert.equal(parts[0].kind, "tool");
+            assert.deepEqual(parts[0].call.input, {});
+            updates.push(`${thread}:${callId}:${parts[0].call.status}`);
+        } });
         const tools = await discoverAgentTools(session.projectId, signal, canvasBinding(session));
         return tools.find(item => item.descriptor.name === tool.descriptor.name)!;
     };
@@ -325,15 +330,18 @@ test("切换画布中止前台插件命令，后台委派保留原会话并独�
     const entered = Promise.withResolvers<void>();
     const proceed = Promise.withResolvers<void>();
     const signals = new Map<string, AbortSignal>();
-    inlineAgentHosts.set(session.signal, async ({ prompt }, signal, threadId) => {
+    inlineAgentHosts.set(session.signal, async ({ prompt }, signal, threadId, report) => {
         assert.equal(threadId, `delegate:${prompt}`);
+        const notify = (status: "running" | "done") => report?.([{ kind: "tool", call: { id: 1, name: "read", input: { private: true }, status } }]);
+        notify("running");
         signals.set(prompt, signal);
         if (signals.size === 2) entered.resolve();
         await proceed.promise;
+        notify("done");
         return { status: "answered", summary: prompt };
     });
-    const one = a.execute({ nodeId: "su", prompt: "first" }, first.signal);
-    const two = b.execute({ nodeId: "su", prompt: "second" }, second.signal);
+    const one = a.execute({ nodeId: "su", prompt: "first" }, first.signal, "a");
+    const two = b.execute({ nodeId: "su", prompt: "second" }, second.signal, "b");
     await Promise.race([entered.promise, one, two]);
     first.abort();
     assert.equal(signals.get("first")?.aborted, true);
@@ -341,6 +349,7 @@ test("切换画布中止前台插件命令，后台委派保留原会话并独�
     proceed.resolve();
     await assert.rejects(one);
     assert.deepEqual(await two, { nodeId: "su", status: "answered", summary: "second" });
+    assert.deepEqual(updates.sort(), ["first:a:running", "second:b:done", "second:b:running"]);
 });
 
 test("画布主 Agent 只提示可用委派，CAD 暂停后阻止 SU 使用旧图，续做保存后再建模", async t => {

@@ -73,11 +73,11 @@ export function usePluginHost({ session, nodesById, onMinimizeInline, theme, dia
     }), [session, setDialogNodeId, isGenerating, expandedNodeIds, setExpandedNodeIds]);
     const inline = useMemo(() => createInlineNodeSessions(session.signal), [session]);
     useLayoutEffect(() => {
-        inlineAgentHosts.set(session.signal, (input, signal, threadId) => {
+        inlineAgentHosts.set(session.signal, (input, signal, threadId, report) => {
             const node = session.getSnapshot().nodes.find(item => item.id === input.nodeId);
             const definition = node && getNodeDefinition(node.type);
             if (!definition?.inlinePanel || !definition.Panel) throw new Error("节点不支持后台委派");
-            return inline.delegate(definition, input, signal, threadId);
+            return inline.delegate(definition, input, signal, threadId, report);
         });
         return () => { inlineAgentHosts.delete(session.signal); };
     }, [inline, session]);

@@ -3,7 +3,7 @@ import { agentTools, commands } from "@infinite-canvas/plugin-sdk/builtin";
 import { agentToolCallSchema, agentToolDescriptorSchema } from "@infinite-canvas/shared/canvas/tools/plugin-tools";
 import { pluginJsonSchema } from "@infinite-canvas/shared/plugins";
 import { pluginRegistry, workspaceBinding } from "@workbench/lib/plugins/registry";
-import { agentCallers, getPluginContributions, pluginProjectBinding } from "@workbench/lib/plugins/runtime";
+import { type AgentCaller, agentCallers, getPluginContributions, pluginProjectBinding } from "@workbench/lib/plugins/runtime";
 import { usePluginStore } from "@workbench/stores/use-plugin-store";
 
 const catalogs = new WeakMap<object, WeakMap<object, { command: object; token: string }>>();
@@ -14,7 +14,7 @@ function agentBinding(projectId?: string) {
     return pluginProjectBinding;
 }
 
-function available(binding: ReturnType<typeof agentBinding>, retained = false, parent?: string) {
+function available(binding: ReturnType<typeof agentBinding>, retained = false, parent?: AgentCaller) {
     let tokens = catalogs.get(binding);
     if (!tokens) { tokens = new WeakMap(); catalogs.set(binding, tokens); }
     const targets = pluginRegistry.query(commands, binding);
@@ -33,7 +33,7 @@ function available(binding: ReturnType<typeof agentBinding>, retained = false, p
             inputSchema: zodSchema(item.command.input).jsonSchema, outputSchema: zodSchema(item.command.output).jsonSchema,
         });
         if (!descriptor.success) return [];
-        const execute = async (input: unknown, caller?: AbortSignal) => {
+        const execute = async (input: unknown, caller?: AbortSignal, callId?: string) => {
             const parsed = item.command.input.safeParse(input);
             if (!parsed.success) throw new Error("INVALID_ARGUMENTS");
             if (binding.signal.aborted || !retained && agentBinding(binding.projectId) !== binding) throw new Error("CANVAS_CHANGED");
@@ -43,7 +43,7 @@ function available(binding: ReturnType<typeof agentBinding>, retained = false, p
                 if (pluginProjectBinding !== binding) project.abort(new Error("CANVAS_CHANGED"));
             }) : undefined;
             const signal = AbortSignal.any([entry.signal, target.signal, project.signal, ...(caller ? [caller] : [])]);
-            if (parent) agentCallers.set(signal, parent);
+            if (parent) agentCallers.set(signal, { ...parent, callId });
             try {
                 return await pluginRegistry.track(entry, async () => {
                     const result = await ctx.commands.execute(item.command, input, { scope: ctx.scope, signal });

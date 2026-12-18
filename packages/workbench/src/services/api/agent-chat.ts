@@ -28,7 +28,7 @@ type AgentMessageOptions = { images?: AgentChatImage[]; compact?: boolean; submi
 export function createChatSubmission(projectId: string, prompt: string, images?: AgentChatImage[], reservedThread?: string, previous?: ChatSubmission): ChatSubmission {
     const selected = useAgentChatStore.getState().activeThreadIds[projectId];
     return {
-        projectId, selected, threadId: selected ?? reservedThread ?? nanoid(), item: { id: previous?.item.id ?? nanoid(), role: "user", text: prompt, images: images?.map((image) => ({ ...image })) },
+        projectId, selected, threadId: selected ?? reservedThread ?? nanoid(), item: { id: previous?.item.id ?? nanoid(), role: "user", text: prompt, round: { startedAt: Date.now() }, images: images?.map((image) => ({ ...image })) },
         previous: previous?.item, base: previous?.write?.before,
         message: { role: "user", content: images?.length ? [
             { type: "text", text: formatChatImagePrompt(prompt, images) },
@@ -100,7 +100,7 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
     let contextMessages = [...(thread.contextMessages ?? thread.messages)];
     let contextTokens = thread.contextTokens;
     const { signal } = controller;
-    agentCallers.set(signal, threadId);
+    const submitted = options.compact ? undefined : items.findLast(item => item.role === "user");
     const toolItemIds = new Map<string, string>();
     let assistantId = "";
     let compacted = false;
@@ -109,6 +109,13 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
     const updateItem = (id: string, patch: Partial<AgentChatItem>) => {
         items = items.map((item) => item.id === id ? { ...item, ...patch } : item);
         run.update({ liveItems: items });
+    };
+    agentCallers.set(signal, { threadId, report(callId, childParts) {
+        const id = toolItemIds.get(callId);
+        if (id && !signal.aborted && items.some(item => item.id === id && item.status === "running")) updateItem(id, { childParts });
+    } });
+    const endRound = (outcome: "done" | "failed" | "stopped" | "paused") => {
+        if (submitted?.round) updateItem(submitted.id, { round: { ...submitted.round, endedAt: Date.now(), outcome } });
     };
     try {
         await channelWrites.flush();
@@ -166,6 +173,7 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
                 }
             },
             onAgentEvent: (event) => {
+                if (signal.aborted) return;
                 if ("toolName" in event && typeof event.toolName === "string" && temporaryTool(event.toolName)) return;
                 if (event.type === "start-step") {
                     assistantId = nanoid();
@@ -187,7 +195,7 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
                     history.updateThread(threadId, { items, messages: [...messages], contextMessages: [...contextMessages], contextTokens });
                 } else if (event.type === "text-delta") {
                     const item = items.find((item) => item.id === assistantId)!;
-                    updateItem(assistantId, { text: item.text + event.text });
+                    updateItem(assistantId, { text: item.text + event.text, phase: event.phase });
                 } else if (event.type === "tool-call") {
                     const id = nanoid();
                     toolItemIds.set(event.toolCallId, id);
@@ -220,6 +228,10 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
         }
         signal.throwIfAborted();
         if (!result.text && !toolItemIds.size) throw new Error("TEXT_EMPTY");
+        const tool = toolItemIds.size ? items.findLast(item => item.role === "tool") : undefined;
+        const outcome = (tool?.toolOutput as { result?: { status?: string } })?.result?.status;
+        endRound(tool?.status === "failed" ? "failed" : outcome === "paused" ? "paused" : "done");
+        history.updateThread(threadId, { items, messages: [...messages], contextMessages: [...contextMessages], contextTokens });
         return true;
     } catch (error) {
         const modelError = toModelError(error);
@@ -232,8 +244,13 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
         if (error instanceof Error && error.message === "TEXT_REASONING_UNSUPPORTED") failureMessage = "当前模型的调用方式不支持所选思考强度，请选择自动或其他档位。";
         if (error instanceof LocalAgentError) failureMessage = error.message;
         const text = signal.aborted ? "已停止本次回复，已完成的画布操作会保留。" : failureMessage;
-        items = items.map((item) => item.status === "running" ? { ...item, status: "failed" } : item);
+        items = items.map(item => item.status !== "running" ? item : {
+            ...item, status: "failed",
+            childParts: item.childParts?.map(part => part.kind === "tool" && part.call.status === "running"
+                ? { kind: "tool", call: { ...part.call, status: signal.aborted ? "stopped" : "failed" } } : part),
+        });
         items.push({ id: nanoid(), role: "error", text });
+        endRound(signal.aborted ? "stopped" : "failed");
         history.updateThread(threadId, { items, messages: [...messages], contextMessages: [...contextMessages], contextTokens });
         return false;
     }

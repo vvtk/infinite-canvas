@@ -85,6 +85,7 @@ export default function CreatePage() {
     const [assetPickerOpen, setAssetPickerOpen] = useState(false);
     const [historyOpen, setHistoryOpen] = useState(false);
     const feed = useRef<HTMLDivElement>(null);
+    const followFeed = useRef(true);
     const touched = useRef(false);
     const pageSignal = useRef(new AbortController());
     const pageAbort = () => pageSignal.current.signal;
@@ -167,9 +168,11 @@ export default function CreatePage() {
         for (const log of logs) generation.resume(log);
     }, [loaded, projectsReady]);
 
+    useEffect(() => { followFeed.current = true; }, [activeSessionId]);
     useEffect(() => {
-        feed.current?.scrollTo({ top: feed.current.scrollHeight, behavior: "smooth" });
-    }, [entries.length, agentThread?.updatedAt]);
+        if (!agentThread) feed.current?.scrollTo({ top: feed.current.scrollHeight, behavior: "smooth" });
+        else if (feed.current && followFeed.current) feed.current.scrollTop = feed.current.scrollHeight;
+    }, [activeSessionId, entries.length, agentThread?.updatedAt]);
 
     useEffect(() => {
         let controller = new AbortController();
@@ -635,7 +638,7 @@ export default function CreatePage() {
                     </div>
                     <div className="mt-8 w-full max-w-[1000px]"><CreateComposer {...composerProps} inline /></div>
                 </div> : <>
-                    <div ref={feed} className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-6 pb-96 sm:pb-80 pt-8 lg:px-10 lg:pt-10">
+                    <div ref={feed} onScroll={({ currentTarget: el }) => { followFeed.current = Math.ceil(el.scrollTop + el.clientHeight) >= el.scrollHeight; }} className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-6 pb-96 sm:pb-80 pt-8 lg:px-10 lg:pt-10">
                         <div className="mx-auto w-full max-w-[1000px]">
                             <div className="mb-10 flex items-center justify-between gap-4">
                                 <h2 className="min-w-0 truncate text-[26px] font-semibold tracking-[-0.03em]">{session?.title || "新对话"}</h2>

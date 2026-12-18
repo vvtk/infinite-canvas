@@ -1,4 +1,4 @@
-import { createNodeAgentQueue, type CanvasNodeDefinition, type NodeAgentDelegation, type NodeAgentInput, type NodeAgentResult } from "@infinite-canvas/plugin-sdk";
+import { createNodeAgentQueue, type CanvasNodeDefinition, type NodeAgentRun, type NodeAgentDelegation, type NodeAgentInput, type NodeAgentResult } from "@infinite-canvas/plugin-sdk";
 
 export type InlineNodeSession = {
     id: string;
@@ -35,7 +35,7 @@ export function createInlineNodeSessions(projectSignal: AbortSignal) {
             }));
         }
     }
-    async function delegate(definition: CanvasNodeDefinition, input: NodeAgentInput, caller: AbortSignal, threadId?: string): Promise<NodeAgentResult> {
+    async function delegate(definition: CanvasNodeDefinition, input: NodeAgentInput, caller: AbortSignal, threadId?: string, report?: Parameters<NodeAgentRun>[3]): Promise<NodeAgentResult> {
         const id = input.nodeId;
         caller.throwIfAborted();
         projectSignal.throwIfAborted();
@@ -57,7 +57,7 @@ export function createInlineNodeSessions(projectSignal: AbortSignal) {
                     start(run) {
                         if (started || signal.aborted || sessions.get(id)?.delegation !== job) return;
                         started = true;
-                        void run(input, signal, threadId).then(result => signal.aborted ? reject(signal.reason) : resolve(result), error => {
+                        void run(input, signal, threadId, report).then(result => signal.aborted ? reject(signal.reason) : resolve(result), error => {
                             if (signal.aborted) reject(signal.reason);
                             else {
                                 console.error("[plugins] node agent", definition.type, error);

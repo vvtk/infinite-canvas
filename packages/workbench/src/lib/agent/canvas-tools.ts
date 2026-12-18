@@ -81,7 +81,7 @@ export async function createCanvasTools(projectId: string, signal?: AbortSignal,
     const plugins = await discoverAgentTools(session || pluginProjectBinding?.projectId === projectId ? projectId : undefined, signal, session && canvasBinding(session));
     return { ...builtins, ...Object.fromEntries(plugins.map(({ descriptor, inputSchema, execute }) => [descriptor.name, tool({
         description: descriptor.description, inputSchema: zodSchema(inputSchema),
-        execute: async (input, { abortSignal }) => {
+        execute: async (input, { abortSignal, toolCallId }) => {
             const { name } = descriptor;
             const nodeId = (input as { nodeId: string }).nodeId;
             if (name === cadTool) waitingForCad.add(nodeId);
@@ -92,7 +92,7 @@ export async function createCanvasTools(projectId: string, signal?: AbortSignal,
                     edge.toNodeId === nodeId && waitingForCad.has(edge.fromNodeId))) {
                     return { ok: false, error: { message: "上游 CAD 本轮未保存 DXF，请先完成交付。" } };
                 }
-                const result = await execute(input, active);
+                const result = await execute(input, active, toolCallId);
                 const status = (result as { status?: string } | null)?.status;
                 if (name === cadTool && status === "saved") waitingForCad.delete(nodeId);
                 const failed = (name === cadTool || name === sketchupTool) && (status === "failed" || status === "save_failed");

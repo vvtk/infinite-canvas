@@ -1,16 +1,16 @@
 import type { ModelMessage } from "ai";
-import type { AgentTokenUsage } from "@infinite-canvas/plugin-sdk";
+import type { AgentRound, AgentTokenUsage } from "@infinite-canvas/plugin-sdk";
 import { storage } from "@workbench/services/storage/runtime";
 import type { ReferenceImage } from "@workbench/types/image";
 import { notifyCreateSessionsChanged } from "@workbench/lib/create-sessions-events";
 import type { CreateSession } from "@workbench/services/create/logs";
 
-export type CreateAgentItem =
+export type CreateAgentItem = { round?: AgentRound; phase?: import("@infinite-canvas/shared/agent-runtime").AgentMessagePhase } & (
     | { id: string; role: "user"; text: string; createdAt: number; references?: ReferenceImage[] }
     | { id: string; role: "assistant"; text: string; references?: ReferenceImage[]; reasoning?: string; status: "running" | "done" | "failed"; usage?: AgentTokenUsage; createdAt: number }
     | { id: string; role: "tool"; toolName: string; input: unknown; output?: string; status: "running" | "waiting" | "generating" | "done" | "failed" | "rejected"; createdAt: number; logId?: string; references?: ReferenceImage[] }
     | { id: string; role: "notice"; text: string; usage?: AgentTokenUsage; createdAt: number }
-    | { id: string; role: "error"; text: string; createdAt: number };
+    | { id: string; role: "error"; text: string; createdAt: number });
 
 export type CreateAgentThread = {
     binding?: import("@infinite-canvas/shared/agent-runtime").AgentSessionBinding;

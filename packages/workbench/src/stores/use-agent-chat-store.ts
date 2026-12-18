@@ -1,4 +1,4 @@
-import type { AgentSessionBinding, CodexBinding } from "@infinite-canvas/shared/agent-runtime";
+import type { AgentMessagePhase, AgentSessionBinding, CodexBinding } from "@infinite-canvas/shared/agent-runtime";
 import { bindingFor } from "./use-agent-engine";
 import { agentRun, canvasRuns, chatKey } from "./use-agent-runs";
 import { create } from "zustand";
@@ -10,10 +10,10 @@ import type { ArchiveThread } from "@infinite-canvas/shared/chat";
 import { nextRecordUpdatedAt, sameChatSyncRecord, storedChatSyncRecord, StorageError, type ChatSyncRecord } from "@infinite-canvas/shared/storage-data";
 import { useCanvasStore } from "./canvas/use-canvas-store";
 import type { ModelMessage } from "ai";
-import type { AgentTokenUsage } from "@infinite-canvas/plugin-sdk";
+import type { AgentPart, AgentRound, AgentTokenUsage } from "@infinite-canvas/plugin-sdk";
 
 export type AgentChatImage = { storageKey: string; name: string; width: number; height: number; bytes: number; mimeType: string };
-export type AgentChatItem = { id: string; role: "user" | "assistant" | "tool" | "error" | "notice"; text: string; images?: AgentChatImage[]; toolName?: string; toolInput?: unknown; toolOutput?: unknown; status?: "running" | "done" | "failed"; usage?: AgentTokenUsage; outputTokensPerSecond?: number };
+export type AgentChatItem = { round?: AgentRound; phase?: AgentMessagePhase; childParts?: AgentPart[]; id: string; role: "user" | "assistant" | "tool" | "error" | "notice"; text: string; images?: AgentChatImage[]; toolName?: string; toolInput?: unknown; toolOutput?: unknown; status?: "running" | "done" | "failed"; usage?: AgentTokenUsage; outputTokensPerSecond?: number };
 export type AgentThread = { binding?: AgentSessionBinding; id: string; projectId: string; title: string; updatedAt: string; items: AgentChatItem[]; messages: ModelMessage[]; contextMessages?: ModelMessage[]; contextTokens?: number };
 type ChatStore = {
     threads: AgentThread[];
