@@ -157,6 +157,7 @@ export default function CreatePage() {
         if (!pending) return;
         if (pending.creativeProjectId && pending.creativeProjectId !== draftProject) return;
         if (pending.type) setType(pending.type);
+        if (pending.prompt) setPrompt(pending.prompt);
         const model = pending.nativeModel;
         if (model) setDraftModels(current => ({ ...current, [activeSessionId]: model }));
         setReferences(pending.references);
@@ -369,8 +370,11 @@ export default function CreatePage() {
             touched.current = true;
             const text = prompt;
             const sent = references;
-            clearComposer();
-            void agent.send(activeSessionId, text, { references: sent, logs: entries, model: nativeModel });
+            void agent.send(activeSessionId, text, { references: sent, logs: entries, model: nativeModel, accepted() {
+                if (currentSession.current !== activeSessionId) return;
+                setPrompt(value => value === text ? "" : value);
+                setReferences(value => value === sent ? [] : value);
+            } });
             return;
         }
         void runGeneration(type, prompt, clearComposer);
@@ -565,6 +569,7 @@ export default function CreatePage() {
     const session = sessions.find((item) => item.id === activeSessionId);
     const composerProps = {
         commands: {
+            groupId: engineBinding.engineId === "codex" ? engineBinding.groupId : undefined,
             create: blocked ? undefined : () => createSession(true), history: () => setHistoryOpen(true),
             usage: agentThread && getAgentUsage(agentThread.items.flatMap(item => item.role === "assistant" && item.usage ? [item.usage] : [])),
             contextTokens: agentThread?.contextTokens, contextWindow,

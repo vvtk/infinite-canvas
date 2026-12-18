@@ -124,7 +124,7 @@ export function CreateComposer({ commands, engineLabel, nativeModel, nativeModel
                     </TooltipProvider>
                 </div>
                 <CreationPromptEditor
-                    slash={type === "agent" ? { items: () => agentCommands({
+                    slash={type === "agent" ? { scope: { projectId, groupId: commands.groupId, model: boundModel || config.textModel }, items: () => agentCommands({
                         ...commands,
                         ...modelControls(config, engineLabel ? nativeModel || "" : boundModel || config.textModel, running || !!blocked,
                             engineLabel ? onNativeModelChange : boundModel ? undefined : model => updateConfig("textModel", model),

@@ -247,7 +247,7 @@ export const models = defineCapability<ModelsCapability>({
             input: z.object({ nodeId: z.string().min(1), threadId: z.string().min(1).optional() }).strict(),
             output: z.object({
                 model: z.string().optional(), nativeLabel: z.string().optional(), missing: z.boolean().optional(),
-                codex: z.object({ models: z.array(z.string()), effort: reasoningEffort }).optional(),
+                codex: z.object({ groupId: z.string().optional(), models: z.array(z.string()), effort: reasoningEffort }).optional(),
             }),
         },
         setCodexSession: {

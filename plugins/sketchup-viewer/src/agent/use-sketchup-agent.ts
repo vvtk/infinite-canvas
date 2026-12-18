@@ -1,3 +1,4 @@
+import { toolDescriptions } from "./tool-descriptions";
 import { useNodeAgentSession } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
 import { useNodeAgentThreads } from "@infinite-canvas/plugin-sdk/ui/node-agent-threads";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -152,7 +153,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
                 active, attachments: availableReferences, task, bridge: () => options.bridge.current,
                 getSavedModel, readAttachment, generate: generateAgentGlb, readModel,
             }),
-            sketchup_read_dxf: tool("读取指定 DXF 的摘要、实体统计、图层、行范围或关键词。", z.object({ attachmentId: z.string().min(1), start: z.number().int().positive().optional(), end: z.number().int().positive().optional(), match: z.string().min(1).optional(), stepId: stepIdSchema.optional() }).strict(), async (value, caller) => {
+            sketchup_read_dxf: tool(toolDescriptions.sketchup_read_dxf, z.object({ attachmentId: z.string().min(1), start: z.number().int().positive().optional(), end: z.number().int().positive().optional(), match: z.string().min(1).optional(), stepId: stepIdSchema.optional() }).strict(), async (value, caller) => {
                 const signal = AbortSignal.any([active, caller]);
                 return task.step(value.stepId, "read_dxf", signal, async () => {
                     const attachment = resolveAttachment(value.attachmentId, availableReferences);
@@ -177,14 +178,14 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
                     }
                 }, "已读取 DXF");
             }),
-            sketchup_get_view: tool("读取当前模型、相机、显示和选择状态。", z.object({ stepId: stepIdSchema.optional() }).strict(), async (value, caller) => {
+            sketchup_get_view: tool(toolDescriptions.sketchup_get_view, z.object({ stepId: stepIdSchema.optional() }).strict(), async (value, caller) => {
                 const signal = AbortSignal.any([active, caller]);
                 return task.step(value.stepId, "get_view", signal, async () => {
                     const view = await options.bridge.current?.getView(signal);
                     return view ? { ok: true, result: view } : { ok: false, error: "查看器尚未准备好。" };
                 });
             }),
-            sketchup_set_view: tool("调整当前模型的视图、显示项或剖切设置。剖切默认临时生效，section=null 关闭剖切。", z.object({
+            sketchup_set_view: tool(toolDescriptions.sketchup_set_view, z.object({
                 preset: z.enum(["front", "back", "left", "right", "top", "fit"]).optional(),
                 tool: z.enum(["select", "orbit", "pan"]).optional(),
                 selection: z.string().min(1).optional(),
@@ -209,7 +210,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
                     return view ? { ok: true, result: view } : { ok: false, error: "查看器尚未准备好。" };
                 });
             }),
-            sketchup_capture_view: tool("截取当前视角并添加到画布。", z.object({ stepId: stepIdSchema.optional() }).strict(), async (value, caller) => {
+            sketchup_capture_view: tool(toolDescriptions.sketchup_capture_view, z.object({ stepId: stepIdSchema.optional() }).strict(), async (value, caller) => {
                 const signal = AbortSignal.any([active, caller]);
                 return task.step(value.stepId, "capture_view", signal, async () => {
                     const bridge = options.bridge.current;
@@ -299,6 +300,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         try {
             const turnReferences = retry ? draftReferences : draftReferences.map((attachment, index) => ({ ...attachment, id: `${entry.id}:${index + 1}` }));
             entry.attachments = turnReferences;
+            if (!delegated && run.prepare && !await run.prepare(text, runModel, session?.codex?.groupId, toolDescriptions)) throw new Error("本轮引用未确认");
             if (!await record(entry, "submit", undefined, delegated)) throw new Error("SketchUp Agent 消息尚未保存");
             accepted = true;
             if (!retry && !delegated) {
@@ -455,6 +457,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
     }
 
     return {
+        toolDescriptions, toolLabels,
         artifactScope: { canvasId: ctx.scope.projectId, nodeId: ctx.node.id, pluginId: "sketchup-viewer" as const, threadId: history.selected },
         nodeTask: tasks.current.get(history.activity?.id ?? history.threads[0]?.id)?.snapshot(),
         task: currentTask?.snapshot(), retryImport, retrySave, delegate,

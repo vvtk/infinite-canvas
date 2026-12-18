@@ -1,3 +1,5 @@
+import { displayReferences } from "@infinite-canvas/shared/agent-references";
+import { toolLabels } from "@workbench/lib/agent/tool-labels";
 import { useSlashMenu } from "./slash-menu";
 import { agentCommands, modelControls } from "./slash-commands";
 import { ArtifactContext, ArtifactList } from "@workbench/components/agent/agent-files";
@@ -39,15 +41,6 @@ import "./agent-chat.css";
 const modelTrigger = `${agentComposerModel} rounded-lg bg-current/5 hover:bg-current/10`;
 const starterPrompts = ["帮我整理当前画布上的节点", "根据画布内容写一段分镜文案", "用现有图片生成一组风格统一的新图"];
 
-const toolLabels: Record<string, string> = {
-    canvas_get_state: "读取画布", canvas_get_nodes: "读取节点详情", canvas_list_models: "查看模型", canvas_apply_ops: "编排画布",
-    canvas_create_text_nodes: "创建文本", canvas_create_generation_flow: "创建生成流程",
-    generation_get_status: "查看生成进度", prompts_search: "搜索提示词", assets_list: "查看资产", assets_add: "添加资产",
-    web_search: "联网搜索",
-    codex_command: "执行命令",
-    codex_files: "修改工作文件",
-    canvas_list_references: "查看参考图", canvas_insert_media: "插入素材", canvas_view_image: "查看图片",
-};
 
 export function AgentChat() {
     const projectId = useMatch("/canvas/:id")!.params.id!;
@@ -139,7 +132,7 @@ export function AgentChat() {
         } });
     };
 
-    const slash = useSlashMenu({ theme, items: () => agentCommands({
+    const slash = useSlashMenu({ theme, scope: { canvasId: projectId, groupId: codex?.groupId, model }, items: () => agentCommands({
         ...modelControls(config, codex?.model ?? model, !!settingsDisabled,
             codex ? model => updateCodex({ model }) : thread?.items.length ? undefined : model => updateConfig("textModel", model),
             codex ? { models: nativeModelsFor(engineState, codex), effort: codex.effort as ReasoningEffort, update: effort => updateCodex({ effort }) } : undefined),
@@ -168,7 +161,7 @@ export function AgentChat() {
         ) : item.role === "user" ? (
             <Message key={item.id} from="user" className="max-w-[85%]">
                 {item.images?.length ? <AgentChatImages key={`${projectId}:${threadId}`} images={item.images} activePreview={activeImagePreview} /> : null}
-                {item.text ? <MessageContent className="whitespace-pre-wrap break-words leading-7">{item.text}</MessageContent> : null}
+                {item.text ? <MessageContent className="whitespace-pre-wrap break-words leading-7">{displayReferences(item.text)}</MessageContent> : null}
             </Message>
         ) : item.role === "error" || item.role === "notice" ? (
             <p key={item.id} role="status" className="text-sm leading-6" style={{ color: theme.node.muted }}>{item.text}</p>

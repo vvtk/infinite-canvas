@@ -165,7 +165,7 @@ export type NodeAgentSession = {
     model?: string;
     nativeLabel?: string;
     missing?: boolean;
-    codex?: { models: string[]; effort: ReasoningEffort };
+    codex?: { groupId?: string; models: string[]; effort: ReasoningEffort };
 };
 
 export type RunTextAgentInput = GenerateTextInput & {
@@ -320,6 +320,9 @@ export type ImageMaskEditParams = {
 
 export type CanvasNodeContentProps = { ctx: CanvasNodeContext };
 export type AgentCommandControls = {
+    groupId?: string;
+    node?: { canvasId: string; descriptions: Record<string, string>; labels: Record<string, string> };
+    textModel?: string;
     model?: string;
     models?: { value: string; label: string; checked: boolean; choose(): void }[];
     effort?: ReasoningEffort;
@@ -352,6 +355,7 @@ export type CanvasInlinePanel = {
         show(threadId: string): () => void;
         status(threadId: string): string | undefined;
         start(threadId: string, controller: AbortController, delegated: boolean): {
+            prepare?(text: string, model: string, groupId: string | undefined, descriptions: Record<string, string>): Promise<boolean>;
             status(value: "排队中" | "运行中"): void;
             finish(value: "已完成" | "失败" | "已停止" | "待确认"): void;
         };

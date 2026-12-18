@@ -1,3 +1,4 @@
+import { toolDescriptions } from "./tool-descriptions";
 import { resolveAttachment, type AgentAttachment, type TextAgentTool, type TextAgentToolResult } from "@infinite-canvas/plugin-sdk";
 import { z } from "zod";
 import type { savedModel } from "../nodes/model-resource";
@@ -113,18 +114,18 @@ export function createTaskTools({ active, task, attachments, bridge, getSavedMod
         z.object({ names: z.array(z.string().min(1)).min(1) }).strict(),
     ]);
     return {
-        sketchup_plan: sketchupTool("登记或修订自主任务计划。每一步声明具体操作和可检验的产出，已完成步骤必须逐字保留。", planSchema, async (input, caller) => {
+        sketchup_plan: sketchupTool(toolDescriptions.sketchup_plan, planSchema, async (input, caller) => {
             combined(caller).throwIfAborted();
             return task.plan(input);
         }),
-        sketchup_complete_analysis: sketchupTool("完成计划中 analysis 类型的推导或核对步骤，提交具体尺寸、依据或核对结果。实际读文件、建模和导入由对应工具确认。", analysisSchema, async ({ stepId, evidence }, caller) => {
+        sketchup_complete_analysis: sketchupTool(toolDescriptions.sketchup_complete_analysis, analysisSchema, async ({ stepId, evidence }, caller) => {
             return task.step(stepId, "analysis", combined(caller), async () => ({ ok: true, result: { evidence } }), evidence);
         }),
-        sketchup_pause: sketchupTool("缺少影响结果的关键尺寸或依据时暂停当前任务，说明用户需要补充的内容。", pauseSchema, async ({ reason }, caller) => {
+        sketchup_pause: sketchupTool(toolDescriptions.sketchup_pause, pauseSchema, async ({ reason }, caller) => {
             combined(caller).throwIfAborted();
             return task.pause(reason);
         }),
-        sketchup_inspect_model: sketchupTool("直接检查查看器中已打开的模型，省略参数即可读取。返回 XYZ 世界坐标包围盒、尺寸（米）、部件和几何统计。当前模型可传 target 为 selection 检查选中构件，或传 target.name 按完整构件名检查。target.names 可传多个完整名称，逐个返回匹配构件的包围盒和尺寸，同名构件分开返回。其他来源用 source.type（previous、saved_node、attachment 或 artifact），附件也可传 attachmentId。", z.object({
+        sketchup_inspect_model: sketchupTool(toolDescriptions.sketchup_inspect_model, z.object({
             source: modelSource.optional(), attachmentId: stepId.optional(), target: inspectionTarget.optional(), stepId: stepId.optional(),
         }).strict(), async (input, caller) => {
             const signal = combined(caller);
@@ -157,7 +158,7 @@ export function createTaskTools({ active, task, attachments, bridge, getSavedMod
                 }
             }, "已读取参考模型的尺寸和几何统计");
         }),
-        sketchup_probe_geometry: sketchupTool("在当前打开的模型上沿 from 到 to 的有限线段测量实际网格，输入与输出均使用米制世界坐标，忽略视角和显示设置。每条线返回离 from 最近的命中构件、交点和距离，firstHit 为 null 表示该线段未碰到网格。用于核查缺口和验收修补，多点采样可提高覆盖范围。", z.object({
+        sketchup_probe_geometry: sketchupTool(toolDescriptions.sketchup_probe_geometry, z.object({
             segments: z.array(z.object({ id: stepId, from: point, to: point }).strict()).min(1), stepId: stepId.optional(),
         }).strict(), async (input, caller) => {
             const signal = combined(caller);
@@ -174,7 +175,7 @@ export function createTaskTools({ active, task, attachments, bridge, getSavedMod
                 }
             }, "已测量当前模型的网格交点");
         }),
-        sketchup_inspect_materials: sketchupTool("读取当前查看器模型或指定 SKP／GLB 附件的材质 ID、名称、不透明度、透明模式及引用它的网格和节点。修改已有模型的玻璃前先调用此工具。", z.object({ source: materialSource, stepId: stepId.optional() }).strict(), async (input, caller) => {
+        sketchup_inspect_materials: sketchupTool(toolDescriptions.sketchup_inspect_materials, z.object({ source: materialSource, stepId: stepId.optional() }).strict(), async (input, caller) => {
             const signal = combined(caller);
             return task.step(input.stepId, "inspect_materials", signal, async () => {
                 const { name, bytes } = await readModelSource(input.source, signal);
@@ -182,7 +183,7 @@ export function createTaskTools({ active, task, attachments, bridge, getSavedMod
                 return { ok: true, result: { name, materials: inspectGlbMaterials(bytes) } };
             }, "已读取模型材质");
         }),
-        sketchup_edit_materials: sketchupTool("使用查到的材质 ID 修改已有模型的标准 glTF 不透明度，输出新的 GLB 产物。共享材质会影响所有引用它的部件。完成后用 sketchup_import_model 导入产物。", z.object({
+        sketchup_edit_materials: sketchupTool(toolDescriptions.sketchup_edit_materials, z.object({
             source: materialSource,
             stepId,
             changes: z.array(z.object({ id: z.number().int().nonnegative(), opacity: z.number().finite().min(0).max(1) }).strict()).min(1),
@@ -197,13 +198,13 @@ export function createTaskTools({ active, task, attachments, bridge, getSavedMod
                 return { ok: true, result: { ...storeGlb(result, `${name.replace(/\.(skp|glb)$/i, "")} · 材质修订`), materials } };
             }, "已生成材质修订 GLB");
         }),
-        sketchup_search_materials: sketchupTool("按中文或英文关键词查找离线内置材质。用空格分隔关键词，例如‘深色 木纹’；省略关键词列出全部。返回贴图 ID 和默认铺贴尺寸。", z.object({ query: z.string().optional(), stepId: stepId.optional() }).strict(), async (input, caller) => {
+        sketchup_search_materials: sketchupTool(toolDescriptions.sketchup_search_materials, z.object({ query: z.string().optional(), stepId: stepId.optional() }).strict(), async (input, caller) => {
             const matches = searchMaterials(input.query);
             return task.step(input.stepId, "search_materials", combined(caller), async () => matches.length
                 ? { ok: true, result: { textures: matches } }
                 : { ok: false, error: "内置材质库未找到匹配。请改用更宽泛的关键词，或省略关键词查看全部。" }, "已找到匹配的内置材质");
         }),
-        sketchup_generate_glb: sketchupTool("从结构化参数生成独立 GLB。尺寸和位置使用毫米，Y 轴向上，盒体、圆柱和球体以自身中心为原点，轮廓在局部 XY 平面沿 +Z 拉伸。可用 texture 为各部件应用已查到的内置贴图，用 opacity 设置玻璃透明度。引用参数化产物时同 ID 替换、不同 ID 添加。", generateSchema.extend({ stepId }), async ({ stepId, ...input }, caller) => {
+        sketchup_generate_glb: sketchupTool(toolDescriptions.sketchup_generate_glb, generateSchema.extend({ stepId }), async ({ stepId, ...input }, caller) => {
             const signal = combined(caller);
             return task.step(stepId, "generate_glb", signal, async () => {
                 const base = input.baseArtifactId ? task.artifact(input.baseArtifactId).recipe : undefined;
@@ -218,7 +219,7 @@ export function createTaskTools({ active, task, attachments, bridge, getSavedMod
                 return saveArtifact(output, recipe.name, recipe);
             }, "已生成参数化 GLB");
         }),
-        sketchup_convert_dxf_to_glb: sketchupTool("将 DXF 的受支持模型空间几何转换为 GLB，保留空间坐标和嵌套图块，输出跳过的记录和单位假设。", convertDxfSchema.extend({ stepId }), async (input, caller) => {
+        sketchup_convert_dxf_to_glb: sketchupTool(toolDescriptions.sketchup_convert_dxf_to_glb, convertDxfSchema.extend({ stepId }), async (input, caller) => {
             const signal = combined(caller);
             return task.step(input.stepId, "convert_dxf_to_glb", signal, async () => {
                 const reference = attachment(input.attachmentId);
@@ -229,7 +230,7 @@ export function createTaskTools({ active, task, attachments, bridge, getSavedMod
                 return saveArtifact(output, input.name ?? reference.name.replace(/\.dxf$/i, ""));
             }, "已转换 DXF 并生成 GLB");
         }),
-        sketchup_merge_models: sketchupTool("将已有 SKP／GLB 原模型和家具等追加模型合并为一个静态 GLB。base 保持坐标，additions 可按 XYZ 毫米平移（translationMm），并绕各自原点的 Y 轴旋转（rotationYDeg）。省略变换保留坐标。用新产物 ID 导入查看器。", z.object({
+        sketchup_merge_models: sketchupTool(toolDescriptions.sketchup_merge_models, z.object({
             stepId, name: stepId.optional(), base: modelSource, additions: z.array(addition).min(1),
         }).strict(), async (input, caller) => {
             const signal = combined(caller);
@@ -249,7 +250,7 @@ export function createTaskTools({ active, task, attachments, bridge, getSavedMod
                 } };
             }, "已生成合并 GLB");
         }),
-        sketchup_import_model: sketchupTool("打开 SKP／GLB 附件，或使用 artifactId 与 stepId 把任务生成的 GLB 导入当前查看器。", z.object({ attachmentId: stepId.optional(), artifactId: stepId.optional(), stepId: stepId.optional() }).strict(), async (input, caller) => {
+        sketchup_import_model: sketchupTool(toolDescriptions.sketchup_import_model, z.object({ attachmentId: stepId.optional(), artifactId: stepId.optional(), stepId: stepId.optional() }).strict(), async (input, caller) => {
             const signal = combined(caller);
             if (input.artifactId && input.stepId && !input.attachmentId) return importArtifact(task, bridge(), input.artifactId, input.stepId, signal);
             if (!input.attachmentId || input.artifactId || input.stepId) return { ok: false, error: "请选择附件 ID，或同时提供生成产物 ID 和导入步骤 ID。" };

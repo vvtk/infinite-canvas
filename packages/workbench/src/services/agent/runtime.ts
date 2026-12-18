@@ -1,4 +1,6 @@
-import { agentRun } from "@workbench/stores/use-agent-runs";
+import { preparedReferences } from "./references";
+import { ownerOf } from "@workbench/stores/use-creative-project-store";
+import { agentRun, type AgentRun } from "@workbench/stores/use-agent-runs";
 import { asSchema, type ModelMessage, type ToolSet } from "ai";
 import { create } from "zustand";
 import { toast } from "sonner";
@@ -16,7 +18,7 @@ type AgentScenario = Omit<RunPluginArgs, "config" | "script" | "onAgentEvent" | 
     stopAfterTool?(output: unknown): boolean;
 };
 type Session = {
-    binding: AgentSessionBinding; id: string; approvalId?: string; member?: string; source?: string;
+    binding: AgentSessionBinding; id: string; approvalId?: string; referenceRun?: AgentRun; member?: string; source?: string;
     save(binding: AgentSessionBinding): void | Promise<void>;
 };
 interface AgentRuntime {
@@ -233,8 +235,28 @@ function withProgress(messages: ModelMessage[]) {
 export function runAgent(session: Session, scenario: AgentScenario) {
     if (!scenario.compactContext) {
         const map = scenario.mapAgentStepMessages;
+        const run = session.referenceRun;
+        const refs = run && !run.delegated && preparedReferences.get(run);
+        if (run && refs) {
+            const project = ownerOf(run.projectId ? `canvas:${run.projectId}` : `session:${run.threadId}`);
+            const group = session.binding.engineId === "codex" ? session.binding.groupId : undefined;
+            if (refs.projectId !== project?.id || refs.groupId !== group) throw new LocalAgentError("项目或引擎已改变，请重新选择引用。");
+            if (refs.tools.some(id => !Object.hasOwn(scenario.tools ?? {}, id) && !(id === "web_search" && scenario.config?.agentSettings?.webSearch))) {
+                throw new LocalAgentError("引用的工具已不可用，请重新选择。");
+            }
+        }
         scenario = { ...scenario, messages: withProgress(scenario.messages),
-            mapAgentStepMessages: map && ((messages, attachments) => withProgress(map(messages, attachments))) };
+            mapAgentStepMessages: !map && !refs ? undefined : (messages, attachments) => {
+                const result = withProgress(map?.(messages, attachments) ?? messages);
+                if (!attachments || !refs || !refs.context) return result;
+                const index = result.findLastIndex(message => message.role === "user");
+                return result.map((message, i) => {
+                    if (i !== index || message.role !== "user") return message;
+                    const content = typeof message.content === "string" ? `${message.content}\n\n${refs.context}`
+                        : [...message.content, { type: "text" as const, text: refs.context }];
+                    return { ...message, content };
+                });
+            } };
     }
     return engines[session.binding.engineId].runtime.send(session, scenario).catch(error => {
         if (!scenario.signal.aborted) scenario.onAgentEvent?.({ type: "error", message: error instanceof LocalAgentError ? error.message : "执行失败" });

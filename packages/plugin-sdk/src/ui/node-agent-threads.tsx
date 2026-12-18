@@ -106,6 +106,7 @@ export function useNodeAgentThreads<Turn extends { id: string; parts?: unknown[]
                 slot.queued = !!ticket?.queued;
                 if (ticket?.queued) run?.status("排队中");
                 return {
+                    prepare: run?.prepare,
                     async wait() {
                         if (ticket?.queued) slot.setStatus("排队中");
                         await ticket?.wait();

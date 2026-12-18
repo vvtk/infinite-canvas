@@ -1,4 +1,4 @@
-import { useSlashMenu, type SlashOptions } from "@workbench/components/agent/slash-menu";
+import { referenceNodes, useSlashMenu, type SlashOptions } from "@workbench/components/agent/slash-menu";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { CSSProperties, KeyboardEvent, MouseEvent, PointerEvent } from "react";
 import { createPortal } from "react-dom";
@@ -98,7 +98,8 @@ export function CanvasPromptChipInput({ slash, value, references, onChange, onSu
         editor.textContent = "";
         tokens.forEach((token) => {
             if (token.type === "text") {
-                editor.append(document.createTextNode(token.value));
+                if (slash) editor.append(...referenceNodes(token.value));
+                else editor.append(document.createTextNode(token.value));
                 return;
             }
             const reference = referenceByToken.get(token.label);
@@ -382,7 +383,7 @@ function serializeNodes(nodes: NodeListOf<ChildNode>) {
         previousBlock = block;
         if (node.nodeType === Node.TEXT_NODE) result += node.textContent || "";
         if (!element) return;
-        const token = element.dataset.refToken;
+        const token = element.dataset.refToken ?? element.dataset.mention;
         if (token) result += token;
         // A lone BR in a blank paragraph keeps the caret visible; the block boundary already represents the line.
         else if (element.tagName === "BR") { if (nodes.length > 1) result += "\n"; }

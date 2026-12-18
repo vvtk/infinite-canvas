@@ -1,3 +1,4 @@
+import { prepareReferences, referenceScope } from "@workbench/services/agent/references";
 import { artifactTools, deliveryInstruction } from "@workbench/services/agent/artifacts";
 import { bindingFor, sessionModel } from "@workbench/stores/use-agent-engine";
 import { engines, runAgent, archiveAgent } from "@workbench/services/agent/runtime";
@@ -21,7 +22,7 @@ import type { CreateLog } from "@workbench/services/create/logs";
 import { createAgentSystemPrompt, createCreateAgentTools, isGenerationConfirmation, projectImagePrompt } from "./create-agent-tools";
 import { collectCreateAgentImages, referenceSource } from "./create-agent-images";
 
-type SendOptions = { references: ReferenceImage[]; logs: CreateLog[]; model?: string };
+type SendOptions = { accepted?(): void; references: ReferenceImage[]; logs: CreateLog[]; model?: string };
 type RunOptions = SendOptions & { visible?: boolean; notice?: string };
 
 function usageOf(usage: { inputTokens?: number; outputTokens?: number; outputTokenDetails?: { reasoningTokens?: number }; inputTokenDetails?: { cacheReadTokens?: number } }): AgentTokenUsage {
@@ -124,6 +125,11 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
         const { controller } = run;
         let failed = false;
         const { signal } = controller;
+        if (entry.role === "user" && !await prepareReferences(run, text, referenceScope(sessionBinding))) {
+            run.finish("已停止");
+            return;
+        }
+        options.accepted?.();
         const toolItemIds = new Map<string, string>();
         let assistantId = "";
 
@@ -184,7 +190,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
                 return true;
             }, [...attachments.keys()], sessionId, project.current, delivery.get);
             const result = await runAgent({
-                binding, id: sessionId, approvalId: run.key, member: `session:${sessionId}`,
+                binding, id: sessionId, approvalId: run.key, referenceRun: run, member: `session:${sessionId}`,
                 save: async binding => { latest = { ...latest, binding }; await commit(latest, true); },
             }, {
                 capability: "text",

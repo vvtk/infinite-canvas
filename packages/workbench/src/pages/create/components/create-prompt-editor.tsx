@@ -1,4 +1,4 @@
-import { useSlashMenu, type SlashOptions } from "@workbench/components/agent/slash-menu";
+import { referenceNodes, useSlashMenu, type SlashOptions } from "@workbench/components/agent/slash-menu";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Maximize2, X } from "lucide-react";
 import { Dialog } from "radix-ui";
@@ -46,7 +46,8 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
         if (document.activeElement === editor || readPrompt(editor) === value) return;
         // 弹层打开时由弹层内的编辑器负责显示，避免覆盖其中的 @ 引用节点。
         if (expanded && !dialog) return;
-        editor.textContent = value;
+        if (slash) editor.replaceChildren(...referenceNodes(value));
+        else editor.textContent = value;
         const range = document.createRange();
         range.selectNodeContents(editor);
         range.collapse(false);

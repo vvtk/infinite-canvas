@@ -5,6 +5,7 @@ export type PendingCreateDraft = {
     type: CreateMode;
     creativeProjectId?: string;
     nativeModel?: string;
+    prompt?: string;
     references: ReferenceImage[];
 };
 

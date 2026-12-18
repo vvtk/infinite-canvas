@@ -91,8 +91,8 @@ export default function HomePage() {
         try {
             for (const item of references) await readReference(item, pageAbort());
             pageAbort().throwIfAborted();
-            stageCreateDraft({ type, references, creativeProjectId, nativeModel: type === "agent" ? nativeModel : undefined });
-            navigate(`/create?prompt=${encodeURIComponent(text)}&type=${type}&run=1${creativeProjectId ? `&project=${encodeURIComponent(creativeProjectId)}` : ""}`);
+            stageCreateDraft({ type, prompt: type === "agent" ? text : undefined, references, creativeProjectId, nativeModel: type === "agent" ? nativeModel : undefined });
+            navigate(`/create?${type === "agent" ? "" : `prompt=${encodeURIComponent(text)}&`}type=${type}&run=1${creativeProjectId ? `&project=${encodeURIComponent(creativeProjectId)}` : ""}`);
         } catch (error) {
             console.error("[home] prepare create", error);
             if (!pageAbort().aborted) toast.error("参考图暂时无法带入创作页，请重试。", workbenchMessageOptions.error);
@@ -136,7 +136,7 @@ export default function HomePage() {
             <motion.section key={mode} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2, ease: HOME_SECTION_EASE }} className="mt-8" aria-label={mode === "create" ? "开始创作" : "最近画布"}>
                 {mode === "create" ? <CreateComposer
                     inline
-                    commands={{ history: () => navigate("/create/history") }}
+                    commands={{ groupId: engineBinding.engineId === "codex" ? engineBinding.groupId : undefined, history: () => navigate("/create/history") }}
                     engineLabel={nativeModelLabel(engineBinding)}
                     nativeModels={nativeModels}
                     nativeModel={nativeModel}

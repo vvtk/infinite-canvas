@@ -5,6 +5,7 @@ export * from "./agent-usage";
 export * from "./node-agent";
 export * from "./agent-progress";
 export * from "./agent-attachments";
+export { displayReferences } from "@infinite-canvas/shared/agent-references";
 export * from "./agent-prompt-references";
 export { decodeDxfText, type DecodedDxf } from "./dxf-text";
 export { definePlugin } from "./define-plugin";

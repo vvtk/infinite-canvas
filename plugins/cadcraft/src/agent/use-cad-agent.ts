@@ -1,3 +1,4 @@
+import { toolDescriptions } from "./tool-descriptions";
 import { useNodeAgentSession } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
 import { useNodeAgentThreads } from "@infinite-canvas/plugin-sdk/ui/node-agent-threads";
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -139,6 +140,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         setCompactNotice("");
         setStatus("正在保存消息");
         try {
+            if (!delegated && run.prepare && !await run.prepare(text, draft.selectedModel, session?.codex?.groupId, toolDescriptions)) throw new Error("本轮引用未确认");
             if (!await record(entry, "submit", undefined, delegated)) throw new Error("CAD 消息尚未保存");
             accepted = true;
             if (!delegated && !currentTask?.state.pendingSave && !currentTask?.state.finalized) setPrompt("");
@@ -275,6 +277,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     }
 
     return {
+        toolDescriptions, toolLabels,
         artifactScope: { canvasId: ctx.scope.projectId, nodeId: ctx.node.id, pluginId: "cadcraft" as const, threadId: history.selected },
         agentSession, missingSession: session?.missing,
         async fromRecord() {

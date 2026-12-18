@@ -1,3 +1,5 @@
+import { displayReferences } from "@infinite-canvas/shared/agent-references";
+import { toolLabels } from "@workbench/lib/agent/tool-labels";
 import { ArtifactContext, ArtifactList } from "@workbench/components/agent/agent-files";
 import { AgentMarkdown } from "@workbench/components/agent/agent-markdown";
 import { useMemo, type ReactNode } from "react";
@@ -20,20 +22,6 @@ import { AgentAction, AgentProcess } from "@infinite-canvas/plugin-sdk/ui/agent-
 import { agentRows } from "@workbench/lib/agent/agent-rows";
 import { Tool, ToolContent, ToolHeader } from "@workbench/components/ai-elements/tool";
 
-const toolLabels: Record<string, string> = {
-    generate_image: "生成图片",
-    generate_video: "提交视频",
-    generate_audio: "生成音频",
-    list_models: "查询模型",
-    list_session_images: "查找会话图片",
-    view_session_image: "查看图片",
-    search_prompts: "搜索提示词",
-    web_search: "联网搜索",
-    codex_command: "执行命令",
-    codex_files: "修改工作文件",
-    add_asset: "写入资产",
-    update_plan: "任务规划",
-};
 
 const numberFormat = new Intl.NumberFormat("zh-CN");
 
@@ -127,7 +115,7 @@ function AgentItem({ item, logs, config, actions, referencePicker, onConfirmGene
                     ))}
                 </div>
             ) : null}
-            <MessageContent className="whitespace-pre-wrap break-words text-[15px] leading-7">{item.text}</MessageContent>
+            <MessageContent className="whitespace-pre-wrap break-words text-[15px] leading-7">{displayReferences(item.text)}</MessageContent>
         </Message>
     );
     if (item.role === "error") return <p role="status" className="text-sm leading-6 text-muted-foreground">{item.text}</p>;

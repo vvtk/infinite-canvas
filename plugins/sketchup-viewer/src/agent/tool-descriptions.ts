@@ -1,0 +1,18 @@
+export const toolDescriptions = {
+    sketchup_plan: "登记或修订自主任务计划。每一步声明具体操作和可检验的产出，已完成步骤必须逐字保留。",
+    sketchup_complete_analysis: "完成计划中 analysis 类型的推导或核对步骤，提交具体尺寸、依据或核对结果。实际读文件、建模和导入由对应工具确认。",
+    sketchup_pause: "缺少影响结果的关键尺寸或依据时暂停当前任务，说明用户需要补充的内容。",
+    sketchup_inspect_model: "直接检查查看器中已打开的模型，省略参数即可读取。返回 XYZ 世界坐标包围盒、尺寸（米）、部件和几何统计。当前模型可传 target 为 selection 检查选中构件，或传 target.name 按完整构件名检查。target.names 可传多个完整名称，逐个返回匹配构件的包围盒和尺寸，同名构件分开返回。其他来源用 source.type（previous、saved_node、attachment 或 artifact），附件也可传 attachmentId。",
+    sketchup_probe_geometry: "在当前打开的模型上沿 from 到 to 的有限线段测量实际网格，输入与输出均使用米制世界坐标，忽略视角和显示设置。每条线返回离 from 最近的命中构件、交点和距离，firstHit 为 null 表示该线段未碰到网格。用于核查缺口和验收修补，多点采样可提高覆盖范围。",
+    sketchup_inspect_materials: "读取当前查看器模型或指定 SKP／GLB 附件的材质 ID、名称、不透明度、透明模式及引用它的网格和节点。修改已有模型的玻璃前先调用此工具。",
+    sketchup_edit_materials: "使用查到的材质 ID 修改已有模型的标准 glTF 不透明度，输出新的 GLB 产物。共享材质会影响所有引用它的部件。完成后用 sketchup_import_model 导入产物。",
+    sketchup_search_materials: "按中文或英文关键词查找离线内置材质。用空格分隔关键词，例如‘深色 木纹’；省略关键词列出全部。返回贴图 ID 和默认铺贴尺寸。",
+    sketchup_generate_glb: "从结构化参数生成独立 GLB。尺寸和位置使用毫米，Y 轴向上，盒体、圆柱和球体以自身中心为原点，轮廓在局部 XY 平面沿 +Z 拉伸。可用 texture 为各部件应用已查到的内置贴图，用 opacity 设置玻璃透明度。引用参数化产物时同 ID 替换、不同 ID 添加。",
+    sketchup_convert_dxf_to_glb: "将 DXF 的受支持模型空间几何转换为 GLB，保留空间坐标和嵌套图块，输出跳过的记录和单位假设。",
+    sketchup_merge_models: "将已有 SKP／GLB 原模型和家具等追加模型合并为一个静态 GLB。base 保持坐标，additions 可按 XYZ 毫米平移（translationMm），并绕各自原点的 Y 轴旋转（rotationYDeg）。省略变换保留坐标。用新产物 ID 导入查看器。",
+    sketchup_import_model: "打开 SKP／GLB 附件，或使用 artifactId 与 stepId 把任务生成的 GLB 导入当前查看器。",
+    sketchup_read_dxf: "读取指定 DXF 的摘要、实体统计、图层、行范围或关键词。",
+    sketchup_get_view: "读取当前模型、相机、显示和选择状态。",
+    sketchup_set_view: "调整当前模型的视图、显示项或剖切设置。剖切默认临时生效，section=null 关闭剖切。",
+    sketchup_capture_view: "截取当前视角并添加到画布。",
+};

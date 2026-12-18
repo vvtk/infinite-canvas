@@ -1,3 +1,4 @@
+import { toolDescriptions } from "./tool-descriptions";
 import { z } from "zod";
 import { decodeDxfText, type GenerateTextResult, type RunTextAgentInput, type TextAgentToolResult } from "@infinite-canvas/plugin-sdk";
 import { errorText, mime, type CadFile } from "../editor/protocol";
@@ -378,7 +379,7 @@ export async function runCadTask(
             ...input, system, signal,
             tools: {
                 cad_get_view: {
-                    description: "读取当前 CAD 编辑器的视图中心、可见高度、绘图区尺寸、图纸范围和当前空间；坐标及高度使用图纸单位。",
+                    description: toolDescriptions.cad_get_view,
                     inputSchema: z.object({}).strict(),
                     execute(_, caller) {
                         return runViewTool(caller, "正在读取 CAD 视图", async active => {
@@ -388,7 +389,7 @@ export async function runCadTask(
                     },
                 },
                 cad_set_view: {
-                    description: "调整 CAD 视图并回读实际取景。fit 适合全图；pan 按 delta 移动视图中心；center 指定中心及可选 height；zoom 按 factor 缩放（大于 1 放大）；window 按 min/max 矩形取景。坐标与 height 使用图纸单位，不修改几何。",
+                    description: toolDescriptions.cad_set_view,
                     inputSchema: cadViewInput,
                     execute(value, caller) {
                         return runViewTool(caller, "正在调整 CAD 视图", async active => {
@@ -399,7 +400,7 @@ export async function runCadTask(
                     },
                 },
                 cad_capture_view: {
-                    description: "截取当前 CAD 绘图区，保存为主画布上的独立 PNG 图片节点并连线；可重复截图。可选 name 指定图片名称，只有写入成功才返回完成回执。",
+                    description: toolDescriptions.cad_capture_view,
                     inputSchema: captureViewInput,
                     execute(value, caller) {
                         return runViewTool(caller, "正在截图到画布", async active => {
@@ -410,7 +411,7 @@ export async function runCadTask(
                     },
                 },
                 cad_inspect: {
-                    description: "读取当前已验收草稿、版本 revision、已登记的计划进度和本任务的三维边线、二维投影、PNG 产物摘要。",
+                    description: toolDescriptions.cad_inspect,
                     inputSchema: z.object({}).strict(),
                     async execute(_, caller) {
                         AbortSignal.any([signal, caller]).throwIfAborted();
@@ -426,7 +427,7 @@ export async function runCadTask(
                     },
                 },
                 cad_read_dxf: {
-                    description: "读取带行号的 DXF 原文。用 attachmentId 读取本轮或历史附件，用 assetId 读取已下载素材。两者都省略时读取当前草稿，分步任务须提供当前 revision。用 start 和 end 读取范围（从 1 开始，包含结束行），或单独用 match 搜索原文。text 保留原始空格，ending 返回原始换行。",
+                    description: toolDescriptions.cad_read_dxf,
                     inputSchema: read,
                     async execute(value, caller) {
                         const active = AbortSignal.any([signal, caller]);
@@ -473,7 +474,7 @@ export async function runCadTask(
                     },
                 },
                 cad_inspect_model: {
-                    description: "按附件 ID 查询本轮或历史 GLB 的米制世界坐标范围、尺寸与几何统计。",
+                    description: toolDescriptions.cad_inspect_model,
                     inputSchema: inspectModel,
                     execute(value, caller) {
                         return runModelTool(caller, active => {
@@ -486,7 +487,7 @@ export async function runCadTask(
                     },
                 },
                 cad_list_model_parts: {
-                    description: "列出 GLB 可选部件的完整名称。用 match 按关键词筛选，返回的名称可直接用于 parts。",
+                    description: toolDescriptions.cad_list_model_parts,
                     inputSchema: listModelParts,
                     execute(value, caller) {
                         return runModelTool(caller, active => {
@@ -499,7 +500,7 @@ export async function runCadTask(
                     },
                 },
                 cad_find_model_surfaces: {
-                    description: "查询排除已识别家具后、达到 minimumSurfaceAreaM2 的向上水平面标高和累计面积。这些是楼板候选依据。",
+                    description: toolDescriptions.cad_find_model_surfaces,
                     inputSchema: findModelSurfaces,
                     execute(value, caller) {
                         return runModelTool(caller, active => {
@@ -512,7 +513,7 @@ export async function runCadTask(
                     },
                 },
                 cad_extract_model_edges: {
-                    description: "从 GLB 提取米制世界坐标三维边线，parts 可选择命名节点及其子部件。返回可反复裁剪或投影的 edgeSetId、实际范围和线段数。",
+                    description: toolDescriptions.cad_extract_model_edges,
                     inputSchema: extractEdges,
                     execute(value, caller) {
                         return runModelTool(caller, active => {
@@ -527,7 +528,7 @@ export async function runCadTask(
                     },
                 },
                 cad_clip_model_edges: {
-                    description: "按米制世界坐标范围 boundsM（[X,Y,Z]）裁剪已提取的边线，返回新的 edgeSetId。跨界边线截到边界。",
+                    description: toolDescriptions.cad_clip_model_edges,
                     inputSchema: clipEdges,
                     execute(value, caller) {
                         return runModelTool(caller, async active => {
@@ -541,7 +542,7 @@ export async function runCadTask(
                     },
                 },
                 cad_project_model_edges: {
-                    description: "按标准视图或指定斜视角投影已有三维边线，返回 projectionId、去重后的毫米范围和线段数。包含遮挡线，用 projectionId 提交 project_glb。",
+                    description: toolDescriptions.cad_project_model_edges,
                     inputSchema: projectEdges,
                     execute(value, caller) {
                         return runModelTool(caller, async active => {
@@ -573,7 +574,7 @@ export async function runCadTask(
                     },
                 },
                 cad_material_list_filters: {
-                    description: "列出素材库全部系列和分类的名称及 slug。填搜索工具的 series 或 category 之前先调用本工具，使用目录 slug。额外的 series=unassigned 查询仅来自 ZIP 的未归档素材。",
+                    description: toolDescriptions.cad_material_list_filters,
                     inputSchema: z.object({}).strict(),
                     async execute(_value, caller) {
                         const active = AbortSignal.any([signal, caller]);
@@ -588,13 +589,7 @@ export async function runCadTask(
                     },
                 },
                 cad_material_search: {
-                    description: [
-                        "搜索 DXF 素材。query 是自然语言搜索词，省略则浏览。带 query 时默认 status=ready、mode=semantic（混合检索），也可切换 keyword。",
-                        "series 和 category 各接收一个目录 slug，可单用、合用或省略。填写前先用 cad_material_list_filters 读取完整选项。目录不可用时省略筛选。",
-                        "limit 是页大小，offset 是偏移。混合检索翻页可传上一页的 indexVersion，也可用 minScore 筛相关度。",
-                        '沙发示例：先用 {"query":"沙发"}。若混入餐椅，查目录后用 {"query":"sofa","series":"seating","category":"residential-furniture"}。核对结果尺寸和视图，再用 cad_material_get_dxf 校验。',
-                        "零结果时检查 slug、放宽筛选或换同义词。返回实际检索模式、目录摘要和素材元数据。",
-                    ].join("\n"),
+                    description: toolDescriptions.cad_material_search,
                     inputSchema: materialSearch,
                     async execute(value, caller) {
                         const active = AbortSignal.any([signal, caller]);
@@ -609,7 +604,7 @@ export async function runCadTask(
                     },
                 },
                 cad_material_get_dxf: {
-                    description: "下载并校验选定素材，将原图保存在当前任务。返回尺寸、单位和图块摘要；用 cad_read_dxf 指定 assetId 读取原文，可放置图块可用 placements 按原尺寸或目标外尺寸插入，也可参考原文重新绘制。",
+                    description: toolDescriptions.cad_material_get_dxf,
                     inputSchema: materialDxf,
                     async execute(value, caller) {
                         const active = AbortSignal.any([signal, caller]);
@@ -629,7 +624,7 @@ export async function runCadTask(
                     },
                 },
                 cad_read_geometry: {
-                    description: "按当前草稿 revision 和模型空间实体句柄（handles），或指定图层（layer）与可选类型（type）读取实际 DXF 几何和单位换算。",
+                    description: toolDescriptions.cad_read_geometry,
                     inputSchema: z.object({ revision: revisionNumber, handles: z.array(label).nonempty().optional(), layer: label.optional(), type: label.optional() }).strict(),
                     async execute(value, caller) {
                         const active = AbortSignal.any([signal, caller]);
@@ -653,7 +648,7 @@ export async function runCadTask(
                     },
                 },
                 cad_plan: {
-                    description: "登记绘图计划、最终交付方式和每步至少一项可计算校核。补充依据后可在续做开始时修订待执行步骤，保留已通过的步骤和原交付方式。",
+                    description: toolDescriptions.cad_plan,
                     inputSchema: planInput,
                     async execute(value, caller) {
                         const active = AbortSignal.any([signal, caller]);
@@ -689,7 +684,7 @@ export async function runCadTask(
                     },
                 },
                 cad_pause: {
-                    description: "当前计划缺少关键尺寸或定位依据时暂停，说明具体需要补充什么。",
+                    description: toolDescriptions.cad_pause,
                     inputSchema: z.object({ reason: label }).strict(),
                     async execute(value, caller) {
                         AbortSignal.any([signal, caller]).throwIfAborted();
@@ -700,7 +695,7 @@ export async function runCadTask(
                     },
                 },
                 cad_finish_plan: {
-                    description: "所有步骤通过后复验最终草稿并请求交付。",
+                    description: toolDescriptions.cad_finish_plan,
                     inputSchema: z.object({ revision: revisionNumber }).strict(),
                     async execute(value, caller) {
                         const active = AbortSignal.any([signal, caller]);
@@ -727,7 +722,7 @@ export async function runCadTask(
                     },
                 },
                 cad_render_png: {
-                    description: "从当前 DXF 渲染一张 PNG，返回本地 artifactId。省略 layer 渲染整图，指定 layer 可限制到一个图层，includeLayers 可补充同图渲染的图层。分步任务须提供当前 revision。用 cad_download_artifacts 交付。",
+                    description: toolDescriptions.cad_render_png,
                     inputSchema: pngInput,
                     async execute(value, caller) {
                         const active = AbortSignal.any([signal, caller]);
@@ -767,7 +762,7 @@ export async function runCadTask(
                     },
                 },
                 cad_download_artifacts: {
-                    description: "按 artifactIds 的顺序交付本任务已渲染的 PNG。单张直接下载，多张打包为一个 ZIP。",
+                    description: toolDescriptions.cad_download_artifacts,
                     inputSchema: downloadInput,
                     async execute(value, caller) {
                         const active = AbortSignal.any([signal, caller]);
@@ -818,7 +813,7 @@ export async function runCadTask(
                     },
                 },
                 cad_submit_dxf: {
-                    description: "提交新建配方、GLB 正投影和水平剖切、分步追加配方或当前版本的行补丁。section_glb 的 cuts 按 elevationM（世界 Y 米制）截取网格交线，并写入各自的 layer。带家具时传 furniture.floorElevationsM 的全部已确认楼板标高，以及每个 cut 的 floorElevationM；可选 furniture.parts 按完整名称选定家具。默认按家具名称识别，顶视线条叠加在该层的家具图层。project_glb 可以传 attachmentId 和 view 直接投影（可选 parts 和米制裁剪 boundsM），或仅传当前任务的 projectionId 作为几何来源。结果保留遮挡线。斜视用 view 对象的 azimuthDeg（从 +Z 向 +X）和 elevationDeg（俯视为正）。mode=new 创建毫米图，mode=append 使用草稿单位追加到右侧。layer 为独立图层名，parts 为 GLB 完整部件名。new 和 append 可用 placements 放置已下载的素材，并用 targetWidth、targetDepth 指定旋转前外尺寸。参照素材重绘时提交 recipe 和 templateAssetIds。分步须传 stepId 和 baseRevision，交付方式以计划为准。",
+                    description: toolDescriptions.cad_submit_dxf,
                     inputSchema: proposal,
                     async execute(value, caller) {
                         const active = AbortSignal.any([signal, caller]);

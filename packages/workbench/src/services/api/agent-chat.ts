@@ -1,3 +1,4 @@
+import { prepareReferences, referenceScope } from "@workbench/services/agent/references";
 import { artifactTools, deliveryInstruction } from "@workbench/services/agent/artifacts";
 import { bindingFor, sessionModel } from "@workbench/stores/use-agent-engine";
 import { engines, runAgent } from "@workbench/services/agent/runtime";
@@ -67,6 +68,9 @@ export async function sendAgentMessage(projectId: string, prompt: string, option
         if (!useCanvasStore.getState().openProject(projectId)) return;
         if (selected && !current.threads.some((thread) => thread.id === selected && thread.projectId === projectId)) return;
         if (submission) {
+            const source = current.threads.find(t => t.id === selected);
+            const binding = submission.codexBinding ?? bindingFor(source);
+            if (!await prepareReferences(run, submission.item.text ?? "", referenceScope(binding, projectId))) return;
             const state = await confirmChatSubmission(submission, controller.signal);
             controller.signal.throwIfAborted();
             submission.started = true;
@@ -142,7 +146,7 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
         let tools = { ...await canvasTools(), ...project?.tools, ...delivery?.tools };
         const systemPrompt = () => `${instructions}\n${delivery ? deliveryInstruction : ""}\n${delegationInstructions(tools)}\n当前画布 ID：${projectId}\n${generationSystemPrompt(config, model, "text")}\n${project?.prompt ?? ""}`;
         const result = await runAgent({
-            binding, id: threadId, approvalId: run.key, member: `canvas:${projectId}`,
+            binding, id: threadId, approvalId: run.key, referenceRun: run, member: `canvas:${projectId}`,
             save: async binding => { history.updateThread(threadId, { binding }); await history.flush(projectId); },
         }, {
             capability: "text",

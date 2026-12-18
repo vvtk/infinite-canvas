@@ -1,6 +1,10 @@
-import { Fragment, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { referenceText, referencesIn } from "@infinite-canvas/shared/agent-references";
+import { usePluginStore } from "@workbench/stores/use-plugin-store";
+import { ownerOf, useCreativeProjects } from "@workbench/stores/use-creative-project-store";
+import type { ReferenceScope } from "@workbench/services/agent/references";
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, Check, ChevronRight, type LucideIcon } from "lucide-react";
+import { ArrowLeft, Check, ChevronRight, Wrench, Image, Globe, Layers, type LucideIcon } from "lucide-react";
 import type { CanvasTheme } from "@infinite-canvas/plugin-sdk";
 
 export type SlashItem = {
@@ -15,7 +19,7 @@ export type SlashItem = {
     run?: () => void;
     insert?: string;
 };
-export type SlashOptions = { items: () => SlashItem[]; theme?: CanvasTheme };
+export type SlashOptions = { scope?: ReferenceScope; items: () => SlashItem[]; theme?: CanvasTheme };
 type Editor = HTMLTextAreaElement | HTMLDivElement;
 
 function caret(editor: Editor) {
@@ -29,6 +33,21 @@ function caret(editor: Editor) {
     return { node, text: node.textContent ?? "", offset: selection.anchorOffset };
 }
 
+export function referenceNodes(text: string) {
+    const nodes: Node[] = [];
+    let from = 0;
+    for (const ref of referencesIn(text)) {
+        const chip = document.createElement("span");
+        chip.contentEditable = "false";
+        chip.dataset.mention = ref.raw;
+        chip.className = "rounded-md bg-accent px-1 text-accent-foreground";
+        chip.textContent = `[${ref.label}]`;
+        nodes.push(document.createTextNode(text.slice(from, ref.index)), chip);
+        from = ref.index + ref.raw.length;
+    }
+    return [...nodes, document.createTextNode(text.slice(from))];
+}
+
 // Replace only this text run. Never rebuild the editor (it may contain @ chips).
 function replace(editor: Editor, from: number, to: number, text: string) {
     if (editor instanceof HTMLTextAreaElement) {
@@ -36,8 +55,16 @@ function replace(editor: Editor, from: number, to: number, text: string) {
     } else {
         const selection = window.getSelection()!;
         const node = selection.anchorNode as Text;
-        node.replaceData(from, to - from, text);
-        selection.collapse(node, from + text.length);
+        if (text) {
+            const nodes = referenceNodes(text);
+            const tail = node.splitText(to);
+            node.deleteData(from, to - from);
+            tail.before(...nodes);
+            selection.collapse(nodes.at(-1)!, 1);
+        } else {
+            node.deleteData(from, to - from);
+            selection.collapse(node, from);
+        }
         if (!editor.textContent && !editor.querySelector('[contenteditable="false"],br')) editor.replaceChildren();
     }
     editor.dispatchEvent(new Event("input", { bubbles: true }));
@@ -72,7 +99,32 @@ export function useSlashMenu(options?: SlashOptions) {
     const [index, setIndex] = useState(0);
     const list = useRef<HTMLDivElement>(null);
     const editor = options && trigger?.editor;
-    const items = editor && options ? options.items() : [];
+    const { canvasId, projectId: draft, model, groupId, node } = options?.scope ?? {};
+    const descriptions = node?.descriptions, labels = node?.labels;
+    const projectId = useCreativeProjects(state => editor && canvasId ? ownerOf(`canvas:${canvasId}`, state)?.id : draft);
+    const [tools, setTools] = useState<SlashItem[]>([]);
+    useEffect(() => {
+        if (!editor) return;
+        let controller: AbortController;
+        const refresh = async () => {
+            controller?.abort();
+            controller = new AbortController();
+            const { signal } = controller;
+            try {
+                const { availableTools } = await import("@workbench/services/agent/references");
+                const list = await availableTools({ canvasId, projectId, groupId, model,
+                    node: descriptions && labels && canvasId ? { canvasId, descriptions, labels } : undefined }, signal);
+                if (!signal.aborted) setTools(list.map(row => ({ ...row, group: "工具",
+                    icon: row.id === "generate_image" ? Image : row.id === "web_search" ? Globe : row.id.startsWith("canvas_") ? Layers : Wrench,
+                    insert: referenceText({ ...row, kind: "tool" }),
+                })));
+            } catch { if (!signal.aborted) setTools([]); }
+        };
+        void refresh();
+        const unsubscribe = canvasId && !descriptions ? usePluginStore.subscribe(refresh) : undefined;
+        return () => { controller.abort(); unsubscribe?.(); setTools([]); };
+    }, [editor, canvasId, projectId, groupId, model, descriptions, labels]);
+    const items = editor && options ? [...options.items(), ...tools] : [];
     const branch = items.find(row => row.id === parent);
     const rows = branch?.children ?? search(items, trigger?.query ?? "");
     const active = Math.min(index, rows.length - 1);
@@ -122,7 +174,24 @@ export function useSlashMenu(options?: SlashOptions) {
     }, [active, parent, trigger]);
 
     const onKeyDownCapture = (e: KeyboardEvent<Editor>) => {
-        if (!editor || e.nativeEvent.isComposing || e.keyCode === 229 || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return;
+        if (e.nativeEvent.isComposing || e.keyCode === 229 || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return;
+        if (e.key === "Backspace" || e.key === "Delete") {
+            const point = caret(e.currentTarget);
+            if (!point) return;
+            const { text, offset, node } = point;
+            const previous = e.key === "Backspace";
+            const ref = referencesIn(text).find(r => previous ? r.index + r.raw.length === offset || r.index + r.raw.length === offset - 1 && text[offset - 1] === " " : r.index === offset);
+            const chip = previous && offset === 1 && text === " " ? node?.previousSibling : null;
+            if (ref) replace(e.currentTarget, ref.index, previous ? offset : ref.index + ref.raw.length, "");
+            else if (chip instanceof HTMLElement && chip.dataset.mention && !chip.dataset.referenceId) {
+                chip.remove();
+                replace(e.currentTarget, 0, 1, "");
+            } else return;
+            e.preventDefault();
+            e.stopPropagation();
+            return;
+        }
+        if (!editor) return;
         if (e.key === "ArrowDown" || e.key === "ArrowUp") {
             if (rows.length) setIndex((active + (e.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length);
         } else if (e.key === "Escape") branch ? back() : reset();

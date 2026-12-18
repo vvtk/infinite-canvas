@@ -1,3 +1,4 @@
+import { prepareReferences } from "@workbench/services/agent/references";
 import { AgentApprovals } from "@workbench/components/agent/agent-approvals";
 import { useAgentEngine } from "@workbench/stores/use-agent-engine";
 import { useConfigStore } from "@workbench/stores/use-config-store";
@@ -90,7 +91,12 @@ export function InlineNodeEditor({ node, record, visible, host, theme, activate,
                 hold: () => retainCanvas(projectId),
                 show,
                 status: id => statuses[runKey(target(id))],
-                start: (id, controller, delegated) => startAgentRun({ ...target(id), delegated }, node.title, controller),
+                start: (id, controller, delegated) => {
+                    const run = startAgentRun({ ...target(id), delegated }, node.title, controller);
+                    return { ...run, prepare: (text, model, groupId, descriptions) => prepareReferences(run, text, {
+                        canvasId: projectId, model, groupId, node: { canvasId: projectId, descriptions, labels: {} },
+                    }) };
+                },
             },
             uploadReferences: async (files) => uploadCanvasReferences(node.id, files, hostContext(resolveCanvasScope(ctx.scope, ctx.scope), ctx.scope.signal), true),
             PromptInput: CanvasAgentPromptInput, PromptLibrary: CanvasPromptLibrary, target: visible ? null : record.target, active: record.active, visible, container, activate, minimize }} />

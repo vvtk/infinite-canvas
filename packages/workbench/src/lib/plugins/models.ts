@@ -186,7 +186,7 @@ export const workspaceModelMethods: ModelsCapability = {
         const saved = session && await session.bindings.getItem<AgentSessionBinding>(session.key);
         const binding = saved ? bindingFor({ binding: agentBindingSchema.parse(saved) }) : bindingFor(threadId ? {} : undefined);
         if (binding.engineId === "system") return { model: saved ? binding.textModel : undefined };
-        const codex = { models: nativeModelsFor(useAgentEngine.getState(), binding), effort: (binding.effort ?? "auto") as CodexSelection["effort"] };
+        const codex = { groupId: binding.groupId, models: nativeModelsFor(useAgentEngine.getState(), binding), effort: (binding.effort ?? "auto") as CodexSelection["effort"] };
         const result = { model: binding.model, nativeLabel: nativeModelLabel(binding), codex };
         const running = threadId && agentRun(runKey({ projectId: context.scope.projectId, nodeId, threadId }));
         if (!binding.nativeThreadId || !session || running) return result;
@@ -302,7 +302,7 @@ export const workspaceModelMethods: ModelsCapability = {
             let started = false;
             const result = await runAgent({
                 binding, save, member: canvas ? `canvas:${canvas}` : undefined,
-                approvalId: parentRun?.key ?? nodeRun?.key, id: session?.sessionId ?? `plugin:${pluginId}:${crypto.randomUUID()}`,
+                approvalId: parentRun?.key ?? nodeRun?.key, referenceRun: project ? nodeRun : undefined, id: session?.sessionId ?? `plugin:${pluginId}:${crypto.randomUUID()}`,
                 source: pluginId === "cadcraft" ? "CAD Agent" : pluginId === "sketchup-viewer" ? "SketchUp Agent" : pluginId,
             }, {
                 capability: "text", config: call, messages, tools: { ...tools, ...project?.tools, ...delivery?.tools }, signal,
