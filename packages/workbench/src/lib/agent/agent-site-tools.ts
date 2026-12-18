@@ -5,7 +5,11 @@ import { loadProjects, ownerOf } from "@workbench/stores/use-creative-project-st
 import { assetsFor, linkExisting } from "@workbench/services/projects/assets";
 import type { CreativeProject } from "@infinite-canvas/shared/creative-project";
 import { fetchPrompts } from "@workbench/services/api/prompts";
-import { saveMediaAsset } from "@workbench/services/asset-upload";
+import type { CanvasDelivery } from "@workbench/services/agent/artifacts";
+import type { ArtifactScope } from "@infinite-canvas/shared/agent-artifact";
+import type { CanvasAgentOp } from "@infinite-canvas/shared/canvas/tools/types";
+import { sketchupImageSource } from "./sketchup-source";
+import { saveMediaAsset, verifySavedImage } from "@workbench/services/asset-upload";
 import { nanoid } from "nanoid";
 import { useAgentStore } from "@workbench/stores/use-agent-store";
 import { fitNodeSize } from "@workbench/lib/canvas/canvas-node-size";
@@ -38,7 +42,7 @@ export function isSiteTool(name: string): name is SiteToolName {
 }
 
 type SiteToolInput = Record<string, unknown>;
-type SiteToolContext = { retained?: import("@workbench/stores/use-agent-store").AgentCanvasContext; sessionId?: string; canvasSnapshot?: CanvasAgentSnapshot | null; signal?: AbortSignal };
+type SiteToolContext = { delivery?: CanvasDelivery; retained?: import("@workbench/stores/use-agent-store").AgentCanvasContext; sessionId?: string; canvasSnapshot?: CanvasAgentSnapshot | null; signal?: AbortSignal };
 type GenerationStatusItem = { id: string; source: "canvas" | "image" | "video" | "audio"; status: GenerationStatus; kind?: string; taskIds?: string[]; title?: string; updatedAt?: string; successCount?: number; failCount?: number; error?: string };
 
 export type ArtifactReader = (id: string) => Promise<File>;
@@ -100,16 +104,25 @@ export async function runSiteTool(name: SiteToolName, input: SiteToolInput, cont
             return [...new Map(images.map((image) => [image.storageKey, image])).values()].slice(-50);
         }
         case "canvas_insert_media": {
-            if (Boolean(input.assetId) === Boolean(input.storageKey)) throw new Error("INVALID_ARGUMENTS");
+            if (Boolean(input.assetId) === Boolean(input.storageKey) || (input.artifactId && !input.assetId)) throw new Error("INVALID_ARGUMENTS");
             const original = context.retained ?? useAgentStore.getState().canvasContext;
             const projectId = context.canvasSnapshot?.projectId;
             if (!projectId || original?.snapshot.projectId !== projectId) throw new Error("CANVAS_CHANGED");
             const signal = context.signal ? AbortSignal.any([original.signal, context.signal]) : original.signal;
             signal.throwIfAborted();
             let media: ReturnType<typeof assetNode>;
+            let source: ArtifactScope | undefined;
             if (input.assetId) {
                 const asset = assetsFor(project).find((item) => item.id === input.assetId);
                 if (!asset) throw new Error("ASSET_NOT_FOUND");
+                const item = context.delivery?.assetSource(asset.id, input.artifactId as string | undefined);
+                if (item) {
+                    if (asset.kind !== "image") throw Error("ARTIFACT_IMAGE_MISMATCH");
+                    try { await verifySavedImage(asset.data.storageKey, item.digest); }
+                    catch { throw Error("ARTIFACT_IMAGE_MISMATCH"); }
+                    signal.throwIfAborted();
+                    source = item.scope;
+                }
                 media = assetNode(asset);
             } else {
                 const { useAgentChatStore, agentHistoryReady } = await import("@workbench/stores/use-agent-chat-store");
@@ -122,12 +135,17 @@ export async function runSiteTool(name: SiteToolName, input: SiteToolInput, cont
             const current = context.retained ?? useAgentStore.getState().canvasContext;
             if (current?.applyOps !== original.applyOps || current.snapshot.projectId !== projectId) throw new Error("CANVAS_CHANGED");
             const id = nanoid();
-            const next = await current.applyOps([{ type: "add_node", id, ...media, title: input.title as string | undefined ?? media.title, position: { x: input.x as number | undefined ?? nextCanvasX(current.snapshot), y: input.y as number | undefined ?? 0 } }]);
+            const sourceNodeId = sketchupImageSource(source, projectId, current.snapshot.nodes);
+            const ops: CanvasAgentOp[] = [{ type: "add_node", id, ...media, title: input.title as string | undefined ?? media.title, position: { x: input.x as number | undefined ?? nextCanvasX(current.snapshot), y: input.y as number | undefined ?? 0 } }];
+            // referenceNodeIds 会覆盖指定坐标，改为同一事务内单独连线。
+            if (sourceNodeId) ops.push({ type: "connect_nodes", fromNodeId: sourceNodeId, toNodeId: id });
+            const next = await current.applyOps(ops);
             signal.throwIfAborted();
             const active = context.retained ?? useAgentStore.getState().canvasContext;
             if (active?.applyOps !== current.applyOps || active.snapshot.projectId !== projectId) throw new Error("CANVAS_CHANGED");
             if (!context.retained) useAgentStore.getState().setCanvasContext({ ...current, snapshot: next });
-            return { nodeId: id, nodeType: media.nodeType, ...("width" in media ? { width: media.width, height: media.height } : {}) };
+            if (sourceNodeId && !next.connections.some(edge => edge.fromNodeId === sourceNodeId && edge.toNodeId === id)) throw Error("SKETCHUP_SOURCE_INVALID");
+            return { nodeId: id, ...(sourceNodeId && { sourceNodeId }), nodeType: media.nodeType, ...("width" in media ? { width: media.width, height: media.height } : {}) };
         }
         case "canvas_view_image": {
             if (Boolean(input.nodeId) === Boolean(input.storageKey)) throw new Error("INVALID_ARGUMENTS");
@@ -154,8 +172,11 @@ export async function runSiteTool(name: SiteToolName, input: SiteToolInput, cont
             return searchPrompts(input);
         case "assets_list":
             return listAssets(input, project);
-        case "assets_add":
-            return addAsset(input, context.signal, project);
+        case "assets_add": {
+            const result = await addAsset(input, context.signal, project);
+            if (result.kind === "image") context.delivery?.recordAsset(result.id, input.artifactId as string | undefined);
+            return result;
+        }
         default:
             throw new Error(`未知工具：${name}`);
     }

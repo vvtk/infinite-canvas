@@ -75,7 +75,7 @@ test("CAD 和 SketchUp 委派图片按会话读取，工具刷新保留授权，
     const snapshot = { projectId: "canvas", title: "测试", nodes: [], connections: [], selectedNodeIds: [], viewport: { x: 0, y: 0, k: 1 } };
     useAgentStore.getState().setCanvasContext({ signal, snapshot, applyOps: async () => snapshot });
     const parent = artifactTools({ canvasId: "canvas", threadId: "main" }, "turn", signal, [], () => {});
-    const refresh = () => createCanvasTools("canvas", signal, new Set(), parent.get);
+    const refresh = () => createCanvasTools("canvas", signal, new Set(), parent);
     const png = new File([Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64")], "底图.png", { type: "image/png" });
     const options = { toolCallId: "save", messages: [] };
     const input = { kind: "image", title: "底图" };
@@ -115,6 +115,45 @@ test("CAD 和 SketchUp 委派图片按会话读取，工具刷新保留授权，
         assert.equal((await run(args)).ok, false);
     }
     assert.equal(useAssetStore.getState().assets.length, 1);
+    await t.test("SketchUp 图片跨工具刷新自动连线，去重后按交付 ID 区分来源", async () => {
+        const { prepareCanvasAgentOps } = await import("../src/lib/canvas/canvas-agent-ops");
+        const round = artifactTools({ canvasId: "canvas", threadId: "main" }, "next", signal, [], () => {});
+        const tools = () => createCanvasTools("canvas", signal, new Set(), round);
+        const model = (id: string, y: number) => ({ id, type: "sketchup-viewer:model" as const, title: id, position: { x: 0, y }, width: 400, height: 282 });
+        let graph: import("../src/lib/canvas/canvas-agent-ops").CanvasAgentSnapshot = { ...snapshot, nodes: [model("su1", 0), model("su2", 400)] };
+        let writes = 0;
+        useAgentStore.getState().setCanvasContext({ signal, snapshot: graph, applyOps: async (ops = []) => {
+            writes++;
+            graph = prepareCanvasAgentOps(graph, ops).snapshot;
+            return graph;
+        } });
+        const save = (nodeId: string, file = png, canvasId = "canvas") => saveArtifact({ canvasId, nodeId, pluginId: "sketchup-viewer", threadId: "delegate:main" }, "m", file, "result");
+        const first = await save("su1"), second = await save("su2");
+        round.accept([first, second]);
+        const add = async (artifactId: string) => {
+            const reply = await (await tools()).assets_add.execute!({ ...input, artifactId }, options) as { ok: boolean; result: { id: string } };
+            assert.equal(reply.ok, true);
+            return reply.result.id;
+        };
+        const assetId = await add(first.id);
+        const insert = async (artifactId?: string) => (await tools()).canvas_insert_media.execute!({ assetId, artifactId, x: 1234, y: 450 }, options) as Promise<{
+            ok: boolean; result: { nodeId: string; sourceNodeId: string }; error: { code: string };
+        }>;
+        const auto = await insert();
+        assert.equal(auto.result.sourceNodeId, "su1");
+        assert.deepEqual(graph.nodes.at(-1)?.position, { x: 1234, y: 450 });
+        assert.equal(await add(second.id), assetId);
+        assert.equal((await insert()).error.code, "ARTIFACT_SOURCE_AMBIGUOUS");
+        const chosen = await insert(second.id);
+        assert.equal(chosen.result.sourceNodeId, "su2");
+        assert.deepEqual(graph.connections.map(e => [e.fromNodeId, e.toNodeId]), [["su1", auto.result.nodeId], ["su2", chosen.result.nodeId]]);
+        const other = await save("su1", new File([png, "other"], "other.png", { type: png.type }));
+        const deleted = await save("gone"), foreign = await save("su2", new File([png], "else.png", { type: png.type }), "other");
+        round.accept([other, deleted, foreign]);
+        for (const id of ["unauthorized", other.id]) assert.equal((await insert(id)).error.code, "ARTIFACT_IMAGE_MISMATCH");
+        for (const id of [deleted.id, foreign.id]) assert.equal((await insert(id)).error.code, "SKETCHUP_SOURCE_INVALID");
+        assert.equal(writes, 2);
+    });
     const encoded = { ...input, imageUrl: "data:image/png;base64,AAAA" };
     for (const [name, tool] of [["assets_add", (await refresh()).assets_add], ["add_asset", outside]] as const) {
         assert.match((await tool.execute!(encoded, options) as { error: string }).error, /artifact_register/);

@@ -49,10 +49,31 @@ export async function exportSkp(file: File, signal: AbortSignal) {
     return pluginRegistry.track(entry, () => convert(file, AbortSignal.any([signal, entry.signal])));
 }
 
-const receipt = ({ id, name, bytes, mime, purpose }: AgentArtifact) => ({ id, name, bytes, mime, purpose });
+const receipt = ({ id, name, bytes, mime, purpose, scope }: AgentArtifact) => ({
+    id, name, bytes, mime, purpose, ...(scope.pluginId === "sketchup-viewer" && { sourceNodeId: scope.nodeId }),
+});
 export function artifactTools(scope: ArtifactScope, messageId: string, signal: AbortSignal, history: AgentArtifact[], publish: (files: AgentArtifact[]) => void, stopped = () => false) {
     const known = new Map(history.map(f => [f.id, f]));
     const current: AgentArtifact[] = [];
+    // 同一素材可来自多个模型，关联只属于本轮对话，不写到共享素材上。
+    const sources = new Map<string, Map<string | undefined, AgentArtifact | undefined>>();
+    function recordAsset(assetId: string, artifactId?: string) {
+        const item = artifactId ? known.get(artifactId) : undefined;
+        const entries = sources.get(assetId) ?? new Map();
+        entries.set(item?.scope.pluginId === "sketchup-viewer" ? item.scope.nodeId : undefined, item);
+        sources.set(assetId, entries);
+    }
+    function assetSource(assetId: string, artifactId?: string): AgentArtifact | undefined {
+        check();
+        if (artifactId !== undefined) {
+            const item = known.get(artifactId);
+            if (!item?.mime.startsWith("image/")) throw Error("ARTIFACT_IMAGE_MISMATCH");
+            return item;
+        }
+        const entries = sources.get(assetId);
+        if (entries && entries.size > 1) throw Error("ARTIFACT_SOURCE_AMBIGUOUS");
+        return entries?.values().next().value;
+    }
     function check() {
         signal.throwIfAborted();
         if (stopped()) throw Error("任务已结束");
@@ -60,7 +81,7 @@ export function artifactTools(scope: ArtifactScope, messageId: string, signal: A
     function accept(files: AgentArtifact[]) {
         check();
         for (const item of files) {
-            if (current.some(f => f.id === item.id || f.name === item.name && f.digest === item.digest)) continue;
+            if (current.some(f => f.id === item.id || f.scope.nodeId === item.scope.nodeId && f.name === item.name && f.digest === item.digest)) continue;
             known.set(item.id, item);
             current.push(item);
         }
@@ -72,9 +93,10 @@ export function artifactTools(scope: ArtifactScope, messageId: string, signal: A
             const { file, location } = await get();
             check();
             const digest = await blobSha256(file);
-            const item = current.find(f => f.name === file.name && f.digest === digest) ?? await saveArtifact(scope, messageId, file, purpose, location);
+            const existing = () => current.find(f => f.scope.nodeId === scope.nodeId && f.name === file.name && f.digest === digest);
+            const item = existing() ?? await saveArtifact(scope, messageId, file, purpose, location);
             accept([item]);
-            return { ok: true, status: "delivered", ...receipt(current.find(f => f.name === file.name && f.digest === digest)!) };
+            return { ok: true, status: "delivered", ...receipt(existing()!) };
         } catch (error) {
             signal.throwIfAborted();
             return { ok: false, error: error instanceof LocalAgentError ? error.message : "未能交付，请核对文件、格式和存储状态，保留已有成果。" };
@@ -100,5 +122,7 @@ export function artifactTools(scope: ArtifactScope, messageId: string, signal: A
     };
     if (storage.kind === "server") tools.artifact_register = tool({ description: "登记本次任务生成的项目文件，传项目相对路径。", inputSchema: zodSchema(z.object({ path: z.string().min(1), purpose: z.enum(["result", "source", "preview"]) })),
         execute: ({path, purpose}) => deliver(() => localFile(scope, path, signal), purpose) });
-    return { tools, accept, get };
+    return { tools, accept, get, recordAsset, assetSource };
 }
+
+export type CanvasDelivery = Pick<ReturnType<typeof artifactTools>, "get" | "recordAsset" | "assetSource">;

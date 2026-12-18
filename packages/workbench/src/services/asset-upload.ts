@@ -46,7 +46,7 @@ async function findExistingLocalAsset(kind: MediaKind, file: Blob, sha256: strin
     return undefined;
 }
 
-async function verifySavedImage(key: string | undefined, digest: string) {
+export async function verifySavedImage(key: string | undefined, digest: string) {
     if (!key || await storedAssetHash("image", key) !== digest || !await loadImagePreview(key)) {
         throw new Error("图片原件或缩略图校验失败");
     }
