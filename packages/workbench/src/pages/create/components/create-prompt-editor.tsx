@@ -1,3 +1,4 @@
+import { useSlashMenu, type SlashOptions } from "@workbench/components/agent/slash-menu";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Maximize2, X } from "lucide-react";
 import { Dialog } from "radix-ui";
@@ -10,14 +11,16 @@ import type { ReferenceImage } from "@workbench/types/image";
 
 type MentionState = { range: Range; query: string };
 
-export function CreationPromptEditor({ value, references, placeholder, onChange, onSubmit, dialog = false }: {
+export function CreationPromptEditor({ value, references, placeholder, onChange, onSubmit, slash, dialog = false }: {
     value: string;
     references: ReferenceImage[];
     placeholder: string;
     onChange: (value: string) => void;
     onSubmit: () => void;
     dialog?: boolean;
+    slash?: SlashOptions;
 }) {
+    const { menu, handlers } = useSlashMenu(slash);
     const editorRef = useRef<HTMLDivElement>(null);
     const composing = useRef(false);
     const [mention, setMention] = useState<MentionState | null>(null);
@@ -148,6 +151,7 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
 
     return (
         <div className="relative">
+            {menu}
             {mention && options.length ? (
                 <div className="absolute bottom-full left-0 mb-2 max-h-52 w-72 overflow-y-auto rounded-xl border bg-popover p-1 text-popover-foreground shadow-lg">
                     {options.map(({ item, label }, index) => (
@@ -171,7 +175,9 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
                 </div>
             ) : null}
             <div
+                {...handlers}
                 ref={editorRef}
+                data-agent-composer={dialog || undefined}
                 role="textbox"
                 aria-multiline="true"
                 contentEditable
@@ -225,6 +231,7 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
                             <div className="mt-3">
                                 <CreationPromptEditor
                                     dialog
+                                    slash={slash}
                                     value={value}
                                     references={references}
                                     placeholder={placeholder}
