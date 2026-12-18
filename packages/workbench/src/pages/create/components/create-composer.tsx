@@ -1,5 +1,5 @@
 import { displayReferences } from "@infinite-canvas/shared/agent-references";
-import { agentCommands, modelControls } from "@workbench/components/agent/slash-commands";
+import { agentCommands, modelControls, type RecentConversations } from "@workbench/components/agent/slash-commands";
 import type { AgentCommandControls } from "@infinite-canvas/plugin-sdk";
 import { AudioLines, Bot, ImageIcon, Video, BookOpen, FolderPlus, LoaderCircle, Plus, Send, SlidersHorizontal, Square, X } from "lucide-react";
 import { useRef, type ReactNode } from "react";
@@ -32,7 +32,7 @@ const createTypes = [["agent", "Agent 模式", Bot], ["image", "图片生成", I
 type UpdateAiConfig = <K extends Exclude<keyof AiConfig, "channels">>(key: K, value: AiConfig[K]) => unknown;
 
 export function CreateComposer({ commands, engineLabel, nativeModel, nativeModels, onNativeModelChange, agentReasoningEffort, onAgentReasoningChange, boundModel, projectId, sessionId, onProjectChange, blocked, type, onTypeChange, prompt, onPromptChange, references, running, config, updateConfig, onGenerate, onAddFiles, onRemoveReference, onPreviewReference, onOpenPrompts, onOpenAssets, openConfigDialog, onStop, inline = false }: {
-    commands: AgentCommandControls;
+    commands: AgentCommandControls & { recent: RecentConversations };
     engineLabel?: string;
     nativeModel?: string;
     nativeModels: string[];
@@ -125,13 +125,13 @@ export function CreateComposer({ commands, engineLabel, nativeModel, nativeModel
                     </TooltipProvider>
                 </div>
                 <CreationPromptEditor
-                    slash={type === "agent" ? { scope: { projectId, groupId: commands.groupId, model: boundModel || config.textModel }, items: () => agentCommands({
+                    slash={type === "agent" ? { scope: { projectId, groupId: commands.groupId, model: boundModel || config.textModel }, items: parent => agentCommands({
                         ...commands,
                         ...modelControls(config, engineLabel ? nativeModel || "" : boundModel || config.textModel, running || !!blocked,
                             engineLabel ? onNativeModelChange : boundModel ? undefined : model => updateConfig("textModel", model),
                             engineLabel ? { models: nativeModels, effort: agentReasoningEffort, update: onAgentReasoningChange } : undefined),
                         project: running || blocked ? undefined : { id: projectId, choose: id => chooseProject.current?.(id) },
-                    }) } : undefined}
+                    }, parent) } : undefined}
                     value={prompt}
                     references={references}
                     placeholder={type === "agent" ? "描述你想完成的任务，Agent 会先给出生成卡片，确认后再生成…" : type === "image" ? "描述画面主体、风格、构图、光线和用途，输入 @ 引用参考图…" : type === "video" ? "描述镜头运动、主体动作、场景氛围和画面风格，输入 @ 引用参考图…" : "描述要生成的声音内容、语气和用途，例如温暖自然的中文旁白…"}

@@ -5,6 +5,7 @@ import type { ReasoningEffort } from "@infinite-canvas/shared/model-execution";
 import { generationLevelLabels } from "@workbench/constant/labels";
 import { useCreativeProjects } from "@workbench/stores/use-creative-project-store";
 import { getTextAgentSettings, modelOptionLabel, selectableModelsByCapability, setTextAgentSettings, useConfigStore, type AiConfig } from "@workbench/stores/use-config-store";
+import type { CreateAgentThread } from "@workbench/services/create/agent-logs";
 import type { SlashItem } from "./slash-menu";
 
 export function modelControls(config: AiConfig, model: string, disabled: boolean, change?: (value: string) => void,
@@ -22,11 +23,32 @@ export function modelControls(config: AiConfig, model: string, disabled: boolean
     };
 }
 
-export function agentCommands(c: AgentCommandControls & { project?: { id?: string; choose(id: string): void }; mcp?: () => void }) {
+export type RecentConversations = {
+    threads?: Pick<CreateAgentThread, "id" | "title" | "updatedAt">[];
+    activeId?: string;
+    failed?: boolean;
+    load?: () => void;
+    choose(id: string): void;
+};
+
+export function agentCommands(c: AgentCommandControls & { recent?: RecentConversations; project?: { id?: string; choose(id: string): void }; mcp?: () => void }, parent?: string) {
     const items: SlashItem[] = [];
     const settings = (agentTab: "agent" | "mcp") => useConfigStore.getState().openConfigDialog(false, { tab: "builtin:external-agent", agentTab });
     if (c.create) items.push({ id: "new", label: "新建对话", detail: "开始一个新的对话", icon: Plus, run: c.create });
-    if (c.history) items.push({ id: "history", label: "历史记录", detail: "查看之前的对话", icon: History, run: c.history });
+    const recent = c.recent;
+    if (recent || c.history) {
+        const history: SlashItem = { id: "history", label: "历史记录", detail: "查看之前的对话", icon: History, run: c.history };
+        if (recent) {
+            history.onOpen = recent.load;
+            history.emptyText = recent.failed ? "历史记录加载失败" : recent.threads ? "暂无历史记录" : "加载中…";
+            const threads = parent === "history" && !recent.failed && recent.threads ? [...recent.threads] : [];
+            history.children = threads.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 20).map(thread => ({
+                id: thread.id, label: thread.title || "新对话", icon: History, checked: thread.id === recent.activeId,
+                run: () => recent.choose(thread.id),
+            }));
+        }
+        items.push(history);
+    }
     items.push({ id: "mcp", label: "MCP", detail: "查看外部 MCP 连接", icon: Plug, children: [
         { id: "connection", label: "外部 MCP 连接", icon: Plug, run: c.mcp ?? (() => settings("mcp")) },
     ] });

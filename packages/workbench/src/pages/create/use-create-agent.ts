@@ -66,7 +66,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
     openConfigDialog: (shouldPromptContinue?: boolean) => void;
 }) {
     const threads = useThreads(state => state.threads);
-    const [ready, setReady] = useState(false);
+    const [historyState, setHistoryState] = useState<"loading" | "ready" | "failed">("loading");
     const key = createKey(activeSessionId);
     const running = useAgentRuns(state => state.runs[key]);
     const compacting = useAgentRuns(state => !!state.live[key]?.compacting);
@@ -80,11 +80,11 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
                 if (agentRun(createKey(thread.id)) || writes.has(thread.id) || !before.includes(thread)) rows.set(thread.id, thread);
             }
             useThreads.setState({ threads: [...rows.values()] });
-            setReady(true);
+            setHistoryState("ready");
         }).catch((error) => {
             if (controller.signal.aborted) return;
             console.error("[create-agent] read threads", error);
-            setReady(true);
+            setHistoryState("failed");
         });
         return () => controller.abort();
     }, []);
@@ -383,5 +383,8 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
         try { await deleteAgentThread(sessionId); archiveAgent(sessionId, removed?.binding); } catch (error) { console.error("[create-agent] delete thread", error); }
     }, []);
 
-    return { threads, ready, running, compacting, compact, send, continueGeneration, stop, remove, patchItem, setModel, setEffort };
+    return {
+        threads, ready: historyState !== "loading", historyError: historyState === "failed",
+        running, compacting, compact, send, continueGeneration, stop, remove, patchItem, setModel, setEffort,
+    };
 }

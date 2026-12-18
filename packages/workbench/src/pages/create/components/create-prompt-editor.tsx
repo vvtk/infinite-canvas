@@ -254,7 +254,9 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
                             <div className="mt-3">
                                 <CreationPromptEditor
                                     dialog
-                                    slash={slash}
+                                    slash={slash && { ...slash, onSelect: parent => {
+                                        if (parent === "history") setExpanded(false);
+                                    } }}
                                     value={value}
                                     references={references}
                                     placeholder={placeholder}

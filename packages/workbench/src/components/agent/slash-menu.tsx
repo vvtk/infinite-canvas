@@ -19,11 +19,19 @@ export type SlashItem = {
     source?: string;
     checked?: boolean;
     children?: SlashItem[];
+    emptyText?: string;
+    onOpen?: () => void;
     run?: () => void;
     insert?: string;
 };
 type TextDraft = { value: string; change(text: string): void };
-export type SlashOptions = { textarea?: TextDraft; scope?: ReferenceScope; items: () => SlashItem[]; theme?: CanvasTheme };
+export type SlashOptions = {
+    textarea?: TextDraft;
+    scope?: ReferenceScope;
+    items: (parent: string) => SlashItem[];
+    onSelect?: (parent: string) => void;
+    theme?: CanvasTheme;
+};
 type Editor = HTMLTextAreaElement | HTMLDivElement;
 
 function caret(editor: Editor) {
@@ -200,7 +208,7 @@ export function useSlashMenu(options?: SlashOptions) {
         void publicSkills(signal, setShared).catch(() => {});
         return () => { controller.abort(); setLocal([]); setShared([]); };
     }, [editor, projectId, groupId, cloud?.key, cloud?.userId]);
-    const items = editor && options ? [...options.items(), ...tools, ...[...local, ...shared].map((row): SlashItem => ({
+    const items = editor && options ? [...options.items(parent), ...tools, ...[...local, ...shared].map((row): SlashItem => ({
         ...row, id: `${row.kind}:${row.id}`, group: "Skills", icon: Box, insert: referenceText(row),
     }))] : [];
     const branch = items.find(row => row.id === parent);
@@ -212,10 +220,11 @@ export function useSlashMenu(options?: SlashOptions) {
         if (!editor || !trigger) return;
         const current = match(editor);
         if (!current || current.start !== trigger.start || current.query !== trigger.query || current.node !== trigger.node) return reset();
-        if (item.children) { setParent(item.id); setIndex(0); return; }
+        if (item.children) { setParent(item.id); setIndex(0); item.onOpen?.(); return; }
         replace(editor, current.start, current.offset, item.insert ? `${item.insert} ` : "", options?.textarea);
         reset();
         item.run?.();
+        options?.onSelect?.(parent);
     };
     useLayoutEffect(() => {
         if (!editor || !list.current) return;
@@ -324,7 +333,7 @@ export function useSlashMenu(options?: SlashOptions) {
                 {row.children ? <ChevronRight className="size-4 shrink-0" style={{ color: muted }} /> : row.checked ? <Check className="size-4 shrink-0" /> : row.source && <span className="shrink-0 text-sm" style={{ color: muted }}>{row.source}</span>}
             </button>
         </Fragment>)}
-        {!rows.length && <div className="px-3 py-2 text-sm" style={{ color: muted }}>未找到匹配项</div>}
+        {!rows.length && <div className="px-3 py-2 text-sm" style={{ color: muted }}>{branch?.emptyText ?? "未找到匹配项"}</div>}
     </div>, editor.closest('[role="dialog"]') ?? document.body);
     // Batch a controlled textarea's value and trigger in the same React event phase.
     const onTextChange = (event: React.ChangeEvent<HTMLTextAreaElement>) => {
