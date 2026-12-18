@@ -141,7 +141,7 @@ export type GenerateTextInput = {
     model?: string;
     reasoningEffort?: ReasoningEffort;
     system?: string; // 附加系统提示词(拼在宿主系统提示之后)
-    onDelta?: (text: string) => void; // 流式增量回调
+    onDelta?: (text: string) => void; // 每次回调传入本轮截至目前的完整文本
 };
 
 export type GenerateTextResult = {

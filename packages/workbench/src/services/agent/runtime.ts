@@ -151,7 +151,7 @@ const codex: AgentRuntime = {
                 } else if (event.type === "text-delta") {
                     startContent();
                     text += event.text;
-                    scenario.onDelta?.(event.text);
+                    scenario.onDelta?.(text);
                     emit?.(event);
                 } else if (event.type === "reasoning-delta") {
                     startContent();

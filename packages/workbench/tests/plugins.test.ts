@@ -676,6 +676,30 @@ test("插件 Agent 将工具结果送回模型，并在停止时拦截同轮排�
     assert.equal(partial.contextTokens, undefined);
 });
 
+test("插件 Agent 的 Codex 回调跨工具返回累计全文，聊天事件仍逐段发送", async (t) => {
+    const { runAgent } = await import("../src/services/agent/runtime");
+    const { kind } = storage;
+    Object.assign(storage, { kind: "server" });
+    t.after(() => { Object.assign(storage, { kind }); });
+    const events = [
+        { type: "text-delta", text: "我" }, { type: "text-delta", text: "会先核对" },
+        { type: "tool-call", toolName: "cad_inspect", toolCallId: "read", input: {} },
+        { type: "tool-result", toolName: "cad_inspect", toolCallId: "read", output: {} },
+        { type: "message-start" }, { type: "text-delta", text: "图纸" }, { type: "text-delta", text: "。" },
+        { type: "completed" },
+    ];
+    t.mock.method(globalThis, "fetch", async () => new Response(events.map(event => JSON.stringify(event) + "\n").join("")));
+    const snapshots: string[] = [], deltas: string[] = [];
+    const result = await runAgent({ id: "plugin:cadcraft", binding: { engineId: "codex", groupId: "one", model: "one" }, save() {} }, {
+        capability: "text", messages: [{ role: "user", content: "绘图" }], signal: new AbortController().signal,
+        onDelta: text => snapshots.push(text),
+        onAgentEvent: event => { if (event.type === "text-delta") deltas.push(event.text); },
+    });
+    assert.deepEqual(snapshots, ["我", "我会先核对", "我会先核对图纸", "我会先核对图纸。"]);
+    assert.deepEqual(deltas, ["我", "会先核对", "图纸", "。"]);
+    assert.equal(typeof result === "string" ? result : result.text, snapshots.at(-1));
+});
+
 test("插件 Agent 的 Codex 草稿、续聊和委派按会话隔离，禁止越渠道和运行中切换", async (t) => {
     const { getPluginNodeContext } = await import("../src/lib/plugins/runtime");
     const { useAgentEngine } = await import("../src/stores/use-agent-engine");
