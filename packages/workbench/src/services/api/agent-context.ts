@@ -5,11 +5,22 @@ import type { RunPluginArgs } from "./model-plugin";
 export function temporaryTool(name: string) {
     return name.startsWith("project_memory_") || name === "view_project_image" || name === "project_assets_search" || name === "project_history_search" || name === "assets_list";
 }
+// 即使素材工具拒绝了图片编码，也不能再把原始参数写进时间线或模型历史。
+export function persistentToolInput(name: string, input: unknown) {
+    if (name.startsWith("artifact_")) return undefined;
+    if (name === "assets_add" || name === "add_asset") {
+        if (!input || typeof input !== "object") return {};
+        if ("imageUrl" in input && !/^https?:\/\//i.test(String(input.imageUrl).trim())) return {};
+    }
+    return input;
+}
+
 export function persistentMessages(messages: ModelMessage[]): ModelMessage[] {
     const result: ModelMessage[] = [];
     for (const message of messages) {
         if (message.role === "assistant" && Array.isArray(message.content)) {
-            const content = message.content.filter(part => !("toolName" in part && (temporaryTool(part.toolName) || part.toolName.startsWith("artifact_"))));
+            const content = message.content.filter(part => !("toolName" in part && (temporaryTool(part.toolName) || part.toolName.startsWith("artifact_"))))
+                .map(part => part.type === "tool-call" ? { ...part, input: persistentToolInput(part.toolName, part.input) } : part);
             if (content.length) result.push({ ...message, content });
         } else if (message.role === "tool") {
             const content = message.content.filter(part => !("toolName" in part && (temporaryTool(part.toolName) || part.toolName.startsWith("artifact_"))));

@@ -6,7 +6,7 @@ import { blobSha256 } from "@infinite-canvas/shared/utils/sha256";
 import { storage } from "@workbench/services/storage/runtime";
 import { localRequest, LocalAgentError } from "./local";
 
-export const deliveryInstruction = "生成文件时交付本轮真实成品、已有预览和可编辑原件。文本和代码用 artifact_create，项目内文件用 artifact_register 逐个登记；节点保存的原件由宿主自动交付。不要交付临时文件、凭据或内部脚本，不编造路径、下载链接或格式，禁止输出磁盘路径。可用 artifact_list 核对，失败时如实说明。仅在用户要求时转换格式或打包，不触发下载。";
+export const deliveryInstruction = "生成文件时交付本轮真实成品、已有预览和可编辑原件。文本和代码用 artifact_create，项目内文件用 artifact_register 逐个登记；节点保存的原件由宿主自动交付。本地生成的图片（包括委派任务的底图和截图）用 artifact_register 逐张登记实际图片文件，缺少工具时说明无法登记。禁止用命令行打印、复制或转述图片 Base64、dataURL 作为工具参数。不要交付临时文件、凭据或内部脚本，不编造路径、下载链接或格式，禁止输出磁盘路径。可用 artifact_list 核对，失败时如实说明。仅在用户要求时转换格式或打包，不触发下载。";
 export async function localFile(scope: ArtifactScope, source: string, signal: AbortSignal) {
     const response = await localRequest("artifact", { scope, source }, signal);
     const name = artifactName.parse(decodeURIComponent(response.headers.get("X-Artifact-Name") ?? ""));

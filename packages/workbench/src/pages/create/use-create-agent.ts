@@ -3,7 +3,7 @@ import { bindingFor, sessionModel } from "@workbench/stores/use-agent-engine";
 import { engines, runAgent, archiveAgent } from "@workbench/services/agent/runtime";
 import { LocalAgentError } from "@workbench/services/agent/local";
 import { projectContext } from "@workbench/lib/agent/project-tools";
-import { persistentMessages, temporaryTool } from "@workbench/services/api/agent-context";
+import { persistentMessages, persistentToolInput, temporaryTool } from "@workbench/services/api/agent-context";
 import { generationDefaults, generationSystemPrompt } from "@workbench/features/llmroam/system-channel";
 import { useCallback, useEffect, useState } from "react";
 import { isAgentVisible, agentRun, createKey, startAgentRun, useAgentRuns } from "@workbench/stores/use-agent-runs";
@@ -244,7 +244,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
                         // 每次 update_plan 都在当前时间线位置新增一张规划卡片，不回头改写之前的计划。
                         const id = nanoid();
                         toolItemIds.set(event.toolCallId, id);
-                        update([...latest.items, { id, role: "tool", toolName: event.toolName, input: event.toolName.startsWith("artifact_") ? {} : event.input, status: "running", createdAt: Date.now() }]);
+                        update([...latest.items, { id, role: "tool", toolName: event.toolName, input: persistentToolInput(event.toolName, event.input) ?? {}, status: "running", createdAt: Date.now() }]);
                         commit(latest, true);
                     } else if (event.type === "tool-result") {
                         const id = toolItemIds.get(event.toolCallId);

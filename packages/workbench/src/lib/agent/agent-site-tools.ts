@@ -46,7 +46,7 @@ export type ArtifactReader = (id: string) => Promise<File>;
 // 内置工具持有本轮的交付表；外部 MCP 仍使用原来的素材协议。
 export function agentAssetTool(context: () => SiteToolContext | undefined, read?: ArtifactReader) {
     return tool({
-        description: "向「我的素材」添加素材。文本传 content；图片传本对话已交付的 artifactId 或 imageUrl，二选一。用 artifact_list 查询文件 ID。",
+        description: "向「我的素材」添加素材。文本传 content；本地图片先用 artifact_register 登记，再传返回的 id 作为 artifactId；可用 artifact_list 查询。网络图片只传 HTTP(S) imageUrl。两者互斥，不接受 Base64 或磁盘路径。",
         inputSchema: zodSchema(toolInputSchemas.assets_add.extend({ artifactId: z.string().min(1).optional() })),
         execute: async (input, { abortSignal }) => {
             const ctx = context();
@@ -56,6 +56,9 @@ export function agentAssetTool(context: () => SiteToolContext | undefined, read?
             const { artifactId, imageUrl, kind } = input;
             if (kind === "image" && (artifactId !== undefined) === (imageUrl !== undefined)) {
                 return { ok: false, error: "图片必须且只能提供 artifactId 或 imageUrl 其中之一。" };
+            }
+            if (imageUrl !== undefined && !/^https?:\/\//i.test(imageUrl.trim())) {
+                return { ok: false, error: "imageUrl 仅接受 HTTP(S) 地址。不要传 Base64 或路径，请用 artifact_register 登记图片，再传 artifactId。" };
             }
             let imageFile: File | undefined;
             if (artifactId !== undefined) {
