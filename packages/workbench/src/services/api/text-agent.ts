@@ -15,7 +15,7 @@ import { getImageBlob } from "@workbench/services/image-storage";
 
 export type TextAgentSettings = Pick<Parameters<typeof experimental_streamTextLowMemory>[0], "providerOptions" | "maxOutputTokens">;
 
-export type TextAgentResult = { text: string; messages: ModelMessage[] };
+export type TextAgentResult = { text: string; finalText?: string; messages: ModelMessage[] };
 
 /**
  * Chat Completions 兼容服务（如 DeepSeek）把思考放在 delta.reasoning_content，

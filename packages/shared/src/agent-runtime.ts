@@ -10,8 +10,9 @@ export type AgentSessionBinding = z.infer<typeof agentBindingSchema>;
 export type CodexBinding = Extract<AgentSessionBinding, { engineId: "codex" }>;
 export type AgentEngineId = AgentSessionBinding["engineId"];
 export type AgentApproval = { id: string; title: string; detail: string; directory: string };
+export type AgentMessagePhase = "commentary" | "final_answer";
 export type AgentEvent =
-    | { type: "text-delta" | "reasoning-delta"; text: string }
+    | { type: "text-delta" | "reasoning-delta"; text: string; phase?: AgentMessagePhase }
     | { type: "tool-call"; toolCallId: string; toolName: string; input: unknown }
     | { type: "tool-result"; toolCallId: string; toolName: string; output: unknown }
     | { type: "tool-error"; toolCallId: string; toolName: string; error: unknown }

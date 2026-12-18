@@ -112,13 +112,13 @@ enabled = false
             }
             send({ id, error: { code: -32601, message: "此客户端不支持该操作" } });
         } else if (method === "turn/started") turnId = p.turn.id;
-        else if (method === "item/started" && p.item.type === "agentMessage") emit({ type: "message-start" });
+        else if (method === "item/started" && p.item.type === "agentMessage") emit({ type: "message-start", phase: p.item.phase });
         else if ((method === "item/started" || method === "item/completed") && ["commandExecution", "fileChange"].includes(p.item.type)) {
             const item = p.item;
             const command = item.type === "commandExecution";
             const call = { toolName: command ? "codex_command" : "codex_files", toolCallId: item.id };
             if (method === "item/started") {
-                emit({ type: "tool-call", ...call, input: command ? { command: item.command } : { files: item.changes.map((change: { path: string }) => path.basename(change.path)) } });
+                emit({ type: "tool-call", ...call, input: command ? {} : { files: item.changes.map((change: { path: string }) => path.basename(change.path)) } });
             } else {
                 emit({ type: "tool-result", ...call, output: { ok: item.status === "completed", status: item.status, exitCode: item.exitCode } });
             }

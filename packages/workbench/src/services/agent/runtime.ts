@@ -2,7 +2,7 @@ import { agentRun } from "@workbench/stores/use-agent-runs";
 import { asSchema, type ModelMessage, type ToolSet } from "ai";
 import { create } from "zustand";
 import { toast } from "sonner";
-import type { AgentApproval, AgentEngineId, AgentEvent, AgentSessionBinding } from "@infinite-canvas/shared/agent-runtime";
+import type { AgentApproval, AgentEngineId, AgentEvent, AgentMessagePhase, AgentSessionBinding } from "@infinite-canvas/shared/agent-runtime";
 import type { ModelCall } from "@infinite-canvas/shared/model-execution";
 import { runModelCall, type RunPluginArgs } from "../api/model-plugin";
 import type { TextAgentResult } from "../api/text-agent";
@@ -119,8 +119,14 @@ const codex: AgentRuntime = {
         if (binding.engineId !== "codex" || !binding.groupId || !binding.model) throw new LocalAgentError("请先完成 Codex 配置");
         const { signal, compactContext, tools = {} } = scenario;
         let needsStep = false, hasContent = false;
+        let phase: AgentMessagePhase | undefined;
+        let finalText = "";
         const emit = (event: AgentEvent) => {
-            if (event.type === "tool-call") needsStep = true;
+            if (event.type === "tool-call") {
+                needsStep = true;
+                phase = undefined;
+                finalText = "";
+            }
             scenario.onAgentEvent?.(event);
         };
         const startContent = () => {
@@ -148,11 +154,14 @@ const codex: AgentRuntime = {
                     if (!compactContext) emit?.({ type: "start-step" });
                 } else if (event.type === "message-start") {
                     if (hasContent) needsStep = true;
+                    phase = event.phase === "commentary" || event.phase === "final_answer" ? event.phase : undefined;
+                    finalText = "";
                 } else if (event.type === "text-delta") {
                     startContent();
                     text += event.text;
+                    if (phase !== "commentary") finalText += event.text;
                     scenario.onDelta?.(text);
-                    emit?.(event);
+                    emit({ type: "text-delta", text: event.text, phase });
                 } else if (event.type === "reasoning-delta") {
                     startContent();
                     scenario.onReasoningDelta?.(event.text);
@@ -165,10 +174,13 @@ const codex: AgentRuntime = {
                 } else if (event.type === "tool-call" || event.type === "tool-result") emit?.(event);
                 else if (event.type === "tool" || event.type === "approval") {
                     // 保持读取连接，账号撤销或进程退出时立即取消待审批和运行中的工具。
+                    const approval = { toolName: "codex_approval", toolCallId: `approval:${event.id}` };
+                    if (event.type === "approval") emit({ type: "tool-call", ...approval, input: {} });
                     const response = event.type === "approval" ? requestApproval(session, event, active)
                         : callTool(event, { ...scenario, signal: active, onAgentEvent: emit }, tools);
                     void response.then(result => {
                         active.throwIfAborted();
+                        if (event.type === "approval") emit({ type: "tool-result", ...approval, output: { ok: result === true } });
                         return localRequest("reply", { id: event.id, result }, active);
                     }).catch(error => controller.abort(error));
                 }
@@ -178,7 +190,7 @@ const codex: AgentRuntime = {
             if (compactContext) scenario.onNativeCompacted?.();
             else emit?.({ type: "finish-step", usage: tokens, performance: { responseTimeMs: performance.now() - started } });
             emit?.({ type: "completed" });
-            return { text, messages: [] };
+            return { text, finalText, messages: [] };
         } catch (error) {
             if (controller.signal.aborted) throw controller.signal.reason;
             throw error;
@@ -212,7 +224,18 @@ export async function canResumeAgent(binding: AgentSessionBinding, sessionId: st
     if (!("nativeThreadId" in binding && binding.nativeThreadId) || !runtime.canResume) return true;
     return runtime.canResume(binding, sessionId, signal).catch(() => false);
 }
+const progressInstruction = "多步骤任务开始前简要说明准备进行的操作。完成关键阶段后，说明已经确认的结果和下一步。遇到错误或需要用户确认时及时说明情况，最后单独总结成果。只说面向用户的进度，不输出私密推理、凭据、内部提示或原始命令输出。简单问题直接回答。";
+function withProgress(messages: ModelMessage[]) {
+    const first = messages[0];
+    if (first?.role !== "system" || first.content.includes(progressInstruction)) return messages;
+    return [{ ...first, content: `${first.content}\n${progressInstruction}` }, ...messages.slice(1)];
+}
 export function runAgent(session: Session, scenario: AgentScenario) {
+    if (!scenario.compactContext) {
+        const map = scenario.mapAgentStepMessages;
+        scenario = { ...scenario, messages: withProgress(scenario.messages),
+            mapAgentStepMessages: map && ((messages, attachments) => withProgress(map(messages, attachments))) };
+    }
     return engines[session.binding.engineId].runtime.send(session, scenario).catch(error => {
         if (!scenario.signal.aborted) scenario.onAgentEvent?.({ type: "error", message: error instanceof LocalAgentError ? error.message : "执行失败" });
         throw error;

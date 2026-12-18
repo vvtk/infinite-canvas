@@ -682,10 +682,11 @@ test("插件 Agent 的 Codex 回调跨工具返回累计全文，聊天事件仍
     Object.assign(storage, { kind: "server" });
     t.after(() => { Object.assign(storage, { kind }); });
     const events = [
+        { type: "message-start", phase: "commentary" },
         { type: "text-delta", text: "我" }, { type: "text-delta", text: "会先核对" },
         { type: "tool-call", toolName: "cad_inspect", toolCallId: "read", input: {} },
         { type: "tool-result", toolName: "cad_inspect", toolCallId: "read", output: {} },
-        { type: "message-start" }, { type: "text-delta", text: "图纸" }, { type: "text-delta", text: "。" },
+        { type: "message-start", phase: "final_answer" }, { type: "text-delta", text: "图纸" }, { type: "text-delta", text: "。" },
         { type: "completed" },
     ];
     t.mock.method(globalThis, "fetch", async () => new Response(events.map(event => JSON.stringify(event) + "\n").join("")));
@@ -697,7 +698,9 @@ test("插件 Agent 的 Codex 回调跨工具返回累计全文，聊天事件仍
     });
     assert.deepEqual(snapshots, ["我", "我会先核对", "我会先核对图纸", "我会先核对图纸。"]);
     assert.deepEqual(deltas, ["我", "会先核对", "图纸", "。"]);
-    assert.equal(typeof result === "string" ? result : result.text, snapshots.at(-1));
+    assert.ok(typeof result !== "string");
+    assert.equal(result.text, snapshots.at(-1));
+    assert.equal(result.finalText, "图纸。");
 });
 
 test("插件 Agent 的 Codex 草稿、续聊和委派按会话隔离，禁止越渠道和运行中切换", async (t) => {
