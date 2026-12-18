@@ -1,10 +1,12 @@
+import { localSkills, publicSkills, type SkillChoice } from "@workbench/services/agent/skills";
+import { useCloudSession } from "@workbench/services/cloud/runtime";
 import { referenceText, referencesIn } from "@infinite-canvas/shared/agent-references";
 import { usePluginStore } from "@workbench/stores/use-plugin-store";
 import { ownerOf, useCreativeProjects } from "@workbench/stores/use-creative-project-store";
 import type { ReferenceScope } from "@workbench/services/agent/references";
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, Check, ChevronRight, Wrench, Image, Globe, Layers, type LucideIcon } from "lucide-react";
+import { ArrowLeft, Check, ChevronRight, Wrench, Image, Globe, Layers, Blocks, type LucideIcon } from "lucide-react";
 import type { CanvasTheme } from "@infinite-canvas/plugin-sdk";
 
 export type SlashItem = {
@@ -124,7 +126,20 @@ export function useSlashMenu(options?: SlashOptions) {
         const unsubscribe = canvasId && !descriptions ? usePluginStore.subscribe(refresh) : undefined;
         return () => { controller.abort(); unsubscribe?.(); setTools([]); };
     }, [editor, canvasId, projectId, groupId, model, descriptions, labels]);
-    const items = editor && options ? [...options.items(), ...tools] : [];
+    const cloud = useCloudSession();
+    const [local, setLocal] = useState<SkillChoice[]>([]);
+    const [shared, setShared] = useState<SkillChoice[]>([]);
+    useEffect(() => {
+        if (!editor) return;
+        const controller = new AbortController();
+        const { signal } = controller;
+        void localSkills(projectId, groupId, signal).then(rows => { if (!signal.aborted) setLocal(rows); }).catch(() => {});
+        void publicSkills(signal, setShared).catch(() => {});
+        return () => { controller.abort(); setLocal([]); setShared([]); };
+    }, [editor, projectId, groupId, cloud?.key, cloud?.userId]);
+    const items = editor && options ? [...options.items(), ...tools, ...[...local, ...shared].map((row): SlashItem => ({
+        ...row, id: `${row.kind}:${row.id}`, group: "Skills", icon: Blocks, insert: referenceText(row),
+    }))] : [];
     const branch = items.find(row => row.id === parent);
     const rows = branch?.children ?? search(items, trigger?.query ?? "");
     const active = Math.min(index, rows.length - 1);

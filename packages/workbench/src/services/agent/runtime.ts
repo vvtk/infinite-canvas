@@ -144,7 +144,8 @@ const codex: AgentRuntime = {
         const active = AbortSignal.any([signal, controller.signal]);
         const instructions = scenario.messages.filter(m => m.role === "system").map(m => m.content).join("\n");
         const input = compactContext ? [] : await inputs(scenario);
-        const run = { binding, sessionId: session.id, member: session.member, mode: compactContext ? "compact" : "run", instructions, input, effort: binding.effort };
+        const skillIds = !compactContext && session.referenceRun ? preparedReferences.get(session.referenceRun)?.skillIds : undefined;
+        const run = { binding, skillIds, sessionId: session.id, member: session.member, mode: compactContext ? "compact" : "run", instructions, input, effort: binding.effort };
         scenario.onAgentStepStart?.();
         if (compactContext) scenario.onAgentCompacting?.(true);
         try {

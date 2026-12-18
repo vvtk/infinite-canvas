@@ -7,6 +7,7 @@ import { loadProjects, ownerOf, useCreativeProjects } from "@workbench/stores/us
 import type { AgentRun } from "@workbench/stores/use-agent-runs";
 import { toolLabels } from "@workbench/lib/agent/tool-labels";
 import { projectTools } from "@workbench/lib/agent/project-tools";
+import { resolveSkills } from "./skills";
 import { artifactTools } from "./artifacts";
 
 export type ReferenceScope = Pick<AgentCommandControls, "groupId" | "node" | "model"> & { canvasId?: string; projectId?: string };
@@ -30,7 +31,7 @@ export async function availableTools(scope: ReferenceScope, signal: AbortSignal,
 }
 
 // A run, not the foreground editor, owns the resolved selection. Never persist this map.
-export const preparedReferences = new WeakMap<AgentRun, { tools: string[]; context: string; groupId?: string; projectId?: string }>();
+export const preparedReferences = new WeakMap<AgentRun, { tools: string[]; skillIds?: string[]; context: string; groupId?: string; projectId?: string }>();
 export async function prepareReferences(run: AgentRun, text: string, scope: ReferenceScope) {
     const refs = referencesIn(text);
     if (!refs.length) return true;
@@ -47,9 +48,12 @@ export async function prepareReferences(run: AgentRun, text: string, scope: Refe
                 return false;
             }
         }
+        const skills = await resolveSkills(refs, projectId, scope.groupId, signal);
+        if (!skills) return false;
         signal.throwIfAborted();
-        const context = tools.length ? `本轮请使用以下工具：${tools.join("、")}。缺少参数请询问，不跳过确认和审批。` : "";
-        preparedReferences.set(run, { tools, context, groupId: scope.groupId, projectId });
+        const intent = tools.length ? `本轮请使用以下工具：${tools.join("、")}。缺少参数请询问，不跳过确认和审批。` : "";
+        const context = [intent, ...skills.parts].filter(Boolean).join("\n\n");
+        preparedReferences.set(run, { tools, context, skillIds: skills.skillIds, groupId: scope.groupId, projectId });
         return true;
     } catch {
         if (!signal.aborted) toast.error("引用不可用，请检查后重新选择。草稿已保留。");

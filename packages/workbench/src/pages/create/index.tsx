@@ -386,6 +386,8 @@ export default function CreatePage() {
         autoRun.current = true;
         const next = new URLSearchParams(searchParams);
         next.delete("run");
+        if (!next.has("session")) next.set("session", activeSessionId);
+        next.delete("type");
         setSearchParams(next, { replace: true });
         generate();
         // 首页发送后直接提交，只执行一次。
