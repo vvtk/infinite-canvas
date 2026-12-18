@@ -1,3 +1,4 @@
+import { artifactTools, deliveryInstruction } from "@workbench/services/agent/artifacts";
 import { agentRun, chatKey, runKey } from "@workbench/stores/use-agent-runs";
 import type { ModelMessage } from "ai";
 import type { CodexSelection, GenerateVideoInput, ModelsCapability, ModelCapability, RunTextAgentResult, TasksCapability } from "@infinite-canvas/plugin-sdk";
@@ -252,6 +253,13 @@ export const workspaceModelMethods: ModelsCapability = {
         })]));
         const project = input.projectConversation && !input.compactContext
             ? await officialAgentContext(context, input.projectConversation, signal) : undefined;
+        const prior = project && conversation?.messageId && canvas ? await storage.pluginData(pluginId).getItem<{
+            threads: { id: string; turns: { artifacts?: import("@infinite-canvas/plugin-sdk").AgentArtifact[] }[] }[];
+        }>(`${pluginId === "cadcraft" ? "agent-history" : "sketchup-agent-history"}:${JSON.stringify([canvas, conversation.nodeId])}`) : undefined;
+        const delivery = project && canvas && conversation?.messageId && (pluginId === "cadcraft" || pluginId === "sketchup-viewer")
+            ? artifactTools({ canvasId: canvas, pluginId, nodeId: conversation.nodeId, threadId: conversation.threadId }, conversation.messageId,
+                signal, prior?.threads.find(t => t.id === conversation.threadId)?.turns.flatMap(t => t.artifacts ?? []) ?? [], files => { agentContext.artifacts = files; }, () => stopped) : undefined;
+        if (delivery) messages[0] = { role: "system", content: `${messages[0].content}\n${deliveryInstruction}` };
         if (project?.prompt) messages[0] = { role: "system", content: `${messages[0].content}\n${project.prompt}` };
         let started = false;
         try {
@@ -260,7 +268,7 @@ export const workspaceModelMethods: ModelsCapability = {
                 approvalId: parentRun?.key ?? nodeRun?.key, id: session?.sessionId ?? `plugin:${pluginId}:${crypto.randomUUID()}`,
                 source: pluginId === "cadcraft" ? "CAD Agent" : pluginId === "sketchup-viewer" ? "SketchUp Agent" : pluginId,
             }, {
-                capability: "text", config: call, messages, tools: { ...tools, ...project?.tools }, signal,
+                capability: "text", config: call, messages, tools: { ...tools, ...project?.tools, ...delivery?.tools }, signal,
                 contextTokens: input.context?.tokens,
                 compactContext: input.compactContext,
                 canSearchWeb: () => !stopped,

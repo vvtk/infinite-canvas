@@ -1,3 +1,4 @@
+import { agentArtifactSchema } from "@infinite-canvas/shared/agent-artifact";
 import { fileAssetData } from "@infinite-canvas/shared/sync-records";
 import { z } from "zod";
 import { isValidElementType } from "react-is";
@@ -39,6 +40,7 @@ export const nodes = point<CanvasNodeDefinition>("nodes", "project", z.object({
     showInCreateMenu: z.boolean().optional(), hasSourceHandle: z.boolean().optional(), hidePanel: z.boolean().optional(),
     appearance: z.union([nodeAppearanceSchema, callback]).optional(), contentOverflow: z.enum(["hidden", "visible"]).optional(), panelPresentation: z.literal("fullscreen").optional(), inlinePanel: z.boolean().optional(), autoOpenPanel: z.boolean().optional(), interactionToggle: z.boolean().optional(),
     useBuiltinPanel: z.object({ mode: z.enum(["image", "video", "text", "audio"]), promptPrefix: z.string().optional(), writeBackToSelf: z.boolean().optional(), imageAspectRatio: z.string().regex(/^\d+:\d+$/).optional() }).optional(),
+    exportSkp: callback.optional(),
     forceInteractive: callback.optional(), keepAspectRatio: callback.optional(),
     Content: component.optional(), Panel: component.optional(), onDoubleClick: callback.optional(),
 }).strict() as z.ZodType<CanvasNodeDefinition>);
@@ -268,7 +270,7 @@ export const models = defineCapability<ModelsCapability>({
                 context: z.object({ summary: z.string().optional(), tokens: z.number().nonnegative().optional() }).strict().optional(),
                 compactContext: z.boolean().optional(),
                 projectConversation: z.object({
-                    delegated: z.boolean().optional(), nodeId: z.string().min(1), threadId: z.string().min(1), userText: z.string(),
+                    messageId: id.optional(), delegated: z.boolean().optional(), nodeId: z.string().min(1), threadId: z.string().min(1), userText: z.string(),
                     codexDraft: codexSelection.optional(),
                 }).optional(),
                 onProgress: z.custom<NonNullable<RunTextAgentInput["onProgress"]>>(value => typeof value === "function").optional(),
@@ -276,7 +278,7 @@ export const models = defineCapability<ModelsCapability>({
                 tools: z.record(z.string().regex(/^[a-zA-Z0-9_-]+$/), textAgentTool),
             }).refine(input => input.compactContext || Object.keys(input.tools).length > 0),
             output: textResult.extend({
-                finalText: z.string().optional(),
+                finalText: z.string().optional(), artifacts: z.array(agentArtifactSchema).optional(),
                 usage: z.object({
                     inputTokens: z.number().nonnegative().optional(),
                     outputTokens: z.number().nonnegative().optional(),

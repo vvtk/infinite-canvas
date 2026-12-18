@@ -31,7 +31,7 @@ import { usePluginStore } from "@workbench/stores/use-plugin-store";
 type Instance = { pkg: PluginPackage; scope: PluginScope; ctx: PluginContext; registrations: RegistryInstance; starting?: Promise<void>; stopping?: Promise<void>; lateCleanup?: () => void | Promise<void> };
 type Handler = (payload: never) => void | Promise<void>;
 // 只沿宿主创建的命令信号传递发起会话，不从工具参数读取归属。
-export type AgentCaller = { threadId: string; callId?: string; report(callId: string, parts: import("@infinite-canvas/plugin-sdk").AgentPart[]): void };
+export type AgentCaller = { threadId: string; callId?: string; deliver?(callId: string, files: import("@infinite-canvas/plugin-sdk").AgentArtifact[]): void; report(callId: string, parts: import("@infinite-canvas/plugin-sdk").AgentPart[]): void };
 export const agentCallers = new WeakMap<AbortSignal, AgentCaller>();
 export const inlineAgentHosts = new WeakMap<AbortSignal, NodeAgentRun>();
 const instances = new Map<string, Instance>();
@@ -218,7 +218,14 @@ export function canvasFor(scope: PluginScope, source: CanvasChangeSource, canvas
                     const { id, name, label, status } = part.call;
                     return { kind: "tool", call: { id, name, label, status, input: {} } };
                 }));
-            } : undefined);
+            } : undefined).then(({ artifacts, ...result }) => {
+                if (artifacts?.length && parent && callId && !active.aborted) {
+                    const files = artifacts.filter(({ scope }) => scope.canvasId === canvas.projectId && scope.nodeId === node.id &&
+                        scope.pluginId === producer.pluginId && scope.threadId === `delegate:${parent.threadId}`);
+                    if (files.length) parent.deliver?.(callId, files);
+                }
+                return result;
+            });
         },
         getNodes: () => { assertReadable(); return canvas.getSnapshot().nodes; },
         getConnections: () => { assertReadable(); return canvas.getSnapshot().connections; },

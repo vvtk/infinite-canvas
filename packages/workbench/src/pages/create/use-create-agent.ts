@@ -1,3 +1,4 @@
+import { artifactTools, deliveryInstruction } from "@workbench/services/agent/artifacts";
 import { bindingFor, sessionModel } from "@workbench/stores/use-agent-engine";
 import { engines, runAgent, archiveAgent } from "@workbench/services/agent/runtime";
 import { LocalAgentError } from "@workbench/services/agent/local";
@@ -169,6 +170,10 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
                 }
             }
             const project = await projectContext(`session:${sessionId}`, { agent: "创作 Agent", sessionId }, entry.role === "user" ? text : "", signal);
+            const delivery = artifactTools({ threadId: sessionId }, entry.id, signal, items.flatMap(item => item.artifacts ?? []), artifacts => {
+                update(latest.items.map(item => item.id === entry.id ? { ...item, artifacts } : item));
+                commit(latest, true);
+            });
             const creation = createCreateAgentTools(images, async (reference, abortSignal) => {
                 if (attachments.has(reference.id)) return true;
                 const attachment = await loadImage(reference, abortSignal);
@@ -184,7 +189,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
             }, {
                 capability: "text",
                 config: requestConfig,
-                tools: { ...project.tools, ...creation.tools },
+                tools: { ...project.tools, ...creation.tools, ...delivery.tools },
                 // Chat Completions 工具响应会转换为文字。图片放在当轮用户消息里，原件不写入消息历史。
                 mapAgentStepMessages: (messages, includeAttachments) => {
                     if (!attachments.size && !missing.length) return messages;
@@ -200,7 +205,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
                 },
                 stopAfterTool: isGenerationConfirmation,
                 stopWhen: ({ steps }) => steps.at(-1)?.toolResults.some(({ output }) => isGenerationConfirmation(output)) ?? false,
-                messages: [{ role: "system", content: [createAgentSystemPrompt, project.current && projectImagePrompt, generationSystemPrompt(agentConfig, model, "text"), project.prompt].filter(Boolean).join("\n\n") }, ...messages],
+                messages: [{ role: "system", content: [createAgentSystemPrompt, deliveryInstruction, project.current && projectImagePrompt, generationSystemPrompt(agentConfig, model, "text"), project.prompt].filter(Boolean).join("\n\n") }, ...messages],
                 contextTokens: latest.contextTokens,
                 signal,
                 onAgentCompacting: (compacting) => run.update({ compacting }),
@@ -239,7 +244,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
                         // 每次 update_plan 都在当前时间线位置新增一张规划卡片，不回头改写之前的计划。
                         const id = nanoid();
                         toolItemIds.set(event.toolCallId, id);
-                        update([...latest.items, { id, role: "tool", toolName: event.toolName, input: event.input, status: "running", createdAt: Date.now() }]);
+                        update([...latest.items, { id, role: "tool", toolName: event.toolName, input: event.toolName.startsWith("artifact_") ? {} : event.input, status: "running", createdAt: Date.now() }]);
                         commit(latest, true);
                     } else if (event.type === "tool-result") {
                         const id = toolItemIds.get(event.toolCallId);

@@ -8,7 +8,7 @@ const output = z.object({
     fileName: z.string().optional(),
 }).strict();
 export type NodeAgentInput = z.infer<typeof input>;
-export type NodeAgentResult = Omit<z.infer<typeof output>, "nodeId">;
+export type NodeAgentResult = Omit<z.infer<typeof output>, "nodeId"> & { artifacts?: import("@infinite-canvas/shared/agent-artifact").AgentArtifact[] };
 export type NodeAgentRun = (input: NodeAgentInput, signal: AbortSignal, threadId?: string, report?: (parts: import("./agent-progress").AgentPart[]) => void) => Promise<NodeAgentResult>;
 export type NodeAgentDelegation = { start(run: NodeAgentRun): void; fail(message: string): void };
 

@@ -177,7 +177,7 @@ export type RunTextAgentInput = GenerateTextInput & {
     context?: { summary?: string; tokens?: number };
     /** 仅总结 history，不新增用户消息或执行工具。 */
     compactContext?: boolean;
-    projectConversation?: { delegated?: boolean; nodeId: string; threadId: string; userText: string; codexDraft?: CodexSelection };
+    projectConversation?: { messageId?: string; delegated?: boolean; nodeId: string; threadId: string; userText: string; codexDraft?: CodexSelection };
     /** 工具在当前插件的客户端作用域执行；stop 禁止本轮尚未执行的工具。 */
     tools: Record<string, TextAgentTool>;
 };
@@ -186,6 +186,7 @@ export type TextAgentSettings = AgentModelSettings & { reasoningEffort: Reasonin
 export type RunTextAgentResult = GenerateTextResult & {
     /** 引擎返回多条消息时，仅包含最终答复，不重复过程说明。 */
     finalText?: string;
+    artifacts?: import("@infinite-canvas/shared/agent-artifact").AgentArtifact[];
     usage?: AgentTokenUsage;
     outputTokensPerSecond?: number;
     contextTokens?: number;
@@ -377,6 +378,7 @@ export type CanvasNodeAppearance = {
 };
 
 export type CanvasNodeDefinition = {
+    exportSkp?: (original: File, signal: AbortSignal) => Promise<File>;
     type: string; // 建议 "<pluginId>:<name>",全局唯一
     title: string;
     icon: ReactNode; // emoji 字符串或任意 ReactNode

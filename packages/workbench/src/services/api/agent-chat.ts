@@ -1,3 +1,4 @@
+import { artifactTools, deliveryInstruction } from "@workbench/services/agent/artifacts";
 import { bindingFor, sessionModel } from "@workbench/stores/use-agent-engine";
 import { engines, runAgent } from "@workbench/services/agent/runtime";
 import { LocalAgentError } from "@workbench/services/agent/local";
@@ -110,7 +111,14 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
         items = items.map((item) => item.id === id ? { ...item, ...patch } : item);
         run.update({ liveItems: items });
     };
-    agentCallers.set(signal, { threadId, report(callId, childParts) {
+    const delivery = submitted && artifactTools({ canvasId: projectId, threadId }, submitted.id, signal,
+        items.flatMap(item => item.artifacts ?? []), artifacts => {
+            updateItem(submitted.id, { artifacts });
+            history.updateThread(threadId, { items });
+        });
+    agentCallers.set(signal, { threadId, deliver(callId, files) {
+        if (!signal.aborted && items.some(item => item.id === toolItemIds.get(callId) && item.status === "running")) delivery?.accept(files);
+    }, report(callId, childParts) {
         const id = toolItemIds.get(callId);
         if (id && !signal.aborted && items.some(item => item.id === id && item.status === "running")) updateItem(id, { childParts });
     } });
@@ -130,8 +138,8 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
         const project = options.compact ? undefined : await projectContext(`canvas:${projectId}`,
             { agent: "画布助手", canvasId: projectId, threadId }, items.findLast(item => item.role === "user")?.text ?? "", signal);
         const waitingForCad = new Set<string>();
-        let tools = { ...await createCanvasTools(projectId, signal, waitingForCad), ...project?.tools };
-        const systemPrompt = () => `${instructions}\n${delegationInstructions(tools)}\n当前画布 ID：${projectId}\n${generationSystemPrompt(config, model, "text")}\n${project?.prompt ?? ""}`;
+        let tools = { ...await createCanvasTools(projectId, signal, waitingForCad), ...project?.tools, ...delivery?.tools };
+        const systemPrompt = () => `${instructions}\n${delivery ? deliveryInstruction : ""}\n${delegationInstructions(tools)}\n当前画布 ID：${projectId}\n${generationSystemPrompt(config, model, "text")}\n${project?.prompt ?? ""}`;
         const result = await runAgent({
             binding, id: threadId, approvalId: run.key, member: `canvas:${projectId}`,
             save: async binding => { history.updateThread(threadId, { binding }); await history.flush(projectId); },
@@ -199,7 +207,7 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
                 } else if (event.type === "tool-call") {
                     const id = nanoid();
                     toolItemIds.set(event.toolCallId, id);
-                    items = [...items, { id, role: "tool", text: event.toolName === "web_search" ? "正在联网搜索" : "正在操作画布", toolName: event.toolName, toolInput: event.input, status: "running" }];
+                    items = [...items, { id, role: "tool", text: event.toolName === "web_search" ? "正在联网搜索" : "正在操作画布", toolName: event.toolName, toolInput: event.toolName.startsWith("artifact_") ? undefined : event.input, status: "running" }];
                     run.update({ liveItems: items });
                 } else if (event.type === "tool-result") {
                     const failed = (event.output as { ok: boolean }).ok === false;

@@ -9,10 +9,10 @@ export function persistentMessages(messages: ModelMessage[]): ModelMessage[] {
     const result: ModelMessage[] = [];
     for (const message of messages) {
         if (message.role === "assistant" && Array.isArray(message.content)) {
-            const content = message.content.filter(part => !("toolName" in part && temporaryTool(part.toolName)));
+            const content = message.content.filter(part => !("toolName" in part && (temporaryTool(part.toolName) || part.toolName.startsWith("artifact_"))));
             if (content.length) result.push({ ...message, content });
         } else if (message.role === "tool") {
-            const content = message.content.filter(part => !("toolName" in part && temporaryTool(part.toolName)));
+            const content = message.content.filter(part => !("toolName" in part && (temporaryTool(part.toolName) || part.toolName.startsWith("artifact_"))));
             if (content.length) result.push({ ...message, content });
         } else result.push(message);
     }
