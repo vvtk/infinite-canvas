@@ -75,7 +75,7 @@ export function AgentComposer({ theme, ...props }: ComponentProps<"div"> & { the
 export function AgentPrompt({ onSend, onKeyDown, ...props }: ComponentProps<"textarea"> & { onSend: () => void }) {
     return <Textarea className="agent-chat-input" rows={3} placeholder="告诉我你想做什么…" aria-label="聊天内容" {...props} onKeyDown={(event) => {
         onKeyDown?.(event);
-        if (!event.defaultPrevented && event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+        if (!event.defaultPrevented && event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
             event.preventDefault();
             onSend();
         }

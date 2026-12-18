@@ -5,6 +5,7 @@ import { Dialog } from "radix-ui";
 
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
+import { isImeComposing } from "@workbench/lib/keyboard-event";
 import { imageReferenceLabel } from "@workbench/lib/image-reference-prompt";
 import { loadImagePreview, previewUrlFor } from "@workbench/services/image-storage";
 import type { ReferenceImage } from "@workbench/types/image";
@@ -62,7 +63,7 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
 
     useEffect(() => {
         const editor = editorRef.current;
-        if (!editor) return;
+        if (!editor || expanded) return;
         const labels = new Map(images.map((item, index) => [item.id, `@${imageReferenceLabel(index)}`]));
         editor.querySelectorAll<HTMLElement>("[data-reference-id]").forEach((node) => {
             const label = labels.get(node.dataset.referenceId || "");
@@ -71,7 +72,7 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
         });
         const next = readPrompt(editor).replace(/\n{3,}/g, "\n\n");
         if (next !== value) onChange(next);
-    }, [images, onChange, value]);
+    }, [expanded, images, onChange, value]);
 
     const updateMention = () => {
         const selection = window.getSelection();
@@ -125,7 +126,7 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
     };
 
     const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-        if (composing.current) return;
+        if (composing.current || isImeComposing(event)) return;
         if (mention && options.length) {
             if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                 event.preventDefault();

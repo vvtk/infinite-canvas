@@ -3,6 +3,7 @@ import { useCloudSession } from "@workbench/services/cloud/runtime";
 import { displayReferences, referenceText, referencesIn } from "@infinite-canvas/shared/agent-references";
 import { usePluginStore } from "@workbench/stores/use-plugin-store";
 import { ownerOf, useCreativeProjects } from "@workbench/stores/use-creative-project-store";
+import { isImeComposing } from "@workbench/lib/keyboard-event";
 import type { ReferenceScope } from "@workbench/services/agent/references";
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
@@ -219,7 +220,7 @@ export function useSlashMenu(options?: SlashOptions) {
     }, [active, parent, trigger]);
 
     const onKeyDownCapture = (e: KeyboardEvent<Editor>) => {
-        if (e.nativeEvent.isComposing || e.keyCode === 229 || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return;
+        if (isImeComposing(e) || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return;
         if (e.key === "Backspace" || e.key === "Delete") {
             const point = caret(e.currentTarget);
             if (!point) return;
