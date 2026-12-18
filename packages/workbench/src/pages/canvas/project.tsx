@@ -10,6 +10,7 @@ import { CANVAS_ASSET_DRAG_TYPE, parseCanvasAssetDrag, resolveCanvasAssetDrag } 
 import { models } from "@workbench/services/api/models/runtime";
 import { registerCloudCanvasSession } from "@workbench/features/cloud-data/apply-lifecycle";
 import { PluginPanels } from "@workbench/components/plugins/plugin-contributions";
+import { useArtifactImport } from "@workbench/stores/use-artifact-import";
 import { pluginProjectBinding, setPluginCanvas } from "@workbench/lib/plugins/runtime";
 import { usePluginStore } from "@workbench/stores/use-plugin-store";
 import { getPluginErrorMessage, PluginError } from "@infinite-canvas/shared/plugins";
@@ -514,6 +515,26 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest, runtime }:
     }, []);
 
     const getCanvasCenter = view?.getCenter;
+    const pendingImport = useArtifactImport(state => state.pending);
+    useEffect(() => {
+        if (!getCanvasCenter || session.tutorial || pendingImport?.canvasId !== projectId || useArtifactImport.getState().pending !== pendingImport) return;
+        useArtifactImport.setState({ pending: undefined });
+        const { file } = pendingImport;
+        const position = getCanvasCenter();
+        void (async () => {
+            const type = /\.dxf$/i.test(file.name) ? "cadcraft:drawing" : /\.(skp|glb)$/i.test(file.name) ? "sketchup-viewer:model" : undefined;
+            if (!type) return executeCommand(canvasImportMedia, { position, files: [file] }, commandOptions);
+            const stage = getNodeDefinition(type)?.stageImport;
+            if (!stage) throw Error("请启用支持文件导入的专业插件");
+            const { createCanvasNode } = await import("@workbench/lib/canvas/canvas-node-factory");
+            const node = createCanvasNode(type, position);
+            const clear = stage(projectId, node.id, file, session.signal);
+            try {
+                await commitCanvas([{ type: "add_node", node }], [node.id]);
+                await executeCommand(nodeOpenPanel, { nodeId: node.id }, commandOptions);
+            } catch (error) { clear(); throw error; }
+        })().catch(() => toast.error("导入未完成，请检查文件和对应插件是否已启用"));
+    }, [pendingImport, getCanvasCenter, commandOptions, commitCanvas, projectId, session]);
 
     useCanvasProjectMenu(session);
     useCanvasProjectExport(session);

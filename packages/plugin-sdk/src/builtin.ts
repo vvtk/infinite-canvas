@@ -40,7 +40,7 @@ export const nodes = point<CanvasNodeDefinition>("nodes", "project", z.object({
     showInCreateMenu: z.boolean().optional(), hasSourceHandle: z.boolean().optional(), hidePanel: z.boolean().optional(),
     appearance: z.union([nodeAppearanceSchema, callback]).optional(), contentOverflow: z.enum(["hidden", "visible"]).optional(), panelPresentation: z.literal("fullscreen").optional(), inlinePanel: z.boolean().optional(), autoOpenPanel: z.boolean().optional(), interactionToggle: z.boolean().optional(),
     useBuiltinPanel: z.object({ mode: z.enum(["image", "video", "text", "audio"]), promptPrefix: z.string().optional(), writeBackToSelf: z.boolean().optional(), imageAspectRatio: z.string().regex(/^\d+:\d+$/).optional() }).optional(),
-    exportSkp: callback.optional(),
+    stageImport: callback.optional(), exportSkp: callback.optional(),
     forceInteractive: callback.optional(), keepAspectRatio: callback.optional(),
     Content: component.optional(), Panel: component.optional(), onDoubleClick: callback.optional(),
 }).strict() as z.ZodType<CanvasNodeDefinition>);

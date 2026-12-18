@@ -1,6 +1,7 @@
 import { liveCanvas } from "@workbench/lib/canvas/live-sessions";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import React from "react";
+const ArtifactList = React.lazy(() => import("@workbench/components/agent/agent-files").then(m => ({ default: m.ArtifactList })));
 const AgentMarkdown = React.lazy(() => import("@workbench/components/agent/agent-markdown").then(m => ({ default: m.AgentMarkdown })));
 import * as reactDom from "react-dom";
 import * as jsxRuntime from "react/jsx-runtime";
@@ -436,7 +437,7 @@ function createPluginInstance(pkg: PluginPackage, scope: PluginScope, registry =
 async function importPlugin(pkg: PluginPackage, source: string | InstalledPlugin, scope: PluginScope) {
     scope.assertActive();
     const id = pkg.infiniteCanvas.id;
-    (globalThis as unknown as { InfiniteCanvasRuntime: unknown }).InfiniteCanvasRuntime = { React, reactDom, jsxRuntime, jsxDevRuntime, radix, AgentMarkdown };
+    (globalThis as unknown as { InfiniteCanvasRuntime: unknown }).InfiniteCanvasRuntime = { React, reactDom, jsxRuntime, jsxDevRuntime, radix, AgentMarkdown, ArtifactList };
     const url = typeof source === "string" ? URL.createObjectURL(new Blob([source], { type: "text/javascript" })) : await openClientFiles(source, scope);
     let plugin: CanvasPlugin;
     try { plugin = (await import(/* @vite-ignore */ url)).default; }

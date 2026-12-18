@@ -1,3 +1,4 @@
+import { ArtifactContext, ArtifactList } from "@workbench/components/agent/agent-files";
 import { AgentMarkdown } from "@workbench/components/agent/agent-markdown";
 import { useMemo, type ReactNode } from "react";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
@@ -72,14 +73,17 @@ export function CreateAgentConversation({ thread, logs, actions, running, agentM
     const renderItem = (item: CreateAgentItem) => <AgentItem key={item.id} item={item} logs={logs} config={config} actions={actions} referencePicker={referencePicker} onConfirmGeneration={onConfirmGeneration} onRejectGeneration={onRejectGeneration} />;
     return (
         <div className="flex flex-col gap-5 pb-8">
+            <ArtifactContext.Provider value={{ threadId: thread.id }}>
             {timeline.map((entry) => "log" in entry
                 ? <CreateEntry key={entry.log.id} log={entry.log} actions={actions} />
+                : entry.artifacts ? <ArtifactList key={`files:${entry.item.id}`} files={entry.artifacts} scope={{ threadId: thread.id }} />
                 : !entry.process ? renderItem(entry.item) : (
                     <div key={`process:${entry.item.id}`} className="min-w-0 space-y-3">
                         <AgentProcess round={entry.process.round} running={entry.process.running}>{entry.process.items.map(renderItem)}</AgentProcess>
                         {entry.process.receipt?.role === "tool" && <p className="text-sm">{toolLabels[entry.process.receipt.toolName] ?? "操作"}{entry.process.receipt.status === "done" ? "已完成" : "未完成"}</p>}
                     </div>
                 ))}
+            </ArtifactContext.Provider>
             {waiting && !running ? <p role="status" className="text-sm text-muted-foreground">等待你在生成卡片中确认后继续…</p> : null}
             {showStatus ? <AgentStatus label={compacting ? "正在压缩上下文…" : "正在思考…"} /> : null}
             {answered ? <UsageSummary usage={usage} contextTokens={thread.contextTokens} contextWindow={contextWindow} /> : null}

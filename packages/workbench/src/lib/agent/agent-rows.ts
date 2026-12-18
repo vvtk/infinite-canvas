@@ -1,8 +1,8 @@
 import type { AgentRound } from "@infinite-canvas/plugin-sdk";
 import type { AgentMessagePhase } from "@infinite-canvas/shared/agent-runtime";
 
-type Item = { id: string; role: string; text?: string; phase?: AgentMessagePhase; round?: AgentRound };
-export type AgentRow<T> = { item: T; process?: { round: AgentRound; running: boolean; items: T[]; receipt?: T } };
+type Item = { artifacts?: import("@infinite-canvas/shared/agent-artifact").AgentArtifact[]; id: string; role: string; text?: string; phase?: AgentMessagePhase; round?: AgentRound };
+export type AgentRow<T> = { item: T; artifacts?: Item["artifacts"]; process?: { round: AgentRound; running: boolean; items: T[]; receipt?: T } };
 
 /** 新轮次的元数据挂在提交项上，消息本身仍是唯一的时间线，旧历史和非对话记录原样展示。 */
 export function agentRows<T extends Item>(items: T[], busy: boolean, keep: (item: T) => boolean = () => false) {
@@ -28,6 +28,7 @@ export function agentRows<T extends Item>(items: T[], busy: boolean, keep: (item
             rows.push({ item: process[0], process: { round, running, items: process, receipt } });
         }
         for (const entry of visible) rows.push({ item: entry });
+        if (item.artifacts?.length) rows.push({ item: body.at(-1) ?? item, artifacts: item.artifacts });
     }
     return rows;
 }

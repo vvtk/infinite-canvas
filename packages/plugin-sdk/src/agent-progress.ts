@@ -11,6 +11,7 @@ export type AgentOperation = {
 };
 export type AgentPart = { kind: "text"; text: string; phase?: AgentMessagePhase } | { kind: "tool"; call: AgentOperation };
 export const nativeLabels: Record<string, string> = {
+    artifact_create: "创建文件", artifact_register: "登记文件", artifact_list: "查看交付文件", artifact_export: "转换文件", artifact_package: "打包文件",
     codex_command: "执行命令", codex_files: "修改工作文件", codex_approval: "权限审批", web_search: "联网搜索",
 };
 

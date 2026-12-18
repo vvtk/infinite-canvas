@@ -1,3 +1,4 @@
+import type { AgentArtifact, ArtifactScope } from "@infinite-canvas/shared/agent-artifact";
 import { Suspense, type ComponentType, useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, ChevronDown, CircleAlert, CircleStop, LoaderCircle } from "lucide-react";
 import { elapsedTime, nativeLabels, type AgentOperation, type AgentPart, type AgentRound } from "../agent-progress";
@@ -62,14 +63,18 @@ export function AgentParts({ parts, renderText }: { parts: AgentPart[]; renderTe
         : part.text.trim() && <div key={index} className="whitespace-pre-wrap wrap-anywhere leading-7">{renderText ? renderText(part.text) : part.text}</div>);
 }
 
-type MarkdownHost = { AgentMarkdown?: ComponentType<{ text: string; running: boolean }> };
+type MarkdownHost = {
+    AgentMarkdown?: ComponentType<{ text: string; running: boolean; scope?: ArtifactScope }>;
+    ArtifactList?: ComponentType<{ files: AgentArtifact[]; scope: ArtifactScope }>;
+};
 
-export function NodeAgentTurn({ round, parts = [], summary, running, labels }: {
+export function NodeAgentTurn({ artifacts, scope, round, parts = [], summary, running, labels }: {
+    scope?: ArtifactScope; artifacts?: AgentArtifact[];
     round?: AgentRound; parts?: AgentPart[]; summary?: string; running: boolean; labels: Record<string, string>;
 }) {
-    const Markdown = (globalThis as { InfiniteCanvasRuntime?: MarkdownHost }).InfiniteCanvasRuntime?.AgentMarkdown;
+    const { AgentMarkdown: Markdown, ArtifactList } = (globalThis as { InfiniteCanvasRuntime?: MarkdownHost }).InfiniteCanvasRuntime ?? {};
     const renderAgentText = (text: string) => Markdown
-        ? <Suspense fallback={text}><Markdown text={text} running={running} /></Suspense> : text;
+        ? <Suspense fallback={text}><Markdown scope={scope} text={text} running={running} /></Suspense> : text;
     const tail = parts.at(-1);
     const liveAnswer = running && tail?.kind === "text" && tail.phase !== "commentary" ? tail.text : undefined;
     const process = liveAnswer !== undefined ? parts.slice(0, -1) : parts;
@@ -80,6 +85,7 @@ export function NodeAgentTurn({ round, parts = [], summary, running, labels }: {
         </AgentProcess> : !round && <AgentParts parts={parts.map(part => part.kind === "tool"
             ? { ...part, call: { ...part.call, label: labels[part.call.name] } } : part)} renderText={renderAgentText} />}
         {answer && <div className="whitespace-pre-wrap wrap-anywhere leading-7">{renderAgentText(answer)}</div>}
+        {ArtifactList && scope && !!artifacts?.length && <Suspense fallback="正在读取交付文件…"><ArtifactList files={artifacts} scope={scope} /></Suspense>}
     </>;
 }
 

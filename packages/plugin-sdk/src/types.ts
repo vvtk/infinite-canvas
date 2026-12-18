@@ -378,6 +378,7 @@ export type CanvasNodeAppearance = {
 };
 
 export type CanvasNodeDefinition = {
+    stageImport?: (canvasId: string, nodeId: string, file: File, signal: AbortSignal) => () => void;
     exportSkp?: (original: File, signal: AbortSignal) => Promise<File>;
     type: string; // 建议 "<pluginId>:<name>",全局唯一
     title: string;

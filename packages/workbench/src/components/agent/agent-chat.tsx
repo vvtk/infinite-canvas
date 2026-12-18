@@ -1,3 +1,4 @@
+import { ArtifactContext, ArtifactList } from "@workbench/components/agent/agent-files";
 import { AgentMarkdown } from "@workbench/components/agent/agent-markdown";
 import type { CodexBinding } from "@infinite-canvas/shared/agent-runtime";
 import { useMissingSession, transcript } from "@workbench/components/agent/use-native-session";
@@ -164,12 +165,14 @@ export function AgentChat() {
                 <AgentEmptyChat title="描述你想在画布上完成的事情" prompts={starterPrompts} theme={theme} disabled={threadLocked} onSelect={setPrompt} />
             ) : <Conversation className="min-h-0 flex-1">
                 <ConversationContent className="gap-5 px-5 py-5">
-                    {agentRows(items, busy).map(({ item, process }) => !process ? renderItem(item) : (
+                    <ArtifactContext.Provider value={{ canvasId: projectId, threadId }}>
+                    {agentRows(items, busy).map(({ item, artifacts, process }) => artifacts ? <ArtifactList key={`files:${item.id}`} files={artifacts} scope={{ canvasId: projectId, threadId }} /> : !process ? renderItem(item) : (
                         <div key={`process:${item.id}`} className="min-w-0 space-y-3">
                             <AgentProcess round={process.round} running={process.running}>{process.items.map(renderItem)}</AgentProcess>
                             {process.receipt && <p className="text-sm">{delegationCard(process.receipt)?.title ?? process.receipt.text}</p>}
                         </div>
                     ))}
+                    </ArtifactContext.Provider>
                     {thinking ? <div role="status" aria-live="polite"><Shimmer className="text-sm">{compacting ? "正在压缩上下文…" : "正在思考…"}</Shimmer></div> : null}
                 </ConversationContent>
                 <ConversationScrollButton aria-label="回到最新消息" />
