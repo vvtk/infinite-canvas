@@ -65,7 +65,11 @@ function connect(event: MessageEvent) {
         if (receiveSave && /\.dxf$/i.test(name)) receiveSave(bytes);
         else send({ type: "save", file: { name, bytes } }, [bytes]);
     });
-    canvas.addEventListener("cadcraft:failed", event => send({ type: "failed", error: String((event as CustomEvent).detail.error) }));
+    let failed = false;
+    canvas.addEventListener("cadcraft:failed", event => {
+        failed = true;
+        send({ type: "failed", error: String((event as CustomEvent).detail.error) });
+    });
 
     port.onmessage = async ({ data }: MessageEvent<{ id: string; action: CadAction }>) => {
         if (!data?.id || !data.action) return;
@@ -83,7 +87,17 @@ function connect(event: MessageEvent) {
             register_cjk_font(new Uint8Array(event.data.font));
             return started;
         })
-        .then(() => send({ type: "ready" }))
+        .then(() => {
+            // 窗口隐藏时 WASM 可能已启动，但引擎要等画布首次布局后才能处理命令。
+            const observer = new ResizeObserver(([{ contentRect }]) => {
+                if (!contentRect.width || !contentRect.height) return;
+                observer.disconnect();
+                requestAnimationFrame(() => {
+                    if (!failed) send({ type: "ready" });
+                });
+            });
+            observer.observe(canvas);
+        })
         .catch(error => send({ type: "failed", error: errorText(error) }));
 }
 window.addEventListener("message", connect);

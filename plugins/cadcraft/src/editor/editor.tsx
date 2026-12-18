@@ -176,6 +176,7 @@ export default function Editor({ ctx, onClose, inline }: CanvasNodePanelProps) {
     }
 
     async function previewFile(file: CadFile, active: AbortSignal, checkCurrent: (signal: AbortSignal) => void, onPresent: (editor: CadRequest) => void, setFrame = setPreview): Promise<CadCandidate & { png(signal: AbortSignal): Promise<CadFile> }> {
+        checkCurrent(active);
         const id = ++nextFrame.current;
         const dispose = () => setFrame(current => current?.id === id ? null : current);
         const previewWait = new AbortController();
@@ -189,6 +190,7 @@ export default function Editor({ ctx, onClose, inline }: CanvasNodePanelProps) {
                     if (event.type === "failed") reject(new Error(event.error));
                 } });
             });
+            checkCurrent(active);
             const { warnings } = await editor<{ warnings?: string[] }>({ type: "open", file }, active);
             if (warnings?.length) throw new Error(`CAD 试开报告问题：${warnings.join("；")}`);
             const { space, counts } = await editor<CadCandidate["loaded"]>({ type: "inspect", entities: false }, active);
