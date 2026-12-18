@@ -25,11 +25,18 @@ export function mirrors(version, platform) {
     };
 }
 const publicKey = readFileSync(new URL('./public.pem', import.meta.url));
+export function validateMinimum(version, minimum) {
+    if (minimum === undefined) return;
+    if (!semver.valid(minimum) || minimum !== `v${semver.valid(minimum)}` || semver.prerelease(minimum) || semver.gt(minimum, version)) {
+        throw Error('最低支持版本必须是带 v 前缀且不高于发布版本的正式版本');
+    }
+}
 export function validate({ signature, ...data }) {
     if (!verify(null, Buffer.from(JSON.stringify(data)), publicKey, Buffer.from(signature, 'base64'))) throw Error('更新清单签名无效');
     const { version, publishedAt, changelog } = data;
     if (!semver.valid(version) || version !== `v${semver.valid(version)}` || semver.prerelease(version) || !Number.isFinite(Date.parse(publishedAt)) ||
         !Array.isArray(changelog) || !changelog.every(item => typeof item.type === 'string' && typeof item.content === 'string')) throw Error('版本信息无效');
+    validateMinimum(version, data.minSupportedVersion);
     if (Object.keys(data.platforms).length !== platforms.length) throw Error('安装包平台无效');
     for (const platform of platforms) {
         const file = data.platforms[platform];

@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, shell } from "electron";
 import { createWorkbenchTray } from "./workbench.mjs";
-import { connectUpdates } from "./update/controller.mjs";
+import { createUpdates } from "./update/controller.mjs";
 import { connectDesktopCloud } from "./cloud.mjs";
 import { fork } from "node:child_process";
 import { createRequire } from "node:module";
@@ -14,6 +14,7 @@ let stopping = false;
 let restarting = false;
 let startupError;
 let pendingInstall;
+let updates;
 
 app.on("window-all-closed", () => app.quit());
 app.on("will-quit", (event) => {
@@ -101,12 +102,9 @@ async function openWorkbench(origin) {
         }
     });
     window.once("ready-to-show", () => window.show());
-    const installOnExit = connectUpdates(window, local, tray, install => {
-        pendingInstall = install;
-        window.close();
-    });
+    updates.connect(window, local, tray);
     window.once("closed", () => {
-        if (host) pendingInstall ??= installOnExit();
+        if (host) pendingInstall ??= updates.installOnExit();
         window = undefined;
     });
     await connectDesktopCloud(window, host, origin);
@@ -114,6 +112,12 @@ async function openWorkbench(origin) {
 }
 
 void app.whenReady().then(() => {
+    updates = createUpdates(install => {
+        if (!window || stopping) return;
+        pendingInstall = install;
+        window.close();
+    });
+    void updates.start();
     const { values } = parseArgs({
         args: process.argv.slice(process.defaultApp ? 2 : 1), strict: false, allowPositionals: true,
         options: { updated: { type: "boolean" }, "data-dir": { type: "string" }, port: { type: "string" }, "skip-plugins": { type: "boolean" } },

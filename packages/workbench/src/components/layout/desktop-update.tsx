@@ -19,6 +19,7 @@ export type UpdateState = {
     size?: number;
     signed?: boolean;
     windowsInstaller?: boolean;
+    required?: boolean;
     installOnExit?: boolean;
     error?: string;
     received?: number;
@@ -99,7 +100,7 @@ export function DesktopUpdate({ returnFocus }: { returnFocus: () => void }) {
             </div>}
             {state.error && <p role="alert" className="text-sm text-destructive">{state.error}</p>}
             <DialogFooter>
-                {(status === "available" || autoInstall) && <Button className="mr-auto" variant="ghost" onClick={() => update("skip")}>跳过此版本</Button>}
+                {!state.required && (status === "available" || autoInstall) && <Button className="mr-auto" variant="ghost" onClick={() => update("skip")}>跳过此版本</Button>}
                 <Button variant="outline" onClick={close}>{downloading || status === "verifying" ? "后台下载" : status === "available" ? "稍后提醒" : autoInstall ? "退出时安装" : status === "ready" ? "稍后安装" : "关闭"}</Button>
                 {downloading && <Button variant="ghost" onClick={() => update("cancel")}>取消下载</Button>}
                 {state.packaged && (status === "available" || status === "failed") && <Button onClick={() => update("download")}><Download />{status === "failed" ? "重试下载" : "立即下载"}</Button>}

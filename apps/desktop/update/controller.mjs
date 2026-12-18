@@ -9,22 +9,26 @@ import { download, request } from './download.mjs';
 import { filename, matches, sources, validate } from './manifest.mjs';
 
 const platform = `${process.platform}-${process.arch}`;
-async function latest() {
+async function latest(deadline) {
     let missing = 0;
     for (const base of Object.values(sources)) {
         try {
-            const response = await request(`${base}/latest.json`, 0, AbortSignal.timeout(8000));
-            if (response.ok) return validate(await response.json());
+            const timeout = AbortSignal.timeout(8000);
+            const response = await request(`${base}/latest.json`, 0, deadline ? AbortSignal.any([deadline, timeout]) : timeout);
+            if (response.ok) {
+                const data = validate(await response.json());
+                deadline?.throwIfAborted();
+                return data;
+            }
             if (response.status === 404) missing++;
             await response.body?.cancel();
-        } catch { /* 尝试下一条独立发行线路。 */ }
+        } catch { deadline?.throwIfAborted(); }
     }
     if (missing === Object.keys(sources).length) return null;
     throw Error('无法获取可信的更新信息，请稍后重试。');
 }
 
-export function connectUpdates(window, local, tray, closeForInstall) {
-    const contents = window.webContents;
+export function createUpdates(closeForInstall) {
     const skipped = join(app.getPath('userData'), 'skipped-version');
     const updates = join(app.getPath('userData'), 'updates');
     const attempted = join(updates, 'installing-version');
@@ -32,11 +36,15 @@ export function connectUpdates(window, local, tray, closeForInstall) {
         existsSync(join(dirname(process.execPath), `Uninstall ${basename(process.execPath)}`));
     let task;
     const path = () => join(updates, filename(release.version, platform));
-    let started = false;
+    let notify;
     let release;
     let state = { status: 'idle', open: false, packaged: app.isPackaged, platform, windowsInstaller };
     function send(patch) {
         state = { ...state, ...patch };
+        notify?.(state);
+    }
+    function publish(window, local, tray) {
+        const contents = window.webContents;
         if (contents.isDestroyed() || !local(contents.getURL())) return;
         contents.send('canvas:update-state', state);
         const progress = state.status === 'downloading' ? state.received / state.size : -1;
@@ -48,23 +56,22 @@ export function connectUpdates(window, local, tray, closeForInstall) {
     async function check(manual) {
         if (task || ['ready', 'failed', 'verifying'].includes(state.status)) return send({ open: true });
         if (state.status === 'checking') return send({ open: manual || state.open });
-        send({ status: 'checking', open: manual, version: undefined, error: undefined, installOnExit: false });
-        release = await latest();
+        send({ status: 'checking', open: manual, version: undefined, error: undefined, installOnExit: false, required: false });
+        release = await latest(manual ? undefined : AbortSignal.timeout(15000));
         if (!release) return send({ status: 'unpublished' });
         if (!semver.gt(release.version, app.getVersion())) return send({ status: 'current' });
+        const { version, changelog, publishedAt, minSupportedVersion } = release;
+        const required = app.isPackaged && !!minSupportedVersion && semver.lt(app.getVersion(), minSupportedVersion);
         const file = release.platforms[platform];
-        if (!file) return send({ status: 'error', error: '此版本暂未提供适用于当前设备的安装包。' });
+        if (!file) return send({ status: 'error', required, error: '此版本暂未提供适用于当前设备的安装包。' });
         const skip = await readFile(skipped, 'utf8').catch(() => '');
-        const { version, changelog, publishedAt } = release;
-        if (!manual && skip === version && !state.open) return send({ status: 'idle' });
+        if (!manual && !required && skip === version && !state.open) return send({ status: 'idle' });
         const ready = app.isPackaged && await matches(path(), file).catch(() => false);
         const interrupted = windowsInstaller && (await readFile(attempted, 'utf8').catch(() => '')) === version;
-        const installOnExit = windowsInstaller && !interrupted && skip !== version;
-        const background = !manual && installOnExit;
-        send({ status: ready ? 'ready' : 'available', open: state.open || (!manual && !background && !dismissed),
+        const installOnExit = manual && windowsInstaller && !interrupted && skip !== version;
+        send({ status: ready ? 'ready' : 'available', open: state.open || !manual, required,
             version, publishedAt, changelog, size: file.size, signed: file.signed, installOnExit,
             error: interrupted ? '上次自动安装未完成，请重试或手动打开安装包。' : undefined });
-        if (background && !ready && !window.isDestroyed()) return action('download');
     }
     async function install(restart) {
         const installer = path();
@@ -85,19 +92,9 @@ export function connectUpdates(window, local, tray, closeForInstall) {
         await once(child, 'spawn');
         child.unref();
     }
-    let dismissed = false;
     async function action(name) {
-        if (name === 'subscribe') {
-            send({});
-            if (started || !app.isPackaged) return;
-            started = true;
-            if (windowsInstaller) void rm(join(updates, filename(`v${app.getVersion()}`, platform)), { force: true }).catch(() => {});
-            return check(false);
-        }
-        if (name === 'close') {
-            dismissed = true;
-            return send({ open: false });
-        }
+        if (name === 'subscribe') return send({});
+        if (name === 'close') return send({ open: false });
         if (name === 'check') return check(true);
         if (name === 'recheck' && state.status === 'failed') {
             send({ status: 'idle' });
@@ -111,7 +108,6 @@ export function connectUpdates(window, local, tray, closeForInstall) {
             if (!await matches(installer, file).catch(() => false)) {
                 return send({ status: 'failed', error: '安装包已变化，请重新下载。' });
             }
-            if (window.isDestroyed()) return;
             send({ status: 'ready' });
             if (name === 'show') return shell.showItemInFolder(installer);
             closeForInstall(() => install(true));
@@ -129,15 +125,27 @@ export function connectUpdates(window, local, tray, closeForInstall) {
             } finally { task = undefined; }
             return;
         }
-        if (name === 'skip' && (state.status === 'available' || (windowsInstaller && state.status === 'ready'))) {
+        if (name === 'skip' && !state.required && (state.status === 'available' || (windowsInstaller && state.status === 'ready'))) {
             const version = release.version;
             send({ installOnExit: false, status: 'idle', open: false });
             await writeFile(skipped, version);
         }
     }
-    contents.ipc.on('canvas:update', (event, name) => {
-        if (event.senderFrame !== contents.mainFrame || !local(contents.getURL())) return;
-        action(name).catch(() => send({ status: 'error', error: '无法获取可信的更新信息，请稍后重试。' }));
-    });
-    return () => state.status === 'ready' && state.installOnExit ? () => install(false) : undefined;
+    const failed = () => send({ status: 'error', error: '无法获取可信的更新信息，请稍后重试。' });
+    return {
+        async start() {
+            if (!app.isPackaged) return;
+            if (windowsInstaller) void rm(join(updates, filename(`v${app.getVersion()}`, platform)), { force: true }).catch(() => {});
+            await check(false).catch(failed);
+        },
+        connect(window, local, tray) {
+            const contents = window.webContents;
+            notify = () => publish(window, local, tray);
+            contents.ipc.on('canvas:update', (event, name) => {
+                if (event.senderFrame !== contents.mainFrame || !local(contents.getURL())) return;
+                action(name).catch(failed);
+            });
+        },
+        installOnExit: () => state.status === 'ready' && state.installOnExit ? () => install(false) : undefined,
+    };
 }

@@ -7,7 +7,7 @@ import { resolveInstalledBinary } from 'pnpm/native-binary.mjs';
 import extract from '@electron-internal/extract-zip';
 import semver from 'semver';
 import { loadSigner } from '../../../scripts/desktop/sign.mjs';
-import { filename, platforms, matches, sources, validate } from '../update/manifest.mjs';
+import { filename, platforms, matches, sources, validate, validateMinimum } from '../update/manifest.mjs';
 import { backfillR2, connectR2 } from './r2.mjs';
 import { api, git, source, preflight, publishAsset, publishText, verifyAssets, verifyOnline } from './sources.mjs';
 
@@ -31,6 +31,8 @@ function prepare() {
     const pkg = json(pkgFile);
     if (`v${pkg.version}` !== current || !semver.valid(current)) throw Error('桌面版本与项目版本不一致');
     const version = `v${semver.inc(current, 'patch')}`;
+    const minSupportedVersion = pkg.minSupportedVersion ?? undefined;
+    validateMinimum(version, minSupportedVersion);
     if (git('tag', '--list', version) || git('ls-remote', 'origin', `refs/heads/desktop-build/${version}`)) throw Error(`${version} 已存在`);
     const log = read('CHANGELOG.md');
     const notes = log.match(/^## Unreleased\n([\s\S]*?)(?=^## |(?![\s\S]))/m)?.[1].trim();
@@ -48,7 +50,7 @@ function prepare() {
     git('add', '--', ...files);
     git('diff', '--cached', '--check');
     git('commit', '-m', `chore(release): 发布桌面版 ${version}`, '--', ...files);
-    const state = { version, notes, changelog, commit: git('rev-parse', 'HEAD') };
+    const state = { version, minSupportedVersion, notes, changelog, commit: git('rev-parse', 'HEAD') };
     save(state);
     return state;
 }
@@ -146,7 +148,8 @@ async function main() {
     if (state.completed) return verifyOnline();
     if (!state.manifest) {
         const files = await artifacts(state, uploadR2);
-        state.manifest = sign({ version: state.version, publishedAt: new Date().toISOString(), changelog: state.changelog, platforms: files });
+        state.manifest = sign({ version: state.version, minSupportedVersion: state.minSupportedVersion,
+            publishedAt: new Date().toISOString(), changelog: state.changelog, platforms: files });
         save(state);
     } else await verifyAssets(state.manifest);
     const doc = state.manifest;
