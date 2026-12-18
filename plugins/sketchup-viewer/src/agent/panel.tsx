@@ -100,6 +100,8 @@ export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClos
                         <p className="ml-auto w-fit max-w-[85%] rounded-lg bg-secondary px-4 py-3 whitespace-pre-wrap wrap-anywhere leading-7 text-foreground">{displayReferences(turn.prompt)}</p>
                         <NodeAgentTurn scope={agent.artifactScope} artifacts={turn.artifacts} round={turn.round} parts={parts} labels={toolLabels}
                             running={turn.id === agent.liveTurn?.id && !turn.round?.endedAt} summary={turn.result?.summary} />
+                        {turn.error && !turn.retryable && !agent.task?.retrySave && displayReferences(turn.prompt) !== turn.prompt && !agent.prompt && !agent.references.some(item => item.source === "upload") &&
+                            <Button type="button" size="xs" variant="ghost" disabled={busy || agent.history.saving || agent.uploading || agent.missingSession} onClick={() => agent.restoreDraft(turn)}>恢复草稿重试</Button>}
                         {turn.error && <p className="m-0 wrap-anywhere px-1 text-destructive" role="alert">{turn.error}{turn.retryable && <Button type="button" size="xs" variant="ghost" className="ml-2" disabled={busy || agent.history.saving || modelPending || agent.missingSession} onClick={() => agent.retry(turn)}>重试</Button>}</p>}
                     </div>;
                 })}

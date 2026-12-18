@@ -1,3 +1,4 @@
+import { displayReferences } from "@infinite-canvas/shared/agent-references";
 import { useEffect, useState } from "react";
 import type { AgentSessionBinding } from "@infinite-canvas/shared/agent-runtime";
 import { canResumeAgent } from "@workbench/services/agent/runtime";
@@ -18,5 +19,5 @@ export function useMissingSession(sessionId: string, binding: AgentSessionBindin
 }
 export function transcript(items: { role: string; text?: string }[]) {
     return items.filter(item => item.text && ["user", "assistant"].includes(item.role))
-        .map(item => `${item.role === "user" ? "用户" : "助手"}：${item.text}`).join("\n\n");
+        .map(item => `${item.role === "user" ? "用户" : "助手"}：${displayReferences(item.text ?? "")}`).join("\n\n");
 }

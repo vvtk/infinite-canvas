@@ -58,7 +58,7 @@ export function AgentChat() {
     const compacting = live?.compacting ?? false;
     const panelOpen = useAgentStore(state => state.panelOpen && state.activeTab === "chat");
     useVisibleAgent(panelOpen ? key : undefined);
-    const { images, adding, error: imageError, addImages, removeImage, capture } = useAgentImages(projectId, threadId, draftThread);
+    const { images, adding, error: imageError, addImages, removeImage, restoreImages, capture } = useAgentImages(projectId, threadId, draftThread);
     const fileRef = useRef<HTMLInputElement>(null);
     const activeImagePreview = useRef<(() => void) | null>(null);
     const [prompt, setPrompt] = useState("");
@@ -162,6 +162,8 @@ export function AgentChat() {
             <Message key={item.id} from="user" className="max-w-[85%]">
                 {item.images?.length ? <AgentChatImages key={`${projectId}:${threadId}`} images={item.images} activePreview={activeImagePreview} /> : null}
                 {item.text ? <MessageContent className="whitespace-pre-wrap break-words leading-7">{displayReferences(item.text)}</MessageContent> : null}
+                {item.round?.outcome === "failed" && displayReferences(item.text) !== item.text && !busy && !hasDraft && !missingSession &&
+                    <Button type="button" size="xs" variant="ghost" onClick={() => { restoreImages(item.images ?? []); setPrompt(item.text); }}>恢复草稿重试</Button>}
             </Message>
         ) : item.role === "error" || item.role === "notice" ? (
             <p key={item.id} role="status" className="text-sm leading-6" style={{ color: theme.node.muted }}>{item.text}</p>

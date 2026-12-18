@@ -2,7 +2,7 @@ import { toolDescriptions } from "./tool-descriptions";
 import { useNodeAgentSession } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
 import { useNodeAgentThreads } from "@infinite-canvas/plugin-sdk/ui/node-agent-threads";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { createNodeAgentProgress, agentCanvasAttachmentAccept, attachmentDraftKey, removeAgentReference, attachmentImageReferences, attachmentMimeType, buildAgentPromptSources, decodeDxfText, formatAgentTextReferences, formatAttachmentContext, getAgentReferenceNodes, getAgentUsage, markAgentAttachments, resolveAgentPrompt, retainAgentAttachmentVisibility,
+import { displayReferences, createNodeAgentProgress, agentCanvasAttachmentAccept, attachmentDraftKey, removeAgentReference, attachmentImageReferences, attachmentMimeType, buildAgentPromptSources, decodeDxfText, formatAgentTextReferences, formatAttachmentContext, getAgentReferenceNodes, getAgentUsage, markAgentAttachments, resolveAgentPrompt, retainAgentAttachmentVisibility,
     historicalFileAttachments, isFileAttachment, resolveAttachment, savedAttachments, upstreamAttachments,
     type AgentAttachment, type AgentAttachmentVisibility, type AgentTextReference, type CanvasInlinePanel, type CodexSelection, type NodeAgentRun, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult, type TextAgentToolResult } from "@infinite-canvas/plugin-sdk";
 import { z } from "zod";
@@ -475,7 +475,13 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         async fromRecord() {
             if (running.current || uploading || !await history.select(null)) return;
             setUploads([]);
-            setPrompt(turns.flatMap(turn => [turn.prompt, turn.result?.summary]).filter(Boolean).join("\n\n"));
+            setPrompt(displayReferences(turns.flatMap(turn => [turn.prompt, turn.result?.summary]).filter(Boolean).join("\n\n")));
+        },
+        restoreDraft(turn: SketchupTurn) {
+            if (running.current || prompt || uploads.length || uploading) return;
+            setUploads(savedAttachments(turn).filter(item => item.source === "upload"));
+            setPrompt(turn.prompt);
+            setReferenceError("");
         },
         models, model, selectedModel, setModel: (value: string) => { setSettingsError(""); setModel(value); }, settings, settingsError, settingsSaving: settingsSaving || agentSession.saving,
         compactNotice, compact, canCompact: contextTurns.length > 2 && history.canSend && !uploading, refreshSettings: () => undefined,

@@ -2,7 +2,7 @@ import { toolDescriptions } from "./tool-descriptions";
 import { useNodeAgentSession } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
 import { useNodeAgentThreads } from "@infinite-canvas/plugin-sdk/ui/node-agent-threads";
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { createNodeAgentProgress, agentCanvasAttachmentAccept, attachmentImageReferences, removeAgentReference, buildAgentPromptSources, formatAgentTextReferences, formatAttachmentContext, resolveAgentPrompt, getAgentReferenceNodes, getAgentUsage, historicalFileAttachments, savedAttachments, upstreamAttachments, type AgentAttachment, type AgentTextReference, type CanvasInlinePanel, type NodeAgentRun, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult } from "@infinite-canvas/plugin-sdk";
+import { displayReferences, createNodeAgentProgress, agentCanvasAttachmentAccept, attachmentImageReferences, removeAgentReference, buildAgentPromptSources, formatAgentTextReferences, formatAttachmentContext, resolveAgentPrompt, getAgentReferenceNodes, getAgentUsage, historicalFileAttachments, savedAttachments, upstreamAttachments, type AgentAttachment, type AgentTextReference, type CanvasInlinePanel, type NodeAgentRun, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult } from "@infinite-canvas/plugin-sdk";
 import { network as networkCapability } from "@infinite-canvas/plugin-sdk/builtin";
 import { errorText } from "../editor/protocol";
 import { savedCad } from "../nodes/drawing";
@@ -283,7 +283,13 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         async fromRecord() {
             if (running.current || uploading || !await history.select(null)) return;
             setUploads([]);
-            setPrompt(turns.flatMap(turn => [turn.prompt, turn.result?.summary]).filter(Boolean).join("\n\n"));
+            setPrompt(displayReferences(turns.flatMap(turn => [turn.prompt, turn.result?.summary]).filter(Boolean).join("\n\n")));
+        },
+        restoreDraft(turn: Turn) {
+            if (running.current || prompt || uploads.length || uploading) return;
+            setUploads(savedAttachments(turn).filter(item => item.source === "upload"));
+            setPrompt(turn.prompt);
+            setReferenceError("");
         },
         models, model, selectedModel, setModel: (value: string) => { setSettingsError(""); setModel(value); }, prompt, setPrompt(value: string) { setPrompt(value); setReferenceError(""); }, promptReferences: [...promptSources.values()],
         settings, settingsError, settingsSaving: settingsSaving || agentSession.saving, compactNotice, compact, canCompact: contextTurns.length > 2 && history.canSend && !uploading,

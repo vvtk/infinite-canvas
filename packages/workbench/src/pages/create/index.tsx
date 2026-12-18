@@ -661,7 +661,10 @@ export default function CreatePage() {
                                 </div>
                             </div>
                             {agentThread ? (
-                                <CreateAgentConversation thread={agentThread} logs={entries} actions={actions} running={agentRunning} agentMode={type === "agent"} compacting={agent.compacting} contextWindow={contextWindow} config={generationConfig} onChangeCard={changeGenerationCard} onConfirmGeneration={confirmAgentGeneration} onRejectGeneration={rejectAgentGeneration} />
+                                <CreateAgentConversation onRestore={prompt || references.length || missingSession ? undefined : item => {
+                                    setPrompt(item.text);
+                                    setReferences(item.references ?? []);
+                                }} thread={agentThread} logs={entries} actions={actions} running={agentRunning} agentMode={type === "agent"} compacting={agent.compacting} contextWindow={contextWindow} config={generationConfig} onChangeCard={changeGenerationCard} onConfirmGeneration={confirmAgentGeneration} onRejectGeneration={rejectAgentGeneration} />
                             ) : (
                                 <div className="flex flex-col gap-10">
                                     {entries.map((log) => <CreateEntry key={log.id} log={log} actions={actions} />)}

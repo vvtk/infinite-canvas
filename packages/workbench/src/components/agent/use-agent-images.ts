@@ -52,6 +52,13 @@ export function useAgentImages(projectId: string, threadId?: string, draftThread
         }
     }
 
+    function restoreImages(images: AgentChatImage[]) {
+        const draft = view.draft;
+        if (!draft || draft.adding || draft.images.length) return;
+        draft.images = [...images];
+        setImages(draft.images);
+    }
+
     function capture() {
         const draft = view.draft;
         if (!draft) return;
@@ -61,5 +68,5 @@ export function useAgentImages(projectId: string, threadId?: string, draftThread
         } };
     }
 
-    return { images, adding, error, addImages, removeImage, capture };
+    return { images, adding, error, addImages, removeImage, restoreImages, capture };
 }

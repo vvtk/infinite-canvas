@@ -25,7 +25,8 @@ import { Tool, ToolContent, ToolHeader } from "@workbench/components/ai-elements
 
 const numberFormat = new Intl.NumberFormat("zh-CN");
 
-export function CreateAgentConversation({ thread, logs, actions, running, agentMode, compacting, contextWindow, config, onChangeCard, onConfirmGeneration, onRejectGeneration }: {
+export function CreateAgentConversation({ thread, logs, actions, running, agentMode, compacting, contextWindow, config, onRestore, onChangeCard, onConfirmGeneration, onRejectGeneration }: {
+    onRestore?: (item: Extract<CreateAgentItem, { role: "user" }>) => void;
     thread: CreateAgentThread;
     logs: CreateLog[];
     actions: CreateEntryActions;
@@ -48,6 +49,7 @@ export function CreateAgentConversation({ thread, logs, actions, running, agentM
         ...logs.filter((log) => !attached.has(log.id)).map((log) => ({ time: log.createdAt, order: 1, log })),
     ].sort((left, right) => left.time - right.time || left.order - right.order);
     const lastUser = thread.items.findLastIndex((item) => item.role === "user");
+    const request = thread.items[lastUser];
     const usage = getAgentUsage(thread.items.slice(Math.max(0, lastUser)).flatMap((item) => item.role === "assistant" && item.usage ? [item.usage] : []));
     const activeTool = thread.items.findLast((item) => item.role === "tool" && item.status === "running");
     const streaming = thread.items.findLast((item) => item.role === "assistant" && item.status === "running");
@@ -72,6 +74,8 @@ export function CreateAgentConversation({ thread, logs, actions, running, agentM
                     </div>
                 ))}
             </ArtifactContext.Provider>
+            {onRestore && agentMode && !running && !pending && request?.role === "user" && request.round?.outcome === "failed" && displayReferences(request.text) !== request.text &&
+                <Button type="button" variant="ghost" size="xs" className="self-start" onClick={() => onRestore(request)}>恢复草稿重试</Button>}
             {waiting && !running ? <p role="status" className="text-sm text-muted-foreground">等待你在生成卡片中确认后继续…</p> : null}
             {showStatus ? <AgentStatus label={compacting ? "正在压缩上下文…" : "正在思考…"} /> : null}
             {answered ? <UsageSummary usage={usage} contextTokens={thread.contextTokens} contextWindow={contextWindow} /> : null}
