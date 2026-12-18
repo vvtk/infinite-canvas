@@ -7,7 +7,7 @@ import { isImeComposing } from "@workbench/lib/keyboard-event";
 import type { ReferenceScope } from "@workbench/services/agent/references";
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, Check, ChevronRight, Wrench, Image, Globe, Layers, Blocks, type LucideIcon } from "lucide-react";
+import { ArrowLeft, Check, ChevronRight, Wrench, Image, Globe, Layers, Box, type LucideIcon } from "lucide-react";
 import type { CanvasTheme } from "@infinite-canvas/plugin-sdk";
 
 export type SlashItem = {
@@ -109,7 +109,9 @@ function match(editor: Editor) {
     const prefix = point.text.slice(0, point.offset);
     const result = /(?:^|[\s\p{Script=Han}，。！？、：；（])\/([\p{L}\p{N}_-]*)$/u.exec(prefix);
     if (!result || /^[\/\\]/.test(point.text.slice(point.offset))) return;
-    return { editor, ...point, query: result[1], start: prefix.lastIndexOf("/") };
+    const start = prefix.lastIndexOf("/");
+    if (/[\/\\][^\s，。！？、；]*$/u.test(prefix.slice(0, start))) return;
+    return { editor, ...point, query: result[1], start };
 }
 
 function search(items: SlashItem[], query: string) {
@@ -117,12 +119,20 @@ function search(items: SlashItem[], query: string) {
     const q = query.toLowerCase();
     const rank = (row: SlashItem) => {
         const names = [row.label.toLowerCase(), row.id.toLowerCase()];
+        if (row.group === "Skills") names.push(names[0].replaceAll(" ", "-"));
         if (names.includes(q)) return 0;
         if (names.some(name => name.startsWith(q))) return 1;
         if (names.some(name => name.includes(q))) return 2;
         return `${row.detail ?? ""} ${row.source ?? ""} ${row.group ?? ""}`.toLowerCase().includes(q) ? 3 : 4;
     };
-    return items.map(row => ({ row, rank: rank(row) })).filter(entry => entry.rank < 4).sort((a, b) => a.rank - b.rank).map(entry => entry.row);
+    const matches = items.map(row => ({ row, rank: rank(row) })).filter(entry => entry.rank < 4).sort((a, b) => a.rank - b.rank);
+    // Keep each heading together, with the best-matching section first.
+    const groups = new Map<SlashItem["group"], SlashItem[]>();
+    for (const { row } of matches) {
+        if (!groups.has(row.group)) groups.set(row.group, []);
+        groups.get(row.group)!.push(row);
+    }
+    return [...groups.values()].flat();
 }
 
 export function useSlashMenu(options?: SlashOptions) {
@@ -169,7 +179,7 @@ export function useSlashMenu(options?: SlashOptions) {
         return () => { controller.abort(); setLocal([]); setShared([]); };
     }, [editor, projectId, groupId, cloud?.key, cloud?.userId]);
     const items = editor && options ? [...options.items(), ...tools, ...[...local, ...shared].map((row): SlashItem => ({
-        ...row, id: `${row.kind}:${row.id}`, group: "Skills", icon: Blocks, insert: referenceText(row),
+        ...row, id: `${row.kind}:${row.id}`, group: "Skills", icon: Box, insert: referenceText(row),
     }))] : [];
     const branch = items.find(row => row.id === parent);
     const rows = branch?.children ?? search(items, trigger?.query ?? "");
@@ -209,8 +219,15 @@ export function useSlashMenu(options?: SlashOptions) {
             style.bottom = up ? `${window.innerHeight - r.top + 10}px` : "auto";
             frame = requestAnimationFrame(position);
         };
+        const outside = (event: PointerEvent) => {
+            if (!event.composedPath().includes(box)) setTrigger(undefined);
+        };
+        document.addEventListener("pointerdown", outside, true);
         position();
-        return () => cancelAnimationFrame(frame);
+        return () => {
+            cancelAnimationFrame(frame);
+            document.removeEventListener("pointerdown", outside, true);
+        };
     }, [editor]);
     useLayoutEffect(() => {
         const box = list.current;
@@ -246,7 +263,7 @@ export function useSlashMenu(options?: SlashOptions) {
         } else if (e.key === "Escape") branch ? back() : reset();
         else if (e.key === "ArrowLeft" && branch) back();
         else if (e.key === "Enter" || e.key === "Tab" || (e.key === "ArrowRight" && rows[active]?.children)) {
-            if (rows[active]) choose(rows[active]); else reset();
+            if (rows[active]) choose(rows[active]);
         } else {
             if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) reset();
             return;

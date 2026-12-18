@@ -13,7 +13,11 @@ export async function localSkills(projectId: string | undefined, groupId: string
     if (storage.kind !== "server") return [];
     const response = await localRequest("skills/list", skillScope(projectId, groupId), signal);
     const skills: LocalSkill[] = await response.json();
-    return skills.map(({ id, name, description, source }) => ({ id, label: name, detail: description, source, kind: "skill" }));
+    return skills.map(({ id, name, description, source }) => ({
+        id, detail: description, source, kind: "skill",
+        label: /^[a-z0-9]+(-[a-z0-9]+)+$/.test(name)
+            ? name.split("-").map(word => word === "ai" ? "AI" : word[0].toUpperCase() + word.slice(1)).join(" ") : name,
+    }));
 }
 export async function publicSkills(signal: AbortSignal, publish: (items: SkillChoice[]) => void) {
     if (!getCloudWeb()) return;
