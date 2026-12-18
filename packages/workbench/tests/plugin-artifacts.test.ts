@@ -5,11 +5,13 @@ import { collectStorageReferences } from "@infinite-canvas/shared/resource-refer
 import { unzipSync } from "fflate";
 import { artifactTools, saveArtifact, readArtifact, packageFiles } from "../src/services/agent/artifacts";
 import { initializeStorage } from "../src/services/storage/runtime";
-import type { StorageAdapter } from "@infinite-canvas/shared/storage";
+import { createMemoryCollection, createMemoryStorage } from "./helpers/storage";
+import { persistentMessages, persistentToolInput } from "../src/services/api/agent-context";
 import type { AgentArtifact } from "@infinite-canvas/shared/agent-artifact";
 
-const data = new Map<string, Blob>();
-initializeStorage({ kind: "browser", media: { setItem: (key: string, file: Blob) => data.set(key, file), getItem: (key: string) => data.get(key) } } as unknown as StorageAdapter);
+const data = new Map<string, unknown>();
+const adapter = createMemoryStorage({ media: createMemoryCollection(data) });
+initializeStorage(adapter);
 
 test("插件宿主文件交付只发布已验证的不可变原件，隔离不同对话", async () => {
     let files: AgentArtifact[] = [];
@@ -52,11 +54,88 @@ test("插件委派和主对话共享一份归档原件，导入重映射且不�
     assert.equal(resources.length, 1);
     assert.equal(collectStorageReferences(resources[0], "chats", "t", thread).length, 1);
     assert.equal(collectStorageReferences(resources[0], "plugin:cadcraft", "agent-history:test", entry.nodeDeliveries?.[0]).length, 1);
-    const zip = await encodeWorkArchive({ entries: [entry], files: [{ resource: resources[0], blob: data.get(file.storageKey)! }] });
+    const zip = await encodeWorkArchive({ entries: [entry], files: [{ resource: resources[0], blob: data.get(file.storageKey) as Blob }] });
     const copy = decodeWorkArchive(new Uint8Array(await zip.arrayBuffer()));
     assert.equal(await copy.files[0].blob.text(), "v1");
     assert.ok(!JSON.stringify(copy.entries).includes(file.location!));
     const mapped = mapArchiveThread(thread, () => "artifact:new", "b", "next").items[0].artifacts![0];
     assert.equal(mapped.storageKey, "artifact:new");
     assert.deepEqual(mapped.scope, { ...scope, canvasId: "b", threadId: "delegate:next" });
+});
+
+test("CAD 和 SketchUp 委派图片按会话读取，工具刷新保留授权，原件损坏时拒绝入库", async t => {
+    const { createCanvasTools } = await import("../src/lib/agent/canvas-tools");
+    const { useAgentStore } = await import("../src/stores/use-agent-store");
+    const { useAssetStore } = await import("../src/stores/use-asset-store");
+    const { createCreateAgentTools } = await import("../src/pages/create/create-agent-tools");
+    const { initializeNetwork } = await import("../src/services/network/runtime");
+    initializeNetwork({ kind: "browser", url: url => url });
+    const { runSiteTool } = await import("../src/lib/agent/agent-site-tools");
+    const { signal } = new AbortController();
+    const snapshot = { projectId: "canvas", title: "测试", nodes: [], connections: [], selectedNodeIds: [], viewport: { x: 0, y: 0, k: 1 } };
+    useAgentStore.getState().setCanvasContext({ signal, snapshot, applyOps: async () => snapshot });
+    const parent = artifactTools({ canvasId: "canvas", threadId: "main" }, "turn", signal, [], () => {});
+    const refresh = () => createCanvasTools("canvas", signal, new Set(), parent.get);
+    const png = new File([Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64")], "底图.png", { type: "image/png" });
+    const options = { toolCallId: "save", messages: [] };
+    const input = { kind: "image", title: "底图" };
+    const outside = createCreateAgentTools([], async () => false, [], "other", undefined,
+        artifactTools({ threadId: "other" }, "turn", signal, [], () => {}).get).tools.add_asset;
+    // 只模拟浏览器的解码、缩略图与网络，原件读写、去重和摘要使用真实实现。
+    const globals = { window: globalThis, Image: class {
+        naturalWidth = 1; naturalHeight = 1; onload?: () => void;
+        set src(_url: string) { queueMicrotask(() => this.onload?.()); }
+    }, createImageBitmap: async () => ({ width: 1, height: 1, close() {} }),
+    document: { createElement: () => ({ getContext: () => ({ drawImage() {} }), toBlob: (done: (blob: Blob) => void) => done(png) }) } };
+    Object.assign(globalThis, globals);
+    t.after(() => {
+        for (const key of Object.keys(globals)) Reflect.deleteProperty(globalThis, key);
+        useAgentStore.getState().setCanvasContext(null);
+    });
+    const fetch = t.mock.method(globalThis, "fetch", async () => new Response(png, { headers: { "X-Artifact-Name": "test.png" } }));
+    for (const pluginId of ["cadcraft", "sketchup-viewer"] as const) {
+        const child = await saveArtifact({ canvasId: "canvas", pluginId, nodeId: pluginId, threadId: "delegate:main" }, "m", new File([png], `${pluginId}.png`, { type: png.type }), "preview");
+        const args = { ...input, artifactId: child.id };
+        const before = (await refresh()).assets_add;
+        assert.equal((await before.execute!(args, options) as { ok: boolean }).ok, false);
+        parent.accept([child]);
+        const tool = (await refresh()).assets_add;
+        const run = async (params: object) => await tool.execute!(params, options) as { ok: boolean; error?: string; result?: { id: string } };
+        assert.equal((await outside.execute!(args, options) as { ok: boolean }).ok, false);
+        assert.equal((await run({ ...args, imageUrl: "https://example.org/a.png" })).ok, false);
+        const result = await run(args);
+        assert.equal(result.ok, true, result.error);
+        const asset = useAssetStore.getState().assets.find(a => a.id === result.result?.id);
+        assert.ok(asset?.kind === "image" && asset.data.storageKey);
+        assert.equal(asset.data.sha256, child.digest);
+        const saved = await adapter.images.getItem<Blob>(asset.data.storageKey);
+        assert.deepEqual(await saved!.arrayBuffer(), await png.arrayBuffer());
+        assert.ok(await adapter.previews.getItem(asset.data.storageKey));
+        data.set(child.storageKey, new Blob([new Uint8Array(png.size)]));
+        assert.equal((await run(args)).ok, false);
+    }
+    assert.equal(useAssetStore.getState().assets.length, 1);
+    const encoded = { ...input, imageUrl: "data:image/png;base64,AAAA" };
+    for (const [name, tool] of [["assets_add", (await refresh()).assets_add], ["add_asset", outside]] as const) {
+        assert.match((await tool.execute!(encoded, options) as { error: string }).error, /artifact_register/);
+        assert.deepEqual(persistentToolInput(name, encoded), {});
+        const messages = persistentMessages([{ role: "assistant", content: [{ type: "tool-call", toolCallId: "t", toolName: name, input: encoded }] }]);
+        assert.doesNotMatch(JSON.stringify(messages), /base64/);
+    }
+    assert.equal(fetch.mock.callCount(), 0);
+    assert.equal((await outside.execute!({ ...input, imageUrl: "https://example.org/test.png" }, options) as { ok: boolean }).ok, true);
+    assert.equal((await runSiteTool("assets_add", encoded) as { ok: boolean }).ok, true);
+    assert.equal(fetch.mock.callCount(), 2);
+
+    Object.assign(adapter, { kind: "server" });
+    t.after(() => { Object.assign(adapter, { kind: "browser" }); });
+    const local = artifactTools({ threadId: "local" }, "m", signal, [], () => {});
+    const registered = await local.tools.artifact_register.execute!({ path: "test.png", purpose: "preview" }, options) as { id: string };
+    const add = createCreateAgentTools([], async () => false, [], "local", undefined, local.get).tools.add_asset;
+    const args = { ...input, artifactId: registered.id };
+    assert.equal((await add.execute!(args, options) as { ok: boolean }).ok, true);
+    const stored = t.mock.method(adapter.images, "getItem", async () => new Blob([new Uint8Array(png.size)]));
+    assert.equal((await add.execute!(args, options) as { ok: boolean }).ok, false);
+    stored.mock.restore();
+    assert.equal(useAssetStore.getState().assets.length, 1);
 });
