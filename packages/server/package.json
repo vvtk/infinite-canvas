@@ -22,6 +22,7 @@
     "npm-package-arg": "^13.0.0",
     "winston": "^3.19.0",
     "ws": "^8.18.3",
+    "yaml": "^2.9.1",
     "zod": "^3.25.0"
   },
   "devDependencies": {

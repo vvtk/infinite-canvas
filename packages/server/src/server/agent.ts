@@ -12,9 +12,12 @@ import type { FsStorage } from "../storage/fs-storage.js";
 import { requestSignal } from "./request-signal.js";
 import { bundle, install, installed, platform, root, runtime } from "../codex/install.js";
 import { version } from "../codex/packages.js";
-import { clearAuth, ownsThread, runCodex } from "../codex/process.js";
+import { discoverSkills, selectedSkills } from "../codex/skills.js";
+import { channelHome, clearAuth, ownsThread, runCodex } from "../codex/process.js";
 
+const skillIds = z.array(z.string().regex(/^[a-f0-9]{64}$/));
 const body = z.object({
+    skillIds: skillIds.optional(),
     sessionId: z.string().min(1).optional(), binding: agentBindingSchema, member: z.string().regex(/^(canvas|session):.+/).optional(),
     mode: z.enum(["run", "archive", "check", "test", "compact"]),
     input: z.array(z.union([z.object({type:z.literal("text"),text:z.string()}),z.object({type:z.literal("image"),url:z.string().startsWith("data:image/")})])).default([]),
@@ -74,6 +77,25 @@ export function mountAgents(app: Express, storage: FsStorage) {
             }
             res.json({path:target});
         } catch (error) { res.status(400).json({ message: error instanceof Error && !('code' in error) ? error.message : "目录不可用，请检查权限或重新定位" }); }
+    });
+    const skillScope = z.object({ projectId: z.string().regex(/^[\w-]+$/).optional(), groupId: z.string().optional() });
+    app.post(["/api/agent/skills/list", "/api/agent/skills/read"], async (req, res) => {
+        const read = req.path.endsWith("/read");
+        const data = skillScope.extend({ ids: skillIds.optional() }).strict().safeParse(req.body);
+        if (!data.success || read !== Boolean(data.data.ids)) return void res.sendStatus(400);
+        try {
+            const { projectId, groupId, ids } = data.data;
+            const signal = requestSignal(res);
+            const project = projectId ? Object.hasOwn(folders.local.folders, projectId)
+                ? await folders.ensure(projectId).catch(() => undefined) : undefined : folders.local.fallback;
+            const group = groupId && await findChannelGroup(storage, groupId).catch(() => undefined);
+            const home = group && groupId ? channelHome(storage.directory, groupId) : undefined;
+            const skills = await discoverSkills(project, home, signal);
+            if (group) group.signal?.throwIfAborted();
+            res.setHeader("Cache-Control", "no-store");
+            res.json(ids ? selectedSkills(skills, ids).map(({ id, name, body }) => ({ id, name, body }))
+                : skills.map(({ id, name, description, source }) => ({ id, name, description, source })));
+        } catch { res.status(400).json({ message: "技能不可用，请检查项目及技能目录。" }); }
     });
     app.post("/api/agent/session", async (req,res) => {
         const data = body.pick({ sessionId: true, binding: true }).safeParse(req.body);

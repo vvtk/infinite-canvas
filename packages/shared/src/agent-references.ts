@@ -10,3 +10,5 @@ export function referencesIn(text: string) {
     }));
 }
 export const displayReferences = (text: string) => text.replace(token, "[$1]");
+
+export type LocalSkill = { id: string; name: string; description: string; source: "个人" | "项目" | "应用" };

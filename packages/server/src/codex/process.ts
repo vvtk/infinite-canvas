@@ -1,3 +1,4 @@
+import { discoverSkills, selectedSkills, skillInputs } from "./skills.js";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, rm, stat, writeFile } from "node:fs/promises";
@@ -11,7 +12,7 @@ import type { CodexBinding } from "@infinite-canvas/shared/agent-runtime";
 export const digest = (id: string) => createHash("sha256").update(id).digest("hex");
 export type Run = {
     sessionId?: string; binding: CodexBinding; cwd: string; workspace: string; apiKey: string; baseUrl: string;
-    signal: AbortSignal; instructions: string; input: unknown[]; effort?: string;
+    signal: AbortSignal; instructions: string; input: unknown[]; skillIds?: string[]; effort?: string;
     mode: "run" | "check" | "archive" | "compact" | "test";
     emit(event: unknown): void; ask(event: unknown): Promise<any>;
 };
@@ -142,6 +143,13 @@ enabled = false
             await rm(sessionFile(run.workspace, binding.nativeThreadId!), { force: true });
             return;
         }
+        const input = [...run.input];
+        if (mode === "run" && run.skillIds?.length) {
+            const selected = selectedSkills(await discoverSkills(cwd, home, signal), run.skillIds);
+            const list = await rpc("skills/list", { cwds: [cwd], forceReload: true }).catch(() => undefined);
+            signal.throwIfAborted();
+            input.push(...await skillInputs(selected, list?.data?.[0]?.skills ?? []));
+        }
         const params = { cwd, model: binding.model, approvalPolicy: "on-request", permissions: "canvas", developerInstructions: `${run.instructions}\n先用 list_canvas_tools 获取当前工具，调用 call_canvas_tool 执行业务操作。不要直接访问或修改 .canvas 和应用配置。` };
         const response = binding.nativeThreadId
             ? await rpc("thread/resume", { ...params, threadId: binding.nativeThreadId })
@@ -156,7 +164,7 @@ enabled = false
         emit({ type: "binding", binding: { ...binding, nativeThreadId: threadId, directoryId }, changed: Boolean(binding.directoryId && binding.directoryId !== directoryId) });
         if (mode === "compact") await rpc("thread/compact/start", { threadId });
         else {
-            const started = await rpc("turn/start", { threadId, cwd, permissions: "canvas", input: run.input, effort: run.effort === "auto" ? undefined : run.effort });
+            const started = await rpc("turn/start", { threadId, cwd, permissions: "canvas", input, effort: run.effort === "auto" ? undefined : run.effort });
             turnId = started.turn.id;
         }
         const failure = await ended;
