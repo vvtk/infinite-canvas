@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import type { Express } from "express";
 import { z } from "zod";
 import { artifactName, artifactScopeSchema, type ArtifactScope } from "@infinite-canvas/shared/agent-artifact";
+import { readDiskJson, writeDiskJson } from "../storage/records.js";
 import type { FsStorage } from "../storage/fs-storage.js";
 
 async function owner(storage: FsStorage, scope: ArtifactScope) {
@@ -49,27 +50,37 @@ export async function projectFile(root: string, input: string) {
 }
 
 export function mountArtifacts(app: Express, storage: FsStorage, reveal: (directory: string) => Promise<void>) {
-    const locations = new Map<string, { member: string; file: string }>();
+    const index = path.join(storage.directory, "private", "agent-locations.json");
+    type Location = { id: string; member: string; project: string; relative: string };
     app.post("/api/agent/artifact", async (req, res) => {
         try {
             const { scope, source, location } = z.object({ scope: artifactScopeSchema, source: z.string().min(1).optional(), location: z.string().uuid().optional() }).strict().parse(req.body);
-            const member = await owner(storage, scope);
-            if (!member) throw Error();
+            if (!!source === !!location) throw Error();
             const result = await storage.projectOperation(async folders => {
+                const member = await owner(storage, scope);
+                if (!member) throw Error();
                 const { cwd, project } = await folders.workingDirectory(member);
                 if (!project) return;
-                const saved = location && locations.get(location);
-                return projectFile(cwd, saved && saved.member === member ? saved.file : source ?? "");
+                // 定位记录只留在工作区私有目录；重启或项目迁移后仍要重新核验归属与真实路径。
+                const locations = await readDiskJson<Location[]>(index) ?? [];
+                if (location) {
+                    const saved = locations.find(row => row.id === location && row.member === member && row.project === project);
+                    if (!saved) throw Error();
+                    return { ...await projectFile(cwd, saved.relative), id: location };
+                }
+                const result = await projectFile(cwd, source!);
+                const relative = path.relative(cwd, result.file);
+                const saved = locations.find(row => row.member === member && row.project === project && row.relative === relative);
+                const id = saved?.id ?? randomUUID();
+                if (!saved) await writeDiskJson(index, [...locations, { id, member, project, relative }]);
+                return { ...result, id };
             });
             if (!result) return void res.status(403).json({ message: "共享目录需要手动选择文件" });
             if (location) {
-                if (!locations.has(location) || source) throw Error();
                 await reveal(path.dirname(result.file));
                 return void res.json({ ok: true });
             }
-            const id = [...locations].find(([, entry]) => entry.file === result.file && entry.member === member)?.[0] ?? randomUUID();
-            locations.set(id, { member, file: result.file });
-            res.setHeader("X-Artifact-Location", id);
+            res.setHeader("X-Artifact-Location", result.id);
             res.setHeader("X-Artifact-Name", encodeURIComponent(path.basename(result.file)));
             res.setHeader("Content-Disposition", "attachment");
             res.type("application/octet-stream").send(result.bytes);
