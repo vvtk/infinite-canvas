@@ -43,10 +43,18 @@ function FileActions({ file, location, scope, preview }: Loaded & { scope: Artif
     const [dialog, show] = useState<"preview" | "canvas">();
     const [busy, setBusy] = useState(false);
     const navigate = useNavigate();
-    const projects = useCanvasStore(state => state.projects);
+    const projects = useCanvasStore(state => dialog === "canvas" ? state.projects : undefined);
     const image = /^image\/(?!vnd)/.test(file.type), video = file.type.startsWith("video/"), audio = file.type.startsWith("audio/");
     const model = /\.(dxf|glb|skp)$/i.test(file.name);
     const pdf = file.type === "application/pdf";
+    const text = /\.(txt|md|csv|json|xml|[jt]sx?|html?|css|py|sql|rs|java|go|c|cpp|h|yaml|yml|toml|sh|ps1|r|rb|vue|tsv)$/i.test(file.name);
+    const [content, setContent] = useState<string>();
+    useEffect(() => {
+        if (!text || dialog !== "preview") return;
+        let active = true;
+        void file.text().then(value => { if (active) setContent(value); }, () => { if (active) setContent("无法预览，请下载原件查看"); });
+        return () => { active = false; };
+    }, [file, text, dialog]);
     const url = useObjectURL(image || video || audio || pdf ? file : undefined);
     const previewUrl = useObjectURL(preview);
     const [broken, setBroken] = useState(false);
@@ -69,16 +77,17 @@ function FileActions({ file, location, scope, preview }: Loaded & { scope: Artif
         <span className="flex items-center gap-2 px-1 py-1.5"><FileText className="size-4 shrink-0"/><span className="truncate font-medium" title={file.name}>{file.name}</span>
             <span className="ml-auto shrink-0 text-xs text-muted-foreground">{file.size < 1024 ? `${file.size} B` : file.size < 1048576 ? `${(file.size / 1024).toFixed(1)} KB` : `${(file.size / 1048576).toFixed(1)} MB`}</span></span>
         <span className="flex flex-wrap items-center gap-1">
-            {((image && !broken) || pdf || preview) && <Button type="button" size="xs" variant="ghost" onClick={() => show("preview")}><ZoomIn />预览</Button>}
+            {((image && !broken) || pdf || text || preview) && <Button type="button" size="xs" variant="ghost" onClick={() => show("preview")}><ZoomIn />预览</Button>}
             <Button type="button" size="xs" variant="ghost" onClick={() => download(file)}><Download />下载</Button>
             {/\.glb$/i.test(file.name) && <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={convert}>{busy ? "正在导出…" : "导出 SKP"}</Button>}
-            {(image || video || audio || model) && <Button type="button" size="xs" variant="ghost" onClick={() => scope.canvasId ? insert(scope.canvasId) : show("canvas")}><Plus />{model ? "添加到画布并编辑" : "添加到画布"}</Button>}
+            <Button type="button" size="xs" variant="ghost" onClick={() => scope.canvasId ? insert(scope.canvasId) : show("canvas")}><Plus />{model ? "添加到画布并编辑" : "添加到画布"}</Button>
             {location && window.canvasDesktop && <Button type="button" size="xs" variant="ghost" title="打开所在文件夹" aria-label="打开所在文件夹" onClick={() => void localRequest("artifact", { scope, location }).catch(() => toast.error("原文件位置不可用"))}><FolderOpen /></Button>}
         </span>
         <Dialog open={!!dialog} onOpenChange={open => { if (!open) show(undefined); }}><DialogContent className="max-h-[90vh] overflow-auto sm:max-w-3xl" aria-describedby={undefined}>
             <DialogTitle className="wrap-anywhere">{dialog === "canvas" ? "选择画布" : file.name}</DialogTitle>
             {dialog === "canvas" ? <><Button variant="outline" onClick={() => insert(useCanvasStore.getState().createProject())}>新建画布</Button>
-                {projects.map(p => <Button key={p.id} variant="ghost" onClick={() => insert(p.id)}>{p.title}</Button>)}</>
+                {projects?.map(p => <Button key={p.id} variant="ghost" onClick={() => insert(p.id)}>{p.title}</Button>)}</>
+                : text ? <pre className="max-h-[70vh] overflow-auto whitespace-pre-wrap wrap-anywhere text-sm">{content ?? "正在读取…"}</pre>
                 : pdf ? <><iframe title={file.name} sandbox="" className="h-[65vh] w-full" src={url} /><Button variant="outline" onClick={() => download(file)}>无法预览？下载 PDF</Button></>
                 : <img src={previewUrl ?? url} className="max-h-[75vh] w-full object-contain" alt={file.name} />}
         </DialogContent></Dialog>

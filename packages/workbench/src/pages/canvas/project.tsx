@@ -523,10 +523,20 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest, runtime }:
         const position = getCanvasCenter();
         void (async () => {
             const type = /\.dxf$/i.test(file.name) ? "cadcraft:drawing" : /\.(skp|glb)$/i.test(file.name) ? "sketchup-viewer:model" : undefined;
-            if (!type) return executeCommand(canvasImportMedia, { position, files: [file] }, commandOptions);
+            const { createCanvasNode } = await import("@workbench/lib/canvas/canvas-node-factory");
+            if (!type) {
+                if (/^(image|video|audio)\//.test(file.type) && file.type !== "image/svg+xml") {
+                    return executeCommand(canvasImportMedia, { position, files: [file] }, commandOptions);
+                }
+                const { uploadMediaFile } = await import("@workbench/services/file-storage");
+                const { storageKey } = await uploadMediaFile(new Blob([file], { type: "application/octet-stream" }), "file", session.signal);
+                session.signal.throwIfAborted();
+                const node = createCanvasNode(CanvasNodeType.File, position, { attachments: [{ slot: file.name, storageKey }], status: "success" });
+                node.title = file.name;
+                return commitCanvas([{ type: "add_node", node }], [node.id]);
+            }
             const stage = getNodeDefinition(type)?.stageImport;
             if (!stage) throw Error("请启用支持文件导入的专业插件");
-            const { createCanvasNode } = await import("@workbench/lib/canvas/canvas-node-factory");
             const node = createCanvasNode(type, position);
             const clear = stage(projectId, node.id, file, session.signal);
             try {

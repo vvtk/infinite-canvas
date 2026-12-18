@@ -169,7 +169,11 @@ export function AgentChat() {
                     {agentRows(items, busy).map(({ item, artifacts, process }) => artifacts ? <ArtifactList key={`files:${item.id}`} files={artifacts} scope={{ canvasId: projectId, threadId }} /> : !process ? renderItem(item) : (
                         <div key={`process:${item.id}`} className="min-w-0 space-y-3">
                             <AgentProcess round={process.round} running={process.running}>{process.items.map(renderItem)}</AgentProcess>
-                            {process.receipt && <p className="text-sm">{delegationCard(process.receipt)?.title ?? process.receipt.text}</p>}
+                            {process.items.map(entry => {
+                                const notice = delegationCard(entry)?.notice;
+                                return notice && <p key={entry.id} role="status" className="whitespace-pre-wrap wrap-anywhere text-sm">{notice}</p>;
+                            })}
+                            {process.receipt && !delegationCard(process.receipt)?.notice && <p className="text-sm">{delegationCard(process.receipt)?.title ?? process.receipt.text}</p>}
                         </div>
                     ))}
                     </ArtifactContext.Provider>
