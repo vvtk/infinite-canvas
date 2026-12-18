@@ -14,14 +14,15 @@ export async function createDevWeb(http: Server): Promise<WebHost> {
     if (desktop && process.env.INFINITE_CANVAS_DESKTOP_HOST === "1" && process.send) {
         const preload = join(desktop, "preload.cjs");
         const entries = ["main.mjs", "cloud.mjs", "workbench.mjs"].map(name => join(desktop, name));
-        const sources = ["update", "../cli/src", "../../packages/server/src", "../../packages/shared/src", "../../packages/model-runtime/src"]
+        const splash = join(desktop, "splash") + sep;
+        const sources = ["update", "splash", "../cli/src", "../../packages/server/src", "../../packages/shared/src", "../../packages/model-runtime/src"]
             .map(dir => resolve(desktop, dir) + sep);
         vite.watcher.add([preload, ...entries, ...sources]);
         vite.watcher.on("change", file => {
             const path = resolve(file);
             if (path === preload) return vite.ws.send({ type: "full-reload" });
             if (!entries.includes(path) && !sources.some(dir => path.startsWith(dir))) return;
-            if (!/\.[cm]?[jt]s$/.test(path) || path.endsWith(".test.ts") || !process.connected) return;
+            if ((!path.startsWith(splash) && !/\.[cm]?[jt]s$/.test(path)) || path.endsWith(".test.ts") || !process.connected) return;
             console.log("桌面开发服务正在重启：", file);
             process.send?.({ type: "restart-desktop" });
         });

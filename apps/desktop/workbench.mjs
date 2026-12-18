@@ -13,7 +13,7 @@ export function showWorkbench(window, activate = true) {
 }
 
 export function createWorkbenchTray(window, local) {
-    const tray = new Tray(join(app.getAppPath(), "tray.png"));
+    let tray;
     const contents = window.webContents;
     const show = () => showWorkbench(window);
     const item = (label, path) => ({ label, click() {
@@ -23,6 +23,7 @@ export function createWorkbenchTray(window, local) {
     let recent = [];
     let updateItem;
     function update() {
+        if (!tray) return;
         const more = recent.slice(3);
         tray.setContextMenu(Menu.buildFromTemplate([
             { label: recent.length ? "最近使用" : "暂无最近记录", enabled: false },
@@ -46,8 +47,11 @@ export function createWorkbenchTray(window, local) {
             } },
         ]));
     }
-    tray.setToolTip("无限画布 · 本地工作台");
-    tray.on("click", show);
+    window.once("show", () => {
+        tray = new Tray(join(app.getAppPath(), "tray.png"));
+        tray.setToolTip("无限画布 · 本地工作台");
+        tray.on("click", show);
+    });
     contents.ipc.on("canvas:tray-recent", (event, entries) => {
         if (event.senderFrame !== contents.mainFrame || !local(contents.getURL()) || !Array.isArray(entries)) return;
         recent = entries.slice(0, 8).flatMap(entry => {
@@ -58,8 +62,7 @@ export function createWorkbenchTray(window, local) {
         update();
     });
     for (const event of ["show", "hide", "minimize", "restore"]) window.on(event, update);
-    window.once("closed", () => tray.destroy());
-    update();
+    window.once("closed", () => tray?.destroy());
     return (label, open) => {
         if (label === updateItem?.label) return;
         updateItem = label ? { label, click() { show(); open(); } } : undefined;

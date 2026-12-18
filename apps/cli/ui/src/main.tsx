@@ -6,6 +6,7 @@ async function start() {
     const channelImport = cloud?.takeChannelImportFromUrl();
     await startLocal(!cloud);
     if (cloud) {
+        window.canvasDesktop!.startup("projects");
         const { accountCloudAdapter, bootstrapAccount, initializeAccountSession, refreshDesktopAccount } = await import("@infinite-canvas/workbench/llmroam");
         const [{ connectCloudLibrary }, { configureCloudData }, { router }] = await Promise.all([
             import("@infinite-canvas/workbench/services/cloud-library-actions"),
@@ -46,6 +47,7 @@ async function start() {
 
 void start().catch((error) => {
     console.error("[workbench] startup failed", error);
+    window.canvasDesktop?.startup("failed");
     const root = document.getElementById("root")!;
     root.textContent = "暂时无法打开工作台。请确认本地程序仍在运行，并从启动命令显示的地址重新打开。";
     const button = document.createElement("button");

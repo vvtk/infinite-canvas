@@ -19,6 +19,7 @@ import { DesktopUpdate, type UpdateState } from "./desktop-update";
 declare global {
     interface Window {
         canvasDesktop?: {
+            startup(phase: "projects" | "plugins" | "rendering" | "ready" | "failed"): void;
             update(action: "check" | "recheck" | "skip" | "close" | "download" | "cancel" | "install" | "show"): void;
             onUpdate(callback: (state: UpdateState) => void): () => void;
             selectFolder(): Promise<string | undefined>;

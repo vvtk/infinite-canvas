@@ -141,6 +141,7 @@ export function createUpdates(closeForInstall) {
         connect(window, local, tray) {
             const contents = window.webContents;
             notify = () => publish(window, local, tray);
+            notify();
             contents.ipc.on('canvas:update', (event, name) => {
                 if (event.senderFrame !== contents.mainFrame || !local(contents.getURL())) return;
                 action(name).catch(failed);

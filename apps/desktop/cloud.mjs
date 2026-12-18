@@ -70,7 +70,7 @@ async function authorize(signal, saveSession) {
     }
 }
 
-export async function connectDesktopCloud(window, host, origin) {
+export async function connectDesktopCloud(window, host, origin, canInteract) {
     const file = join(app.getPath("userData"), "cloud-session.bin");
     const secret = token();
     const contents = window.webContents;
@@ -99,7 +99,7 @@ export async function connectDesktopCloud(window, host, origin) {
     }
     host.on("message", message => {
         if (message?.type === "show-agent-credential") {
-            if (!active || message.session !== active || window.isDestroyed() || URL.parse(contents.getURL())?.origin !== origin) return;
+            if (!canInteract() || !active || message.session !== active || window.isDestroyed() || URL.parse(contents.getURL())?.origin !== origin) return;
             void dialog.showMessageBox(window, {
                 title: "Codex 配置", message: message.field === "apiKey" ? "API Key" : "API 地址",
                 detail: message.value, signal: dialogs.signal, buttons: ["关闭"], cancelId: 0,
@@ -119,7 +119,7 @@ export async function connectDesktopCloud(window, host, origin) {
         done({ requestHeaders: details.requestHeaders });
     });
     ipcMain.handle("canvas:login", async event => {
-        if (event.senderFrame !== contents.mainFrame || new URL(contents.getURL()).origin !== origin) throw new Error("无效的登录来源");
+        if (!canInteract() || event.senderFrame !== contents.mainFrame || new URL(contents.getURL()).origin !== origin) throw new Error("无效的登录来源");
         if (!secure) return "系统安全存储不可用，暂时无法登录。";
         pending?.abort();
         const attempt = pending = new AbortController();

@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, shell } from "electron";
 import { createWorkbenchTray } from "./workbench.mjs";
 import { createUpdates } from "./update/controller.mjs";
+import { createSplash } from "./splash/window.mjs";
 import { connectDesktopCloud } from "./cloud.mjs";
 import { fork } from "node:child_process";
 import { createRequire } from "node:module";
@@ -15,6 +16,12 @@ let restarting = false;
 let startupError;
 let pendingInstall;
 let updates;
+let startup;
+let workbenchUrl;
+
+function loadWorkbench() {
+    void window.loadURL(workbenchUrl).catch(() => startup?.("failed"));
+}
 
 app.on("window-all-closed", () => app.quit());
 app.on("will-quit", (event) => {
@@ -38,7 +45,7 @@ async function openWorkbench(origin) {
         webPreferences: { preload: join(app.getAppPath(), "preload.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
     const contents = window.webContents;
-    if (!app.isPackaged) contents.once("did-finish-load", () => contents.openDevTools({ mode: "detach", activate: false }));
+    if (!app.isPackaged) window.once("show", () => contents.openDevTools({ mode: "detach", activate: false }));
     contents.on("before-input-event", (event, input) => {
         if (input.type !== "keyDown" || input.isAutoRepeat) return;
         const f12 = input.key === "F12" && !input.control && !input.shift && !input.alt && !input.meta;
@@ -55,13 +62,23 @@ async function openWorkbench(origin) {
     const local = (url) => URL.canParse(url) && new URL(url).origin === origin;
     if (process.platform !== "darwin") window.removeMenu();
     const tray = process.platform === "win32" ? createWorkbenchTray(window, local) : undefined;
+    contents.ipc.on("canvas:startup", (event, phase) => {
+        if (event.senderFrame !== contents.mainFrame || !local(contents.getURL()) || typeof phase !== "string") return;
+        startup?.(phase);
+    });
+    contents.on("render-process-gone", () => startup?.("failed"));
+    contents.on("preload-error", () => startup?.("failed"));
+    contents.on("did-start-navigation", details => {
+        if (details.isMainFrame && !details.isSameDocument) startup?.("workspace");
+    });
     contents.ipc.handle("canvas:select-folder", async event => {
-        if (event.senderFrame !== contents.mainFrame || !local(contents.getURL())) return;
+        if (startup || event.senderFrame !== contents.mainFrame || !local(contents.getURL())) return;
         const result = await dialog.showOpenDialog(window, { properties: ["openDirectory", "createDirectory"] });
         return result.filePaths[0];
     });
     contents.ipc.on("canvas:titlebar", (event, action, value) => {
         if (event.senderFrame !== contents.mainFrame || !local(contents.getURL())) return;
+        if (startup && action !== "theme") return;
         if (action === "theme" && process.platform !== "darwin" && typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value)) {
             window.setTitleBarOverlay({ symbolColor: value });
         } else if (action === "fullscreen") {
@@ -101,14 +118,15 @@ async function openWorkbench(origin) {
             pendingInstall = undefined;
         }
     });
-    window.once("ready-to-show", () => window.show());
-    updates.connect(window, local, tray);
+    window.once("show", () => updates.connect(window, local, tray));
     window.once("closed", () => {
         if (host) pendingInstall ??= updates.installOnExit();
         window = undefined;
+        if (startup) app.quit();
     });
-    await connectDesktopCloud(window, host, origin);
-    return window.loadURL(origin);
+    await connectDesktopCloud(window, host, origin, () => !startup);
+    workbenchUrl = origin;
+    if (window && !stopping) loadWorkbench();
 }
 
 void app.whenReady().then(() => {
@@ -117,7 +135,11 @@ void app.whenReady().then(() => {
         pendingInstall = install;
         window.close();
     });
-    void updates.start();
+    startup = createSplash(updates, () => {
+        startup = undefined;
+        window.show();
+        window.focus();
+    }, loadWorkbench);
     const { values } = parseArgs({
         args: process.argv.slice(process.defaultApp ? 2 : 1), strict: false, allowPositionals: true,
         options: { updated: { type: "boolean" }, "data-dir": { type: "string" }, port: { type: "string" }, "skip-plugins": { type: "boolean" } },
@@ -147,6 +169,7 @@ void app.whenReady().then(() => {
                 INVALID_PORT: "端口必须是 1 到 65535 之间的整数。",
             }[message.code];
         } else if (!window && message.type === "ready" && /^http:\/\/127\.0\.0\.1:\d+$/.test(message.url)) {
+            startup("workspace");
             void openWorkbench(message.url).catch(() => {
                 if (!stopping) { dialog.showErrorBox("无法打开无限画布", "工作台页面未能加载，请重新启动。"); app.quit(); }
             });
@@ -157,7 +180,7 @@ void app.whenReady().then(() => {
         if (!stopping) dialog.showErrorBox("本地工作台已停止", startupError ?? "请检查工作区是否可用，然后重新启动。");
         if (stopping && restarting && !pendingInstall && process.connected) {
             process.send("restart-desktop");
-        } else if (stopping || !window) app.quit();
+        } else if (stopping || startup || !window) app.quit();
     };
     host.once("exit", hostExited);
     host.on("error", () => {

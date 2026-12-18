@@ -1,6 +1,7 @@
 import { bindAgentNavigation } from "@infinite-canvas/workbench/stores/use-agent-runs";
 import { PluginPageView } from "@infinite-canvas/workbench/components/plugins/plugin-contributions";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect } from "react";
+import { reportDesktopReady } from "@infinite-canvas/workbench/startup/desktop";
 import { LibraryBig } from "lucide-react";
 import { NavigationContext } from "@infinite-canvas/workbench/constant/navigation-tools";
 import { navigationTools } from "./navigation";
@@ -22,6 +23,7 @@ const AccountData = lazy(async () => ({ default: (await import("@infinite-canvas
 const PublicLibrary = lazy(async () => ({ default: (await import("@infinite-canvas/workbench/pages/cloud")).CloudPublicFeature }));
 
 function LocalLayout() {
+    useEffect(reportDesktopReady, []);
     const { settings, options } = useSiteLayout();
     const tools = settings?.publicLibraryNavigationVisible ? [...navigationTools, { slug: "library", label: "公共库", icon: LibraryBig }] : navigationTools;
     return <NavigationContext.Provider value={tools}>

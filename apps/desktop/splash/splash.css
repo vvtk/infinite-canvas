@@ -1,0 +1,35 @@
+:root {
+    color-scheme: light dark;
+    --paper: light-dark(#faf9f6, #1d1d1b);
+    --ink: light-dark(#262623, #f3f2ee);
+    --muted: light-dark(#686760, #b1b0a9);
+    --line: color-mix(in srgb, var(--ink) 12%, transparent);
+    background: var(--paper);
+    color: var(--ink);
+    font: 13px/1.5 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    user-select: none;
+    -webkit-app-region: drag;
+}
+body, h1, p { margin: 0; }
+button { -webkit-app-region: no-drag; cursor: pointer; font: inherit; border: none; border-radius: 6px; padding: 6px 15px; background: var(--ink); color: var(--paper); }
+button:focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; }
+button:hover { opacity: .8; }
+#exit { position: absolute; right: 10px; top: 10px; padding: 7px; background: transparent; color: var(--muted); }
+#exit svg { display: block; }
+#exit:hover { background: var(--line); color: var(--ink); }
+#startup { text-align: center; padding-top: 43px; animation: appear .35s ease-out; }
+.logo { width: 56px; height: 56px; margin: 0 auto 7px; background: currentColor; mask: url(../../../packages/workbench/public/logo.svg) center / contain no-repeat; animation: breathe 2.8s ease-in-out infinite; }
+.packaged .logo { mask-image: url(./logo.svg); }
+h1 { font-size: 23px; line-height: 1.4; letter-spacing: .12em; padding-left: .12em; font-weight: 600; }
+.english { font-size: 11px; text-transform: uppercase; letter-spacing: .22em; color: var(--muted); margin-top: 3px; }
+.track { margin: 27px auto 12px; width: 156px; height: 2px; background: var(--line); overflow: hidden; }
+.track::after { content: ''; display: block; height: 100%; width: 50%; background: linear-gradient(90deg, transparent, var(--ink), transparent); animation: flow 1.55s ease-in-out infinite; }
+#status, #version { color: var(--muted); }
+#version { position: absolute; bottom: 15px; left: 0; right: 0; font-variant-numeric: tabular-nums; }
+#retry { margin-top: 12px; }
+.failed .track { visibility: hidden; margin-top: 8px; }
+.failed .logo { animation: none; }
+@keyframes appear { from { opacity: 0; } }
+@keyframes breathe { 50% { transform: scale(.94); opacity: .65; } }
+@keyframes flow { from { transform: translateX(-100%); } to { transform: translateX(200%); } }
+@media (prefers-reduced-motion: reduce) { #startup, .logo, .track::after { animation: none; } .track::after { width: 100%; } }

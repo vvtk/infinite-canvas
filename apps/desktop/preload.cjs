@@ -1,5 +1,9 @@
 const { contextBridge, ipcRenderer } = require("electron");
+if (process.isMainFrame) window.addEventListener("error", event => {
+    if (event.target instanceof HTMLScriptElement && event.target.type === "module") ipcRenderer.send("canvas:startup", "failed");
+}, true);
 if (process.isMainFrame) contextBridge.exposeInMainWorld("canvasDesktop", {
+    startup: phase => ipcRenderer.send("canvas:startup", phase),
     selectFolder: () => ipcRenderer.invoke("canvas:select-folder"),
     tray: process.platform === "win32" ? {
         recent: entries => ipcRenderer.send("canvas:tray-recent", entries),
