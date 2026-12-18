@@ -209,7 +209,8 @@ export function useSlashMenu(options?: SlashOptions) {
             const top = viewport?.offsetTop ?? 0;
             const bottom = top + (viewport?.height ?? window.innerHeight);
             const above = r.top - top - 18, below = bottom - r.bottom - 18;
-            const up = above >= Math.min(400, box.scrollHeight + 2) || above >= below;
+            // Keep the list above the composer while filtering; flip only near the viewport edge.
+            const up = above >= 3 * 36 + 12 || above >= below;
             const width = Math.min(r.width, document.documentElement.clientWidth - 16);
             const style = box.style;
             style.width = `${width}px`;
