@@ -19,12 +19,14 @@ export function createSplash(updates, reveal, retry) {
     contents.setWindowOpenHandler(() => ({ action: 'deny' }));
     contents.on('will-navigate', event => event.preventDefault());
     let phase = 'service';
-    let checking = app.isPackaged;
+    let update;
     let shown = false;
     let finished = false;
     function refresh() {
         if (!shown || splash.isDestroyed() || finished) return;
-        if (!checking && phase === 'ready') {
+        const checking = update?.status === 'checking';
+        const prompt = update?.open || update?.required;
+        if (!checking && !prompt && phase === 'ready') {
             finished = true;
             reveal();
             splash.destroy();
@@ -33,11 +35,16 @@ export function createSplash(updates, reveal, retry) {
         contents.send('splash:state', {
             version: `v${app.getVersion()}`, packaged: app.isPackaged,
             label: checking ? '正在检测更新…' : labels[phase], failed: phase === 'failed',
+            update: prompt ? update : undefined,
         });
     }
     contents.ipc.on('splash:action', (event, action) => {
         if (event.senderFrame !== contents.mainFrame || contents.getURL() !== pathToFileURL(file).href || finished) return;
         if (action === 'exit') return app.quit();
+        if (update?.open || update?.required) {
+            await updates.startupAction(action);
+            return;
+        }
         if (action === 'retry' && phase === 'failed') {
             phase = 'workspace';
             refresh();
@@ -58,7 +65,7 @@ export function createSplash(updates, reveal, retry) {
         refresh();
         if (!finished) splash.show();
     }, failed);
-    void updates.start().then(() => { checking = false; refresh(); });
+    updates.start(state => { update = state; refresh(); });
     return next => {
         if (phase === 'failed' || (!Object.hasOwn(labels, next) && next !== 'ready' && next !== 'failed')) return;
         phase = next;

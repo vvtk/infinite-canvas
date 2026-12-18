@@ -131,9 +131,10 @@ async function openWorkbench(origin) {
 
 void app.whenReady().then(() => {
     updates = createUpdates(install => {
-        if (!window || stopping) return;
+        if (stopping || pendingInstall || (!window && !startup)) return;
         pendingInstall = install;
-        window.close();
+        if (window) window.close();
+        else app.quit();
     });
     startup = createSplash(updates, () => {
         startup = undefined;

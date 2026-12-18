@@ -66,9 +66,10 @@ export function createUpdates(closeForInstall) {
         if (!file) return send({ status: 'error', required, error: '此版本暂未提供适用于当前设备的安装包。' });
         const skip = await readFile(skipped, 'utf8').catch(() => '');
         if (!manual && !required && skip === version && !state.open) return send({ status: 'idle' });
-        const ready = app.isPackaged && await matches(path(), file).catch(() => false);
+        // 启动时先询问，用户确认后再校验缓存，避免读取整个安装包阻塞启动。
+        const ready = manual && app.isPackaged && await matches(path(), file).catch(() => false);
         const interrupted = windowsInstaller && (await readFile(attempted, 'utf8').catch(() => '')) === version;
-        const installOnExit = manual && windowsInstaller && !interrupted && skip !== version;
+        const installOnExit = manual && !ready && windowsInstaller && !interrupted && skip !== version;
         send({ status: ready ? 'ready' : 'available', open: state.open || !manual, required,
             version, publishedAt, changelog, size: file.size, signed: file.signed, installOnExit,
             error: interrupted ? '上次自动安装未完成，请重试或手动打开安装包。' : undefined });
@@ -92,6 +93,26 @@ export function createUpdates(closeForInstall) {
         await once(child, 'spawn');
         child.unref();
     }
+    async function downloadUpdate() {
+        task = new AbortController();
+        send({ status: 'downloading', error: undefined, received: 0, speed: 0, waiting: false, reset: false });
+        try {
+            await download(release.platforms[platform], path(), task.signal, send);
+            send({ status: task.signal.aborted ? 'available' : 'ready' });
+        } catch (error) {
+            if (task.signal.aborted) send({ status: 'available' });
+            else send({ status: 'failed', error: error.code === 'ENOSPC' ? '磁盘空间不足。' : '安装包下载或校验失败，请重试。' });
+        } finally { task = undefined; }
+    }
+    async function startupAction(name) {
+        if (!app.isPackaged || !['available', 'failed'].includes(state.status)) return;
+        if (name === 'later' && !state.required) return send({ status: 'idle', open: false, installOnExit: false });
+        if (name !== 'update') return;
+        send({ status: 'verifying', error: undefined });
+        if (await matches(path(), release.platforms[platform]).catch(() => false)) send({ status: 'ready' });
+        else await downloadUpdate();
+        if (state.status === 'ready') closeForInstall(() => install(true));
+    }
     async function action(name) {
         if (name === 'subscribe') return send({});
         if (name === 'close') return send({ open: false });
@@ -114,16 +135,7 @@ export function createUpdates(closeForInstall) {
             return;
         }
         if (name === 'download' && app.isPackaged && !task && ['available', 'failed'].includes(state.status)) {
-            task = new AbortController();
-            send({ status: 'downloading', error: undefined, received: 0, speed: 0, waiting: false, reset: false });
-            try {
-                await download(release.platforms[platform], path(), task.signal, send);
-                send({ status: task.signal.aborted ? 'available' : 'ready' });
-            } catch (error) {
-                if (task.signal.aborted) send({ status: 'available' });
-                else send({ status: 'failed', error: error.code === 'ENOSPC' ? '磁盘空间不足。' : '安装包下载或校验失败，请重试。' });
-            } finally { task = undefined; }
-            return;
+            return downloadUpdate();
         }
         if (name === 'skip' && !state.required && (state.status === 'available' || (windowsInstaller && state.status === 'ready'))) {
             const version = release.version;
@@ -133,10 +145,12 @@ export function createUpdates(closeForInstall) {
     }
     const failed = () => send({ status: 'error', error: '无法获取可信的更新信息，请稍后重试。' });
     return {
-        async start() {
+        startupAction,
+        start(onChange) {
             if (!app.isPackaged) return;
+            notify = onChange;
             if (windowsInstaller) void rm(join(updates, filename(`v${app.getVersion()}`, platform)), { force: true }).catch(() => {});
-            await check(false).catch(failed);
+            void check(false).catch(failed);
         },
         connect(window, local, tray) {
             const contents = window.webContents;

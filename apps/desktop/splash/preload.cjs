@@ -6,8 +6,52 @@ window.addEventListener('DOMContentLoaded', () => {
     const send = action => ipcRenderer.send('splash:action', action);
     byId('exit').onclick = () => send('exit');
     byId('retry').onclick = () => send('retry');
+    byId('confirm').onclick = () => send('update');
+    let previous;
+    function showUpdate(update, current) {
+        const { version, required, status, error, size, received = 0, windowsInstaller, signed } = update;
+        const busy = ['downloading', 'verifying', 'ready'].includes(status);
+        const exitOnly = required || busy;
+        if (!previous) {
+            byId('title').textContent = required ? '需要更新无限画布' : '发现新版本';
+            byId('details').textContent = `当前版本 ${current}` + (version ? `　最新版本 ${version}　·　${(size / 1e6).toFixed(1)} MB` : '');
+            const install = windowsInstaller ? '更新后将自动重启。' : !signed ? '退出后请在文件夹中手动打开安装包。'
+                : update.platform.startsWith('darwin') ? '请将新版拖入「应用程序」并替换旧版。' : '退出后请按提示手动安装。';
+            byId('notice').textContent = (required ? '当前版本已停止支持，请更新后继续使用。' : '') + (version ? install : '');
+            for (const item of update.changelog ?? []) {
+                const row = document.createElement('p');
+                const type = document.createElement('span');
+                type.textContent = item.type;
+                row.append(type, item.content);
+                byId('notes').append(row);
+            }
+        }
+        byId('error').hidden = !error;
+        byId('error').textContent = error ?? '';
+        byId('notes').hidden = busy;
+        byId('transfer').hidden = !busy;
+        if (busy) {
+            const downloading = status === 'downloading';
+            byId('progress').hidden = !downloading;
+            byId('progress').value = received / size;
+            byId('progress-label').textContent = downloading ? `正在下载更新　${Math.floor(received * 100 / size)}%`
+                : status === 'verifying' ? '正在校验安装包…' : '正在准备安装…';
+            byId('source').textContent = downloading ? (update.waiting ? '等待网络恢复…' : update.site ?? '正在连接…') : '';
+        }
+        byId('secondary').textContent = exitOnly ? '退出' : '稍后再说';
+        byId('secondary').onclick = () => send(exitOnly ? 'exit' : 'later');
+        byId('confirm').hidden = busy || status === 'error';
+        byId('confirm').textContent = status === 'failed' ? '重试下载' : '立即更新';
+        if (previous !== status && !busy) byId(required && version ? 'confirm' : 'secondary').focus();
+        previous = status;
+    }
     ipcRenderer.on('splash:state', (_, state) => {
-        document.body.classList.toggle('packaged', state.packaged);
+        for (const logo of document.querySelectorAll('.logo:not([src])')) {
+            logo.src = state.packaged ? './logo.svg' : '../../../packages/workbench/public/logo.svg';
+        }
+        byId('startup').hidden = !!state.update;
+        byId('update').hidden = !state.update;
+        if (state.update) return showUpdate(state.update, state.version);
         document.body.classList.toggle('failed', state.failed);
         byId('version').textContent = state.version;
         byId('status').textContent = state.failed ? '暂时无法打开工作台，请重试。' : state.label;
