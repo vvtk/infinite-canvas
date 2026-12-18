@@ -103,14 +103,36 @@ function replace(editor: Editor, from: number, to: number, text: string, draft?:
     editor.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+const separator = /[ \u00a0\u3000\n]$/;
+
+// A new text node after a chip is not a new line. Walk back to the nearest
+// character, non-editable chip, or hard break in the same editing host.
+function startsAfterSeparator(editor: Editor, node: Node) {
+    while (node !== editor) {
+        const prev = node.previousSibling;
+        if (!prev) {
+            const parent = node.parentNode;
+            if (!parent || parent instanceof HTMLDivElement || parent instanceof HTMLParagraphElement) return true;
+            node = parent;
+            continue;
+        }
+        if (prev instanceof HTMLElement && prev.contentEditable === "false") return false;
+        if (prev instanceof HTMLBRElement || prev instanceof HTMLDivElement || prev instanceof HTMLParagraphElement) return true;
+        if (prev.textContent) return separator.test(prev.textContent);
+        node = prev;
+    }
+    return true;
+}
+
 function match(editor: Editor) {
     const point = caret(editor);
     if (!point) return;
     const prefix = point.text.slice(0, point.offset);
-    const result = /(?:^|[\s\p{Script=Han}，。！？、：；（])\/([\p{L}\p{N}_-]*)$/u.exec(prefix);
+    const result = /\/([\p{L}\p{N}_-]*)$/u.exec(prefix);
     if (!result || /^[\/\\]/.test(point.text.slice(point.offset))) return;
-    const start = prefix.lastIndexOf("/");
-    if (/[\/\\][^\s，。！？、；]*$/u.test(prefix.slice(0, start))) return;
+    const start = result.index;
+    if (start && !separator.test(prefix[start - 1])) return;
+    if (!start && point.node && !startsAfterSeparator(editor, point.node)) return;
     return { editor, ...point, query: result[1], start };
 }
 
