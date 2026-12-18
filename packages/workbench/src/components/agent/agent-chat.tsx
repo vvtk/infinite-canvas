@@ -63,7 +63,7 @@ export function AgentChat() {
     const activeImagePreview = useRef<(() => void) | null>(null);
     const [prompt, setPrompt] = useState("");
     const editedPrompt = useRef("");
-    const transferred = useRef("");
+    const transferred = useRef<{ text: string; images: typeof images } | undefined>(undefined);
     const pending = useRef<ChatSubmission | undefined>(undefined);
     const [notice, setNotice] = useState<{ threadId?: string; text: string }>();
     const saveError = notice?.threadId === draftThread ? notice?.text : undefined;
@@ -98,8 +98,9 @@ export function AgentChat() {
         pending.current = undefined;
         setNotice((current) => current?.threadId === draftThread ? current : undefined);
         setDraftBinding(undefined);
-        setPrompt(transferred.current);
-        transferred.current = "";
+        setPrompt(transferred.current?.text ?? "");
+        if (transferred.current) restoreImages(transferred.current.images);
+        transferred.current = undefined;
     }, [projectId, draftThread]);
 
     const send = () => {
@@ -139,8 +140,8 @@ export function AgentChat() {
         usage, contextTokens: thread?.contextTokens, contextWindow,
         history: () => useAgentStore.getState().setAgentState({ activeTab: "history" }),
         mcp: () => useAgentStore.getState().setAgentState({ activeTab: "mcp" }),
-        create: ready && !storageError ? () => {
-            transferred.current = editedPrompt.current;
+        create: ready && !storageError && !adding ? () => {
+            transferred.current = { text: editedPrompt.current, images };
             useAgentChatStore.getState().createThread(projectId);
         } : undefined,
         compact: !settingsDisabled && threadId && items?.some(i => i.role === "user") ? () => void sendAgentMessage(projectId, "", { compact: true }) : undefined,

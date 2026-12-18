@@ -1,3 +1,4 @@
+import { displayReferences } from "@infinite-canvas/shared/agent-references";
 import { agentCommands, modelControls } from "@workbench/components/agent/slash-commands";
 import type { AgentCommandControls } from "@infinite-canvas/plugin-sdk";
 import { AudioLines, Bot, ImageIcon, Video, BookOpen, FolderPlus, LoaderCircle, Plus, Send, SlidersHorizontal, Square, X } from "lucide-react";
@@ -139,7 +140,10 @@ export function CreateComposer({ commands, engineLabel, nativeModel, nativeModel
                 />
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5 sm:gap-2">
                     <ProjectPicker chooseRef={chooseProject} key={sessionId || "draft"} draft={projectId} member={sessionId ? `session:${sessionId}` : undefined} disabled={running || blocked} onChange={onProjectChange} />
-                    <Select value={type} onValueChange={value => onTypeChange(value as CreateMode)}>
+                    <Select value={type} onValueChange={value => {
+                        if (type === "agent" && value !== type) onPromptChange(displayReferences(prompt));
+                        onTypeChange(value as CreateMode);
+                    }}>
                         <SelectTrigger aria-label="创作类型" className="h-8 shrink-0 rounded-lg border-0 bg-muted/50 shadow-none data-[state=open]:bg-accent [&[data-state=open]>.canvas-select-chevron]:rotate-180"><SelectValue /></SelectTrigger>
                         <SelectContent side="top" align="start" className="w-56 rounded-xl p-0.5">
                             <SelectGroup>

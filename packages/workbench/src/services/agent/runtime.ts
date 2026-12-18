@@ -1,3 +1,4 @@
+import { displayReferences } from "@infinite-canvas/shared/agent-references";
 import { preparedReferences } from "./references";
 import { ownerOf } from "@workbench/stores/use-creative-project-store";
 import { agentRun, type AgentRun } from "@workbench/stores/use-agent-runs";
@@ -249,12 +250,17 @@ export function runAgent(session: Session, scenario: AgentScenario) {
         scenario = { ...scenario, messages: withProgress(scenario.messages),
             mapAgentStepMessages: !map && !refs ? undefined : (messages, attachments) => {
                 const result = withProgress(map?.(messages, attachments) ?? messages);
-                if (!attachments || !refs || !refs.context) return result;
+                if (!attachments || !refs) return result;
                 const index = result.findLastIndex(message => message.role === "user");
                 return result.map((message, i) => {
                     if (i !== index || message.role !== "user") return message;
-                    const content = typeof message.content === "string" ? `${message.content}\n\n${refs.context}`
-                        : [...message.content, { type: "text" as const, text: refs.context }];
+                    // The model needs the labels and explicit invocation, not portable storage IDs.
+                    if (typeof message.content === "string") {
+                        const text = displayReferences(message.content);
+                        return { ...message, content: refs.context ? `${text}\n\n${refs.context}` : text };
+                    }
+                    const content = message.content.map(part => part.type === "text" ? { ...part, text: displayReferences(part.text) } : part);
+                    if (refs.context) content.push({ type: "text", text: refs.context });
                     return { ...message, content };
                 });
             } };
