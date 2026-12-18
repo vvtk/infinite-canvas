@@ -1,3 +1,4 @@
+import { AgentMarkdown } from "@workbench/components/agent/agent-markdown";
 import { useMemo, type ReactNode } from "react";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { ReferenceThumbnail } from "./reference-thumbnail";
@@ -13,7 +14,7 @@ import { getAgentUsage } from "@infinite-canvas/plugin-sdk";
 import { CreateEntry, type CreateEntryActions } from "./create-entry";
 import { ImageThumbnail } from "@workbench/components/image-thumbnail";
 import { Shimmer } from "@workbench/components/ai-elements/shimmer";
-import { Message, MessageContent, MessageResponse } from "@workbench/components/ai-elements/message";
+import { Message, MessageContent } from "@workbench/components/ai-elements/message";
 import { AgentAction, AgentProcess } from "@infinite-canvas/plugin-sdk/ui/agent-process";
 import { agentRows } from "@workbench/lib/agent/agent-rows";
 import { Tool, ToolContent, ToolHeader } from "@workbench/components/ai-elements/tool";
@@ -137,7 +138,7 @@ function AgentItem({ item, logs, config, actions, referencePicker, onConfirmGene
     if (!item.text && !item.references?.length) return null;
     return (
         <Message from="assistant" className="max-w-full">
-            {item.text ? <MessageResponse className="agent-streamdown" isAnimating={item.status === "running"} lineNumbers={false} controls={{ code: { copy: true, download: false }, table: { copy: true, download: false, fullscreen: false } }} translations={{ copyCode: "复制代码", copied: "已复制", copyLink: "复制链接" }}>{item.text}</MessageResponse> : null}
+            {item.text ? <AgentMarkdown text={item.text} running={item.status === "running"} /> : null}
             {item.references?.length ? <div className={cn("grid w-full gap-3", item.references.length > 1 ? "max-w-2xl sm:grid-cols-2" : "max-w-lg")}>
                 {item.references.map(ref => <figure key={ref.id} className="min-w-0 overflow-hidden rounded-xl border bg-background" title={ref.name}>
                     <button type="button" aria-label={`预览 ${ref.name}`} onClick={() => actions.onPreviewReference(ref, item.references)}

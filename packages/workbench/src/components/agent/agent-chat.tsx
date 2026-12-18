@@ -1,3 +1,4 @@
+import { AgentMarkdown } from "@workbench/components/agent/agent-markdown";
 import type { CodexBinding } from "@infinite-canvas/shared/agent-runtime";
 import { useMissingSession, transcript } from "@workbench/components/agent/use-native-session";
 import { AgentApprovals } from "@workbench/components/agent/agent-approvals";
@@ -12,7 +13,7 @@ import { AgentComposer, AgentEmptyChat, AgentPrompt, AgentSend, AgentUsageBar, a
 import { ModelPickerControl } from "@infinite-canvas/plugin-sdk/ui/model-picker";
 import { Upload } from "lucide-react";
 import { Conversation, ConversationContent, ConversationScrollButton } from "@workbench/components/ai-elements/conversation";
-import { Message, MessageContent, MessageResponse } from "@workbench/components/ai-elements/message";
+import { Message, MessageContent } from "@workbench/components/ai-elements/message";
 import { Shimmer } from "@workbench/components/ai-elements/shimmer";
 import { AgentAction, AgentParts, AgentProcess } from "@infinite-canvas/plugin-sdk/ui/agent-process";
 import { agentRows } from "@workbench/lib/agent/agent-rows";
@@ -140,7 +141,7 @@ export function AgentChat() {
             <div key={item.id} className="min-w-0">
                 <AgentAction initiallyOpen={delegated && busy && item.status === "running"} name={item.toolName ?? ""} title={card?.title} label={toolLabels[item.toolName!]}
                     status={item.status ?? "done"} input={item.toolInput} output={item.toolOutput}>
-                    {item.childParts?.length ? <div className="ml-2 space-y-2 border-l border-border pl-3 text-sm text-foreground"><AgentParts parts={item.childParts} /></div> : null}
+                    {item.childParts?.length ? <div className="ml-2 space-y-2 border-l border-border pl-3 text-sm text-foreground"><AgentParts parts={item.childParts} renderText={text => <AgentMarkdown text={text} running={item.status === "running"} />} /></div> : null}
                 </AgentAction>
             </div>
         ) : item.role === "user" ? (
@@ -152,7 +153,7 @@ export function AgentChat() {
             <p key={item.id} role="status" className="text-sm leading-6" style={{ color: theme.node.muted }}>{item.text}</p>
         ) : item.text ? (
             <Message key={item.id} from="assistant" className="max-w-full">
-                <MessageResponse className="agent-streamdown" isAnimating={item.status === "running"} lineNumbers={false} controls={{ code: { copy: true, download: false }, table: { copy: true, download: false, fullscreen: false } }} translations={{ copyCode: "复制代码", copied: "已复制", copyLink: "复制链接" }}>{item.text}</MessageResponse>
+                <AgentMarkdown text={item.text} running={item.status === "running"} />
             </Message>
         ) : null;
     };

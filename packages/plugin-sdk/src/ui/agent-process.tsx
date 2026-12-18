@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Suspense, type ComponentType, useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, ChevronDown, CircleAlert, CircleStop, LoaderCircle } from "lucide-react";
 import { elapsedTime, nativeLabels, type AgentOperation, type AgentPart, type AgentRound } from "../agent-progress";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./collapsible";
@@ -62,16 +62,14 @@ export function AgentParts({ parts, renderText }: { parts: AgentPart[]; renderTe
         : part.text.trim() && <div key={index} className="whitespace-pre-wrap wrap-anywhere leading-7">{renderText ? renderText(part.text) : part.text}</div>);
 }
 
-function renderAgentText(text: string) {
-    const parts = text.split(/\[([^\]\r\n]+)\]\((https?:\/\/[^\s)]+)\)/g);
-    return parts.map((part, index) => index % 3 === 0 ? part : index % 3 === 1
-        ? <a key={index} className="underline underline-offset-2" href={parts[index + 1]} target="_blank" rel="noreferrer">{part}</a>
-        : null);
-}
+type MarkdownHost = { AgentMarkdown?: ComponentType<{ text: string; running: boolean }> };
 
 export function NodeAgentTurn({ round, parts = [], summary, running, labels }: {
     round?: AgentRound; parts?: AgentPart[]; summary?: string; running: boolean; labels: Record<string, string>;
 }) {
+    const Markdown = (globalThis as { InfiniteCanvasRuntime?: MarkdownHost }).InfiniteCanvasRuntime?.AgentMarkdown;
+    const renderAgentText = (text: string) => Markdown
+        ? <Suspense fallback={text}><Markdown text={text} running={running} /></Suspense> : text;
     const tail = parts.at(-1);
     const liveAnswer = running && tail?.kind === "text" && tail.phase !== "commentary" ? tail.text : undefined;
     const process = liveAnswer !== undefined ? parts.slice(0, -1) : parts;
