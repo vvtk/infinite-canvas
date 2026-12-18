@@ -26,7 +26,7 @@ async function inlineImage(source: string) {
     bitmap.close();
     return { file: new File([blob], `图片.${blob.type.slice(6)}`, { type: blob.type }) };
 }
-type Loaded = { file: File; location?: string };
+type Loaded = { file: File; location?: string; sourceScope?: ArtifactScope };
 const managedFiles = new Map<string, File>();
 function useObjectURL(file?: File) {
     const [url, setUrl] = useState<string>();
@@ -39,7 +39,7 @@ function useObjectURL(file?: File) {
     }, [file]);
     return url;
 }
-function FileActions({ file, location, scope, preview }: Loaded & { scope: ArtifactScope; preview?: File }) {
+function FileActions({ file, location, scope, sourceScope, preview }: Loaded & { scope: ArtifactScope; preview?: File }) {
     const [dialog, show] = useState<"preview" | "canvas">();
     const [busy, setBusy] = useState(false);
     const navigate = useNavigate();
@@ -60,7 +60,7 @@ function FileActions({ file, location, scope, preview }: Loaded & { scope: Artif
     const [broken, setBroken] = useState(false);
     function insert(canvasId: string) {
         show(undefined);
-        requestArtifactImport(canvasId, file);
+        requestArtifactImport(canvasId, file, sourceScope);
         if (!scope.canvasId) navigate(`/canvas/${canvasId}`);
     }
     async function convert() {
@@ -106,7 +106,9 @@ export function LinkedFile({ source }: { source: string }) {
         const controller = new AbortController();
         setLoaded(undefined); setError("");
         const managed = managedFiles.get(source);
-        const task = managed ? Promise.resolve({ file: managed }) : inline ? inlineImage(source) : localFile({ canvasId, threadId, pluginId, nodeId }, source, controller.signal);
+        const sourceScope = { canvasId, threadId, pluginId, nodeId };
+        const task = managed ? Promise.resolve({ file: managed }) : inline ? inlineImage(source)
+            : localFile(sourceScope, source, controller.signal).then(result => ({ ...result, sourceScope }));
         task.then(result => { if (!controller.signal.aborted) setLoaded(result); }, reason => {
             if (!controller.signal.aborted) setError(inline ? "图片格式无效" : reason.message === "共享目录需要手动选择文件" ? reason.message : "文件不存在或不在当前项目授权目录");
         });
@@ -147,7 +149,7 @@ export function ArtifactList({ files, scope }: { files: AgentArtifact[]; scope: 
         {files.map(item => {
             const file = loaded.get(item.id);
             const preview = item.purpose === "source" && item.scope.nodeId ? files.find(p => p.messageId === item.messageId && p.scope.nodeId === item.scope.nodeId && p.purpose === "preview" && p.mime.startsWith("image/")) : undefined;
-            return file ? <FileActions key={item.id} file={file} scope={scope} location={item.location} preview={preview ? loaded.get(preview.id) ?? undefined : undefined} />
+            return file ? <FileActions key={item.id} file={file} scope={scope} sourceScope={item.scope} location={item.location} preview={preview ? loaded.get(preview.id) ?? undefined : undefined} />
                 : <p key={item.id} role="status" className="wrap-anywhere py-1 text-xs text-muted-foreground">{item.name} · {file === null ? "本机文件缺失或已损坏" : "正在读取…"}</p>;
         })}
         {files.length > 1 && <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={all}>{busy ? <LoaderCircle className="animate-spin" /> : <Download />}下载全部 ZIP</Button>}

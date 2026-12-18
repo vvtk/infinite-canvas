@@ -138,11 +138,13 @@ export function AgentChat() {
     const renderItem = (item: AgentChatItem) => {
         const card = item.role === "tool" ? delegationCard(item) : undefined;
         const delegated = item.toolName === cadTool || item.toolName === sketchupTool;
+        const nodeId = item.toolName === sketchupTool && (item.toolInput as { nodeId?: string } | undefined)?.nodeId;
+        const childScope = typeof nodeId === "string" ? { canvasId: projectId, threadId: `delegate:${threadId}`, pluginId: "sketchup-viewer" as const, nodeId } : undefined;
         return item.role === "tool" ? (
             <div key={item.id} className="min-w-0">
                 <AgentAction initiallyOpen={delegated && busy && item.status === "running"} name={item.toolName ?? ""} title={card?.title} label={toolLabels[item.toolName!]}
                     status={item.status ?? "done"} input={item.toolInput} output={item.toolOutput}>
-                    {item.childParts?.length ? <div className="ml-2 space-y-2 border-l border-border pl-3 text-sm text-foreground"><AgentParts parts={item.childParts} renderText={text => <AgentMarkdown text={text} running={item.status === "running"} />} /></div> : null}
+                    {item.childParts?.length ? <div className="ml-2 space-y-2 border-l border-border pl-3 text-sm text-foreground"><AgentParts parts={item.childParts} renderText={text => <AgentMarkdown text={text} scope={childScope} running={item.status === "running"} />} /></div> : null}
                 </AgentAction>
             </div>
         ) : item.role === "user" ? (

@@ -10,7 +10,8 @@ import { CANVAS_ASSET_DRAG_TYPE, parseCanvasAssetDrag, resolveCanvasAssetDrag } 
 import { models } from "@workbench/services/api/models/runtime";
 import { registerCloudCanvasSession } from "@workbench/features/cloud-data/apply-lifecycle";
 import { PluginPanels } from "@workbench/components/plugins/plugin-contributions";
-import { useArtifactImport } from "@workbench/stores/use-artifact-import";
+import { canvasToolError } from "@infinite-canvas/shared/canvas/tools/errors";
+import { artifactMediaInput, useArtifactImport } from "@workbench/stores/use-artifact-import";
 import { pluginProjectBinding, setPluginCanvas } from "@workbench/lib/plugins/runtime";
 import { usePluginStore } from "@workbench/stores/use-plugin-store";
 import { getPluginErrorMessage, PluginError } from "@infinite-canvas/shared/plugins";
@@ -526,7 +527,7 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest, runtime }:
             const { createCanvasNode } = await import("@workbench/lib/canvas/canvas-node-factory");
             if (!type) {
                 if (/^(image|video|audio)\//.test(file.type) && file.type !== "image/svg+xml") {
-                    return executeCommand(canvasImportMedia, { position, files: [file] }, commandOptions);
+                    return executeCommand(canvasImportMedia, artifactMediaInput(pendingImport, session.getSnapshot().nodes, position), commandOptions);
                 }
                 const { uploadMediaFile } = await import("@workbench/services/file-storage");
                 const { storageKey } = await uploadMediaFile(new Blob([file], { type: "application/octet-stream" }), "file", session.signal);
@@ -543,7 +544,10 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest, runtime }:
                 await commitCanvas([{ type: "add_node", node }], [node.id]);
                 await executeCommand(nodeOpenPanel, { nodeId: node.id }, commandOptions);
             } catch (error) { clear(); throw error; }
-        })().catch(() => toast.error("导入未完成，请检查文件和对应插件是否已启用"));
+        })().catch(error => {
+            const failure = canvasToolError(error);
+            toast.error(failure.code === "SKETCHUP_SOURCE_INVALID" ? failure.message : "导入未完成，请检查文件和对应插件是否已启用");
+        });
     }, [pendingImport, getCanvasCenter, commandOptions, commitCanvas, projectId, session]);
 
     useCanvasProjectMenu(session);

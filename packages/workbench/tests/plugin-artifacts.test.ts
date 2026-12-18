@@ -177,4 +177,40 @@ test("CAD 和 SketchUp 委派图片按会话读取，工具刷新保留授权，
     assert.equal((await add.execute!(args, options) as { ok: boolean }).ok, false);
     stored.mock.restore();
     assert.equal(useAssetStore.getState().assets.length, 1);
+
+    await t.test("SketchUp 文件卡片从原节点导入，来源失效不写图，普通文件仍按位置导入", async t => {
+        Object.assign(adapter, { kind: "browser" });
+        const { artifactMediaInput, requestArtifactImport, useArtifactImport } = await import("../src/stores/use-artifact-import");
+        const { CanvasSession } = await import("../src/lib/canvas/canvas-session");
+        const { createCanvasStore } = await import("../src/stores/canvas/use-canvas-store");
+        const { registerCanvasMediaImport } = await import("../src/lib/canvas/media-import");
+        const { executeCommand } = await import("../src/lib/plugins/commands");
+        const { setPluginCanvas } = await import("../src/lib/plugins/runtime");
+        const { workspaceBinding } = await import("../src/lib/plugins/registry");
+        const { canvasImportMedia } = await import("@infinite-canvas/plugin-sdk/builtin");
+        const store = createCanvasStore(createMemoryCollection(), createMemoryCollection());
+        await store.getState().load();
+        const position = { x: 0, y: 0 };
+        const model = { id: "su", type: "sketchup-viewer:model", title: "模型", position, width: 400, height: 282 };
+        const canvasId = store.getState().importProject({ nodes: [model], connections: [] });
+        const session = new CanvasSession({ project: store.getState().openProject(canvasId)!, store: store.getState() });
+        setPluginCanvas(session);
+        const unregister = registerCanvasMediaImport(session, new Map());
+        t.after(async () => { unregister(); setPluginCanvas(null); useArtifactImport.setState({ pending: undefined }); await session.close(); });
+        const scope = { ...workspaceBinding, kind: "project" as const, projectId: canvasId, signal: session.signal };
+        const source = { canvasId, threadId: "delegate:main", nodeId: model.id, pluginId: "sketchup-viewer" as const };
+        for (const threadId of ["manual", "delegate:main"]) {
+            requestArtifactImport(canvasId, png, { ...source, threadId });
+            const args = artifactMediaInput(useArtifactImport.getState().pending!, session.getSnapshot().nodes, position);
+            await executeCommand(canvasImportMedia, args, { scope, session, source: { kind: "ui" } });
+        }
+        const { nodes, connections } = session.getSnapshot();
+        assert.equal(nodes.length, 3);
+        assert.deepEqual(connections.map(e => [e.fromNodeId, e.toNodeId]), nodes.slice(1).map(n => [model.id, n.id]));
+        const pending = useArtifactImport.getState().pending!;
+        assert.throws(() => artifactMediaInput(pending, [], position), /SKETCHUP_SOURCE_INVALID/);
+        assert.throws(() => artifactMediaInput(pending, [{ ...model, type: "text" }], position), /SKETCHUP_SOURCE_INVALID/);
+        assert.throws(() => artifactMediaInput({ ...pending, canvasId: "other" }, nodes, position), /SKETCHUP_SOURCE_INVALID/);
+        assert.deepEqual(artifactMediaInput({ ...pending, sourceScope: undefined }, nodes, position), { position, files: [png] });
+    });
 });
