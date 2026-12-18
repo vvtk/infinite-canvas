@@ -282,7 +282,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     }
 
     return {
-        agentSession, modelLocked: !!selection || !!session?.model, missingSession: session?.missing,
+        agentSession, missingSession: session?.missing,
         async fromRecord() {
             if (running.current || uploading || !await history.select(null)) return;
             setUploads([]);

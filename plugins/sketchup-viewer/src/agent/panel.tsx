@@ -1,12 +1,10 @@
 import { ChevronDown, History, ImagePlus, MessageSquare, PanelRightClose, Plus, Trash2, Upload, Wrench } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type Ref } from "react";
 import type { CanvasInlinePanel, CanvasTheme } from "@infinite-canvas/plugin-sdk";
-import { AgentComposer, AgentEmptyChat, AgentEmptyHistory, AgentHistoryRow, AgentPanelAction, AgentPanelTabs, AgentResizeHandle, AgentSend, AgentUsageBar, agentComposerModel, agentComposerToolbar, agentHistoryList } from "@infinite-canvas/plugin-sdk/ui/agent-panel";
+import { AgentComposer, AgentEmptyChat, AgentEmptyHistory, AgentHistoryRow, AgentPanelAction, AgentPanelTabs, AgentResizeHandle, AgentSend, AgentUsageBar, agentComposerToolbar, agentHistoryList } from "@infinite-canvas/plugin-sdk/ui/agent-panel";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@infinite-canvas/plugin-sdk/ui/collapsible";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
-import { ModelPickerControl, modelOptionDisplay } from "@infinite-canvas/plugin-sdk/ui/model-picker";
-import { NodeAgentPrompt } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
-import { AgentModelSettingsPopover } from "@infinite-canvas/plugin-sdk/ui/agent-model-settings";
+import { NodeAgentModelControls, NodeAgentPrompt } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
 import { savedAttachments } from "@infinite-canvas/plugin-sdk";
 import { AttachmentCard, TextReferenceCard } from "@infinite-canvas/plugin-sdk/ui/agent-attachment";
@@ -57,8 +55,9 @@ export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClos
     const focusHistory = useRef(false);
     const threadId = agent.history.active?.id;
     const busy = Boolean(agent.status);
-    const modelOptions = new Map(agent.models.map(option => [option.value, modelOptionDisplay(option)] as const));
-    const historyDisabled = agent.uploading || agent.history.saving || !agent.history.ready || Boolean(agent.history.error);
+    const settingsError = agent.agentSession.error || agent.settingsError;
+    const modelPending = !agent.agentSession.session || agent.agentSession.unavailable || agent.settingsSaving;
+    const historyDisabled = agent.agentSession.saving || agent.uploading || agent.history.saving || !agent.history.ready || Boolean(agent.history.error);
     const uploadDisabled = !ready || busy || agent.uploading;
     const referenceInput = (files: File[]) => { if (!uploadDisabled) void agent.addFiles(files); };
 
@@ -103,7 +102,7 @@ export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClos
                 {!busy && !agent.task.done && <div className="flex flex-wrap gap-2">
                     {agent.task.retry && <Button type="button" size="xs" variant="outline" disabled={!ready || agent.history.saving} onClick={() => void agent.retryImport()}>重试导入</Button>}
                     {agent.task.retrySave && <Button type="button" size="xs" variant="outline" disabled={!ready} onClick={() => void agent.retrySave()}>重试保存</Button>}
-                    {!agent.task.retrySave && (agent.task.reason || agent.task.retry) && <Button type="button" size="xs" variant="ghost" disabled={!ready || !agent.history.canSend || agent.history.saving} onClick={agent.continueTask}>继续任务</Button>}
+                    {!agent.task.retrySave && (agent.task.reason || agent.task.retry) && <Button type="button" size="xs" variant="ghost" disabled={!ready || !agent.history.canSend || agent.history.saving || modelPending} onClick={agent.continueTask}>继续任务</Button>}
                 </div>}
             </CollapsibleContent>
         </Collapsible>}
@@ -124,7 +123,7 @@ export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClos
                         {attachments.length ? <div className="ml-auto flex max-w-[85%] flex-wrap justify-end gap-2">{attachments.map(attachment => <AttachmentCard key={attachment.id} attachment={attachment} images={agent.images} media={agent.media} readAttachmentFile={agent.readAttachmentFile} signal={agent.signal} />)}</div> : null}
                         <p className="ml-auto w-fit max-w-[85%] rounded-lg bg-secondary px-4 py-3 whitespace-pre-wrap wrap-anywhere leading-7 text-foreground">{turn.prompt}</p>
                         {parts ? parts.map((part, index) => part.kind === "tool" ? <ToolCard key={`tool:${part.call.id}`} call={part.call} /> : part.text.trim() && <div key={`text:${index}`} className="whitespace-pre-wrap wrap-anywhere leading-7">{renderAgentText(part.text)}</div>) : turn.result && <div className="whitespace-pre-wrap wrap-anywhere leading-7">{renderAgentText(turn.result.summary)}</div>}
-                        {turn.error && <p className="m-0 wrap-anywhere px-1 text-destructive" role="alert">{turn.error}{turn.retryable && <Button type="button" size="xs" variant="ghost" className="ml-2" disabled={busy || agent.history.saving} onClick={() => agent.retry(turn)}>重试</Button>}</p>}
+                        {turn.error && <p className="m-0 wrap-anywhere px-1 text-destructive" role="alert">{turn.error}{turn.retryable && <Button type="button" size="xs" variant="ghost" className="ml-2" disabled={busy || agent.history.saving || modelPending || agent.missingSession} onClick={() => agent.retry(turn)}>重试</Button>}</p>}
                     </div>;
                 })}
                 {agent.compactNotice && <p role="status" className="m-0 px-1 text-xs text-muted-foreground">{agent.compactNotice}</p>}
@@ -134,7 +133,7 @@ export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClos
         </>}
         {agent.history.error && <p className="px-3 pb-2 text-xs" role="alert" style={{ color: theme.node.muted }}>{agent.history.error}<Button type="button" size="xs" variant="ghost" disabled={agent.history.saving} onClick={() => void agent.history.retry()}>重试聊天记录</Button></p>}
         {tab === "chat" && <div className="shrink-0 px-3 pb-3">
-            {agent.settingsError && <p role="alert" className="mb-2 text-xs text-destructive">{agent.settingsError}</p>}
+            {settingsError && <p role="alert" className="mb-2 text-xs text-destructive">{settingsError}</p>}
             {(agent.referenceError || agent.uploading) && <p role="status" className="mb-2 text-xs" style={{ color: theme.node.muted }}>{agent.uploading ? "正在添加附件…" : agent.referenceError}</p>}
             <AgentUsageBar showMissing theme={theme} usage={agent.usage} outputTokensPerSecond={agent.outputTokensPerSecond} contextTokens={agent.contextTokens} contextWindow={agent.contextWindow} />
             <AgentComposer theme={theme} onDragOver={event => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }} onDrop={event => { if (!event.dataTransfer.files.length) return; event.preventDefault(); referenceInput(Array.from(event.dataTransfer.files)); }} onPaste={event => { const files = Array.from(event.clipboardData.files); if (!files.length) return; event.preventDefault(); referenceInput(files); }}>
@@ -146,10 +145,9 @@ export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClos
                 <div className={agentComposerToolbar}>
                     <input ref={picker} type="file" accept={agent.fileTypes} multiple hidden onChange={event => { referenceInput(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
                     <Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label="添加附件" title="添加附件，也可粘贴或拖入" disabled={uploadDisabled} onClick={() => picker.current?.click()}><Upload className="size-4" /></Button>
-                    <AgentModelSettingsPopover key={open ? agent.selectedModel : null} settings={agent.settings} theme={theme} open={open} busy={busy || agent.history.saving || agent.settingsSaving} canCompact={agent.canCompact} settingsError={agent.settingsError} compactDisabledReason="至少需要三轮有效对话，且聊天记录可用。" update={patch => void agent.updateSettings(patch)} onCompact={() => void agent.compact()}>{agent.model && <PopoverClose asChild><Button variant="ghost" size="sm" disabled={busy || agent.settingsSaving} onClick={() => agent.setModel("")}>跟随画布文本模型</Button></PopoverClose>}</AgentModelSettingsPopover>
-                    <div className="min-w-0 flex-1"><ModelPickerControl className={agentComposerModel} disabled={busy || agent.settingsSaving || agent.modelLocked} value={agent.selectedModel} onChange={agent.setModel} options={[...modelOptions.keys()]} label={value => modelOptions.get(value)?.name ?? value} description={value => modelOptions.get(value)?.description ?? ""} /></div>
+                    {open && <NodeAgentModelControls key={agent.history.selected} agent={agent} theme={theme} container={container} busy={busy || agent.history.saving} />}
                     {agent.missingSession ? <Button size="sm" disabled={busy} onClick={agent.fromRecord}>基于此记录新建对话</Button> :
-                    <AgentSend running={busy} disabled={!busy && (agent.history.saving || agent.settingsSaving || (!ready || !agent.history.canSend || agent.task?.retrySave || !agent.prompt.trim()))} onClick={busy ? agent.stop : agent.submit} />}
+                    <AgentSend running={busy} disabled={!busy && (agent.history.saving || modelPending || (!ready || !agent.history.canSend || agent.task?.retrySave || !agent.prompt.trim()))} onClick={busy ? agent.stop : agent.submit} />}
                 </div>
             </AgentComposer>
         </div>}

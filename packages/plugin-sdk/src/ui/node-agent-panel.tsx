@@ -6,7 +6,7 @@ import type { AgentAttachment } from "../agent-attachments";
 import type { AgentTextReference } from "../agent-prompt-references";
 import type { CanvasAgentPromptInputProps, CanvasInlinePanel, CanvasNodeContext, CodexSelection, NodeAgentSession } from "../types";
 import { AttachmentCard, TextReferenceCard } from "./agent-attachment";
-import { AgentPrompt } from "./agent-panel";
+import { AgentPrompt, agentComposerModel } from "./agent-panel";
 import { AgentModelSettingsPopover, effortLabels } from "./agent-model-settings";
 import { Button } from "./button";
 import { ModelPickerControl, modelOptionDisplay } from "./model-picker";
@@ -35,14 +35,16 @@ export function useNodeAgentSession(ctx: CanvasNodeContext, history: {
         if (!ready || hold) return;
         let active = true;
         void models.getAgentSession({ nodeId, threadId: thread?.id }).then(result => {
-            if (active) setLoaded({ id: selected, session: result });
+            if (!active) return;
+            setLoaded({ id: selected, session: result });
+            if (thread) setChoice(previous => previous?.id === selected && !previous.saving ? undefined : previous);
         }).catch(() => { if (active) setLoaded({ id: selected }); });
         return () => { active = false; };
     }, [models, nodeId, selected, thread?.id, thread?.updatedAt, ready, hold, revision]);
 
     const codex = session?.codex;
-    const selection = codex && (choice?.id === selected && (!thread || running || saving) ? choice.selection
-        : { model: session.model ?? "", effort: codex.effort });
+    const selection = codex && (choice?.id === selected ? choice.selection
+        : { model: session?.model ?? "", effort: codex.effort });
     const unavailable = !!selection && !codex?.models.includes(selection.model);
     async function updateCodex(patch: Partial<CodexSelection>) {
         if (!selection || saving || history.busy(selected) || session?.missing) return;
@@ -137,7 +139,6 @@ type ComposerAgent = {
     model: string;
     selectedModel: string;
     agentSession: ReturnType<typeof useNodeAgentSession>;
-    modelLocked?: boolean;
     missingSession?: boolean;
     fromRecord?(): void;
     models: ReturnType<CanvasNodeContext["models"]["listModels"]>;
@@ -157,6 +158,38 @@ type ComposerAgent = {
     signal: AbortSignal;
     addFiles(files: File[]): Promise<void>;
 };
+
+export function NodeAgentModelControls({ agent, theme, busy, canvas = false, container }: {
+    agent: ComposerAgent;
+    theme: CanvasNodeContext["theme"];
+    busy: boolean;
+    canvas?: boolean;
+    container?: HTMLElement | null;
+}) {
+    const { session, selection, updateCodex, unavailable } = agent.agentSession;
+    const disabled = busy || agent.settingsSaving || !session || !!agent.missingSession;
+    const models = new Map(agent.models.map(option => [option.value, modelOptionDisplay(option)]));
+    const picker = <ModelPickerControl className={canvas ? "h-8 min-w-0 rounded-full" : agentComposerModel} fullWidth={canvas}
+        disabled={disabled || (!selection && !!session?.model)} value={agent.selectedModel}
+        onChange={selection ? model => void updateCodex({ model }) : agent.setModel} options={session?.codex?.models ?? [...models.keys()]}
+        label={value => models.get(value)?.name ?? value} description={value => models.get(value)?.description ?? ""}
+        triggerTitle={selection?.model || undefined} unavailableLabel={selection?.model ? `${selection.model}（当前不可用）` : undefined} />;
+    const settings = selection ? <Select value={selection.effort} disabled={disabled || unavailable} onValueChange={effort => void updateCodex({ effort: effort as CodexSelection["effort"] })}>
+        <SelectTrigger hideChevron className={canvas ? "h-8 w-full min-w-0 justify-start rounded-full border-0 pl-2.5 pr-1 font-medium" : "agent-panel-action size-8 shrink-0 justify-center border-0 p-0 dark:bg-transparent"}
+            style={canvas ? { background: theme.node.fill, color: theme.node.text } : undefined} aria-label="思考强度" title={`思考强度：${effortLabels[selection.effort]}`}>
+            <Settings2 className={canvas ? "size-3.5" : "size-4"} />
+            {canvas && <span className="truncate">推理 · {effortLabels[selection.effort]}</span>}
+        </SelectTrigger>
+        <SelectContent container={container} side="top" align="start" data-canvas-shortcuts-ignore data-canvas-no-zoom>
+            {Object.entries(effortLabels).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
+        </SelectContent>
+    </Select> : <AgentModelSettingsPopover settings={agent.settings} theme={theme} open busy={disabled} canCompact={agent.canCompact} settingsError={agent.settingsError}
+        canvasTrigger={canvas} compactDisabledReason={canvas ? undefined : "至少需要三轮有效对话，且聊天记录可用。"}
+        update={agent.updateSettings} onCompact={agent.compact} onOpenChange={open => { if (open) agent.refreshSettings(); }}>
+        {agent.model && <PopoverClose asChild><Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={() => agent.setModel("")}>跟随画布文本模型</Button></PopoverClose>}
+    </AgentModelSettingsPopover>;
+    return canvas ? <>{picker}{settings}</> : <>{settings}<div className="min-w-0 flex-1">{picker}</div></>;
+}
 
 export function NodeAgentPanel({ ctx, inline, agent, attachments, remove, fileTypes, running, canSend, canContinue, retrySave, send, stop }: {
     ctx: CanvasNodeContext;
@@ -178,12 +211,10 @@ export function NodeAgentPanel({ ctx, inline, agent, attachments, remove, fileTy
     const { PromptInput, PromptLibrary } = inline;
     const pinned = Boolean(ctx.node.metadata?.panelPinned);
     const disabled = running || agent.uploading || agent.settingsSaving;
-    const { session, selection, updateCodex, unavailable, error } = agent.agentSession;
-    const controlsDisabled = disabled || !session || !!agent.missingSession;
+    const { session, unavailable, error } = agent.agentSession;
     const sendDisabled = !running && (disabled || !canSend || (!retrySave && (!session || unavailable || (!canContinue && !agent.prompt.trim()))));
     const add = (files: File[]) => { if (!disabled && files.length) void agent.addFiles(files); };
     const submit = () => { if (!running && !sendDisabled && !agent.missingSession) (retrySave ?? send)(); };
-    const models = new Map(agent.models.map(option => [option.value, modelOptionDisplay(option)]));
     const statusText = agent.referenceError || error;
     const actionText = retrySave ? "重试保存" : canContinue ? "继续任务" : "发送";
     return createPortal(<div data-canvas-shortcuts-ignore data-canvas-no-zoom
@@ -220,23 +251,7 @@ export function NodeAgentPanel({ ctx, inline, agent, attachments, remove, fileTy
                 </Button>
                 {PromptLibrary && <PromptLibrary onSelect={agent.setPrompt} disabled={disabled} />}
             </div>
-            <ModelPickerControl className="h-8 min-w-0 rounded-full" fullWidth disabled={controlsDisabled || (!selection && agent.modelLocked)} value={agent.selectedModel}
-                onChange={selection ? model => void updateCodex({ model }) : agent.setModel} options={session?.codex?.models ?? [...models.keys()]}
-                label={value => models.get(value)?.name ?? value} description={value => models.get(value)?.description ?? ""}
-                triggerTitle={selection?.model || undefined} unavailableLabel={selection?.model ? `${selection.model}（当前不可用）` : undefined} />
-            {selection ? <Select value={selection.effort} disabled={controlsDisabled || unavailable} onValueChange={effort => void updateCodex({ effort: effort as CodexSelection["effort"] })}>
-                <SelectTrigger hideChevron className="h-8 w-full min-w-0 justify-start rounded-full border-0 pl-2.5 pr-1 font-medium"
-                    style={{ background: theme.node.fill, color: theme.node.text }} aria-label="思考强度" title={`思考强度：${effortLabels[selection.effort]}`}>
-                    <Settings2 className="size-3.5" /><span className="truncate">推理 · {effortLabels[selection.effort]}</span>
-                </SelectTrigger>
-                <SelectContent side="top" align="start" data-canvas-shortcuts-ignore data-canvas-no-zoom>
-                    {Object.entries(effortLabels).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
-                </SelectContent>
-            </Select> : <AgentModelSettingsPopover settings={agent.settings} theme={theme} open busy={disabled} canCompact={agent.canCompact} settingsError={agent.settingsError}
-                canvasTrigger
-                update={agent.updateSettings} onCompact={agent.compact} onOpenChange={open => { if (open) agent.refreshSettings(); }}>
-                {agent.model && <PopoverClose asChild><Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={() => agent.setModel("")}>跟随画布文本模型</Button></PopoverClose>}
-            </AgentModelSettingsPopover>}
+            <NodeAgentModelControls agent={agent} theme={theme} busy={disabled} canvas />
             {agent.missingSession ? <Button variant="outline" className="col-span-full" onClick={agent.fromRecord}>基于此记录新建对话</Button> :
             <Button type="button" variant={running ? "destructive" : "default"} className="col-span-full h-9 w-full gap-1.5 rounded-lg px-3 disabled:border disabled:opacity-100"
                 style={sendDisabled ? { background: theme.toolbar.activeBg, borderColor: theme.node.stroke, color: theme.node.faint } : undefined}

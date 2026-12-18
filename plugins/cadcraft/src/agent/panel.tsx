@@ -1,14 +1,12 @@
 import { ChevronDown, Wrench, History, Upload, MessageSquare, PanelRightClose, Plus, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type Ref } from "react";
 import { savedAttachments, type CanvasInlinePanel, type CanvasTheme } from "@infinite-canvas/plugin-sdk";
-import { AgentComposer, AgentEmptyChat, AgentEmptyHistory, AgentHistoryRow, AgentPanelAction, AgentPanelTabs, AgentResizeHandle, AgentSend, AgentUsageBar, agentComposerModel, agentComposerToolbar, agentHistoryList } from "@infinite-canvas/plugin-sdk/ui/agent-panel";
+import { AgentComposer, AgentEmptyChat, AgentEmptyHistory, AgentHistoryRow, AgentPanelAction, AgentPanelTabs, AgentResizeHandle, AgentSend, AgentUsageBar, agentComposerToolbar, agentHistoryList } from "@infinite-canvas/plugin-sdk/ui/agent-panel";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@infinite-canvas/plugin-sdk/ui/collapsible";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { AttachmentCard, TextReferenceCard } from "@infinite-canvas/plugin-sdk/ui/agent-attachment";
-import { ModelPickerControl, modelOptionDisplay } from "@infinite-canvas/plugin-sdk/ui/model-picker";
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
-import { NodeAgentPrompt } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
-import { AgentModelSettingsPopover } from "@infinite-canvas/plugin-sdk/ui/agent-model-settings";
+import { NodeAgentModelControls, NodeAgentPrompt } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
 import type { CadAgent } from "./use-cad-agent";
 import { toolLabels, type CadToolTrace } from "./tool-trace";
 
@@ -55,8 +53,10 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
     const threadId = agent.history.active?.id;
     const busy = Boolean(agent.status);
     const progress = agent.taskProgress;
-    const modelOptions = new Map(agent.models.map(option => [option.value, modelOptionDisplay(option)] as const));
-    const historyDisabled = agent.uploading || agent.history.saving || !agent.history.ready || Boolean(agent.history.error);
+    const settingsError = agent.agentSession.error || agent.settingsError;
+    const modelPending = !agent.agentSession.session || agent.agentSession.unavailable || agent.settingsSaving;
+    const canDeliver = progress?.retrySave || progress?.status === "delivery";
+    const historyDisabled = agent.agentSession.saving || agent.uploading || agent.history.saving || !agent.history.ready || Boolean(agent.history.error);
     const uploadDisabled = !ready || busy || agent.uploading;
     const attachmentAccess = { images: agent.images, media: agent.media, readAttachmentFile: agent.readAttachmentFile, signal: agent.signal };
     const referenceInput = (files: File[]) => { if (!uploadDisabled) void agent.addFiles(files); };
@@ -143,10 +143,10 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
             {agent.history.error}<Button type="button" size="xs" variant="ghost" disabled={agent.history.saving} onClick={() => void agent.history.retry()}>重试聊天记录</Button>
         </p>}
         {tab === "chat" && <div className="shrink-0 px-3 pb-3">
-            {agent.settingsError && <p role="alert" className="mb-2 text-xs text-destructive">{agent.settingsError}</p>}
+            {settingsError && <p role="alert" className="mb-2 text-xs text-destructive">{settingsError}</p>}
             {(agent.referenceError || agent.uploading) && <p role="status" className="mb-2 text-xs" style={{ color: theme.node.muted }}>{agent.uploading ? "正在添加附件…" : agent.referenceError}</p>}
             {agent.taskProgress && agent.taskProgress.status !== "running" && !busy && <div className="mb-2 flex gap-1">
-                <Button type="button" size="xs" variant="outline" onClick={agent.continueTask} disabled={!ready || !agent.history.canSend || agent.history.saving || agent.uploading}>
+                <Button type="button" size="xs" variant="outline" onClick={agent.continueTask} disabled={!ready || !agent.history.canSend || agent.history.saving || agent.uploading || (!canDeliver && modelPending)}>
                     {agent.taskProgress.retrySave ? "重试保存" : agent.taskProgress.status === "delivery" ? "重试交付" : "继续任务"}
                 </Button>
                 <Button type="button" size="xs" variant="ghost" onClick={agent.invalidateTask}>结束任务</Button>
@@ -176,19 +176,9 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
                 <div className={agentComposerToolbar}>
                     <input ref={picker} type="file" accept={agent.fileTypes} multiple hidden onChange={event => { referenceInput(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
                     <Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label="添加附件" title="添加附件，也可粘贴或拖入" disabled={uploadDisabled} onClick={() => picker.current?.click()}><Upload className="size-4" /></Button>
-                    <AgentModelSettingsPopover key={open ? agent.selectedModel : null} settings={agent.settings} theme={theme} open={open}
-                        busy={busy || agent.history.saving || agent.settingsSaving} canCompact={agent.canCompact}
-                        settingsError={agent.settingsError} compactDisabledReason="至少需要三轮有效对话，且聊天记录可用。"
-                        update={patch => void agent.updateSettings(patch)} onCompact={() => void agent.compact()}
-                        onOpenChange={visible => { if (visible) agent.refreshSettings(); }}>
-                        {agent.model && <PopoverClose asChild>
-                            <Button variant="ghost" size="sm" disabled={busy || agent.settingsSaving} onClick={() => agent.setModel("")}>跟随画布文本模型</Button>
-                        </PopoverClose>}
-                    </AgentModelSettingsPopover>
-                    <div className="min-w-0 flex-1"><ModelPickerControl className={agentComposerModel} disabled={busy || agent.settingsSaving || agent.modelLocked} value={agent.selectedModel} onChange={agent.setModel}
-                        options={[...modelOptions.keys()]} label={value => modelOptions.get(value)?.name ?? value} description={value => modelOptions.get(value)?.description ?? ""} /></div>
+                    {open && <NodeAgentModelControls key={agent.history.selected} agent={agent} theme={theme} container={container} busy={busy || agent.history.saving} />}
                     {agent.missingSession ? <Button size="sm" disabled={busy} onClick={agent.fromRecord}>基于此记录新建对话</Button> :
-                    <AgentSend running={busy} disabled={!busy && (agent.history.saving || agent.settingsSaving || (!ready || !agent.history.canSend || (!agent.taskProgress && !agent.prompt.trim())))} onClick={busy ? agent.stop : agent.taskProgress ? agent.continueTask : agent.submit} />}
+                    <AgentSend running={busy} disabled={!busy && (agent.history.saving || (!canDeliver && modelPending) || (!ready || !agent.history.canSend || (!agent.taskProgress && !agent.prompt.trim())))} onClick={busy ? agent.stop : agent.taskProgress ? agent.continueTask : agent.submit} />}
                 </div>
             </AgentComposer>
         </div>}

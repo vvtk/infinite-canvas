@@ -435,7 +435,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
             tasks.current.delete(id);
             await ctx.models.archiveAgentSession?.({ nodeId: ctx.node.id, threadId: id }).catch(() => setSettingsError("会话绑定未能移除"));
         },
-        agentSession, modelLocked: !!selection || !!session?.model, missingSession: session?.missing,
+        agentSession, missingSession: session?.missing,
         async fromRecord() {
             if (running.current || uploading || !await history.select(null)) return;
             setUploads([]);
