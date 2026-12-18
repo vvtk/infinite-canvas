@@ -1,6 +1,6 @@
 import { localSkills, publicSkills, type SkillChoice } from "@workbench/services/agent/skills";
 import { useCloudSession } from "@workbench/services/cloud/runtime";
-import { referenceText, referencesIn } from "@infinite-canvas/shared/agent-references";
+import { displayReferences, referenceText, referencesIn } from "@infinite-canvas/shared/agent-references";
 import { usePluginStore } from "@workbench/stores/use-plugin-store";
 import { ownerOf, useCreativeProjects } from "@workbench/stores/use-creative-project-store";
 import type { ReferenceScope } from "@workbench/services/agent/references";
@@ -21,7 +21,8 @@ export type SlashItem = {
     run?: () => void;
     insert?: string;
 };
-export type SlashOptions = { scope?: ReferenceScope; items: () => SlashItem[]; theme?: CanvasTheme };
+type TextDraft = { value: string; change(text: string): void };
+export type SlashOptions = { textarea?: TextDraft; scope?: ReferenceScope; items: () => SlashItem[]; theme?: CanvasTheme };
 type Editor = HTMLTextAreaElement | HTMLDivElement;
 
 function caret(editor: Editor) {
@@ -50,10 +51,39 @@ export function referenceNodes(text: string) {
     return [...nodes, document.createTextNode(text.slice(from))];
 }
 
+// Textareas cannot embed chips. Keep opaque IDs in the draft, not in the visible
+// string. Reattach only untouched ranges, so typing a label never selects a skill.
+function visibleRefs(value: string) {
+    let hidden = 0;
+    return referencesIn(value).map(({ raw, label, index }) => {
+        const start = index - hidden, end = start + label.length + 2;
+        hidden += raw.length - (end - start);
+        return { raw, start, end };
+    });
+}
+function editText(value: string, next: string, caret: number) {
+    if (!value.includes("](")) return next;
+    const before = displayReferences(value);
+    const delta = next.length - before.length;
+    let prefix = 0;
+    while (prefix < Math.min(caret, caret - delta) && prefix < before.length && next[prefix] === before[prefix]) prefix++;
+    for (const ref of visibleRefs(value).reverse()) {
+        const shift = ref.end <= prefix ? 0 : delta;
+        if (ref.end > prefix && ref.start + delta < caret) continue;
+        const from = ref.start + shift, to = ref.end + shift;
+        if (next.slice(from, to) === before.slice(ref.start, ref.end)) next = next.slice(0, from) + ref.raw + next.slice(to);
+    }
+    return next;
+}
+
 // Replace only this text run. Never rebuild the editor (it may contain @ chips).
-function replace(editor: Editor, from: number, to: number, text: string) {
+function replace(editor: Editor, from: number, to: number, text: string, draft?: TextDraft) {
     if (editor instanceof HTMLTextAreaElement) {
-        editor.setRangeText(text, from, to, "end");
+        if (!draft) return;
+        const next = editor.value.slice(0, from) + text + editor.value.slice(to);
+        draft.change(editText(draft.value, next, from + text.length));
+        editor.setRangeText(displayReferences(text), from, to, "end");
+        return;
     } else {
         const selection = window.getSelection()!;
         const node = selection.anchorNode as Text;
@@ -150,7 +180,7 @@ export function useSlashMenu(options?: SlashOptions) {
         const current = match(editor);
         if (!current || current.start !== trigger.start || current.query !== trigger.query || current.node !== trigger.node) return reset();
         if (item.children) { setParent(item.id); setIndex(0); return; }
-        replace(editor, current.start, current.offset, item.insert ? `${item.insert} ` : "");
+        replace(editor, current.start, current.offset, item.insert ? `${item.insert} ` : "", options?.textarea);
         reset();
         item.run?.();
     };
@@ -195,10 +225,13 @@ export function useSlashMenu(options?: SlashOptions) {
             if (!point) return;
             const { text, offset, node } = point;
             const previous = e.key === "Backspace";
-            const ref = referencesIn(text).find(r => previous ? r.index + r.raw.length === offset || r.index + r.raw.length === offset - 1 && text[offset - 1] === " " : r.index === offset);
+            const ref = options?.textarea && visibleRefs(options.textarea.value).find(r => previous
+                ? r.end === offset || r.end === offset - 1 && text[offset - 1] === " " : r.start === offset);
             const chip = previous && offset === 1 && text === " " ? node?.previousSibling : null;
-            if (ref) replace(e.currentTarget, ref.index, previous ? offset : ref.index + ref.raw.length, "");
-            else if (chip instanceof HTMLElement && chip.dataset.mention && !chip.dataset.referenceId) {
+            if (ref) {
+                replace(e.currentTarget, ref.start, previous ? offset : ref.end, "", options?.textarea);
+                reset();
+            } else if (chip instanceof HTMLElement && chip.dataset.mention && !chip.dataset.referenceId) {
                 chip.remove();
                 replace(e.currentTarget, 0, 1, "");
             } else return;
@@ -221,9 +254,12 @@ export function useSlashMenu(options?: SlashOptions) {
         e.stopPropagation();
     };
     const theme = options?.theme;
-    const muted = theme?.node.muted ?? "color-mix(in srgb, var(--popover-foreground) 52%, transparent)";
+    const muted = theme ? `color-mix(in srgb, ${theme.node.muted} 85%, ${theme.node.panel})`
+        : "color-mix(in srgb, var(--popover-foreground) 55%, transparent)";
     const handlers = options ? {
-        onInputCapture: (e: React.FormEvent<Editor>) => { if (!(e.nativeEvent as InputEvent).isComposing) reset(match(e.currentTarget)); },
+        onInputCapture: (e: React.FormEvent<Editor>) => {
+            if (!options.textarea && !(e.nativeEvent as InputEvent).isComposing) reset(match(e.currentTarget));
+        },
         onCompositionEndCapture: (e: React.CompositionEvent<Editor>) => reset(match(e.currentTarget)),
         onKeyDownCapture, onBlurCapture: () => reset(), onPointerDownCapture: () => reset(),
         "aria-controls": editor ? id : undefined,
@@ -249,5 +285,12 @@ export function useSlashMenu(options?: SlashOptions) {
         </Fragment>)}
         {!rows.length && <div className="px-3 py-2 text-sm" style={{ color: muted }}>未找到匹配项</div>}
     </div>, editor.closest('[role="dialog"]') ?? document.body);
-    return { handlers, menu };
+    // Batch a controlled textarea's value and trigger in the same React event phase.
+    const onTextChange = (event: React.ChangeEvent<HTMLTextAreaElement>) => {
+        const target = event.currentTarget;
+        const draft = options?.textarea;
+        if (draft) draft.change(editText(draft.value, target.value, target.selectionStart));
+        if (!(event.nativeEvent as InputEvent).isComposing) reset(match(target));
+    };
+    return { handlers, menu, onTextChange };
 }
