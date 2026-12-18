@@ -98,7 +98,7 @@ export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClos
                     return <div key={turn.id} className="space-y-2">
                         {attachments.length ? <div className="ml-auto flex max-w-[85%] flex-wrap justify-end gap-2">{attachments.map(attachment => <AttachmentCard key={attachment.id} attachment={attachment} images={agent.images} media={agent.media} readAttachmentFile={agent.readAttachmentFile} signal={agent.signal} />)}</div> : null}
                         <p className="ml-auto w-fit max-w-[85%] rounded-lg bg-secondary px-4 py-3 whitespace-pre-wrap wrap-anywhere leading-7 text-foreground">{turn.prompt}</p>
-                        <NodeAgentTurn round={turn.round} parts={parts} labels={toolLabels}
+                        <NodeAgentTurn scope={agent.artifactScope} artifacts={turn.artifacts} round={turn.round} parts={parts} labels={toolLabels}
                             running={turn.id === agent.liveTurn?.id && !turn.round?.endedAt} summary={turn.result?.summary} />
                         {turn.error && <p className="m-0 wrap-anywhere px-1 text-destructive" role="alert">{turn.error}{turn.retryable && <Button type="button" size="xs" variant="ghost" className="ml-2" disabled={busy || agent.history.saving || modelPending || agent.missingSession} onClick={() => agent.retry(turn)}>重试</Button>}</p>}
                     </div>;

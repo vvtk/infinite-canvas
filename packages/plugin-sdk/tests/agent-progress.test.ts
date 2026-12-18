@@ -55,3 +55,20 @@ test("节点时间线运行时展开且不输出命令或密钥，结束后只�
     assert.match(simple, /图纸已保存/);
     assert.doesNotMatch(simple, /已处理|button/);
 });
+
+test("专业插件复用宿主 Markdown，交付卡片独立于已收起过程", () => {
+    const host = globalThis as typeof globalThis & { InfiniteCanvasRuntime?: unknown };
+    const previous = host.InfiniteCanvasRuntime;
+    host.InfiniteCanvasRuntime = {
+        AgentMarkdown: ({ text }: { text: string }) => createElement("strong", null, text),
+        ArtifactList: ({ scope }: { scope: { threadId: string } }) => createElement("aside", null, scope.threadId),
+    };
+    try {
+        const html = renderToStaticMarkup(createElement(NodeAgentTurn, {
+            scope: { threadId: "文件归属" }, artifacts: [{} as never], summary: "最终答复", labels: {}, running: false,
+            round: { startedAt: 1, endedAt: 2, outcome: "done" }, parts: [{ kind: "text", text: "过程说明" }],
+        }));
+        assert.match(html, /<strong>最终答复<\/strong>.*<aside>文件归属<\/aside>/);
+        assert.doesNotMatch(html, /过程说明/);
+    } finally { host.InfiniteCanvasRuntime = previous; }
+});

@@ -239,6 +239,10 @@ export const models = defineCapability<ModelsCapability>({
             input: textInput,
             output: textResult,
         },
+        registerAgentArtifacts: {
+            input: z.object({ nodeId: z.string().min(1), threadId: z.string().min(1), messageId: z.string().min(1) }).strict(),
+            output: z.array(agentArtifactSchema),
+        },
         getAgentSession: {
             input: z.object({ nodeId: z.string().min(1), threadId: z.string().min(1).optional() }).strict(),
             output: z.object({

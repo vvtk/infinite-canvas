@@ -5,7 +5,7 @@ import { imageNodeDefaultSize } from "@infinite-canvas/plugin-sdk/builtin";
 import { NodeAgentStatus, useNodeAgentPreviewKey } from "@infinite-canvas/plugin-sdk/ui/node-agent-status";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { cadType, savedCad } from "./drawing";
-import { chooseDrawingImport, takeDrawingImport } from "./import-drawing";
+import { stageImport, chooseDrawingImport, takeDrawingImport } from "./import-drawing";
 import { download } from "../editor/download";
 import "../editor/editor.css";
 
@@ -44,6 +44,7 @@ function DrawingCard({ ctx }: CanvasNodeContentProps) {
 }
 
 export const cadDrawing: CanvasNodeDefinition = {
+    stageImport,
     type: cadType, title: "CAD", icon: <PencilRuler />, description: "编辑 DXF 图纸，输出文件与当前视角的预览",
     defaultSize: imageNodeDefaultSize, appearance: { background: "fill", border: "normal", bottomGradient: false },
     panelPresentation: "fullscreen", inlinePanel: true, Content: props => <div className="relative size-full rounded-[inherit]">

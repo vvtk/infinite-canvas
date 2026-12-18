@@ -1,3 +1,4 @@
+import { stageImport, takeDrawingImport } from "../src/nodes/import-drawing";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CanvasNodeContext, ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
@@ -94,4 +95,17 @@ test("CAD 截图失败、停止或图纸切换后不写入画布", async () => {
         active.throwIfAborted();
         if (!current) throw new Error("图纸已切换");
     }), /图纸已切换/);
+});
+
+test("交付的 DXF 只供目标画布的新节点读取一次，退出后清理", () => {
+    const controller = new AbortController();
+    const file = new File(["v1"], "原件.dxf");
+    const take = (projectId: string) => takeDrawingImport({ scope: { projectId }, node: { id: "new" } } as Parameters<typeof takeDrawingImport>[0]);
+    stageImport("a", "new", file, controller.signal);
+    assert.equal(take("b"), undefined);
+    assert.equal(take("a"), file);
+    assert.equal(take("a"), undefined);
+    stageImport("a", "new", file, controller.signal);
+    controller.abort();
+    assert.equal(take("a"), undefined);
 });

@@ -5,6 +5,7 @@ import { NodeAgentStatus, useNodeAgentPreviewKey } from "@infinite-canvas/plugin
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { lazy, Suspense, useEffect, useState } from "react";
 import type { SavedView } from "../session";
+import { stageImport } from "./model-import";
 import { sketchupType } from "./model-resource";
 
 const ViewerPanel = lazy(() => import("./viewer-panel"));
@@ -53,6 +54,11 @@ function SketchUpContent({ ctx }: CanvasNodeContentProps) {
 }
 
 export const sketchup: CanvasNodeDefinition = {
+    stageImport,
+    async exportSkp(file, signal) {
+        const { convertModel } = await import("../viewer/download-model");
+        return convertModel(file.name, file, "skp", document, signal);
+    },
     type: sketchupType, title: "SketchUp 查看器", description: "打开模型、调整视角并将缩略图接入画布",
     icon: <Box />, defaultSize: imageNodeDefaultSize,
     appearance: { background: "fill", border: "normal", bottomGradient: false },

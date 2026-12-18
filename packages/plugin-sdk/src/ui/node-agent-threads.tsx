@@ -151,6 +151,18 @@ export function useNodeAgentThreads<Turn extends { id: string; parts?: unknown[]
     const runningSlots = [...slots.current.values()].filter(slot => slot.active && !slot.active.aborted);
     const activity = runningSlots.find(slot => !slot.queued) ?? runningSlots[0];
     return {
+        async delivery(threadId: string, messageId: string, files: import("@infinite-canvas/shared/agent-artifact").AgentArtifact[] = []) {
+            const artifacts = [...files];
+            try {
+                const saved = await ctx.models.registerAgentArtifacts({ nodeId: ctx.node.id, threadId, messageId });
+                for (const file of saved) {
+                    if (!artifacts.some(item => item.digest === file.digest && item.name === file.name)) artifacts.push(file);
+                }
+                return { artifacts };
+            } catch {
+                return { artifacts, error: "节点已保存，但未能登记交付文件，请从节点下载原件。" };
+            }
+        },
         activity, selected, forThread, busy, show: shown ? host?.show : undefined, anyRunning: () => [...slots.current.keys()].some(busy),
         status: (id: string) => host?.status(id), requested,
         active: history?.threads.find(t => t.id === selected), threads: history?.threads ?? [], ready: !!history, error: failure?.message ?? "", saving,

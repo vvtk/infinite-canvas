@@ -1,4 +1,5 @@
-import { artifactTools, deliveryInstruction } from "@workbench/services/agent/artifacts";
+import { liveCanvas } from "@workbench/lib/canvas/live-sessions";
+import { artifactTools, deliveryInstruction, saveArtifact } from "@workbench/services/agent/artifacts";
 import { agentRun, chatKey, runKey } from "@workbench/stores/use-agent-runs";
 import type { ModelMessage } from "ai";
 import type { CodexSelection, GenerateVideoInput, ModelsCapability, ModelCapability, RunTextAgentResult, TasksCapability } from "@infinite-canvas/plugin-sdk";
@@ -25,7 +26,7 @@ import { capabilityCaller } from "./capability-caller";
 import { openedWorkSignal } from "./project-data";
 import { readPluginVideoTask, submitPluginVideo } from "./video-tasks";
 
-async function officialAgentContext(context: CapabilityCallContext, conversation: { nodeId: string; threadId: string; userText: string }, signal: AbortSignal) {
+function officialNode(context: CapabilityCallContext, nodeId: string) {
     const { pluginId, packageName, scope } = capabilityCaller(context);
     const canvasId = scope.projectId;
     if (!canvasId || (pluginId !== "cadcraft" && pluginId !== "sketchup-viewer") || packageName !== `canvas-plugin-${pluginId}`) return;
@@ -33,10 +34,17 @@ async function officialAgentContext(context: CapabilityCallContext, conversation
     if (!installed || installed.uploaded || !installed.enabled) return;
     const bundled = import.meta.env?.VITE_PLUGIN_REGISTRY_PATH;
     if (!installed.local && installed.registry !== DEFAULT_PLUGIN_REGISTRY && (!bundled || installed.registry !== new URL(bundled, window.location.origin).href)) return;
-    const { nodeId, threadId, userText } = conversation;
     const cad = pluginId === "cadcraft";
-    const node = useCanvasStore.getState().openProject(canvasId)?.nodes.find(n => n.id === nodeId);
+    const node = (liveCanvas(canvasId)?.getSnapshot() ?? useCanvasStore.getState().openProject(canvasId))?.nodes.find(n => n.id === nodeId);
     if (node?.type !== (cad ? "cadcraft:drawing" : "sketchup-viewer:model")) return;
+    return { node, pluginId, canvasId, cad } as const;
+}
+
+async function officialAgentContext(context: CapabilityCallContext, conversation: { nodeId: string; threadId: string; userText: string }, signal: AbortSignal) {
+    const { nodeId, threadId, userText } = conversation;
+    const target = officialNode(context, nodeId);
+    if (!target) return;
+    const { canvasId, cad } = target;
     const { projectContext } = await import("@workbench/lib/agent/project-tools");
     const { beginProjectRun } = await import("@workbench/stores/use-creative-project-store");
     const endRun = beginProjectRun(`canvas:${canvasId}`);
@@ -143,6 +151,35 @@ export const workspaceModelMethods: ModelsCapability = {
         const text = await requestImageQuestion(config, messages, delta => { signal.throwIfAborted(); input.onDelta?.(delta); }, { signal });
         signal.throwIfAborted();
         return { text };
+    },
+    async registerAgentArtifacts({ nodeId, threadId, messageId }, context) {
+        const target = officialNode(context, nodeId);
+        if (!target) throw new PluginError("PLUGIN_NOT_FOUND");
+        const { node, canvasId, pluginId, cad } = target;
+        const scope = { nodeId, canvasId, pluginId, threadId };
+        const meta = node.metadata;
+        const view = meta?.sketchupView as { slot?: string; name?: string } | undefined;
+        const slot = cad ? meta?.cadSlot : view?.slot;
+        const name = cad ? meta?.cadName : view?.name;
+        const file = meta?.attachments?.find(a => a.slot === slot);
+        if (!file || !slot || typeof name !== "string" || !(cad ? /\.dxf$/i : /\.glb$/i).test(name)) throw new PluginError("PLUGIN_NOT_FOUND");
+        const key = `${cad ? "agent-history" : "sketchup-agent-history"}:${JSON.stringify([canvasId, nodeId])}`;
+        const history = await storage.pluginData(pluginId).getItem<{ threads: { id: string; turns: { id: string }[] }[] }>(key);
+        if (!history?.threads.find(t => t.id === threadId)?.turns.some(t => t.id === messageId)) throw new PluginError("PLUGIN_NOT_FOUND");
+        const blob = await storage.media.getItem<Blob>(file.storageKey);
+        context.signal.throwIfAborted();
+        if (!blob?.size) throw new PluginError("PLUGIN_NOT_FOUND");
+        const files = [await saveArtifact(scope, messageId, new File([blob], name), "source")];
+        if (meta?.storageKey && meta.mediaKind === "image") {
+            try {
+                const image = await storage.images.getItem<Blob>(meta.storageKey);
+                const ext = image?.type.split("/")[1];
+                if (image?.size && ext && /^(png|jpeg|webp)$/.test(ext)) {
+                    files.push(await saveArtifact(scope, messageId, new File([image], name.replace(/\.[^.]+$/, `-预览.${ext}`)), "preview"));
+                }
+            } catch { /* 预览不可用不影响已核验的原件 */ }
+        }
+        return files;
     },
     async getAgentSession({ nodeId, threadId }, context) {
         const session = threadId && pluginSession(context, nodeId, threadId);
@@ -253,16 +290,16 @@ export const workspaceModelMethods: ModelsCapability = {
         })]));
         const project = input.projectConversation && !input.compactContext
             ? await officialAgentContext(context, input.projectConversation, signal) : undefined;
-        const prior = project && conversation?.messageId && canvas ? await storage.pluginData(pluginId).getItem<{
-            threads: { id: string; turns: { artifacts?: import("@infinite-canvas/plugin-sdk").AgentArtifact[] }[] }[];
-        }>(`${pluginId === "cadcraft" ? "agent-history" : "sketchup-agent-history"}:${JSON.stringify([canvas, conversation.nodeId])}`) : undefined;
-        const delivery = project && canvas && conversation?.messageId && (pluginId === "cadcraft" || pluginId === "sketchup-viewer")
-            ? artifactTools({ canvasId: canvas, pluginId, nodeId: conversation.nodeId, threadId: conversation.threadId }, conversation.messageId,
-                signal, prior?.threads.find(t => t.id === conversation.threadId)?.turns.flatMap(t => t.artifacts ?? []) ?? [], files => { agentContext.artifacts = files; }, () => stopped) : undefined;
-        if (delivery) messages[0] = { role: "system", content: `${messages[0].content}\n${deliveryInstruction}` };
-        if (project?.prompt) messages[0] = { role: "system", content: `${messages[0].content}\n${project.prompt}` };
-        let started = false;
         try {
+            const prior = project && conversation?.messageId && canvas ? await storage.pluginData(pluginId).getItem<{
+                threads: { id: string; turns: { artifacts?: import("@infinite-canvas/plugin-sdk").AgentArtifact[] }[] }[];
+            }>(`${pluginId === "cadcraft" ? "agent-history" : "sketchup-agent-history"}:${JSON.stringify([canvas, conversation.nodeId])}`) : undefined;
+            const delivery = project && canvas && conversation?.messageId && (pluginId === "cadcraft" || pluginId === "sketchup-viewer")
+                ? artifactTools({ canvasId: canvas, pluginId, nodeId: conversation.nodeId, threadId: conversation.threadId }, conversation.messageId,
+                    signal, prior?.threads.find(t => t.id === conversation.threadId)?.turns.flatMap(t => t.artifacts ?? []) ?? [], files => { agentContext.artifacts = files; }, () => stopped) : undefined;
+            if (delivery) messages[0] = { role: "system", content: `${messages[0].content}\n${deliveryInstruction}` };
+            if (project?.prompt) messages[0] = { role: "system", content: `${messages[0].content}\n${project.prompt}` };
+            let started = false;
             const result = await runAgent({
                 binding, save, member: canvas ? `canvas:${canvas}` : undefined,
                 approvalId: parentRun?.key ?? nodeRun?.key, id: session?.sessionId ?? `plugin:${pluginId}:${crypto.randomUUID()}`,

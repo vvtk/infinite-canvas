@@ -171,9 +171,10 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
                 runAgent: async input => {
                     if (!ctx.models.runTextAgent) throw new Error("请更新画布以使用 CAD Agent 工具调用。");
                     const webSearch = ctx.models.getTextAgentSettings?.({ model: draft.selectedModel })?.webSearch;
-                    const projectConversation = { nodeId, threadId, delegated, userText: delegated ? "" : text, codexDraft: draft.codexDraft };
+                    const projectConversation = { messageId: entry.id, nodeId, threadId, delegated, userText: delegated ? "" : text, codexDraft: draft.codexDraft };
                     const system = delegated ? `${input.system}\n这是画布主 Agent 委派的执行任务。直接使用节点上游附件，按任务实际绘图、校核并保存。户型描图以可识别尺寸定标为毫米，分层绘制墙体、门窗和阳台，核查重复线、断线与轮廓闭合。缺定标依据时向主 Agent 列出缺项，禁止猜测。只报告已验证的项目和剩余问题。` : input.system;
                     const reply = await ctx.models.runTextAgent(traceCadTools({ ...input, system, projectConversation }, active, progress.onTool, webSearch));
+                    entry.artifacts = reply.artifacts;
                     modelText = reply.finalText ?? reply.text;
                     metrics = { usage: reply.usage, outputTokensPerSecond: reply.outputTokensPerSecond };
                     nextContext = updatedContext(reply, [...contextTurns, entry], draft.selectedModel, storedContext);
@@ -187,13 +188,14 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
                 const failed = result.status === "answered" && (attempt.state.pendingSave || attempt.state.finalized);
                 const paused = result.status === "answered" && attempt.state.plan;
                 const finished = progress.finish(failed ? "failed" : paused ? "paused" : "done", result.summary.includes(modelText.trim()) ? modelText : "");
+                if (result.status === "saved") Object.assign(entry, await history.delivery(threadId, entry.id, entry.artifacts));
                 const saved = await record({ ...entry, ...finished, result, metrics }, "finish", nextContext);
                 if (saved) outcome = failed ? "失败" : paused ? "待确认" : "已完成";
                 if (saved && !signal.aborted && nextContext && nextContext.throughTurnId !== storedContext?.throughTurnId) {
                     setCompactNotice("已总结较早内容，保留最近两轮原文。完整聊天记录仍可查看。");
                 }
             }
-            return result;
+            return { ...result, artifacts: entry.artifacts };
         } catch (error) {
             if (currentTask && task.current === currentTask) {
                 if ((!currentTask.state.plan && !currentTask.state.pendingSave) || signal.aborted) invalidateTask();
@@ -273,6 +275,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     }
 
     return {
+        artifactScope: { canvasId: ctx.scope.projectId, nodeId: ctx.node.id, pluginId: "cadcraft" as const, threadId: history.selected },
         agentSession, missingSession: session?.missing,
         async fromRecord() {
             if (running.current || uploading || !await history.select(null)) return;

@@ -200,6 +200,7 @@ export type ModelsCapability = {
     submitVideo: (input: SubmitVideoInput, context: CapabilityCallContext) => Promise<SubmitVideoResult>;
     generateText: (input: GenerateTextInput, context: CapabilityCallContext) => Promise<GenerateTextResult>;
     runTextAgent: (input: RunTextAgentInput, context: CapabilityCallContext) => Promise<RunTextAgentResult>;
+    registerAgentArtifacts: (input: { nodeId: string; threadId: string; messageId: string }, context: CapabilityCallContext) => Promise<import("@infinite-canvas/shared/agent-artifact").AgentArtifact[]>;
     getAgentSession: (input: { nodeId: string; threadId?: string }, context: CapabilityCallContext) => Promise<NodeAgentSession>;
     setCodexSession: (input: { nodeId: string; threadId: string; selection: CodexSelection }, context: CapabilityCallContext) => Promise<void>;
     archiveAgentSession: (input: { nodeId: string; threadId: string }, context: CapabilityCallContext) => Promise<void>;

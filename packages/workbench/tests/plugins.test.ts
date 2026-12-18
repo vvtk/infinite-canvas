@@ -825,8 +825,9 @@ test("插件 Agent 复用模型设置并压缩上下文，保留最近两轮", a
         if (!body.stream) {
             summaries++;
             assert.equal(body.tools, undefined);
-            assert.match(JSON.stringify(body.messages.at(-1)), /旧目标/);
-            assert.doesNotMatch(JSON.stringify(body.messages.at(-1)), /刚完成|当前请求/);
+            assert.match(JSON.stringify(body.messages), /旧目标/);
+            assert.match(JSON.stringify(body.messages), /旧结果/);
+            assert.doesNotMatch(JSON.stringify(body.messages), /刚完成|当前请求/);
             return Response.json({ id: "summary", object: "chat.completion", model: "writer", created: 1,
                 choices: [{ index: 0, message: { role: "assistant", content: "旧目标的摘要" }, finish_reason: "stop" }],
                 usage: { prompt_tokens: 100, completion_tokens: 8, total_tokens: 108 },
@@ -1568,7 +1569,7 @@ test("插件网络能力经过当前 NetworkAdapter 读取 JSON 和 Blob", async
     const calls: { url: string; cache?: RequestCache; credentials?: RequestCredentials }[] = [];
     t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
         calls.push({ url: String(input), cache: init?.cache, credentials: init?.credentials });
-        return String(input).endsWith(".dxf") ? new Response("DXF", { status: 200 }) : Response.json({ ok: true });
+        return String(input).endsWith("/dxf") ? new Response("DXF", { status: 200 }) : Response.json({ ok: true });
     });
     const context = getPluginContext("test")!;
     const api = context.capabilities.get(points.network, context.scope)!;

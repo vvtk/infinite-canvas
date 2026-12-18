@@ -20,7 +20,7 @@ export async function readArtifact(item: AgentArtifact) {
 export async function saveArtifact(scope: ArtifactScope, messageId: string, file: File, purpose: AgentArtifact["purpose"], location?: string): Promise<AgentArtifact> {
     const name = artifactName.parse(file.name);
     const id = crypto.randomUUID(), storageKey = `artifact:${id}`;
-    const item = { id, storageKey, name, purpose, scope, messageId, location, createdAt: Date.now(), bytes: file.size, mime: artifactMime(name), digest: await blobSha256(file) };
+    const item = { id, storageKey, name, purpose, scope, messageId, ...(location && { location }), createdAt: Date.now(), bytes: file.size, mime: artifactMime(name), digest: await blobSha256(file) };
     // 原件始终作为二进制附件存储，绝不将 HTML/脚本作为同源网页提供。
     await storage.media.setItem(storageKey, new Blob([file], { type: "application/octet-stream" }));
     await readArtifact(item);

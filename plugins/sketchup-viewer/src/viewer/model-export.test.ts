@@ -1,3 +1,4 @@
+import { stageImport, takeModelImport } from "../nodes/model-import";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildScene, parseSkp } from "openskp";
@@ -52,4 +53,17 @@ test("GLB 转 SKP 写入底色贴图、UV，且退化面不阻止导出", async 
     assert.equal(triangle.indices.length, 3);
     assert.deepEqual(Array.from(triangle.uvs).map(value => Math.round(value * 1e6) / 1e6 + 0), [0, 0, 1, 0, 0, 1]);
     await assert.rejects(writeSketchUp({ materials: [material], parts: [{ ...part, indices: new Uint32Array([0, 3, 1]) }] }), /没有可转换/);
+});
+
+test("交付的 GLB 只供目标画布的新节点读取一次，退出后清理", () => {
+    const controller = new AbortController();
+    const file = new File(["v1"], "原件.glb");
+    const take = (projectId: string) => takeModelImport({ scope: { projectId }, node: { id: "new" } } as Parameters<typeof takeModelImport>[0]);
+    stageImport("a", "new", file, controller.signal);
+    assert.equal(take("b"), undefined);
+    assert.equal(take("a"), file);
+    assert.equal(take("a"), undefined);
+    stageImport("a", "new", file, controller.signal);
+    controller.abort();
+    assert.equal(take("a"), undefined);
 });
