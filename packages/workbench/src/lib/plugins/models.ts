@@ -11,6 +11,7 @@ import { useAgentChatStore } from "@workbench/stores/use-agent-chat-store";
 import { archiveAgent, canResumeAgent, engines, nativeModelLabel, runAgent } from "@workbench/services/agent/runtime";
 import { storage } from "@workbench/services/storage/runtime";
 import { agentBindingSchema, type AgentSessionBinding } from "@infinite-canvas/shared/agent-runtime";
+import { temporaryTool } from "@workbench/services/api/agent-context";
 import { callScriptsReady } from "@workbench/stores/use-call-script-store";
 import { requestEdit, requestGeneration, requestImageQuestion } from "@workbench/services/api/image";
 import { requestVideoGeneration, storeGeneratedVideo } from "@workbench/services/api/video";
@@ -266,6 +267,14 @@ export const workspaceModelMethods: ModelsCapability = {
                 onWebSearch: input.onWebSearch,
                 onAgentStepStart: () => { started = true; },
                 onAgentEvent: event => {
+                    if (signal.aborted) return;
+                    if (event.type === "start-step") input.onProgress?.({ type: "step" });
+                    if (event.type === "text-delta") input.onProgress?.({ type: "text", text: event.text, phase: event.phase });
+                    if ("toolName" in event && !temporaryTool(event.toolName)) {
+                        const failed = event.type === "tool-error" || (event.type === "tool-result" && (event.output as { ok?: boolean } | null)?.ok === false);
+                        input.onProgress?.({ type: "tool", id: event.toolCallId, name: event.toolName,
+                            status: event.type === "tool-call" ? "running" : failed ? "failed" : "done" });
+                    }
                     if (event.type !== "finish-step") return;
                     const { inputTokens, outputTokens, inputTokenDetails, outputTokenDetails } = event.usage;
                     stepUsages.push({ inputTokens, outputTokens, cacheReadTokens: inputTokenDetails.cacheReadTokens, reasoningTokens: outputTokenDetails.reasoningTokens });
@@ -296,7 +305,7 @@ export const workspaceModelMethods: ModelsCapability = {
             }
             const usage = getAgentUsage(stepUsages);
             if (Object.values(usage).some(value => value !== undefined)) agentContext.usage = usage;
-            return { text: result.text, ...agentContext };
+            return { text: result.text, ...(result.finalText !== undefined && { finalText: result.finalText }), ...agentContext };
         } catch (error) {
             signal.throwIfAborted();
             if (APICallError.isInstance(error) && /tools?|function.call/i.test(error.message) && /unsupported|not support|not allowed|不支持/i.test(error.message)) {

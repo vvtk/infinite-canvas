@@ -1,0 +1,35 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createAgentParts, elapsedTime, nodeProgress } from "../src/agent-progress";
+
+test("过程说明和最终答复按消息分段，原生操作原位更新，业务操作不重复", () => {
+    const trace = createAgentParts({ read: "读取图纸" });
+    trace.onProgress({ type: "text", phase: "commentary", text: "我会先" });
+    trace.onProgress({ type: "text", phase: "commentary", text: "检查。" });
+    trace.onProgress({ type: "tool", name: "read", id: "a", status: "running" });
+    trace.onTool({ name: "read", id: 1, status: "done", input: {} });
+    trace.onProgress({ type: "tool", name: "codex_command", id: "1", status: "running" });
+    const running = trace.snapshot();
+    assert.equal(nodeProgress("生成中", running, "绘制"), "正在执行命令…");
+    assert.equal(nodeProgress("正在保存到节点", running), "正在保存到节点");
+    trace.onProgress({ type: "tool", name: "codex_command", id: "1", status: "done" });
+    trace.onProgress({ type: "step" });
+    trace.onProgress({ type: "text", phase: "final_answer", text: "完成" });
+    trace.finish("完成");
+    assert.deepEqual(trace.snapshot().map(part => part.kind === "text" ? part.text : part.call.status), ["我会先检查。", "done", "done"]);
+    assert.equal(nodeProgress("生成中", running), "正在执行命令…");
+    assert.equal(elapsedTime(73999), "1分13秒");
+});
+
+test("未标阶段的多条消息只移除最后答复，审批与停止状态来自实际事件", () => {
+    const trace = createAgentParts({});
+    trace.onProgress({ type: "text", text: "准备处理" });
+    trace.onProgress({ type: "step" });
+    trace.onProgress({ type: "text", text: "已处理" });
+    trace.finish("已处理");
+    assert.equal(nodeProgress("生成中", trace.snapshot()), "准备处理");
+    trace.onProgress({ type: "tool", name: "codex_approval", id: "a", status: "running" });
+    assert.equal(nodeProgress("生成中", trace.snapshot()), "等待审批");
+    const last = trace.snapshot("stopped").at(-1);
+    assert.ok(last?.kind === "tool" && last.call.status === "stopped");
+});

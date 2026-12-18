@@ -2,6 +2,7 @@
 export * from "./types";
 export * from "./agent-usage";
 export * from "./node-agent";
+export * from "./agent-progress";
 export * from "./agent-attachments";
 export * from "./agent-prompt-references";
 export { decodeDxfText, type DecodedDxf } from "./dxf-text";

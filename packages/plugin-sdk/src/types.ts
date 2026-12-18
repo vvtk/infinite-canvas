@@ -169,6 +169,8 @@ export type NodeAgentSession = {
 };
 
 export type RunTextAgentInput = GenerateTextInput & {
+    /** 面向用户的分段文字和操作状态，不含推理或原始命令。 */
+    onProgress?: (event: import("./agent-progress").AgentProgress) => void;
     onWebSearch?: (event: AgentWebSearchEvent) => void;
     history?: { role: "user" | "assistant"; content: string; references?: { storageKey?: string; url?: string }[] }[];
     /** 提供时同时返回本轮上下文用量和压缩结果。 */
@@ -182,6 +184,8 @@ export type RunTextAgentInput = GenerateTextInput & {
 
 export type TextAgentSettings = AgentModelSettings & { reasoningEffort: ReasoningEffort; gemini: boolean };
 export type RunTextAgentResult = GenerateTextResult & {
+    /** 引擎返回多条消息时，仅包含最终答复，不重复过程说明。 */
+    finalText?: string;
     usage?: AgentTokenUsage;
     outputTokensPerSecond?: number;
     contextTokens?: number;

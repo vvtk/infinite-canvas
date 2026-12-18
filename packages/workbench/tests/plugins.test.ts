@@ -738,17 +738,28 @@ test("插件 Agent 的 Codex 草稿、续聊和委派按会话隔离，禁止越
         scenario.onAgentStepStart?.();
         const { binding } = session;
         assert.equal(binding.engineId, "codex");
+        scenario.onAgentEvent?.({ type: "start-step" });
+        scenario.onAgentEvent?.({ type: "text-delta", text: "正在检查", phase: "commentary" });
+        scenario.onAgentEvent?.({ type: "tool-call", toolCallId: "1", toolName: "codex_command", input: { command: "private" } });
+        scenario.onAgentEvent?.({ type: "tool-result", toolCallId: "1", toolName: "codex_command", output: { ok: true } });
         sent.push([binding.groupId, binding.model, binding.effort, binding.nativeThreadId, binding.directoryId]);
         await session.save({ ...binding, nativeThreadId: "native", directoryId: "dir" });
         return { text: "ok", messages: [] };
     });
+    const progress: unknown[] = [];
     const send = (threadId: string, delegated = false, model: string = first.model) => handle.runTextAgent({
+        onProgress: event => progress.push(event),
         prompt: "绘制", projectConversation: { ...target, threadId, userText: "绘制", delegated, codexDraft: { ...first, model } },
         tools: { read: { description: "读取", inputSchema: z.object({}), execute: async () => ({ ok: true as const, result: "ok" }) } },
     });
     assert.deepEqual((await handle.getAgentSession({ nodeId: target.nodeId })).codex, { models: ["one", "one-plus"], effort: "auto" });
     await assert.rejects(send("invalid", false, "two"), { code: "PLUGIN_CODEX_MODEL_UNAVAILABLE" });
     await send(target.threadId);
+    assert.deepEqual(progress, [
+        { type: "step" }, { type: "text", text: "正在检查", phase: "commentary" },
+        { type: "tool", id: "1", name: "codex_command", status: "running" },
+        { type: "tool", id: "1", name: "codex_command", status: "done" },
+    ]);
     await send("delegate", true);
     await handle.setCodexSession({ ...target, selection: next });
     await assert.rejects(handle.setCodexSession({ ...target, selection: { ...next, model: "two" } }), { code: "PLUGIN_CODEX_MODEL_UNAVAILABLE" });

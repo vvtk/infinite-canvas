@@ -1,13 +1,15 @@
 import { useLayoutEffect, useMemo, useSyncExternalStore } from "react";
+import { AgentElapsed } from "./agent-process";
 import type { CanvasNodeContext } from "../types";
 
-type Activity = { text: string; running: boolean; error: boolean; owner: AbortSignal; previewKey?: string };
+type Activity = { threadId?: string; startedAt?: number; text: string; running: boolean; error: boolean; owner: AbortSignal; previewKey?: string };
 const activities = new Map<string, Activity>();
 const changes = new EventTarget();
 const nodeKey = (ctx: CanvasNodeContext) => JSON.stringify([ctx.scope.projectId, ctx.node.id]);
 export const savingNodeStatus = "正在保存到节点";
 
-export function useNodeAgentStatus(ctx: CanvasNodeContext, text: string, running: boolean, error = false) {
+export function useNodeAgentStatus(ctx: CanvasNodeContext, text: string, running: boolean, error = false, task?: { id: string; startedAt: number }) {
+    const threadId = task?.id, startedAt = task?.startedAt;
     const key = nodeKey(ctx);
     const { signal } = ctx.scope;
     const storageKey = ctx.node.metadata?.storageKey;
@@ -25,12 +27,12 @@ export function useNodeAgentStatus(ctx: CanvasNodeContext, text: string, running
         const current = activities.get(key);
         if (text || running) {
             // 写入回执前一直用已保存的预览。
-            const previewKey = current?.owner === signal ? current.previewKey : storageKey;
-            activities.set(key, { text: text || "生成中", running, error, owner: signal, previewKey });
+            const previewKey = current?.owner === signal && current.threadId === threadId && current.startedAt === startedAt ? current.previewKey : storageKey;
+            activities.set(key, { threadId, startedAt, text: text || "生成中", running, error, owner: signal, previewKey });
         } else if (current?.owner === signal) activities.delete(key);
         else return;
         changes.dispatchEvent(new Event(key));
-    }, [key, signal, text, running, error, storageKey]);
+    }, [key, signal, text, running, error, storageKey, threadId, startedAt]);
 }
 
 function useNodeAgentActivity(ctx: CanvasNodeContext) {
@@ -62,5 +64,8 @@ export function NodeAgentStatus({ ctx }: { ctx: CanvasNodeContext }) {
         style={{ background: running ? theme.node.fill : theme.toolbar.panel, color: error ? "var(--destructive)" : theme.node.text }}>
         {running && <div aria-hidden className="size-10 rounded-full border-2 motion-safe:animate-spin" style={{ borderColor: theme.node.stroke, borderTopColor: theme.node.activeStroke }} />}
         <span className="line-clamp-3 max-w-full break-words text-[10px] tracking-[0.1em]">{text}</span>
+        {running && activity.startedAt !== undefined && <span className="-mt-2 text-[10px]" style={{ color: theme.node.muted }}>
+            已用时 <AgentElapsed startedAt={activity.startedAt} />
+        </span>}
     </div>;
 }

@@ -1,0 +1,61 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { Check, ChevronDown, CircleAlert, CircleStop, LoaderCircle } from "lucide-react";
+import { elapsedTime, nativeLabels, type AgentOperation, type AgentPart, type AgentRound } from "../agent-progress";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./collapsible";
+
+export function AgentElapsed({ startedAt, endedAt }: Pick<AgentRound, "startedAt" | "endedAt">) {
+    const [now, setNow] = useState(Date.now);
+    useEffect(() => {
+        if (endedAt !== undefined) return;
+        const timer = setInterval(() => setNow(Date.now()), 1000);
+        return () => clearInterval(timer);
+    }, [startedAt, endedAt]);
+    return <span className="tabular-nums">{elapsedTime((endedAt ?? now) - startedAt)}</span>;
+}
+
+export function AgentProcess({ round, running, children }: { round: AgentRound; running: boolean; children: ReactNode }) {
+    const title = running ? "正在处理" : round.outcome === "done" ? "已处理" : round.outcome === "paused" ? "待确认" : round.outcome === "failed" ? "处理失败" : "已停止";
+    return <Collapsible key={title} defaultOpen={running || round.outcome !== "done"} className="min-w-0 text-sm">
+        <CollapsibleTrigger className="group flex w-full items-center gap-1 border-b border-border/60 py-2 text-left text-muted-foreground hover:text-foreground focus-visible:outline-ring">
+            {title}{(running || round.endedAt !== undefined) && <AgentElapsed {...round} />}
+            <ChevronDown aria-hidden className="ml-auto size-4 group-data-[state=open]:rotate-180" />
+        </CollapsibleTrigger>
+        <CollapsibleContent className="min-w-0 space-y-3 pt-3">{children}</CollapsibleContent>
+    </Collapsible>;
+}
+
+// 仅展示可以公开的业务字段，不将命令、文件内容、请求头或模型上下文直接打印出来。
+const fields = new Set(["status", "ok", "exitCode", "count", "width", "height", "mode", "unit", "lineCount", "entityCount", "fileName", "saved", "loaded", "segments", "meshes", "triangles", "nodeType", "error", "summary"]);
+function details(value: unknown) {
+    if (typeof value === "string") {
+        try { value = JSON.parse(value); } catch { return; }
+    }
+    if (!value || typeof value !== "object") return;
+    const entries = Object.entries(value).filter(([key, field]) => fields.has(key) && (typeof field === "number" || typeof field === "boolean" ||
+        typeof field === "string" && !/(?:bearer|api[_-]?key|password|secret|token|sk-|https?:|data:|[A-Z]:\\)/i.test(field)));
+    if (entries.length) return JSON.stringify(Object.fromEntries(entries), null, 2);
+}
+
+export function AgentAction({ name, label, status, input, output }: Omit<AgentOperation, "id" | "input" | "output"> & { input?: unknown; output?: unknown }) {
+    const Icon = status === "running" ? LoaderCircle : status === "failed" ? CircleAlert : status === "stopped" ? CircleStop : Check;
+    const action = label ?? nativeLabels[name] ?? "执行操作";
+    const state = { running: "正在", done: "已", stopped: "已停止 · ", failed: "失败 · " }[status];
+    const params = details(input), result = details(output);
+    return <details className="group/action min-w-0 text-xs leading-6 text-muted-foreground">
+        <summary className="flex cursor-pointer list-none items-center gap-2 rounded-sm text-left hover:text-foreground focus-visible:outline-ring">
+            <Icon aria-hidden className={`size-3.5 shrink-0 ${status === "running" ? "motion-safe:animate-spin" : status === "failed" ? "text-destructive" : ""}`} />
+            <span className="wrap-anywhere">{name === "codex_approval" ? (status === "running" ? "等待审批" : status === "done" ? "已批准" : status === "failed" ? "未批准" : "审批已停止") : `${state}${action}`}</span>
+            <ChevronDown aria-hidden className="size-3.5 shrink-0 group-open/action:rotate-180" />
+        </summary>
+        <div className="ml-1.5 max-h-64 overflow-auto border-l border-border pl-4">
+            {params && <pre className="whitespace-pre-wrap wrap-anywhere">参数：{params}</pre>}
+            {result && <pre className="whitespace-pre-wrap wrap-anywhere">结果：{result}</pre>}
+            {!params && !result && <span>{action} · {{ running: "执行中", done: "已完成", failed: "未完成", stopped: "已停止" }[status]}</span>}
+        </div>
+    </details>;
+}
+
+export function AgentParts({ parts, renderText }: { parts: AgentPart[]; renderText?: (text: string) => ReactNode }) {
+    return parts.map((part, index) => part.kind === "tool" ? <AgentAction key={`tool:${part.call.id}`} {...part.call} />
+        : part.text.trim() && <div key={index} className="whitespace-pre-wrap wrap-anywhere leading-7">{renderText ? renderText(part.text) : part.text}</div>);
+}

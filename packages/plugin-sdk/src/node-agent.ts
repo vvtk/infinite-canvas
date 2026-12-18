@@ -9,7 +9,7 @@ const output = z.object({
 }).strict();
 export type NodeAgentInput = z.infer<typeof input>;
 export type NodeAgentResult = Omit<z.infer<typeof output>, "nodeId">;
-export type NodeAgentRun = (input: NodeAgentInput, signal: AbortSignal, threadId?: string) => Promise<NodeAgentResult>;
+export type NodeAgentRun = (input: NodeAgentInput, signal: AbortSignal, threadId?: string, report?: (parts: import("./agent-progress").AgentPart[]) => void) => Promise<NodeAgentResult>;
 export type NodeAgentDelegation = { start(run: NodeAgentRun): void; fail(message: string): void };
 
 export function defineNodeAgentCommand(id: string) {

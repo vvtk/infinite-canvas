@@ -271,10 +271,12 @@ export const models = defineCapability<ModelsCapability>({
                     delegated: z.boolean().optional(), nodeId: z.string().min(1), threadId: z.string().min(1), userText: z.string(),
                     codexDraft: codexSelection.optional(),
                 }).optional(),
+                onProgress: z.custom<NonNullable<RunTextAgentInput["onProgress"]>>(value => typeof value === "function").optional(),
                 onWebSearch: z.custom<NonNullable<RunTextAgentInput["onWebSearch"]>>(value => typeof value === "function").optional(),
                 tools: z.record(z.string().regex(/^[a-zA-Z0-9_-]+$/), textAgentTool),
             }).refine(input => input.compactContext || Object.keys(input.tools).length > 0),
             output: textResult.extend({
+                finalText: z.string().optional(),
                 usage: z.object({
                     inputTokens: z.number().nonnegative().optional(),
                     outputTokens: z.number().nonnegative().optional(),
