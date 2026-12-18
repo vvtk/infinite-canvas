@@ -1,3 +1,4 @@
+import { mountArtifacts } from "./agent-artifacts.js";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { realpath, mkdir } from "node:fs/promises";
@@ -24,6 +25,13 @@ const inside = (base: string, child: string) => {
     return !relative || (!relative.startsWith("..") && !path.isAbsolute(relative));
 };
 export function mountAgents(app: Express, storage: FsStorage) {
+    async function openFolder(target: string) {
+        const command = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer.exe" : "xdg-open";
+        const child = spawn(command, [target], { detached: true, stdio: "ignore" });
+        await new Promise<void>((resolve,reject) => { child.once("spawn",resolve);child.once("error",reject); });
+        child.unref();
+    }
+    mountArtifacts(app, storage, openFolder);
     const replies = new Map<string,(result: unknown) => void>();
     const running = new Map<AbortController, z.infer<typeof body>["mode"]>();
     const activeProjects = new Map<AbortController,string>();
@@ -62,10 +70,7 @@ export function mountAgents(app: Express, storage: FsStorage) {
             } else {
                 target = action === "runtime" ? runtime : action === "parent" ? folders.local.parent : await storage.projectOperation(f => f.ensure(id));
                 if (action === "parent") await mkdir(target,{recursive:true});
-                const command = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer.exe" : "xdg-open";
-                const child = spawn(command, [target], { detached: true, stdio: "ignore" });
-                await new Promise<void>((resolve,reject) => { child.once("spawn",resolve);child.once("error",reject); });
-                child.unref();
+                await openFolder(target);
             }
             res.json({path:target});
         } catch (error) { res.status(400).json({ message: error instanceof Error && !('code' in error) ? error.message : "目录不可用，请检查权限或重新定位" }); }
