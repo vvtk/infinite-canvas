@@ -8,7 +8,7 @@ export type ArtifactScope = z.infer<typeof artifactScopeSchema>;
 export const artifactName = z.string().min(1).refine(name => !/^[. ]|[. ]$|[<>:"/\\|?*\x00-\x1f]/.test(name) && !/^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(name));
 export const agentArtifactSchema = z.object({
     id: z.string().min(1), name: artifactName, mime: z.string(), bytes: z.number().int().nonnegative(),
-    storageKey: z.string().min(1), digest: z.string().regex(/^[a-f0-9]{64}$/), createdAt: z.number(),
+    storageKey: z.string().regex(/^artifact:[a-zA-Z0-9_-]+$/), digest: z.string().regex(/^[a-f0-9]{64}$/), createdAt: z.number(),
     purpose: z.enum(["source", "preview", "result", "package"]), scope: artifactScopeSchema, messageId: z.string().min(1),
     // 不保存磁盘路径。仅在原项目本机使用的目录定位凭据由服务端管理。
     location: z.string().uuid().optional(),

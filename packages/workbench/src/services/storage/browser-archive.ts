@@ -1,13 +1,13 @@
 import type { StorageAdapter } from "@infinite-canvas/shared/storage";
 import { nextRecordUpdatedAt, serializeCanvasDocument, StorageError } from "@infinite-canvas/shared/storage-data";
-import type { ArchivePreferences } from "@infinite-canvas/shared/work-archive";
+import { deliveryHistoryKey, type ArchivePreferences } from "@infinite-canvas/shared/work-archive";
 
 export async function saveArchivePreferences(preferences: LocalForage, id: string, value: ArchivePreferences) {
     if (await preferences.getItem(id) === null) await preferences.setItem(id, value);
 }
 
 /** 先写入原件，再写入画布、作品与聊天记录；已存在的目标直接跳过。 */
-export function installBrowserArchive(stores: { projects: LocalForage; works: LocalForage; chats: LocalForage; preferences: LocalForage; images: LocalForage; media: LocalForage; pluginFiles: (owner: string) => LocalForage }): StorageAdapter["installArchive"] {
+export function installBrowserArchive(stores: { projects: LocalForage; works: LocalForage; chats: LocalForage; preferences: LocalForage; images: LocalForage; media: LocalForage; pluginData: (owner: string) => LocalForage; pluginFiles: (owner: string) => LocalForage }): StorageAdapter["installArchive"] {
     return async ({ target, files }, preferences) => {
         const document = target.kind === "canvas" ? serializeCanvasDocument(target.document) : undefined;
         const deleted = document && (await stores.preferences.getItem<{ id: string }[]>("deletedProjects"))?.some((item) => item.id === document.id);
@@ -24,6 +24,9 @@ export function installBrowserArchive(stores: { projects: LocalForage; works: Lo
         }
         await stores.projects.setItem(id, document);
         for (const thread of target.threads) await stores.chats.setItem(thread.id, thread);
+        for (const { pluginId, nodeId, threads } of target.nodeDeliveries ?? []) {
+            await stores.pluginData(pluginId).setItem(deliveryHistoryKey(id, nodeId, pluginId), { activeId: threads[0]?.id ?? null, threads });
+        }
         if (preferences) await saveArchivePreferences(stores.preferences, id, preferences);
     };
 }

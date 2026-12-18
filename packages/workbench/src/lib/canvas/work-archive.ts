@@ -4,7 +4,7 @@ import { mapCanvasResources, mapWorkResources } from "@infinite-canvas/shared/ca
 import type { CanvasDocument, PluginStandaloneWork } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { StorageError } from "@infinite-canvas/shared/storage-data";
-import { archiveResourceId, archiveResources, assertArchiveInstall, decodeWorkArchive, encodeWorkArchive, mapArchiveThread, type ArchiveEntry, type ArchiveInstall, type ArchivePreferences, type ArchiveResource, type WorkArchive } from "@infinite-canvas/shared/work-archive";
+import { deliveryHistoryKey, mapArtifacts, type NodeDelivery, archiveResourceId, archiveResources, assertArchiveInstall, decodeWorkArchive, encodeWorkArchive, mapArchiveThread, type ArchiveEntry, type ArchiveInstall, type ArchivePreferences, type ArchiveResource, type WorkArchive } from "@infinite-canvas/shared/work-archive";
 import { storage } from "@workbench/services/storage/runtime";
 import { readProjectChats, receiveProjectChats } from "@workbench/stores/use-agent-chat-store";
 import { useCanvasStore, type CanvasProject } from "@workbench/stores/canvas/use-canvas-store";
@@ -50,7 +50,22 @@ async function collectCanvases(projects: readonly ReadonlySnapshot<CanvasProject
     signal.throwIfAborted();
     const results = await Promise.allSettled(projects.map(canvasSnapshot).map(async (entry) => {
         const { threads, activeThreadId } = await readProjectChats(entry.document.id);
-        return { ...entry, threads: JSON.parse(JSON.stringify(threads)), activeThreadId };
+        const nodeDeliveries: NodeDelivery[] = [];
+        const canvasId = entry.document.id;
+        for (const node of entry.document.nodes) {
+            const pluginId = node.type === "cadcraft:drawing" ? "cadcraft" : node.type === "sketchup-viewer:model" ? "sketchup-viewer" : undefined;
+            if (!pluginId) continue;
+            const history = await storage.pluginData(pluginId).getItem<NodeDelivery>(deliveryHistoryKey(canvasId, node.id, pluginId));
+            if (!history) continue;
+            const saved = history.threads.map(({ id, updatedAt, turns }) => ({ id, updatedAt,
+                turns: turns.filter(t => t.artifacts?.length).map(({ id: turnId, prompt, delegated, result, artifacts }) => ({
+                    id: turnId, prompt, delegated, result: result && { summary: result.summary }, artifacts: mapArtifacts(artifacts, r => r.key, canvasId, id),
+                })),
+            })).filter(t => t.turns.length);
+            if (saved.length) nodeDeliveries.push({ nodeId: node.id, pluginId, threads: saved });
+        }
+        const portable = threads.map(t => mapArchiveThread(t, r => r.key));
+        return { ...entry, threads: JSON.parse(JSON.stringify(portable)), activeThreadId, nodeDeliveries };
     }));
     const entries = results.map((result) => { if (result.status === "rejected") throw result.reason; return result.value; });
     return collect(entries, signal);
@@ -80,7 +95,7 @@ async function prepare(archive: WorkArchive, operation: "import" | "copy", signa
         for (const [identity, source] of archiveResources(entry)) {
             const blob = blobs.get(identity);
             if (!blob) throw new StorageError("STORAGE_INVALID");
-            const key = source.collection === "plugin-files" ? crypto.randomUUID() : `${source.collection === "images" ? "image" : "file"}:${nanoid()}`;
+            const key = source.collection === "media" && source.key.startsWith("artifact:") ? `artifact:${crypto.randomUUID()}` : source.collection === "plugin-files" ? crypto.randomUUID() : `${source.collection === "images" ? "image" : "file"}:${nanoid()}`;
             targets.set(identity, key);
             files.push({ resource: { ...source, key }, blob });
         }
@@ -92,10 +107,13 @@ async function prepare(archive: WorkArchive, operation: "import" | "copy", signa
             const document = mapCanvasResources(entry.document, remap);
             const now = new Date().toISOString();
             const threadIds = new Map(entry.threads.map((thread) => [thread.id, crypto.randomUUID()]));
-            next = { kind: "canvas", document: { ...document, id, title: title ?? document.title, createdAt: now, updatedAt: now, nodes: document.nodes.map(cloneNodeForCopy) },
-                preferences: entry.preferences, activeThreadId: entry.activeThreadId && threadIds.get(entry.activeThreadId)!, threads: entry.threads.map((thread) => ({
-                    ...mapArchiveThread(thread, remap), id: threadIds.get(thread.id)!, projectId: id,
-                })) };
+            const nodeDeliveries = entry.nodeDeliveries?.map(node => ({ ...node, threads: node.threads.map(thread => {
+                const parent = thread.id.startsWith("delegate:") && threadIds.get(thread.id.slice("delegate:".length));
+                const threadId = parent ? `delegate:${parent}` : crypto.randomUUID();
+                return { ...thread, id: threadId, turns: thread.turns.map(t => ({ ...t, artifacts: mapArtifacts(t.artifacts, remap, id, threadId) })) };
+            }) }));
+            next = { kind: "canvas", nodeDeliveries, document: { ...document, id, title: title ?? document.title, createdAt: now, updatedAt: now, nodes: document.nodes.map(cloneNodeForCopy) },
+                preferences: entry.preferences, activeThreadId: entry.activeThreadId && threadIds.get(entry.activeThreadId)!, threads: entry.threads.map(thread => mapArchiveThread(thread, remap, id, threadIds.get(thread.id)!)) };
         }
         const transformed = next;
         if (transformed.kind === "work") prepared.push({ install: { target: transformed, files } });

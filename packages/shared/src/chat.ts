@@ -1,9 +1,10 @@
+import { agentArtifactSchema } from "./agent-artifact.js";
 import { agentBindingSchema } from "./agent-runtime";
 import { z } from "zod";
 
 const id = z.string().min(1);
 const chatImage = z.object({ storageKey: id, name: z.string(), width: z.number(), height: z.number(), bytes: z.number(), mimeType: z.string() });
-const chatItem = z.object({ id, role: z.enum(["user", "assistant", "tool", "error", "notice"]), text: z.string(), images: z.array(chatImage).optional() }).passthrough();
+const chatItem = z.object({ id, artifacts: z.array(agentArtifactSchema).optional(), role: z.enum(["user", "assistant", "tool", "error", "notice"]), text: z.string(), images: z.array(chatImage).optional() }).passthrough();
 const message = z.object({ role: z.enum(["system", "user", "assistant", "tool"]), content: z.union([z.string(), z.array(z.object({ type: id }).passthrough())]) }).passthrough();
 export const archiveThreadSchema = z.object({
     id, projectId: id, title: z.string(), updatedAt: z.string().datetime({ offset: true }).refine((value) => Number.isFinite(Date.parse(value))), items: z.array(chatItem), messages: z.array(message),

@@ -125,7 +125,7 @@ export function createBrowserStorage(): StorageAdapter {
         },
         agentRecords: app("agentRecords") as StorageCollection,
         chats: createBrowserChats(chats, projects),
-        installArchive: installBrowserArchive({ projects, works, chats, preferences, images, media, pluginFiles }),
+        installArchive: installBrowserArchive({ projects, works, chats, preferences, images, media, pluginFiles, pluginData }),
         pluginFiles,
         pluginData,
         async comparePluginSyncData(owner, domainId, expected, next) {

@@ -24,6 +24,7 @@ export function projectMediaResources(doc: { readonly nodes: readonly CanvasNode
 export function referenceCollections(resource: ArchiveResource): string[] {
     if (!archiveResourceSchema.safeParse(resource).success) throw new StorageError("STORAGE_INVALID");
     if (resource.collection === "plugin-files") return ["projects", "works", "plugin:" + resource.owner];
+    if (resource.collection === "media" && resource.key.startsWith("artifact:")) return ["chats", "agentRecords", "plugin:cadcraft", "plugin:sketchup-viewer"];
     if (resource.collection === "media") return ["projects", "library", "videoRecords", "audioRecords"];
     return ["projects", "chats", "library", "imageRecords", "videoRecords"];
 }
@@ -50,8 +51,11 @@ export function collectStorageReferences(resource: ArchiveResource, collection: 
             case "chats": {
                 const thread = archiveThreadSchema.parse(value);
                 if (key !== thread.id) throw new StorageError("STORAGE_INVALID");
-                return chatImageKeys(thread).has(resource.key) ? [{ kind: "chat", id: key, projectId: thread.projectId, title: thread.title }] : [];
+                const found = resource.collection === "media" ? thread.items.some(item => item.artifacts?.some(file => file.storageKey === resource.key)) : chatImageKeys(thread).has(resource.key);
+                return found ? [{ kind: "chat", id: key, projectId: thread.projectId, title: thread.title }] : [];
             }
+            case "agentRecords":
+                return collectStringValues(value).has(resource.key) ? [{ kind: "chat", id: key }] : [];
             case "library": {
                 if (key !== "state") return [];
                 const { assets } = assetLibrarySchema.parse(value).state;
@@ -67,6 +71,9 @@ export function collectStorageReferences(resource: ArchiveResource, collection: 
                 return generationResources(kind, record).some(matches) ? [{ kind: `${kind}-record`, id: key }] : [];
             }
             default: {
+                if (resource.collection === "media" && /^(?:sketchup-)?agent-history:/.test(key)) {
+                    return collectStringValues(value).has(resource.key) ? [{ kind: "plugin-data", id: key, owner: collection.slice(7) }] : [];
+                }
                 if (resource.collection !== "plugin-files" || !key.startsWith(pluginSyncStoragePrefix)) return [];
                 const domain = key.slice(pluginSyncStoragePrefix.length);
                 if (!domain.startsWith(resource.owner + ":") || !extensionIdSchema.safeParse(domain).success) throw new StorageError("STORAGE_INVALID");

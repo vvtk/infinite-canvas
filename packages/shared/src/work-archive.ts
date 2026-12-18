@@ -1,5 +1,6 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { z } from "zod";
+import { agentArtifactSchema, type AgentArtifact } from "./agent-artifact.js";
 import { archiveThreadSchema, chatImageKeys, formatChatImagePrompt, isChatImageFile, type ArchiveThread } from "./chat.js";
 import { canvasDocumentSchema, pluginStandaloneWorkSchema } from "./canvas/schema/canvas.js";
 import { mapCanvasResources, mapWorkResources } from "./canvas/ops/archive-resources.js";
@@ -16,7 +17,19 @@ export const archiveResourceSchema = z.union([
 export type ArchiveResource = z.infer<typeof archiveResourceSchema>;
 export type ArchiveFile = { resource: ArchiveResource; blob: Blob };
 
-const canvas = z.object({ kind: z.literal("canvas"), document: canvasDocumentSchema, threads: z.array(archiveThreadSchema) }).strict();
+// 仅携带专业节点的交付回合，不复制插件设置、原生会话、工具参数或运行状态。
+const nodeDelivery = z.object({
+    pluginId: z.enum(["cadcraft", "sketchup-viewer"]), nodeId: id,
+    threads: z.array(z.object({ id, updatedAt: z.number(), turns: z.array(z.object({
+        id, prompt: z.string(), delegated: z.boolean().optional(), result: z.object({ summary: z.string() }).strict().optional(),
+        artifacts: z.array(agentArtifactSchema),
+    }).strict()) }).strict()),
+}).strict();
+export type NodeDelivery = z.infer<typeof nodeDelivery>;
+export function deliveryHistoryKey(canvasId: string, nodeId: string, pluginId: NodeDelivery["pluginId"]) {
+    return `${pluginId === "cadcraft" ? "agent-history" : "sketchup-agent-history"}:${JSON.stringify([canvasId, nodeId])}`;
+}
+const canvas = z.object({ kind: z.literal("canvas"), nodeDeliveries: z.array(nodeDelivery).optional(), document: canvasDocumentSchema, threads: z.array(archiveThreadSchema) }).strict();
 const work = z.object({ kind: z.literal("work"), work: pluginStandaloneWorkSchema }).strict();
 const targetSchema = z.discriminatedUnion("kind", [canvas, work]);
 export type ArchiveTarget = z.infer<typeof targetSchema>;
@@ -39,10 +52,18 @@ export function archiveResourceId(resource: ArchiveResource) {
 }
 
 /** 聊天只重映射展示附件和模型用户消息的文件部分。用户原话、工具参数与模型回复逐字保留。 */
-export function mapArchiveThread(thread: ArchiveThread, map: (resource: ArchiveResource) => string): ArchiveThread {
+export function mapArtifacts(files: AgentArtifact[], map: (resource: ArchiveResource) => string, canvasId: string, threadId: string) {
+    return files.map(({ location, ...file }) => ({ ...file,
+        storageKey: map({ collection: "media", key: file.storageKey }),
+        scope: { ...file.scope, canvasId, threadId: file.scope.nodeId && !threadId.startsWith("delegate:") && file.scope.threadId.startsWith("delegate:") ? `delegate:${threadId}` : threadId },
+    }));
+}
+
+export function mapArchiveThread(thread: ArchiveThread, map: (resource: ArchiveResource) => string, projectId = thread.projectId, id = thread.id): ArchiveThread {
     const labels = new Map<string, string>();
     const keys = new Map([...chatImageKeys(thread)].map((key) => [key, map({ collection: "images", key })]));
     const items = thread.items.map((item) => {
+        if (item.artifacts) item = { ...item, artifacts: mapArtifacts(item.artifacts, map, projectId, id) };
         if (!item.images?.length) return item;
         const images = item.images.map((image) => ({ ...image, storageKey: keys.get(image.storageKey)! }));
         const source = JSON.stringify([item.images.map((image) => image.storageKey), formatChatImagePrompt(item.text, item.images)]);
@@ -64,7 +85,9 @@ export function mapArchiveThread(thread: ArchiveThread, map: (resource: ArchiveR
             }) };
         });
     }
-    return { ...thread, items, messages: messages(thread.messages), ...(thread.contextMessages && { contextMessages: messages(thread.contextMessages) }) };
+    const binding = thread.binding;
+    const portable = binding?.engineId === "codex" ? { ...thread, binding: { engineId: binding.engineId, model: binding.model, groupId: binding.groupId, effort: binding.effort } } : thread;
+    return { ...portable, id, projectId, items, messages: messages(thread.messages), ...(thread.contextMessages && { contextMessages: messages(thread.contextMessages) }) };
 }
 
 export function archiveResources(target: ArchiveTarget) {
@@ -74,7 +97,11 @@ export function archiveResources(target: ArchiveTarget) {
     else {
         mapCanvasResources(target.document, visit);
         for (const thread of target.threads) {
+            for (const item of thread.items) for (const file of item.artifacts ?? []) visit({ collection: "media", key: file.storageKey });
             for (const key of chatImageKeys(thread)) visit({ collection: "images", key });
+        }
+        for (const node of target.nodeDeliveries ?? []) for (const thread of node.threads) {
+            for (const turn of thread.turns) for (const file of turn.artifacts) visit({ collection: "media", key: file.storageKey });
         }
     }
     return refs;
@@ -91,6 +118,10 @@ function assertFiles(targets: readonly ArchiveTarget[], files: ArchiveFile[]) {
             const doc = target.document;
             if (!doc.id) throw new StorageError("STORAGE_INVALID");
             applyOps({ nodes: [], connections: [] }, [{ type: "replace_graph", graph: doc }]);
+            for (const node of target.nodeDeliveries ?? []) {
+                const type = node.pluginId === "cadcraft" ? "cadcraft:drawing" : "sketchup-viewer:model";
+                if (!doc.nodes.some(n => n.id === node.nodeId && n.type === type)) throw new StorageError("STORAGE_INVALID");
+            }
             if (target.threads.some((thread) => thread.projectId !== doc.id) || new Set(target.threads.map((thread) => thread.id)).size !== target.threads.length) throw new StorageError("STORAGE_INVALID");
         }
         for (const key of archiveResources(target).keys()) wanted.add(key);

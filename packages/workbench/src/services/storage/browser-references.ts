@@ -20,7 +20,7 @@ async function scan(resource: ArchiveResource, id: string, store: LocalForage, s
         if (id === "library") {
             if (key !== assetLibraryKey) return;
             value = JSON.parse(stored as string);
-        } else if (id.startsWith("plugin:") && !key.startsWith(pluginSyncStoragePrefix)) return;
+        } else if (id.startsWith("plugin:") && resource.collection === "plugin-files" && !key.startsWith(pluginSyncStoragePrefix)) return;
         if (value == null) throw new StorageError("STORAGE_INVALID");
         if (id === "works") {
             const { updatedAt, ...work } = value as { updatedAt?: string };

@@ -14,6 +14,7 @@ import {
     type ChatSyncRecord, type ProjectDeletion, type StorageChange, type StorageRecord, type WorkSyncRecord,
 } from "@infinite-canvas/shared/storage-data";
 import { storageCategoryInfo, type StorageCategoryUsage, type StorageEntry, type StorageUsage } from "@infinite-canvas/shared/storage-inspection";
+import { deliveryHistoryKey } from "@infinite-canvas/shared/work-archive";
 import { collectStorageReferences, collectStringValues, referenceCollections, type StorageReference } from "@infinite-canvas/shared/resource-references";
 import { logger } from "../utils/logger.js";
 import { archiveResourceSchema, type ArchiveInstall, type ArchiveResource } from "@infinite-canvas/shared/work-archive";
@@ -157,7 +158,7 @@ export class FsStorage {
         const references: StorageReference[] = [];
         for (const collection of referenceCollections(resource)) {
             signal?.throwIfAborted();
-            const rows = collection === "library" ? [await this.read("library", "state")] : collection.startsWith("plugin:") ? await this.listSyncDomains(collection) : await this.list(collection);
+            const rows = collection === "library" ? [await this.read("library", "state")] : collection.startsWith("plugin:") && resource.collection === "plugin-files" ? await this.listSyncDomains(collection) : await this.list(collection);
             for (const row of rows) if (row) references.push(...collectStorageReferences(resource, collection, row.key, row.value));
         }
         signal?.throwIfAborted();
@@ -253,6 +254,9 @@ export class FsStorage {
                 await this.writeAsset(owner, resource.key, Readable.from(Buffer.from(await blob.arrayBuffer())), blob.type, clientId);
             }
             if (target.kind === "canvas") {
+                for (const { pluginId, nodeId, threads } of target.nodeDeliveries ?? []) {
+                    await this.replace(`plugin:${pluginId}`, { key: deliveryHistoryKey(key, nodeId, pluginId), value: { activeId: threads[0]?.id ?? null, threads } }, clientId);
+                }
                 for (const thread of target.threads) await this.replace("chats", { key: thread.id, value: thread }, clientId);
                 await this.replace(collection, { key, value: serializeCanvasDocument(target.document) }, clientId);
             } else await this.replace(collection, { key, value: serializeStandaloneWork(key, target.work), updatedAt: nextRecordUpdatedAt() }, clientId);
