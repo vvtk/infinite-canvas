@@ -4,8 +4,7 @@ const { ipcRenderer } = require('electron');
 window.addEventListener('DOMContentLoaded', () => {
     const byId = id => document.getElementById(id);
     const send = action => ipcRenderer.send('splash:action', action);
-    let latestState;
-    byId('exit').onclick = () => send(latestState?.update?.required ? 'exit' : latestState?.update ? 'later' : 'exit');
+    byId('exit').onclick = () => send('exit');
     byId('retry').onclick = () => send('retry');
     byId('confirm').onclick = () => send('update');
     let previous;
@@ -47,7 +46,7 @@ window.addEventListener('DOMContentLoaded', () => {
         previous = status;
     }
     ipcRenderer.on('splash:state', (_, state) => {
-        latestState = state;
+        byId('exit').hidden = !!state.update;
         for (const logo of document.querySelectorAll('.logo:not([src])')) {
             logo.src = state.packaged ? './logo.svg' : '../../../packages/workbench/public/logo.svg';
         }

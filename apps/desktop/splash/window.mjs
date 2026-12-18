@@ -41,10 +41,7 @@ export function createSplash(updates, reveal, retry) {
     contents.ipc.on('splash:action', (event, action) => {
         if (event.senderFrame !== contents.mainFrame || contents.getURL() !== pathToFileURL(file).href || finished) return;
         if (action === 'exit') return app.quit();
-        if (update?.open || update?.required) {
-            await updates.startupAction(action);
-            return;
-        }
+        if (update?.open || update?.required) return void updates.startupAction(action);
         if (action === 'retry' && phase === 'failed') {
             phase = 'workspace';
             refresh();
