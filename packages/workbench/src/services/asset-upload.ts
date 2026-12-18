@@ -5,7 +5,7 @@ import { PluginError } from "@infinite-canvas/shared/plugins";
 import { flushAssetWrites, findMediaAssetBySha256, useAssetStore, type Asset } from "@workbench/stores/use-asset-store";
 import { storage } from "@workbench/services/storage/runtime";
 import { uploadMediaFile } from "./file-storage";
-import { imageBlobDimensions, resolveImageInput, saveImageBlob, uploadImage, type UploadedImage } from "./image-storage";
+import { imageBlobDimensions, loadImagePreview, resolveImageInput, saveImageBlob, uploadImage, type UploadedImage } from "./image-storage";
 
 type MediaKind = "image" | "video" | "audio";
 type AssetDetails = Pick<Asset, "title" | "source" | "note"> & Partial<Pick<Asset, "coverUrl" | "metadata" | "folderId">>;
@@ -46,33 +46,47 @@ async function findExistingLocalAsset(kind: MediaKind, file: Blob, sha256: strin
     return undefined;
 }
 
-async function saveLocalMediaAsset(file: Blob, kind: MediaKind, details: AssetDetails, signal: AbortSignal | undefined, sha256: string) {
+async function verifySavedImage(key: string | undefined, digest: string) {
+    if (!key || await storedAssetHash("image", key) !== digest || !await loadImagePreview(key)) {
+        throw new Error("图片原件或缩略图校验失败");
+    }
+}
+
+async function saveLocalMediaAsset(file: Blob, kind: MediaKind, details: AssetDetails, signal: AbortSignal | undefined, sha256: string, verifyImage = false) {
     const key = `${kind}:${sha256}`;
     const pending = pendingLocalUploads.get(key);
     if (pending) {
         const id = await pending;
+        if (verifyImage) {
+            const asset = useAssetStore.getState().assets.find(item => item.id === id);
+            await verifySavedImage(asset?.kind === "image" ? asset.data.storageKey : undefined, sha256);
+        }
         signal?.throwIfAborted();
         return id;
     }
-    const task = saveLocalMediaAssetOnce(file, kind, details, signal, sha256).finally(() => {
+    const task = saveLocalMediaAssetOnce(file, kind, details, signal, sha256, verifyImage).finally(() => {
         if (pendingLocalUploads.get(key) === task) pendingLocalUploads.delete(key);
     });
     pendingLocalUploads.set(key, task);
     return task;
 }
 
-async function saveLocalMediaAssetOnce(file: Blob, kind: MediaKind, details: AssetDetails, signal: AbortSignal | undefined, sha256: string) {
+async function saveLocalMediaAssetOnce(file: Blob, kind: MediaKind, details: AssetDetails, signal: AbortSignal | undefined, sha256: string, verifyImage: boolean) {
     signal?.throwIfAborted();
     const existing = await findExistingLocalAsset(kind, file, sha256, signal);
-    if (existing) return existing.id;
+    if (existing) {
+        if (verifyImage) await verifySavedImage(existing.kind === "image" ? existing.data.storageKey : undefined, sha256);
+        return existing.id;
+    }
     const { storageKey, width = 0, height = 0, mimeType, bytes } = kind === "image"
         ? { ...await localImageData(file, signal), storageKey: await saveImageBlob(file) }
         : await uploadMediaFile(file, kind, signal);
+    if (verifyImage) await verifySavedImage(storageKey, sha256);
     signal?.throwIfAborted();
     return useAssetStore.getState().addAsset({ coverUrl: "", ...details, kind, data: { width, height, mimeType, bytes, storageKey, sha256 } });
 }
 
-export async function saveMediaAsset(source: Blob | string | null, kind: MediaKind, details: AssetDetails, signal?: AbortSignal, target?: Asset): Promise<string> {
+export async function saveMediaAsset(source: Blob | string | null, kind: MediaKind, { verifyImage, ...details }: AssetDetails & { verifyImage?: boolean }, signal?: AbortSignal, target?: Asset): Promise<string> {
     signal?.throwIfAborted();
     let data: Asset["data"];
     if (source === null) {
@@ -82,7 +96,7 @@ export async function saveMediaAsset(source: Blob | string | null, kind: MediaKi
         const input = typeof source === "string" ? await resolveImageInput(source, { signal }) : { blob: source };
         if ("blob" in input) {
             const sha256 = await blobSha256(input.blob);
-            if (!target) return saveLocalMediaAsset(input.blob, kind, details, signal, sha256);
+            if (!target) return saveLocalMediaAsset(input.blob, kind, details, signal, sha256, verifyImage);
             const meta = await localImageData(input.blob, signal);
             data = { ...meta, storageKey: await saveImageBlob(input.blob), sha256 };
         } else {

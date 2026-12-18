@@ -81,6 +81,7 @@ export function artifactTools(scope: ArtifactScope, messageId: string, signal: A
         }
     }
     async function get(id: string) {
+        check();
         const file = known.get(id);
         if (!file) throw Error("无此文件");
         return readArtifact(file);
@@ -99,5 +100,5 @@ export function artifactTools(scope: ArtifactScope, messageId: string, signal: A
     };
     if (storage.kind === "server") tools.artifact_register = tool({ description: "登记本次任务生成的项目文件，传项目相对路径。", inputSchema: zodSchema(z.object({ path: z.string().min(1), purpose: z.enum(["result", "source", "preview"]) })),
         execute: ({path, purpose}) => deliver(() => localFile(scope, path, signal), purpose) });
-    return { tools, accept };
+    return { tools, accept, get };
 }

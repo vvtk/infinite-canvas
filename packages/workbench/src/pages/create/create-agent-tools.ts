@@ -1,7 +1,7 @@
 import { tool, zodSchema, type ToolSet } from "ai";
 import { z } from "zod";
 import { toolDescriptions, toolInputSchemas } from "@infinite-canvas/shared/canvas/tools/schemas";
-import { runSiteTool } from "@workbench/lib/agent/agent-site-tools";
+import { agentAssetTool, runSiteTool, type ArtifactReader } from "@workbench/lib/agent/agent-site-tools";
 import type { CreativeProject } from "@infinite-canvas/shared/creative-project";
 import { assetsFor } from "@workbench/services/projects/assets";
 import { readImageBlob } from "@workbench/services/image-storage";
@@ -11,7 +11,6 @@ import { assetReference, describeAgentImage, referenceSource, type CreateAgentIm
 const siteSchemas = {
     canvas_list_models: toolInputSchemas.canvas_list_models,
     prompts_search: toolInputSchemas.prompts_search,
-    assets_add: toolInputSchemas.assets_add,
 } as const;
 
 const planStepSchema = z.object({
@@ -57,6 +56,7 @@ export function createCreateAgentTools(
     defaultReferenceIds: string[],
     sessionId: string,
     currentProject?: () => CreativeProject,
+    readArtifact?: ArtifactReader,
 ) {
     const references = new Map(images.map(({ reference }) => [reference.id, reference]));
     function projectImage(id: string): ReferenceImage | undefined {
@@ -159,18 +159,7 @@ export function createCreateAgentTools(
                 }
             },
         }),
-        add_asset: tool({
-            description: toolDescriptions.assets_add,
-            inputSchema: zodSchema(siteSchemas.assets_add),
-            execute: async (input, { abortSignal }) => {
-                try { return { ok: true, result: await runSiteTool("assets_add", input as Record<string, unknown>, { sessionId, signal: abortSignal }) }; }
-                catch (error) {
-                    if (abortSignal?.aborted) throw error;
-                    console.error("[create-agent] add asset", error);
-                    return { ok: false, error: "写入资产没有完成，请确认标题和内容后重试。" };
-                }
-            },
-        }),
+        add_asset: agentAssetTool(() => ({ sessionId }), readArtifact),
     };
     if (currentProject) tools.view_project_image = tool({
         description: "按 project_assets_search 返回的图片资产 ID 查看当前项目的原图。下一步可根据画面判断内容。",

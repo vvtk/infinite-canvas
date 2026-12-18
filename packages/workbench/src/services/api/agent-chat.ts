@@ -138,7 +138,8 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
         const project = options.compact ? undefined : await projectContext(`canvas:${projectId}`,
             { agent: "画布助手", canvasId: projectId, threadId }, items.findLast(item => item.role === "user")?.text ?? "", signal);
         const waitingForCad = new Set<string>();
-        let tools = { ...await createCanvasTools(projectId, signal, waitingForCad), ...project?.tools, ...delivery?.tools };
+        const canvasTools = () => createCanvasTools(projectId, signal, waitingForCad, delivery?.get);
+        let tools = { ...await canvasTools(), ...project?.tools, ...delivery?.tools };
         const systemPrompt = () => `${instructions}\n${delivery ? deliveryInstruction : ""}\n${delegationInstructions(tools)}\n当前画布 ID：${projectId}\n${generationSystemPrompt(config, model, "text")}\n${project?.prompt ?? ""}`;
         const result = await runAgent({
             binding, id: threadId, approvalId: run.key, member: `canvas:${projectId}`,
@@ -148,7 +149,7 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
             config: requestConfig,
             tools,
             prepareAgentTools: async (activeTools) => {
-                const refreshed = await createCanvasTools(projectId, signal, waitingForCad);
+                const refreshed = await canvasTools();
                 for (const name of Object.keys(activeTools)) if (name.startsWith("plugin_")) delete activeTools[name];
                 Object.assign(activeTools, refreshed);
                 tools = activeTools;

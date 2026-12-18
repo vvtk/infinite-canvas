@@ -1,3 +1,6 @@
+import { tool, zodSchema } from "ai";
+import { z } from "zod";
+import { toolInputSchemas } from "@infinite-canvas/shared/canvas/tools/schemas";
 import { loadProjects, ownerOf } from "@workbench/stores/use-creative-project-store";
 import { assetsFor, linkExisting } from "@workbench/services/projects/assets";
 import type { CreativeProject } from "@infinite-canvas/shared/creative-project";
@@ -13,7 +16,7 @@ import { blobToDataUrl, readImageBlob } from "@workbench/services/image-storage"
 import { CanvasNodeType } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { nextCanvasX } from "@infinite-canvas/shared/canvas/tools/tools";
 import type { CanvasAgentSnapshot } from "@workbench/lib/canvas/canvas-agent-ops";
-import { useAssetStore, type Asset } from "@workbench/stores/use-asset-store";
+import { flushAssetWrites, useAssetStore, type Asset } from "@workbench/stores/use-asset-store";
 import { modelOptionLabel, selectableModelsByCapability, useConfigStore } from "@workbench/stores/use-config-store";
 import { readWorkbenchStatus, type GenerationStatus } from "@workbench/services/generation-records";
 
@@ -37,6 +40,43 @@ export function isSiteTool(name: string): name is SiteToolName {
 type SiteToolInput = Record<string, unknown>;
 type SiteToolContext = { retained?: import("@workbench/stores/use-agent-store").AgentCanvasContext; sessionId?: string; canvasSnapshot?: CanvasAgentSnapshot | null; signal?: AbortSignal };
 type GenerationStatusItem = { id: string; source: "canvas" | "image" | "video" | "audio"; status: GenerationStatus; kind?: string; taskIds?: string[]; title?: string; updatedAt?: string; successCount?: number; failCount?: number; error?: string };
+
+export type ArtifactReader = (id: string) => Promise<File>;
+
+// 内置工具持有本轮的交付表；外部 MCP 仍使用原来的素材协议。
+export function agentAssetTool(context: () => SiteToolContext | undefined, read?: ArtifactReader) {
+    return tool({
+        description: "向「我的素材」添加素材。文本传 content；图片传本对话已交付的 artifactId 或 imageUrl，二选一。用 artifact_list 查询文件 ID。",
+        inputSchema: zodSchema(toolInputSchemas.assets_add.extend({ artifactId: z.string().min(1).optional() })),
+        execute: async (input, { abortSignal }) => {
+            const ctx = context();
+            if (!ctx) return { ok: false, error: "当前画布已切换，请重新读取目标画布后继续。" };
+            const signal = ctx.signal && abortSignal ? AbortSignal.any([ctx.signal, abortSignal]) : ctx.signal ?? abortSignal;
+            signal?.throwIfAborted();
+            const { artifactId, imageUrl, kind } = input;
+            if (kind === "image" && (artifactId !== undefined) === (imageUrl !== undefined)) {
+                return { ok: false, error: "图片必须且只能提供 artifactId 或 imageUrl 其中之一。" };
+            }
+            let imageFile: File | undefined;
+            if (artifactId !== undefined) {
+                if (kind !== "image" || !read) return { ok: false, error: "当前操作不支持引用交付图片。" };
+                try { imageFile = await read(artifactId); }
+                catch {
+                    signal?.throwIfAborted();
+                    return { ok: false, error: "本对话中未找到该文件或原件已损坏，请用 artifact_list 核对或重新登记原件。" };
+                }
+                if (!/^image\/(png|jpeg|gif|webp|avif)$/.test(imageFile.type)) return { ok: false, error: "请使用 PNG、JPEG、GIF、WebP 或 AVIF 图片原件。" };
+            }
+            try {
+                const result = await runSiteTool("assets_add", { ...input, imageFile }, { ...ctx, signal });
+                return { ok: true, result };
+            } catch {
+                signal?.throwIfAborted();
+                return { ok: false, error: imageFile ? "交付图片解码、保存或原件校验失败，请检查原图及存储位置。" : "写入素材失败，请检查标题、内容或图片地址。" };
+            }
+        },
+    });
+}
 
 export async function runSiteTool(name: SiteToolName, input: SiteToolInput, context: SiteToolContext = {}): Promise<unknown> {
     const canvasId = context.canvasSnapshot?.projectId;
@@ -241,10 +281,12 @@ async function addAsset(input: SiteToolInput, signal?: AbortSignal, project?: Cr
         return { ok: true, id, kind: "text" };
     }
     if (kind === "image") {
-        const imageUrl = String(input.imageUrl || "").trim();
-        if (!imageUrl) throw new Error("kind=image 时需要提供 imageUrl（图片地址或 dataURL）");
+        const image = input.imageFile instanceof File ? input.imageFile : String(input.imageUrl || "").trim();
+        if (!image) throw new Error("kind=image 时需要提供 imageUrl（图片地址或 dataURL）");
         try {
-            const id = await saveMediaAsset(imageUrl, "image", { title, source, note, folderId }, signal);
+            const id = await saveMediaAsset(image, "image", { title, source, note, folderId, verifyImage: image instanceof File }, signal);
+            if (image instanceof File) await flushAssetWrites();
+            signal?.throwIfAborted();
             if (project) await linkExisting(project, id);
             return { ok: true, id, kind: "image" };
         } catch (error) {

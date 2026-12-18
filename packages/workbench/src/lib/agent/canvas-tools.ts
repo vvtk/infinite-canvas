@@ -10,7 +10,7 @@ import { compactCanvasState, readCanvasNodes, summarizeCanvasChanges, parseToolI
 import { toolDescriptions, toolInputSchemas, toolNames, type ToolName } from "@infinite-canvas/shared/canvas/tools/schemas";
 import { canvasToolError } from "@infinite-canvas/shared/canvas/tools/errors";
 import type { CanvasAgentOp } from "@infinite-canvas/shared/canvas/tools/types";
-import { isSiteTool, readViewImage, runSiteTool } from "./agent-site-tools";
+import { agentAssetTool, isSiteTool, readViewImage, runSiteTool, type ArtifactReader } from "./agent-site-tools";
 import { listNodeDefinitions } from "@workbench/lib/canvas/node-registry";
 import { cadTool, sketchupTool } from "./professional-agents";
 import { discoverAgentTools } from "./plugin-tools";
@@ -47,7 +47,7 @@ export async function executeCanvasTool(name: ToolName, input: unknown, projectI
 }
 
 // 本轮共享等待集合，刷新工具不能让 SketchUp 使用尚未保存的旧 DXF。
-export async function createCanvasTools(projectId: string, signal?: AbortSignal, waitingForCad = new Set<string>()): Promise<ToolSet> {
+export async function createCanvasTools(projectId: string, signal?: AbortSignal, waitingForCad = new Set<string>(), readArtifact?: ArtifactReader): Promise<ToolSet> {
     const session = liveCanvas(projectId);
     const retained: AgentCanvasContext | undefined = session && {
         signal: session.signal,
@@ -58,7 +58,11 @@ export async function createCanvasTools(projectId: string, signal?: AbortSignal,
         },
         applyOps(ops = []) { return executeCanvasAgentOps(session, this.snapshot.title, ops, signal); },
     };
-    const builtins = Object.fromEntries(toolNames.map((name) => [name, tool({
+    const builtins = Object.fromEntries(toolNames.map((name) => [name, name === "assets_add" ? agentAssetTool(() => {
+        const context = retained ?? useAgentStore.getState().canvasContext;
+        if (context?.snapshot.projectId !== projectId) return;
+        return { canvasSnapshot: context.snapshot, signal: signal ? AbortSignal.any([context.signal, signal]) : context.signal };
+    }, readArtifact) : tool({
         description: toolDescriptions[name],
         inputSchema: zodSchema(toolInputSchemas[name]),
         ...(name === "canvas_view_image" && {

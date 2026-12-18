@@ -182,7 +182,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
                 project.current?.();
                 attachments.set(reference.id, attachment);
                 return true;
-            }, [...attachments.keys()], sessionId, project.current);
+            }, [...attachments.keys()], sessionId, project.current, delivery.get);
             const result = await runAgent({
                 binding, id: sessionId, approvalId: run.key, member: `session:${sessionId}`,
                 save: async binding => { latest = { ...latest, binding }; await commit(latest, true); },
