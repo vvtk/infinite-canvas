@@ -8,7 +8,7 @@ import { DropdownMenu } from "radix-ui";
 import type { AgentAttachment, CanvasInlinePanel, CanvasNodeContext } from "@infinite-canvas/plugin-sdk";
 import type { SketchupAgent } from "../agent/use-sketchup-agent";
 import { SketchupAgentPanel } from "../agent/panel";
-import type { ViewerBridge } from "../agent/viewer-bridge";
+import { createSectionPreview, type ViewerBridge } from "../agent/viewer-bridge";
 import { ViewportScene, type Viewport } from "./viewport-scene";
 import type { Axis, DisplayState, LoadedView, SavedView, ViewerAction } from "../session";
 import { readModel } from "./parse-model";
@@ -61,6 +61,7 @@ export function Viewer({ ctx, request, scope, agent, bridgeRef, onReadyChange, i
     const [display, setDisplay] = useState(defaults);
     const [tool, setTool] = useState<Tool>("orbit");
     const [sectionOpen, setSectionOpen] = useState(false);
+    const [sectionPreview] = useState(createSectionPreview);
     const [replacement, setReplacement] = useState<File | null>(null);
     const [source, setSource] = useState<Source | null>(null);
     const activeSource = useRef<Source | null>(null);
@@ -110,6 +111,7 @@ export function Viewer({ ctx, request, scope, agent, bridgeRef, onReadyChange, i
             console.error("[sketchup-viewer] 加载场景失败", error);
             throw new Error("无法显示此模型的几何或贴图");
         }
+        sectionPreview.clear();
         const presentation = saved?.display ?? defaults;
         current.setTool("orbit");
         if (saved) current.setCamera(saved.camera); else current.fit(preset);
@@ -137,6 +139,7 @@ export function Viewer({ ctx, request, scope, agent, bridgeRef, onReadyChange, i
         const signal = caller && owner ? AbortSignal.any([caller, owner]) : owner;
         if (!source || !current || !signal) throw new Error("无法保存当前视角，请重试");
         signal.throwIfAborted();
+        restoreSection();
         const display = current.getState().display;
         const { image, camera } = await current.capture();
         signal.throwIfAborted();
@@ -169,6 +172,10 @@ export function Viewer({ ctx, request, scope, agent, bridgeRef, onReadyChange, i
     }
     function dismissReplacement() { dialog.current?.close(); setReplacement(null); }
     function setPresentation(next: DisplayState) { viewport.current?.setDisplay(next); setDisplay(next); setDirty(true); }
+    function restoreSection(run?: AbortSignal) {
+        const section = sectionPreview.restore(run);
+        if (section !== undefined && viewport.current) setPresentation({ ...viewport.current.getState().display, section });
+    }
     function chooseSection(axis: Axis) { setPresentation({ ...display, section: { axis, offset: display.section?.offset ?? 0.5, reversed: display.section?.reversed ?? false } }); }
     function capture() {
         if (!source || !viewport.current) return;
@@ -245,7 +252,8 @@ export function Viewer({ ctx, request, scope, agent, bridgeRef, onReadyChange, i
                 if (activeSource.current?.original !== file) throw new Error("当前查看器中的模型不是本任务的最终 GLB。");
                 await run("正在保存到节点", () => save(signal), "模型与视角已保存到节点");
             },
-            async setView(input, signal) {
+            restoreSection,
+            async setView(input, signal, runSignal) {
                 signal.throwIfAborted();
                 if (busyLock.current) throw new Error("查看器正在执行其他操作");
                 if (input.preset === "fit") fit();
@@ -253,7 +261,10 @@ export function Viewer({ ctx, request, scope, agent, bridgeRef, onReadyChange, i
                 if (input.tool) { viewport.current?.setTool(input.tool); if (input.tool !== "select") viewport.current?.clearSelection(); setTool(input.tool); }
                 if (input.selection) { viewport.current?.setTool("select"); viewport.current?.selectObject(input.selection); setTool("select"); }
                 const nextDisplay = { ...(viewport.current?.getState().display ?? defaults), ...Object.fromEntries(Object.entries(input.display ?? {}).filter(([, value]) => value !== undefined)) } as DisplayState;
-                if (input.section !== undefined) nextDisplay.section = input.section ? { axis: input.section.axis, offset: input.section.offset ?? 0.5, reversed: input.section.reversed ?? false } : null;
+                if (input.section !== undefined) {
+                    nextDisplay.section = sectionPreview.change(nextDisplay.section, input.section, runSignal, input.keepSection);
+                    if (!input.section) setSectionOpen(false);
+                }
                 if (input.display || input.section !== undefined) setPresentation(nextDisplay);
                 signal.throwIfAborted();
                 return getState();

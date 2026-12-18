@@ -5,7 +5,6 @@ import { createNodeAgentProgress, agentCanvasAttachmentAccept, attachmentDraftKe
     historicalFileAttachments, isFileAttachment, resolveAttachment, savedAttachments, upstreamAttachments,
     type AgentAttachment, type AgentAttachmentVisibility, type AgentTextReference, type CanvasInlinePanel, type CodexSelection, type NodeAgentRun, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult, type TextAgentToolResult } from "@infinite-canvas/plugin-sdk";
 import { z } from "zod";
-import type { Axis, DisplayState } from "../session";
 import type { ViewerBridge } from "./viewer-bridge";
 import { missingCadOriginal } from "../commands/delegate";
 import { savedModel } from "../nodes/model-resource";
@@ -21,6 +20,7 @@ const system = [
     "你是 SketchUp 查看器专属 Agent，负责分析参考资料、细化家具与其他三维模型、生成独立 GLB，以及在当前查看器中导入、检查和截图。保留原始附件与已保存的节点模型。",
     "普通查看、读取和直接导入附件无需计划。回答模型结构或 DXF 细节前先读取来源，使用当前消息或同一对话历史中提供的 attachmentId。视频和音频附件仅提供名称和类型信息。",
     "",
+    "检查、验收或截图时用 sketchup_set_view 临时剖切，保存节点前或本轮结束时会自动恢复原剖切。仅在用户要求保留剖切视图时随 section 传 keepSection=true；用户要求关闭剖切或恢复完整模型时传 section=null。",
     "任务规划",
     "接到建模、转换或修改模型需求，先用 sketchup_plan 按当次目标、输入和复杂度制定步骤。每步写清具体交付或验收条件，例如目标包围盒、部件数量、排布节距或待核对的视角。简单模型可一次生成，复杂模型可分组生成。选择匹配的工具并传入 stepId，凭成功回执推进。用 analysis 步骤记录具体的拆件、尺寸或核对结论。根据实际结果修订未完成步骤，逐字保留已完成步骤。",
     "用户要求把已有模型的玻璃改透明时，直接执行任务计划，按 inspect_materials、edit_materials、import_model 步骤调用工具。未指定附件时读取当前查看器的模型。根据材质名称和引用部件确定 ID，再设置 opacity。确认共享材质的影响范围；如果目标与窗框等不应修改的部件共用材质，或无法辨认目标，暂停说明原因并请用户补充。修改成功后用产物 ID 自动导入查看器。用现有工具执行任务，禁止用 Python 脚本或手动导入说明代替执行。",
@@ -184,10 +184,28 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
                     return view ? { ok: true, result: view } : { ok: false, error: "查看器尚未准备好。" };
                 });
             }),
-            sketchup_set_view: tool("调整当前模型的视图、显示项或剖切设置。", z.object({ preset: z.enum(["front", "back", "left", "right", "top", "fit"]).optional(), tool: z.enum(["select", "orbit", "pan"]).optional(), selection: z.string().min(1).optional(), wireframe: z.boolean().optional(), materials: z.boolean().optional(), background: z.boolean().optional(), shadows: z.boolean().optional(), section: z.object({ axis: z.enum(["x", "y", "z"]), offset: z.number().min(0).max(1).optional(), reversed: z.boolean().optional() }).nullable().optional(), stepId: stepIdSchema.optional() }).strict(), async (value, caller) => {
+            sketchup_set_view: tool("调整当前模型的视图、显示项或剖切设置。剖切默认临时生效，section=null 关闭剖切。", z.object({
+                preset: z.enum(["front", "back", "left", "right", "top", "fit"]).optional(),
+                tool: z.enum(["select", "orbit", "pan"]).optional(),
+                selection: z.string().min(1).optional(),
+                wireframe: z.boolean().optional(),
+                materials: z.boolean().optional(),
+                background: z.boolean().optional(),
+                shadows: z.boolean().optional(),
+                section: z.object({
+                    axis: z.enum(["x", "y", "z"]),
+                    offset: z.number().min(0).max(1).optional(),
+                    reversed: z.boolean().optional(),
+                }).nullable().optional(),
+                keepSection: z.boolean().optional().describe("仅当用户要求保留剖切视图时设为 true"),
+                stepId: stepIdSchema.optional(),
+            }).strict(), async (value, caller) => {
                 const signal = AbortSignal.any([active, caller]);
                 return task.step(value.stepId, "set_view", signal, async () => {
-                    const view = await options.bridge.current?.setView({ preset: value.preset, tool: value.tool, selection: value.selection, display: { wireframe: value.wireframe, materials: value.materials, background: value.background, shadows: value.shadows } as Partial<DisplayState>, section: value.section as { axis: Axis; offset?: number; reversed?: boolean } | null | undefined }, signal);
+                    const { preset, tool, selection, wireframe, materials, background, shadows, section, keepSection } = value;
+                    const view = await options.bridge.current?.setView({
+                        preset, tool, selection, display: { wireframe, materials, background, shadows }, section, keepSection,
+                    }, signal, active);
                     return view ? { ok: true, result: view } : { ok: false, error: "查看器尚未准备好。" };
                 });
             }),
@@ -353,6 +371,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
             }
             throw error;
         } finally {
+            options.bridge.current?.restoreSection(active);
             task?.end(active.aborted ? "任务已停止，可以从下一步继续。" : "任务尚未完成，可以继续执行。");
             progress.dispose();
             run.finish(outcome);

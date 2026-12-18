@@ -9,9 +9,38 @@ import { createTaskTools, importArtifact } from "./task-tools";
 import { toolLabels, traceSketchupTools } from "./tool-trace";
 import { createNodeAgentProgress, nodeProgress, type AgentPart, type AgentAttachment } from "@infinite-canvas/plugin-sdk";
 
-import type { ViewerBridge } from "./viewer-bridge";
+import { createSectionPreview, type ViewerBridge } from "./viewer-bridge";
 
 const active = new AbortController().signal;
+
+test("临时剖切在保存或本轮结束时恢复，不受其他会话停止影响", () => {
+    const preview = createSectionPreview();
+    const run = new AbortController();
+    const cut = preview.change(null, { axis: "y", offset: 0.52 }, run.signal);
+    assert.deepEqual(cut, { axis: "y", offset: 0.52, reversed: false });
+    preview.change(cut, { axis: "x" }, run.signal);
+    assert.equal(preview.restore(active), undefined);
+    run.abort();
+    assert.equal(preview.restore(run.signal), null);
+    const manual = { axis: "z", offset: 0.3, reversed: true } as const;
+    preview.change(manual, { axis: "y" }, active);
+    assert.deepEqual(preview.restore(), manual);
+    assert.equal(preview.restore(active), undefined);
+});
+
+test("明确保留、关闭剖切或导入新模型后不再还原旧切面", () => {
+    const preview = createSectionPreview();
+    const cut = preview.change(null, { axis: "y" }, active);
+    assert.deepEqual(preview.change(cut, { axis: "x" }, active, true), { axis: "x", offset: 0.5, reversed: false });
+    assert.equal(preview.restore(active), undefined);
+    preview.change(cut, { axis: "x" }, active);
+    assert.equal(preview.change(cut, null, active), null);
+    assert.equal(preview.restore(active), undefined);
+    preview.change(cut, { axis: "x" }, active);
+    preview.clear();
+    assert.equal(preview.restore(active), undefined);
+});
+
 const makeStep = (id: string, operation: ReturnType<typeof planSchema.parse>["steps"][number]["operation"]) => ({ id, operation, title: id, expected: `${id} 产出` });
 const part = { id: "seat", name: "座面", shape: "box", size: [500, 50, 500] };
 const dxf: AgentAttachment = { id: "upload:history", name: "cinema-seat-row.dxf", mimeType: "application/dxf", source: "upload", storageKey: "history" };

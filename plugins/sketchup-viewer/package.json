@@ -1,6 +1,6 @@
 {
   "name": "canvas-plugin-sketchup-viewer",
-  "version": "1.0.12",
+  "version": "1.0.13",
   "type": "module",
   "files": [
     "dist",
