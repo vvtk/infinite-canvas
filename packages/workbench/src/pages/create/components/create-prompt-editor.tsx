@@ -221,7 +221,9 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
                 <Dialog.Root open={expanded} onOpenChange={setExpanded}>
                     <Dialog.Portal>
                         <Dialog.Overlay className="fixed inset-0 z-[1100] bg-black/45" />
-                        <Dialog.Content className="fixed left-1/2 top-1/2 z-[1100] w-[min(760px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-2xl border bg-card p-5 shadow-2xl" onOpenAutoFocus={(event) => event.preventDefault()}>
+                        <Dialog.Content onEscapeKeyDown={event => {
+                            if (document.activeElement?.matches('[role="textbox"][aria-controls]')) event.preventDefault();
+                        }} className="fixed left-1/2 top-1/2 z-[1100] w-[min(760px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-2xl border bg-card p-5 shadow-2xl" onOpenAutoFocus={(event) => event.preventDefault()}>
                             <div className="flex items-center justify-between gap-2">
                                 <Dialog.Title className="text-base font-semibold">编辑提示词</Dialog.Title>
                                 <Dialog.Close asChild>

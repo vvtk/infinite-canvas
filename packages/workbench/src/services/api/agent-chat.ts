@@ -1,3 +1,4 @@
+import { displayReferences } from "@infinite-canvas/shared/agent-references";
 import { prepareReferences, referenceScope } from "@workbench/services/agent/references";
 import { artifactTools, deliveryInstruction } from "@workbench/services/agent/artifacts";
 import { bindingFor, sessionModel } from "@workbench/stores/use-agent-engine";
@@ -56,7 +57,7 @@ export async function sendAgentMessage(projectId: string, prompt: string, option
     if (submission && (submission.started || submission.projectId !== projectId || submission.selected !== selected)) return;
     const threadId = submission?.threadId ?? selected;
     if (!threadId || agentRun(chatKey(projectId, threadId))) return;
-    const run = startAgentRun({ projectId, threadId }, history.threads.find(t => t.id === threadId)?.title || prompt.slice(0, 40) || "画布助手");
+    const run = startAgentRun({ projectId, threadId }, history.threads.find(t => t.id === threadId)?.title || displayReferences(prompt).slice(0, 40) || "画布助手");
     const { controller } = run;
     let succeeded = false;
     const stop = () => controller.abort(context.signal.reason);

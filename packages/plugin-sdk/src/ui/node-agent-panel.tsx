@@ -245,7 +245,7 @@ export function NodeAgentPanel({ ctx, inline, agent, attachments, remove, fileTy
     const submit = () => { if (!running && !sendDisabled && !agent.missingSession) (retrySave ?? send)(); };
     const statusText = agent.referenceError || error;
     const actionText = retrySave ? "重试保存" : canContinue ? "继续任务" : "发送";
-    return createPortal(<div data-canvas-shortcuts-ignore data-canvas-no-zoom
+    return createPortal(<div data-agent-composer data-canvas-shortcuts-ignore data-canvas-no-zoom
         className="relative isolate rounded-2xl border p-3 shadow-2xl backdrop-blur"
         style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text, "--agent-input-border": theme.node.stroke } as CSSProperties}
         onPointerDown={event => event.stopPropagation()} onMouseDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}

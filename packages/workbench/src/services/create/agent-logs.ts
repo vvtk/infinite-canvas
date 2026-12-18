@@ -1,3 +1,4 @@
+import { displayReferences } from "@infinite-canvas/shared/agent-references";
 import type { ModelMessage } from "ai";
 import type { AgentRound, AgentTokenUsage } from "@infinite-canvas/plugin-sdk";
 import { storage } from "@workbench/services/storage/runtime";
@@ -66,5 +67,5 @@ export function agentSession(thread: CreateAgentThread): CreateSession {
 
 /** 会话标题取首条用户消息，保持和生成记录一致。 */
 export function agentTitle(prompt: string) {
-    return prompt.slice(0, 18) || "未命名";
+    return displayReferences(prompt).slice(0, 18) || "未命名";
 }

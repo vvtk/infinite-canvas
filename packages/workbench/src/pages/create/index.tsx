@@ -573,6 +573,7 @@ export default function CreatePage() {
         commands: {
             groupId: engineBinding.engineId === "codex" ? engineBinding.groupId : undefined,
             create: blocked ? undefined : () => createSession(true), history: () => setHistoryOpen(true),
+            compact: agentThread && !blocked && !running && !missingSession ? () => void agent.compact(agentThread) : undefined,
             usage: agentThread && getAgentUsage(agentThread.items.flatMap(item => item.role === "assistant" && item.usage ? [item.usage] : [])),
             contextTokens: agentThread?.contextTokens, contextWindow,
         },

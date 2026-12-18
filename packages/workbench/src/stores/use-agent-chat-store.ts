@@ -1,3 +1,4 @@
+import { displayReferences } from "@infinite-canvas/shared/agent-references";
 import type { AgentMessagePhase, AgentSessionBinding, CodexBinding } from "@infinite-canvas/shared/agent-runtime";
 import { bindingFor } from "./use-agent-engine";
 import { agentRun, canvasRuns, chatKey } from "./use-agent-runs";
@@ -65,7 +66,7 @@ export async function confirmChatSubmission(submission: ChatSubmission, signal: 
             const thread: AgentThread = {
                 ...source, id: threadId, projectId, updatedAt: nextRecordUpdatedAt(source?.updatedAt),
                 binding: submission.codexBinding ?? (source?.binding?.engineId === "system" && !source.items.length ? bindingFor({}) : bindingFor(source)),
-                title: source?.messages.length ? source.title : (item.text || item.images![0].name).slice(0, 40),
+                title: source?.messages.length ? source.title : displayReferences(item.text || item.images![0].name).slice(0, 40),
                 items: [...(source?.items ?? []), item], messages: [...(source?.messages ?? []), message],
                 contextMessages: [...(source?.contextMessages ?? source?.messages ?? []), message],
             };

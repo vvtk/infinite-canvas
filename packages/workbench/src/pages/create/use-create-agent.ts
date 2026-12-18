@@ -1,3 +1,4 @@
+import { toast } from "sonner";
 import { prepareReferences, referenceScope } from "@workbench/services/agent/references";
 import { artifactTools, deliveryInstruction } from "@workbench/services/agent/artifacts";
 import { bindingFor, sessionModel } from "@workbench/stores/use-agent-engine";
@@ -325,6 +326,40 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
         return send(sessionId, note, { ...options, visible: false, notice: "已确认生成，继续执行后续步骤。" });
     }, [send]);
 
+    const compact = async (thread: CreateAgentThread) => {
+        if (agentRun(createKey(thread.id))) return;
+        const run = startAgentRun({ threadId: thread.id }, thread.title);
+        const { signal } = run.controller;
+        let latest = thread;
+        let completed = false;
+        try {
+            await Promise.all([callScriptsReady, channelWrites.flush()]);
+            const binding = bindingFor(thread);
+            const model = sessionModel(binding, config.textModel);
+            const request = binding.engineId === "system" ? resolveModelRequestConfig(generationDefaults(config, model, "text"), model) : undefined;
+            const finish = (text: string, messages = latest.messages, usage?: AgentTokenUsage) => {
+                signal.throwIfAborted();
+                const notice: CreateAgentItem = { id: nanoid(), role: "notice", text, usage, createdAt: Date.now() };
+                latest = { ...latest, messages, contextTokens: undefined, updatedAt: Date.now(), items: [...latest.items, notice] };
+                completed = true;
+            };
+            await runAgent({ binding, id: thread.id, member: `session:${thread.id}`, approvalId: run.key,
+                save: async next => { latest = { ...latest, binding: next }; await commit(latest, true); },
+            }, {
+                capability: "text", signal, config: request, tools: {}, compactContext: true,
+                messages: [{ role: "system", content: createAgentSystemPrompt }, ...thread.messages],
+                onAgentCompacting: compacting => run.update({ compacting }),
+                onAgentContextCompacted: (messages, usage) => finish("已压缩较早的对话，保留最近两轮原文。", persistentMessages(messages.slice(1)), usageOf(usage)),
+                onNativeCompacted: () => finish("Codex 已压缩上下文。完整聊天记录仍可查看。"),
+            });
+            if (!completed) throw Error("CHAT_COMPACTION_FAILED");
+            await commit(latest, true);
+        } catch (error) {
+            completed = false;
+            if (!signal.aborted) toast.error(error instanceof Error && error.message === "CHAT_CONTEXT_TOO_RECENT" ? "最近两轮需要保留，目前没有更早的内容。" : "压缩上下文未完成，请稍后重试。");
+        } finally { run.finish(completed ? "已完成" : "失败"); }
+    };
+
     const stop = useCallback(() => running?.controller.abort(), [running]);
 
     const setModel = useCallback(async (sessionId: string, model: string) => {
@@ -348,5 +383,5 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
         try { await deleteAgentThread(sessionId); archiveAgent(sessionId, removed?.binding); } catch (error) { console.error("[create-agent] delete thread", error); }
     }, []);
 
-    return { threads, ready, running, compacting, send, continueGeneration, stop, remove, patchItem, setModel, setEffort };
+    return { threads, ready, running, compacting, compact, send, continueGeneration, stop, remove, patchItem, setModel, setEffort };
 }

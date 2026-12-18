@@ -11,6 +11,9 @@ import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { PromptMasonry } from "@workbench/components/prompts/prompt-masonry";
 import { usePromptList } from "@workbench/components/prompts/use-prompt-list";
 import { PromptDetailDialog } from "@workbench/components/prompts/prompt-detail-dialog";
+import { GenerationWorkspaceSheet } from "@workbench/components/generation-history";
+import { CreateHistory } from "@workbench/pages/create/components/create-history";
+import { useCreateSessionStore } from "@workbench/stores/use-create-session-store";
 import { CreateComposer } from "@workbench/pages/create/components/create-composer";
 import { CanvasProjectCard } from "@workbench/components/canvas/canvas-project-card";
 import { CanvasDeleteProjectsDialog } from "@workbench/components/canvas/canvas-delete-projects-dialog";
@@ -56,6 +59,9 @@ export default function HomePage() {
     const [creativeProjectId, setCreativeProjectId] = useState("");
     const [type, setType] = useState<CreateMode>("agent");
     const [prompt, setPrompt] = useState("");
+    const editedPrompt = useRef("");
+    const [historyOpen, setHistoryOpen] = useState(false);
+    const sessions = useCreateSessionStore(state => state.sessions);
     const [preparing, setPreparing] = useState(false);
     const [promptDialogOpen, setPromptDialogOpen] = useState(false);
     const [assetPickerOpen, setAssetPickerOpen] = useState(false);
@@ -136,7 +142,14 @@ export default function HomePage() {
             <motion.section key={mode} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2, ease: HOME_SECTION_EASE }} className="mt-8" aria-label={mode === "create" ? "开始创作" : "最近画布"}>
                 {mode === "create" ? <CreateComposer
                     inline
-                    commands={{ groupId: engineBinding.engineId === "codex" ? engineBinding.groupId : undefined, history: () => navigate("/create/history") }}
+                    commands={{
+                        groupId: engineBinding.engineId === "codex" ? engineBinding.groupId : undefined,
+                        history: () => { void useCreateSessionStore.getState().load(); setHistoryOpen(true); },
+                        create: () => {
+                            stageCreateDraft({ type: "agent", prompt: editedPrompt.current, references, creativeProjectId, nativeModel });
+                            navigate(creativeProjectId ? `/create?project=${encodeURIComponent(creativeProjectId)}` : "/create");
+                        },
+                    }}
                     engineLabel={nativeModelLabel(engineBinding)}
                     nativeModels={nativeModels}
                     nativeModel={nativeModel}
@@ -148,7 +161,7 @@ export default function HomePage() {
                     type={type}
                     onTypeChange={setType}
                     prompt={prompt}
-                    onPromptChange={setPrompt}
+                    onPromptChange={text => { editedPrompt.current = text; setPrompt(text); }}
                     references={references}
                     running={preparing}
                     config={config}
@@ -208,6 +221,11 @@ export default function HomePage() {
             </section>
         </div>
         <PromptDetailDialog prompt={selectedPrompt} onClose={() => setSelectedPrompt(null)} onCopy={(text) => void copyText(text, "提示词已复制")} onSaveAsset={(item) => void savePromptAsset(item)} />
+        <GenerationWorkspaceSheet title="创作记录" open={historyOpen} onOpenChange={setHistoryOpen} height="min(736px, 100dvh)">
+            <CreateHistory sessions={sessions} activeId="" onSelect={id => navigate(`/create?session=${encodeURIComponent(id)}`)}
+                onCreate={() => setHistoryOpen(false)} className="border-r-0 p-0"
+                onDelete={id => void useCreateSessionStore.getState().removeSession(id).catch(() => toast.error("对话未能删除，请稍后重试。"))} />
+        </GenerationWorkspaceSheet>
         <PromptSelectDialog open={promptDialogOpen} onOpenChange={setPromptDialogOpen} onSelect={setPrompt} />
         <AssetPickerModal creativeProjectId={creativeProjectId} open={assetPickerOpen} parentSignal={pageSignal.current.signal} onInsert={insertPickedAsset} onClose={() => setAssetPickerOpen(false)} />
         {preview ? <ImagePreviewGroup items={preview.items} current={preview.index} open onChange={preview.select} onOpenChange={(open) => { if (!open) preview.close(); }} /> : null}
