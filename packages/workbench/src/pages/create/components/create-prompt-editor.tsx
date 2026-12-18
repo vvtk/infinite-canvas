@@ -12,6 +12,38 @@ import type { ReferenceImage } from "@workbench/types/image";
 
 type MentionState = { range: Range; query: string };
 
+function imageMention(item: ReferenceImage, label: string) {
+    const token = document.createElement("span");
+    token.contentEditable = "false";
+    token.dataset.referenceId = item.id;
+    token.dataset.mention = `@${label}`;
+    token.className = "mx-1 inline-flex size-5 items-center overflow-hidden rounded-sm border bg-muted align-[-0.2em] text-[10px]";
+    token.title = `@${label} · ${item.name}`;
+    const source = item.dataUrl || previewUrlFor(item.storageKey);
+    if (source) {
+        const image = document.createElement("img");
+        image.src = source;
+        image.alt = label;
+        image.className = "size-full object-cover";
+        token.appendChild(image);
+    } else token.textContent = label;
+    return token;
+}
+
+function agentDraftNodes(value: string, images: ReferenceImage[]) {
+    const nodes = referenceNodes(value);
+    if (!images.length || nodes.length === 1) return nodes;
+    // Rehydrate mixed drafts without searching inside tool or skill labels.
+    const mentions = new Map(images.map((item, index) => [`@${imageReferenceLabel(index)}`, item]));
+    return nodes.flatMap((node): Node[] => {
+        if (!(node instanceof Text)) return [node];
+        return node.data.split(/(@图片\d+)/).map(text => {
+            const item = mentions.get(text);
+            return item ? imageMention(item, text.slice(1)) : document.createTextNode(text);
+        });
+    });
+}
+
 export function CreationPromptEditor({ value, references, placeholder, onChange, onSubmit, slash, dialog = false }: {
     value: string;
     references: ReferenceImage[];
@@ -47,7 +79,7 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
         if (document.activeElement === editor || readPrompt(editor) === value) return;
         // 弹层打开时由弹层内的编辑器负责显示，避免覆盖其中的 @ 引用节点。
         if (expanded && !dialog) return;
-        if (slash) editor.replaceChildren(...referenceNodes(value));
+        if (slash) editor.replaceChildren(...agentDraftNodes(value, images));
         else editor.textContent = value;
         const range = document.createRange();
         range.selectNodeContents(editor);
@@ -96,20 +128,7 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
 
     const selectMention = (item: ReferenceImage, label: string) => {
         if (!mention || !editorRef.current) return;
-        const token = document.createElement("span");
-        token.contentEditable = "false";
-        token.dataset.referenceId = item.id;
-        token.dataset.mention = `@${label}`;
-        token.className = "mx-1 inline-flex size-5 items-center overflow-hidden rounded-sm border bg-muted align-[-0.2em] text-[10px]";
-        token.title = `@${label} · ${item.name}`;
-        const source = item.dataUrl || previewUrlFor(item.storageKey);
-        if (source) {
-            const image = document.createElement("img");
-            image.src = source;
-            image.alt = label;
-            image.className = "size-full object-cover";
-            token.appendChild(image);
-        } else token.textContent = label;
+        const token = imageMention(item, label);
         const trailingSpace = document.createTextNode(" ");
         mention.range.deleteContents();
         mention.range.insertNode(trailingSpace);
