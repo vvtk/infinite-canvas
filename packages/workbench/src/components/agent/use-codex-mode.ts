@@ -12,7 +12,7 @@ export function useCodexMode(key: string, control: AgentCommandControls["codexMo
             // Wait for the last native binding write; never redirect a running turn to another mode.
             run.update({ nextMode: value });
             useAgentRuns.getState().live[key]?.pendingPlan?.decide({ action: "skip" });
-            void run.done.then(() => control.choose(value));
+            run.applyNextMode = () => control.choose(value);
         },
     };
 }

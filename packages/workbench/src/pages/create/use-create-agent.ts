@@ -1,4 +1,4 @@
-import type { CodexSessionMode } from "@infinite-canvas/shared/agent-runtime";
+import { proposalMode, type CodexSessionMode } from "@infinite-canvas/shared/agent-runtime";
 import { toast } from "sonner";
 import { prepareReferences, referenceScope } from "@workbench/services/agent/references";
 import { artifactTools, deliveryInstruction } from "@workbench/services/agent/artifacts";
@@ -133,7 +133,8 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
             run.finish("已停止");
             return;
         }
-        options.accepted?.();
+        if (thread.binding?.engineId === "codex" && proposalMode(thread.binding.interaction)) run.acceptDraft = options.accepted;
+        else options.accepted?.();
         const toolItemIds = new Map<string, string>();
         let assistantId = "";
         let cad: Awaited<ReturnType<typeof startCadRound>> | undefined;

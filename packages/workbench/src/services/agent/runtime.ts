@@ -1,10 +1,11 @@
 import { displayReferences } from "@infinite-canvas/shared/agent-references";
 import { preparedReferences } from "./references";
 import { ownerOf } from "@workbench/stores/use-creative-project-store";
-import { agentRun, type AgentRun } from "@workbench/stores/use-agent-runs";
+import { agentRun, useAgentRuns, type AgentRun, type ProposalDecision } from "@workbench/stores/use-agent-runs";
 import { asSchema, type ModelMessage, type ToolSet } from "ai";
 import { create } from "zustand";
 import { toast } from "sonner";
+import { proposalMode, type CodexBinding, type CodexSessionMode } from "@infinite-canvas/shared/agent-runtime";
 import type { AgentApproval, AgentEngineId, AgentEvent, AgentMessagePhase, AgentSessionBinding } from "@infinite-canvas/shared/agent-runtime";
 import type { ModelCall } from "@infinite-canvas/shared/model-execution";
 import { runModelCall, type RunPluginArgs } from "../api/model-plugin";
@@ -109,6 +110,22 @@ async function callTool(event: { name: string; args: { name: string; input: unkn
         return { success: false, contentItems: [text("工具不可用或参数错误，请检查工具列表和参数")] };
     }
 }
+function requestProposal(owner: AgentRun, binding: CodexBinding, mode: "plan" | "goal", text: string, signal: AbortSignal) {
+    return new Promise<ProposalDecision>((resolve, reject) => {
+        signal.throwIfAborted();
+        if (useAgentRuns.getState().live[owner.key]?.nextMode) return resolve({ action: "skip" });
+        const cancel = () => { owner.update({ pendingPlan: undefined }); reject(signal.reason); };
+        signal.addEventListener("abort", cancel, { once: true });
+        owner.update({ pendingPlan: { mode, text, model: binding.model, effort: binding.effort, decide(decision) {
+            signal.removeEventListener("abort", cancel);
+            owner.update({ pendingPlan: undefined });
+            owner.status("运行中");
+            resolve(decision);
+        } } });
+        owner.status("待确认");
+    });
+}
+
 const codex: AgentRuntime = {
     async canResume(binding, sessionId, signal) {
         const response = await localRequest("session", { sessionId, binding }, signal);
@@ -120,90 +137,130 @@ const codex: AgentRuntime = {
     async send(session, scenario) {
         const { binding } = session;
         if (binding.engineId !== "codex" || !binding.groupId || !binding.model) throw new LocalAgentError("请先完成 Codex 配置");
-        const { signal, compactContext, tools = {} } = scenario;
-        let needsStep = false, hasContent = false;
-        let phase: AgentMessagePhase | undefined;
-        let finalText = "";
-        const emit = (event: AgentEvent) => {
-            if (event.type === "tool-call") {
-                needsStep = true;
-                phase = undefined;
-                finalText = "";
+        const owner = session.approvalId ? agentRun(session.approvalId) : undefined;
+        let current = binding;
+        let followUp: { text: string; adoptGoal?: boolean } | undefined;
+        for (;;) {
+            const preview = !scenario.compactContext && proposalMode(current.interaction);
+            if (preview && (!owner || owner.delegated)) throw new LocalAgentError("无法确认当前会话，请重新打开对话。");
+            const result = await codexTurn({ ...session, binding: current, save: async next => {
+                if (next.engineId !== "codex") throw new LocalAgentError("Codex 会话绑定无效");
+                current = next;
+                await session.save(next);
+            } }, scenario, followUp);
+            if (!preview || !owner || result.clarification || !result.finalText.trim()) {
+                scenario.onAgentEvent?.({ type: "completed" });
+                return result;
             }
-            scenario.onAgentEvent?.(event);
-        };
-        const startContent = () => {
-            if (needsStep) emit({ type: "start-step" });
-            needsStep = false;
-            hasContent = true;
-        };
-        const started = performance.now();
-        let text = "";
-        const usage: Partial<Record<"inputTokens" | "outputTokens" | "cachedInputTokens" | "reasoningOutputTokens", number>> = {};
-        let total: number | undefined;
-        const controller = new AbortController();
-        const active = AbortSignal.any([signal, controller.signal]);
-        const instructions = scenario.messages.filter(m => m.role === "system").map(m => m.content).join("\n");
-        const input = compactContext ? [] : await inputs(scenario);
-        const skillIds = !compactContext && session.referenceRun ? preparedReferences.get(session.referenceRun)?.skillIds : undefined;
-        const run = { binding, skillIds, sessionId: session.id, member: session.member, mode: compactContext ? "compact" : "run", instructions, input, effort: binding.effort };
-        scenario.onAgentStepStart?.();
-        if (compactContext) scenario.onAgentCompacting?.(true);
-        try {
-            await streamAgent("run", run, async event => {
-                if (event.type === "binding") {
-                    if (event.changed) toast.info("工作目录已更改，原目录中的文件已保留");
-                    await session.save(event.binding);
-                    active.throwIfAborted();
-                    if (!compactContext) emit?.({ type: "start-step" });
-                } else if (event.type === "message-start") {
-                    if (hasContent) needsStep = true;
-                    phase = event.phase === "commentary" || event.phase === "final_answer" ? event.phase : undefined;
-                    finalText = "";
-                } else if (event.type === "text-delta") {
-                    startContent();
-                    text += event.text;
-                    if (phase !== "commentary") finalText += event.text;
-                    scenario.onDelta?.(text);
-                    emit({ type: "text-delta", text: event.text, phase });
-                } else if (event.type === "reasoning-delta") {
-                    startContent();
-                    scenario.onReasoningDelta?.(event.text);
-                }
-                else if (event.type === "usage" && event.total !== total) {
-                    total = event.total;
-                    for (const key of ["inputTokens", "outputTokens", "cachedInputTokens", "reasoningOutputTokens"] as const) {
-                        if (typeof event.usage[key] === "number") usage[key] = (usage[key] ?? 0) + event.usage[key];
-                    }
-                } else if (event.type === "tool-call" || event.type === "tool-result") emit?.(event);
-                else if (event.type === "tool" || event.type === "approval") {
-                    // 保持读取连接，账号撤销或进程退出时立即取消待审批和运行中的工具。
-                    const approval = { toolName: "codex_approval", toolCallId: `approval:${event.id}` };
-                    if (event.type === "approval") emit({ type: "tool-call", ...approval, input: {} });
-                    const response = event.type === "approval" ? requestApproval(session, event, active)
-                        : callTool(event, { ...scenario, signal: active, onAgentEvent: emit }, tools);
-                    void response.then(result => {
-                        active.throwIfAborted();
-                        if (event.type === "approval") emit({ type: "tool-result", ...approval, output: { ok: result === true } });
-                        return localRequest("reply", { id: event.id, result }, active);
-                    }).catch(error => controller.abort(error));
-                }
-            }, active);
-            active.throwIfAborted();
-            const tokens = { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, inputTokenDetails: { cacheReadTokens: usage.cachedInputTokens }, outputTokenDetails: { reasoningTokens: usage.reasoningOutputTokens } };
-            if (compactContext) scenario.onNativeCompacted?.();
-            else emit?.({ type: "finish-step", usage: tokens, performance: { responseTimeMs: performance.now() - started } });
-            emit?.({ type: "completed" });
-            return { text, finalText, messages: [] };
-        } catch (error) {
-            if (controller.signal.aborted) throw controller.signal.reason;
-            throw error;
-        } finally {
-            controller.abort();
-            if (compactContext && !signal.aborted) scenario.onAgentCompacting?.(false);
+            const text = result.finalText.trim();
+            const decision = await requestProposal(owner, current, preview, text, scenario.signal);
+            scenario.signal.throwIfAborted();
+            if (decision.action === "revise") {
+                followUp = { text: `请根据以下意见重新整理${preview === "plan" ? "计划" : "目标"}，不要执行：\n${decision.text}` };
+                continue;
+            }
+            const accepted = decision.action === "accept";
+            const previous = current.interaction;
+            const goal = accepted ? text : previous?.mode === "goal" ? previous.goal : undefined;
+            const interaction: CodexSessionMode = preview === "goal" && goal ? { mode: "goal", goal } : { mode: "none" };
+            current = { ...current, interaction };
+            await session.save(current);
+            if (!accepted) {
+                scenario.onAgentEvent?.({ type: "completed" });
+                return result;
+            }
+            owner.acceptDraft?.();
+            followUp = preview === "plan" ? { text: "是，实施刚才确认的计划。" } : { text: "是，采用刚才确认的目标并开始执行。", adoptGoal: true };
         }
     },
 };
+
+async function codexTurn(session: Session & { binding: CodexBinding }, scenario: AgentScenario, followUp?: { text: string; adoptGoal?: boolean }) {
+    const { binding } = session;
+    const { signal, compactContext, tools = {} } = scenario;
+    let needsStep = false, hasContent = false, clarification = false;
+    let phase: AgentMessagePhase | undefined;
+    let finalText = "";
+    const emit = (event: AgentEvent) => {
+        if (event.type === "tool-call") {
+            needsStep = true;
+            phase = undefined;
+            finalText = "";
+        }
+        scenario.onAgentEvent?.(event);
+    };
+    const startContent = () => {
+        if (needsStep) emit({ type: "start-step" });
+        needsStep = false;
+        hasContent = true;
+    };
+    const started = performance.now();
+    let text = "";
+    const usage: Partial<Record<"inputTokens" | "outputTokens" | "cachedInputTokens" | "reasoningOutputTokens", number>> = {};
+    let total: number | undefined;
+    const controller = new AbortController();
+    const active = AbortSignal.any([signal, controller.signal]);
+    const instructions = scenario.messages.filter(m => m.role === "system").map(m => m.content).join("\n");
+    const input = compactContext ? [] : followUp ? [{ type: "text", text: followUp.text }] : await inputs(scenario);
+    const skillIds = !compactContext && !followUp && session.referenceRun ? preparedReferences.get(session.referenceRun)?.skillIds : undefined;
+    const run = { binding, skillIds, adoptGoal: followUp?.adoptGoal, sessionId: session.id, member: session.member, mode: compactContext ? "compact" : "run", instructions, input, effort: binding.effort };
+    scenario.onAgentStepStart?.();
+    if (compactContext) scenario.onAgentCompacting?.(true);
+    try {
+        await streamAgent("run", run, async event => {
+            if (event.type === "binding") {
+                if (event.changed) toast.info("工作目录已更改，原目录中的文件已保留");
+                await session.save(event.binding);
+                active.throwIfAborted();
+                if (!compactContext) emit?.({ type: "start-step" });
+            } else if (event.type === "clarification") {
+                clarification = true;
+            } else if (event.type === "message-start") {
+                if (hasContent) needsStep = true;
+                phase = event.phase === "commentary" || event.phase === "final_answer" ? event.phase : undefined;
+                finalText = "";
+            } else if (event.type === "text-delta") {
+                startContent();
+                text += event.text;
+                if (phase !== "commentary") finalText += event.text;
+                scenario.onDelta?.(text);
+                emit({ type: "text-delta", text: event.text, phase });
+            } else if (event.type === "reasoning-delta") {
+                startContent();
+                scenario.onReasoningDelta?.(event.text);
+            }
+            else if (event.type === "usage" && event.total !== total) {
+                total = event.total;
+                for (const key of ["inputTokens", "outputTokens", "cachedInputTokens", "reasoningOutputTokens"] as const) {
+                    if (typeof event.usage[key] === "number") usage[key] = (usage[key] ?? 0) + event.usage[key];
+                }
+            } else if (event.type === "tool-call" || event.type === "tool-result") emit?.(event);
+            else if (event.type === "tool" || event.type === "approval") {
+                // 保持读取连接，账号撤销或进程退出时立即取消待审批和运行中的工具。
+                const approval = { toolName: "codex_approval", toolCallId: `approval:${event.id}` };
+                if (event.type === "approval") emit({ type: "tool-call", ...approval, input: {} });
+                const response = event.type === "approval" ? requestApproval(session, event, active)
+                    : callTool(event, { ...scenario, signal: active, onAgentEvent: emit }, tools);
+                void response.then(result => {
+                    active.throwIfAborted();
+                    if (event.type === "approval") emit({ type: "tool-result", ...approval, output: { ok: result === true } });
+                    return localRequest("reply", { id: event.id, result }, active);
+                }).catch(error => controller.abort(error));
+            }
+        }, active);
+        active.throwIfAborted();
+        const tokens = { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, inputTokenDetails: { cacheReadTokens: usage.cachedInputTokens }, outputTokenDetails: { reasoningTokens: usage.reasoningOutputTokens } };
+        if (compactContext) scenario.onNativeCompacted?.();
+        else emit?.({ type: "finish-step", usage: tokens, performance: { responseTimeMs: performance.now() - started } });
+        return { text, finalText, messages: [], clarification };
+    } catch (error) {
+        if (controller.signal.aborted) throw controller.signal.reason;
+        throw error;
+    } finally {
+        controller.abort();
+        if (compactContext && !signal.aborted) scenario.onAgentCompacting?.(false);
+    }
+}
 type AgentEngineDefinition = {
     name: string;
     description: string;

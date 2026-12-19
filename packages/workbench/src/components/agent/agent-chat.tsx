@@ -6,7 +6,7 @@ import { agentCommands, modelControls } from "./slash-commands";
 import { ArtifactContext, ArtifactList } from "@workbench/components/agent/agent-files";
 import { AgentMarkdown } from "@workbench/components/agent/agent-markdown";
 import type { ReasoningEffort } from "@infinite-canvas/shared/model-execution";
-import type { CodexBinding } from "@infinite-canvas/shared/agent-runtime";
+import { proposalMode, type CodexBinding } from "@infinite-canvas/shared/agent-runtime";
 import { useMissingSession, transcript } from "@workbench/components/agent/use-native-session";
 import { AgentApprovals } from "@workbench/components/agent/agent-approvals";
 import { bindingFor, nativeModelsFor, sessionModel, useAgentEngine } from "@workbench/stores/use-agent-engine";
@@ -122,8 +122,14 @@ export function AgentChat() {
                 setNotice({ threadId: draftThread, text: "上次消息已在原对话中保存，当前草稿仍在。请核对后再发送。" });
                 return;
             }
-            batch.received();
-            setPrompt((value) => value === prompt ? "" : value);
+            const clear = () => {
+                if (batch.signal.aborted) return;
+                batch.received();
+                setPrompt(value => value === prompt ? "" : value);
+            };
+            const run = agentRun(key);
+            if (state === "current" && run && proposalMode(codex?.interaction)) run.acceptDraft = clear;
+            else clear();
             if (state === "advanced") setNotice({ threadId: submission.threadId, text: "消息已保存，对话已有后续内容，本次未再请求回复。" });
         }, onSaveError(error) {
             if (batch.signal.aborted || pending.current !== submission) return;

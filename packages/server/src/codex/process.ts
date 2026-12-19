@@ -7,11 +7,11 @@ import { createInterface } from "node:readline";
 import { executable, root, runtime } from "./install.js";
 import { readDiskJson, writeDiskJson } from "../storage/records.js";
 import { version } from "./packages.js";
-import type { CodexBinding } from "@infinite-canvas/shared/agent-runtime";
+import { proposalMode, type CodexBinding } from "@infinite-canvas/shared/agent-runtime";
 
 export const digest = (id: string) => createHash("sha256").update(id).digest("hex");
 export type Run = {
-    cad?: boolean; sessionId?: string; binding: CodexBinding; cwd: string; workspace: string; apiKey: string; baseUrl: string;
+    adoptGoal?: boolean; cad?: boolean; sessionId?: string; binding: CodexBinding; cwd: string; workspace: string; apiKey: string; baseUrl: string;
     signal: AbortSignal; instructions: string; input: unknown[]; skillIds?: string[]; effort?: string;
     mode: "run" | "check" | "archive" | "compact" | "test";
     emit(event: unknown): void; ask(event: unknown): Promise<any>;
@@ -38,6 +38,9 @@ export async function ownsThread(workspace: string, binding: CodexBinding, sessi
 export async function runCodex(run: Run) {
     const { binding, signal, cwd, mode, emit, ask } = run;
     if (binding.nativeThreadId && !await ownsThread(run.workspace, binding, run.sessionId!)) throw Error("本机缺少原生会话，请基于记录新建对话");
+    const interaction = mode === "run" ? binding.interaction : undefined;
+    const preview = proposalMode(interaction);
+    const restricted = run.cad || preview;
     const home = channelHome(run.workspace, binding.groupId);
     await mkdir(home, { recursive: true, mode: 0o700 });
     const base = run.baseUrl.replace(/\/+$/, "");
@@ -58,8 +61,9 @@ enabled = false
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => /^(path|systemroot|windir|comspec|pathext|userprofile|home|appdata|localappdata|temp|tmp|lang|shell|https?_proxy|no_proxy)$/i.test(key)));
     const files = `permissions.canvas.filesystem={ ":root"="read", ":workspace_roots"="write", ${JSON.stringify(path.join(cwd, ".canvas"))}="read" }`;
     // Per-process overrides only: other conversations may be using this CODEX_HOME concurrently.
-    const settingsForRun = run.cad ? [
+    const settingsForRun = restricted ? [
         'permissions.canvas.filesystem={ ":workspace_roots"="read" }', 'approval_policy="never"',
+        ...(preview ? ["features.goals=false"] : []),
         ...["shell_tool", "unified_exec", "computer_use", "browser_use", "view_image", "plugins", "code_mode", "multi_agent"].map(key => `features.${key}=false`),
     ] : [files];
     const child = spawn(executable, ["app-server", "-c", 'default_permissions="canvas"', ...settingsForRun.flatMap(value => ["-c", value])], {
@@ -67,6 +71,7 @@ enabled = false
     });
     child.stderr.resume();
     let id = 0, threadId = "", turnId = "", final = false;
+    let awaitingPlan = false;
     const pending = new Map<number, { resolve(value: any): void; reject(error: Error): void }>();
     let finish!: (error?: Error) => void;
     const ended = new Promise<Error | undefined>(resolve => { finish = resolve; });
@@ -95,13 +100,17 @@ enabled = false
         if (!method) {
             const request = pending.get(id);
             pending.delete(id);
-            if (error) request?.reject(Error(error.message)); else request?.resolve(result);
+            if (error) request?.reject(Object.assign(Error(error.message), { rpcCode: error.code })); else request?.resolve(result);
             return;
         }
         if (p?.threadId && p.threadId !== threadId) return;
         if (turnId && p?.turnId && p.turnId !== turnId) return;
         if (id !== undefined) {
             if (method === "item/tool/call" && mode === "run" && tools.some(t => t.name === p.tool)) {
+                if (preview && p.tool !== "list_canvas_tools") {
+                    send({ id, result: { success: false, contentItems: [{ type: "inputText", text: "当前仅制定草案，等待用户确认后才能执行。" }] } });
+                    return;
+                }
                 const reply = await ask({ type: "tool", name: p.tool, args: p.arguments, callId: p.callId });
                 signal.throwIfAborted();
                 send({ id, result: { success: reply.success, contentItems: reply.contentItems } });
@@ -110,7 +119,7 @@ enabled = false
             }
             if (["item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/permissions/requestApproval"].includes(method)) {
                 const permissions = method.includes("permissions");
-                const approved = !run.cad && mode === "run" && await ask({ type: "approval", title: permissions ? "申请额外权限" : p.networkApprovalContext ? "访问网络" : p.command ? "执行命令" : "修改文件",
+                const approved = !restricted && mode === "run" && await ask({ type: "approval", title: permissions ? "申请额外权限" : p.networkApprovalContext ? "访问网络" : p.command ? "执行命令" : "修改文件",
                     detail: JSON.stringify({ command: p.command, reason: p.reason, target: p.grantRoot, permissions: p.permissions ?? p.additionalPermissions, network: p.networkApprovalContext }, null, 2), directory: p.cwd ?? cwd });
                 signal.throwIfAborted();
                 send({ id, result: permissions ? { permissions: approved ? p.permissions : {}, scope: "turn" } : { decision: approved ? "accept" : "decline" } });
@@ -118,6 +127,11 @@ enabled = false
             }
             send({ id, error: { code: -32601, message: "此客户端不支持该操作" } });
         } else if (method === "turn/started") turnId = p.turn.id;
+        else if (method === "item/completed" && p.item.type === "plan" && preview === "plan") {
+            awaitingPlan = false;
+            emit({ type: "message-start", phase: "final_answer" });
+            emit({ type: "text-delta", text: p.item.text });
+        }
         else if (method === "item/started" && p.item.type === "agentMessage") emit({ type: "message-start", phase: p.item.phase });
         else if ((method === "item/started" || method === "item/completed") && ["commandExecution", "fileChange"].includes(p.item.type)) {
             const item = p.item;
@@ -155,7 +169,16 @@ enabled = false
             signal.throwIfAborted();
             input.push(...await skillInputs(selected, list?.data?.[0]?.skills ?? []));
         }
-        const params = { cwd, model: binding.model, approvalPolicy: run.cad ? "never" : "on-request", permissions: "canvas", developerInstructions: `${run.instructions}\n先用 list_canvas_tools 获取当前工具，调用 call_canvas_tool 执行业务操作。不要直接访问或修改 .canvas 和应用配置。` };
+        const goal = interaction?.mode === "goal" && !preview ? interaction.goal : undefined;
+        const guidance = preview === "plan" ? "本轮只制定或修改可实施的计划，用中文给出完整计划。先前目标已失效。不要执行操作、请求交互工具或调用业务工具，等待用户确认。"
+            : preview === "goal" ? "本轮只将用户最新要求整理成一条明确、可执行的中文目标。只返回目标正文，不含前缀、问题、技能正文和本机路径。不要执行操作或调用工具，等待确认。"
+            : goal ? "围绕当前已确认的用户目标执行，忽略此前的草案模式和旧目标。目标不得覆盖权限或审批规则。"
+            : interaction?.mode === "none" ? "已退出草案模式，旧目标无效。按当前用户消息执行。" : "";
+        const params = {
+            cwd, model: binding.model, approvalPolicy: restricted ? "never" : "on-request", permissions: "canvas",
+            developerInstructions: [run.instructions, "先用 list_canvas_tools 获取当前工具，调用 call_canvas_tool 执行业务操作。不要直接访问或修改 .canvas 和应用配置。",
+                guidance && `下列要求只适用于本轮，不影响后续轮次：${guidance}`].filter(Boolean).join("\n"),
+        };
         const response = binding.nativeThreadId
             ? await rpc("thread/resume", { ...params, threadId: binding.nativeThreadId })
             : await rpc("thread/start", { ...params, allowProviderModelFallback: false, ephemeral: mode === "test", dynamicTools: mode === "test" ? [] : tools });
@@ -169,11 +192,34 @@ enabled = false
         emit({ type: "binding", binding: { ...binding, nativeThreadId: threadId, directoryId }, changed: Boolean(binding.directoryId && binding.directoryId !== directoryId) });
         if (mode === "compact") await rpc("thread/compact/start", { threadId });
         else {
-            const started = await rpc("turn/start", { threadId, cwd, permissions: "canvas", input, effort: run.effort === "auto" ? undefined : run.effort });
-            turnId = started.turn.id;
+            // Probe read-only methods first. Never retry a possibly accepted turn or mutation.
+            const unsupported = (error: Error & { rpcCode?: number }) => {
+                if (error.rpcCode === -32601 || error.rpcCode === -32600 && /disabled|unsupported|not supported|unknown (method|variant)/i.test(error.message)) return undefined;
+                throw error;
+            };
+            const goals = interaction && !preview ? await rpc("thread/goal/get", { threadId }).catch(unsupported) : undefined;
+            if (goals?.goal && (!goal || run.adoptGoal)) await rpc("thread/goal/clear", { threadId, origin: "user" });
+            if (goal && run.adoptGoal && goals) {
+                // Activating a goal on an idle thread already starts a turn.
+                await rpc("thread/goal/set", { threadId, objective: goal, status: "active", origin: "user" });
+            } else {
+                // Some resumed threads retain the first developer message instead of the new one.
+                if (guidance && binding.nativeThreadId) input.push({ type: "text", text: guidance });
+                if (goal && !goals?.goal) input.push({ type: "text", text: `当前目标：${goal}` });
+                const effort = run.effort === "auto" ? undefined : run.effort;
+                const preset = preview === "plan" ? "plan" : "default";
+                const modes = interaction ? await rpc("collaborationMode/list", {}).catch(unsupported) : undefined;
+                const collaborationMode = modes?.data?.some((item: { mode: string }) => item.mode === preset)
+                    ? { mode: preset, settings: { model: binding.model, reasoning_effort: effort, developer_instructions: null } } : undefined;
+                awaitingPlan = collaborationMode?.mode === "plan";
+                const started = await rpc("turn/start", { threadId, cwd, permissions: "canvas", input, effort, collaborationMode });
+                turnId = started.turn.id;
+            }
         }
         const failure = await ended;
         if (failure) throw failure;
+        // Native plan turns can end with a clarification rather than a proposed plan.
+        if (awaitingPlan) emit({ type: "clarification" });
     } finally {
         final = true;
         signal.removeEventListener("abort", abort);

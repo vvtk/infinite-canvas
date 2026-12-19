@@ -143,12 +143,12 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             if (!delegated && run.prepare && !await run.prepare(text, draft.selectedModel, session?.codex?.groupId, toolDescriptions)) throw new Error("本轮引用未确认");
             if (!await record(entry, "submit", undefined, delegated)) throw new Error("CAD 消息尚未保存");
             accepted = true;
-            if (!delegated && !currentTask?.state.pendingSave && !currentTask?.state.finalized) setPrompt("");
-            if (!delegated) {
+            if (!delegated) run.consumeDraft(selection?.interaction, () => {
+                if (!currentTask?.state.pendingSave && !currentTask?.state.finalized) setPrompt(value => value === prompt ? "" : value);
                 const sentIds = new Set(draft.attachments.map(item => item.id));
                 setUploads(list => list.filter(item => !sentIds.has(item.id)));
                 setReferenceError("");
-            }
+            });
             await run.wait();
             currentTask ??= { state: { completed: 0 }, session: options.openSession(), text, textReferences: draft.textReferences, supplements: [] };
             task.current = currentTask;

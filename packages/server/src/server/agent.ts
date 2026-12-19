@@ -17,7 +17,7 @@ import { channelHome, clearAuth, ownsThread, runCodex } from "../codex/process.j
 
 const skillIds = z.array(z.string().regex(/^[a-f0-9]{64}$/));
 const body = z.object({
-    skillIds: skillIds.optional(),
+    skillIds: skillIds.optional(), adoptGoal: z.boolean().optional(),
     sessionId: z.string().min(1).optional(), binding: agentBindingSchema, member: z.string().regex(/^(canvas|session):.+/).optional(),
     mode: z.enum(["run", "archive", "check", "test", "compact"]),
     input: z.array(z.union([z.object({type:z.literal("text"),text:z.string()}),z.object({type:z.literal("image"),url:z.string().startsWith("data:image/")})])).default([]),

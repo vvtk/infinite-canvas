@@ -28,6 +28,8 @@ export function useVisibleAgent(key?: string) {
     }, [key]);
 }
 export type AgentRun = Target & {
+    acceptDraft?(): void;
+    applyNextMode?(): void;
     key: string; controller: AbortController; done: Promise<void>;
     update(patch: LiveState): void;
     status(status: Status): void;
@@ -35,7 +37,7 @@ export type AgentRun = Target & {
 };
 export type ProposalDecision = { action: "accept" | "skip" | "close" } | { action: "revise"; text: string };
 export type PlanApprovalState = {
-    mode: "plan" | "goal"; model: string; effort?: string;
+    mode: "plan" | "goal"; text: string; model: string; effort?: string;
     decide(decision: ProposalDecision): void;
 };
 type LiveState = { pendingPlan?: PlanApprovalState; liveItems?: AgentChatItem[]; compacting?: boolean; nextMode?: CodexSessionMode };
@@ -88,6 +90,7 @@ export function startAgentRun(target: Target, title: string, controller = new Ab
                 return { runs, live };
             });
             end(); release?.(); resolve();
+            if (!account.aborted && getSession() === owner) run.applyNextMode?.();
         },
     };
     useAgentRuns.setState(s => ({ runs: { ...s.runs, [key]: run }, statuses: { ...s.statuses, [key]: "运行中" } }));

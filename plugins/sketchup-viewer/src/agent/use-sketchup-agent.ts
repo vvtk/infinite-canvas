@@ -303,13 +303,13 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
             if (!delegated && run.prepare && !await run.prepare(text, runModel, session?.codex?.groupId, toolDescriptions)) throw new Error("本轮引用未确认");
             if (!await record(entry, "submit", undefined, delegated)) throw new Error("SketchUp Agent 消息尚未保存");
             accepted = true;
-            if (!retry && !delegated) {
-                setPrompt("");
+            if (!retry && !delegated) run.consumeDraft(selection?.interaction, () => {
+                setPrompt(value => value === prompt ? "" : value);
                 const sentUploads = new Set(draftReferences.filter(item => item.source === "upload").map(item => item.id));
                 setUploads(list => list.filter(item => !sentUploads.has(item.id)));
                 setHiddenDefaults(current => markAgentAttachments(current, draftReferences.filter(item => item.source === "current"), "sent"));
                 setReferenceError("");
-            }
+            });
             await run.wait();
             task = tasks.current.get(threadId);
             if (!task) {

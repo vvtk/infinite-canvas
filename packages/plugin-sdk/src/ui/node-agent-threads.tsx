@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { CanvasInlinePanel, CanvasNodeContext } from "../types";
+import { proposalMode, type CodexSessionMode } from "@infinite-canvas/shared/agent-runtime";
 import { createNodeAgentQueue } from "../node-agent";
 
 type WriteMode = "submit" | "finish";
@@ -107,6 +108,12 @@ export function useNodeAgentThreads<Turn extends { id: string; parts?: unknown[]
                 if (ticket?.queued) run?.status("排队中");
                 return {
                     prepare: run?.prepare,
+                    consumeDraft(interaction: CodexSessionMode | undefined, consume: () => void) {
+                        if (!proposalMode(interaction) || !run?.onProposalAccepted) return consume();
+                        run.onProposalAccepted(() => {
+                            if ((current.current?.activeId ?? draft.current) === id && !active.aborted) consume();
+                        });
+                    },
                     async wait() {
                         if (ticket?.queued) slot.setStatus("排队中");
                         await ticket?.wait();

@@ -9,6 +9,10 @@ export const codexInteractionSchema = z.discriminatedUnion("mode", [
 ]);
 export type CodexSessionMode = z.infer<typeof codexInteractionSchema>;
 export type CodexInteractionMode = CodexSessionMode["mode"];
+export function proposalMode(interaction?: CodexSessionMode) {
+    if (interaction?.mode === "plan") return "plan";
+    if (interaction?.mode === "goal" && (interaction.editingGoal || !interaction.goal)) return "goal";
+}
 export const agentBindingSchema = z.discriminatedUnion("engineId", [
     z.object({ engineId: z.literal("system"), textModel: z.string().optional() }),
     z.object({ engineId: z.literal("codex"), interaction: codexInteractionSchema.optional(), effort: z.string().optional(), groupId: z.string(), model: z.string(), nativeThreadId: z.string().optional(), directoryId: z.string().optional() }),

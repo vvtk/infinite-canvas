@@ -1,11 +1,13 @@
 import { ArrowRight, Mic, Pencil, Square, X } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { CanvasTheme } from "@infinite-canvas/plugin-sdk";
+import { MessageResponse } from "@workbench/components/ai-elements/message";
 import { generationLevelLabels } from "@workbench/constant/labels";
 import { isImeComposing, isPlainEnterKey } from "@workbench/lib/keyboard-event";
 import type { PlanApprovalState, ProposalDecision } from "@workbench/stores/use-agent-runs";
 
-export function positionComposerPopup(box: HTMLElement, anchor: HTMLElement, minHeight = 3 * 36 + 12) {
+export function positionComposerPopup(box: HTMLElement, anchor: HTMLElement, confirmation = false) {
+    const minHeight = confirmation ? 400 : 3 * 36 + 12;
     const r = anchor.getBoundingClientRect();
     const viewport = window.visualViewport;
     const top = viewport?.offsetTop ?? 0;
@@ -16,9 +18,12 @@ export function positionComposerPopup(box: HTMLElement, anchor: HTMLElement, min
     const style = box.style;
     style.width = `${width}px`;
     style.left = `${Math.max(8, Math.min(r.left, document.documentElement.clientWidth - width - 8))}px`;
-    style.maxHeight = `${Math.max(0, Math.min(400, up ? above : below))}px`;
-    style.top = up ? "auto" : `${r.bottom + 10}px`;
-    style.bottom = up ? `${window.innerHeight - r.top + 10}px` : "auto";
+    const space = up ? above : below;
+    style.maxHeight = `${Math.max(0, Math.min(400, confirmation ? bottom - top - 16 : space))}px`;
+    // An expanded editor may leave less room than the confirmation controls need.
+    const overlap = confirmation && space < minHeight ? Math.max(0, box.offsetHeight - space) : 0;
+    style.top = up ? "auto" : `${r.bottom + 10 - overlap}px`;
+    style.bottom = up ? `${window.innerHeight - r.top + 10 - overlap}px` : "auto";
 }
 
 export function CodexConfirmation({ pending, theme }: { pending: PlanApprovalState; theme?: CanvasTheme }) {
@@ -45,7 +50,7 @@ export function CodexConfirmation({ pending, theme }: { pending: PlanApprovalSta
                 if (box.matches(":popover-open")) box.hidePopover();
             } else {
                 if (!box.matches(":popover-open")) box.showPopover();
-                positionComposerPopup(box, anchor, 210);
+                positionComposerPopup(box, anchor, true);
             }
             frame = requestAnimationFrame(position);
         };
@@ -66,6 +71,11 @@ export function CodexConfirmation({ pending, theme }: { pending: PlanApprovalSta
         className="pointer-events-auto fixed inset-auto z-[1499] m-0 overflow-y-auto overscroll-contain border-0 bg-transparent p-0 text-[15px] font-normal leading-5 text-popover-foreground"
         style={{ color: theme?.node.text }} onKeyDown={e => e.stopPropagation()} onPointerDown={e => e.stopPropagation()}
         onWheel={e => e.stopPropagation()} onClick={e => e.stopPropagation()} onPaste={e => e.stopPropagation()}>
+        <div tabIndex={0} aria-label={plan ? "计划草案" : "目标草案"}
+            className="thin-scrollbar mb-3 max-h-40 overflow-y-auto overscroll-contain rounded-xl border bg-popover px-5 py-3 leading-6 whitespace-pre-wrap wrap-anywhere"
+            style={{ borderColor, background: theme?.node.panel }}>
+            <MessageResponse className="agent-streamdown whitespace-normal" skipHtml controls={false} disallowedElements={["img", "a"]} unwrapDisallowed>{pending.text}</MessageResponse>
+        </div>
         <div className="rounded-[24px] border bg-popover p-2.5" style={{ borderColor, background: theme?.node.panel }}>
             <div className="mb-4 flex items-center justify-between pl-2.5 pt-2 text-[17px] font-medium">
                 {title}
