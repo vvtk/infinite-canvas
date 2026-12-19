@@ -34,8 +34,8 @@ export async function runtime(confirm: () => Promise<boolean>, signal: AbortSign
     if (await Promise.all([marker, python, join(source, "server.py")].map(file => access(file))).then(() => true, () => false)) return launch;
     if (!await confirm()) throw new CadError("已取消安装 AutoCAD 连接组件");
     await mkdir(cwd, { recursive: true, mode: 0o700 });
-    const env = { ...process.env, UV_PYTHON_INSTALL_DIR: join(cwd, "python"), UV_CACHE_DIR: join(cwd, "cache") };
-    for (const key of Object.keys(env)) if (/^(UV_|PIP_|PYTHON)/i.test(key) && !["UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR"].includes(key)) delete env[key as keyof typeof env];
+    const env: NodeJS.ProcessEnv = { ...process.env, UV_PYTHON_INSTALL_DIR: join(cwd, "python"), UV_CACHE_DIR: join(cwd, "cache") };
+    for (const key of Object.keys(env)) if (/^(UV_|PIP_|PYTHON)/i.test(key) && !["UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR"].includes(key)) delete env[key];
     const options = { signal, cwd, env, windowsHide: true };
     async function extract(url: string, name: string, digest: string) {
         const res = await fetch(url, { signal });
@@ -52,7 +52,7 @@ export async function runtime(confirm: () => Promise<boolean>, signal: AbortSign
         const uv = join(cwd, windows ? "uv.exe" : `uv-${archive.replace(".tar.gz", "")}/uv`);
         const execute = (...args: string[]) => run(uv, ["--no-config", "--quiet", ...args], options);
         await execute("python", "install", "3.12.13", "--no-bin");
-        await execute("venv", "--managed-python", "--python", "3.12.13", "env");
+        await execute("venv", "--clear", "--managed-python", "--python", "3.12.13", "env");
         await execute("pip", "sync", "--python", python, "--require-hashes", "--only-binary", ":all:", requirements);
         await run(python, [...launch.args, "--check"], options);
         await writeFile(marker, version);

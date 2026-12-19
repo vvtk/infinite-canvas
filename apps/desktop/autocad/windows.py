@@ -67,7 +67,7 @@ def open_doc(target, data):
         elif not cad.open_drawing(str(source)):
             raise RuntimeError('busy')
     doc = app.ActiveDocument
-    if doc.Name != cad.document.Name or doc.ReadOnly:
+    if doc._oleobj_ != cad.document._oleobj_ or doc.ReadOnly or (not data.get('blank') and not same(doc, source)):
         raise RuntimeError('switched')
     if data.get('blank') or data.get('dxf'):
         pending = (target, doc)

@@ -33,7 +33,7 @@ export function mountDesktopCloud(app: Express, storage: FsStorage) {
     });
     app.use(async (req, res, next) => {
         const path = req.path;
-        if (path.startsWith("/api/agent/") && (!secret || req.get("x-canvas-desktop") !== secret)) return void res.sendStatus(403);
+        if (/^\/api\/agent\//i.test(path) && (!secret || req.get("x-canvas-desktop") !== secret)) return void res.sendStatus(403);
         if (path.startsWith("/api/models/") || path === "/api/channels/models") {
             const groups = [req.body?.groupId, req.body?.call?.groupId, req.body?.request?.call?.groupId];
             if (groups.some(id => typeof id === "string" && id.startsWith(accountChannelPrefix)) && (!secret || req.get("x-canvas-desktop") !== secret)) return void res.sendStatus(403);

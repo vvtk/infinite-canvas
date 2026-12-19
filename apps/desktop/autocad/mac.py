@@ -16,7 +16,9 @@ full_name = '(strcat (getvar "DWGPREFIX") (getvar "DWGNAME"))'
 
 def osa(*lines):
     try:
-        return mac._osa(*lines)
+        # Never retry a timed-out keystroke: the first event may already be queued.
+        args = ['/usr/bin/osascript', *[arg for line in lines for arg in ('-e', line)]]
+        return subprocess.run(args, check=True, capture_output=True, text=True).stdout.strip()
     except subprocess.CalledProcessError as exc:
         if any(n in str(exc.stderr) for n in ['-1743', '-25211', '1002', '1001']):
             raise RuntimeError('permission')
@@ -128,7 +130,9 @@ def open_doc(target, data):
     if data.get('blank'):
         before = documents()
         activate()
-        process_query('keystroke "n" using command down')
+        osa('tell application "System Events"',
+            f'if (bundle identifier of first process whose frontmost is true) is not "{mac.BUNDLE}" then error "focus"',
+            'keystroke "n" using command down', 'end tell')
         while documents() == before:
             if blocked():
                 raise RuntimeError('busy')
