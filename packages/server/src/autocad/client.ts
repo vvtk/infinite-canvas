@@ -22,7 +22,13 @@ export class CadClient {
         signal.throwIfAborted();
         const client = this.client = new Client({ name: "infinite-canvas-autocad", version: "1" });
         client.onclose = () => { if (client === this.client) this.client = undefined; };
-        const transport = new StdioClientTransport({ ...options, stderr: "ignore" });
+        // MCP 默认环境不含公共数据目录，COM 冷启动的 AutoCAD 许可代理会找不到本机服务地址。
+        const env: Record<string, string> = {};
+        if (process.platform === "win32") {
+            if (process.env.ProgramData) env.ProgramData = process.env.ProgramData;
+            if (process.env.ALLUSERSPROFILE) env.ALLUSERSPROFILE = process.env.ALLUSERSPROFILE;
+        }
+        const transport = new StdioClientTransport({ ...options, env, stderr: "ignore" });
         try {
             await client.connect(transport, { signal, timeout: deadlines.launch });
         } catch {
