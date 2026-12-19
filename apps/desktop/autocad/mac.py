@@ -1,0 +1,257 @@
+"""macOS adapter for medjbilou/autocad-mac-mcp. Never approve AutoCAD dialogs on the user's behalf."""
+import plistlib
+import re
+import subprocess
+import time
+import unicodedata
+import uuid
+from pathlib import Path
+
+import server as mac
+
+quote = mac._lsp_str
+pending = None
+full_name = '(strcat (getvar "DWGPREFIX") (getvar "DWGNAME"))'
+
+
+def osa(*lines):
+    try:
+        return mac._osa(*lines)
+    except subprocess.CalledProcessError as exc:
+        if any(n in str(exc.stderr) for n in ['-1743', '-25211', '1002', '1001']):
+            raise RuntimeError('permission')
+        raise RuntimeError('busy')
+
+
+def process_query(command):
+    return osa('tell application "System Events"',
+               f'tell first process whose bundle identifier is "{mac.BUNDLE}"',
+               command, 'end tell', 'end tell')
+
+
+def documents():
+    # Do not depend on the English Window menu or a specific release's title separator.
+    return process_query('get name of every window')
+
+
+def blocked():
+    return process_query('return (exists sheet 1 of window 1) or (exists (first window whose subrole is "AXDialog"))') == 'true'
+
+
+def activate():
+    osa(f'tell application id "{mac.BUNDLE}" to activate')
+    while mac._frontmost() != mac.BUNDLE:
+        time.sleep(0.2)
+    if blocked():
+        raise RuntimeError('busy')
+
+
+def send_keys(text):
+    activate()
+    # Never send Escape, click dialogs, or type if focus has moved elsewhere.
+    osa('tell application "System Events"',
+        f'if (bundle identifier of first process whose frontmost is true) is not "{mac.BUNDLE}" then error "focus"',
+        f'keystroke {quote(text)}', 'key code 36', 'end tell')
+
+
+def launch():
+    candidates = []
+    running = subprocess.check_output(['ps', '-axo', 'command='], text=True)
+    for root in (Path('/Applications'), Path('/Applications/Autodesk'), Path.home() / 'Applications'):
+        for app in [*root.glob('AutoCAD*.app'), *root.glob('AutoCAD*/*.app')]:
+            info = app / 'Contents/Info.plist'
+            if not info.is_file():
+                continue
+            bundle = plistlib.loads(info.read_bytes()).get('CFBundleIdentifier', '')
+            if re.fullmatch(r'com\.autodesk\.AutoCAD[0-9.]*', bundle, re.I):
+                candidates.append((str(app) + '/Contents/MacOS/' in running, app.name, bundle))
+    if not candidates:
+        raise RuntimeError('missing')
+    live, _, mac.BUNDLE = max(candidates)
+    if not live:
+        subprocess.run(['open', '-b', mac.BUNDLE], check=True)
+    while osa('tell application "System Events" to return exists (first process whose bundle identifier is "' + mac.BUNDLE + '")') != 'true':
+        time.sleep(0.2)
+    if osa('tell application "System Events" to return UI elements enabled') != 'true':
+        raise RuntimeError('permission')
+    activate()
+    mac._running = lambda: mac._frontmost() == mac.BUNDLE
+    mac._open_docs = documents
+    mac._send_keys = send_keys
+
+
+def lisp(code, timeout=60):
+    activate()
+    # Separate request files prevent an old, timed-out LISP call acknowledging a later command.
+    folder = Path.cwd() / 'scripts'
+    folder.mkdir(mode=0o700, exist_ok=True)
+    key = uuid.uuid4().hex
+    mac.LSP, mac.OUT, mac.DONE = [folder / (key + ext) for ext in ['.lsp', '.out', '.done']]
+    try:
+        result = mac.run_lisp(code, timeout)
+        if result.startswith('ERROR:'):
+            raise RuntimeError('operation')
+        if result == '"IC_WRONG_DOCUMENT"':
+            raise RuntimeError('switched')
+        return result
+    except TimeoutError:
+        raise RuntimeError('busy')
+    finally:
+        for file in (mac.LSP, mac.OUT, mac.DONE):
+            file.unlink(missing_ok=True)
+
+
+def identity(path):
+    return unicodedata.normalize('NFC', str(path))
+
+
+def active():
+    return lisp(full_name).strip('"')
+
+
+def checked(target, code, timeout=60):
+    current = active()
+    if identity(current) != identity(target):
+        raise RuntimeError('switched')
+    # Test the path inside the same expression as the edit, including after waiting for focus.
+    result = lisp(f'(if (and (= {full_name} {quote(current)}) (= 1 (getvar "WRITESTAT"))) (progn {code}\n) "IC_WRONG_DOCUMENT")', timeout)
+    if identity(active()) != identity(target):
+        raise RuntimeError('switched')
+    return result
+
+
+def open_doc(target, data):
+    global pending
+    if data.get('previous') and identity(active()) != identity(data['previous']):
+        raise RuntimeError('switched')
+    source = Path(data.get('dxf') or target)
+    if data.get('blank'):
+        before = documents()
+        activate()
+        process_query('keystroke "n" using command down')
+        while documents() == before:
+            if blocked():
+                raise RuntimeError('busy')
+            time.sleep(0.2)
+        if lisp('(getvar "DWGTITLED")') != '0':
+            raise RuntimeError('switched')
+    else:
+        subprocess.run(['open', '-b', mac.BUNDLE, str(source)], check=True)
+        while identity(source.stem) not in identity(documents()):
+            if blocked():
+                raise RuntimeError('busy')
+            time.sleep(0.2)
+    current = active()
+    if not data.get('blank') and identity(current) != identity(source):
+        raise RuntimeError('switched')
+    pending = (target, current) if data.get('blank') or data.get('dxf') else None
+    refs = lisp('''(setq ic-b (tblnext "BLOCK" T) ic-missing nil)
+      (while ic-b (if (and (/= 0 (logand 4 (cdr (assoc 70 ic-b)))) (= 0 (logand 32 (cdr (assoc 70 ic-b))))) (setq ic-missing T))
+        (setq ic-b (tblnext "BLOCK"))) ic-missing''')
+    return '检测到未解析的外部参照，请在 AutoCAD 中检查引用路径。' if refs == 'T' else ''
+
+
+def pt(p):
+    return f'(list {p[0]} {p[1]} 0.0)'
+
+
+def props(spec):
+    forms = []
+    for key, group in [('layer', 8), ('color', 62)]:
+        if key in spec:
+            value = quote(spec[key]) if key == 'layer' else spec[key]
+            forms.append(f'''(setq ic-d (entget ic-e) ic-old (assoc {group} ic-d) ic-new (cons {group} {value}))
+            (if (not (entmod (if ic-old (subst ic-new ic-old ic-d) (append ic-d (list ic-new))))) (exit))''')
+    return ' '.join(forms)
+
+
+def draw(item):
+    kind = item['kind']
+    if kind == 'dimension':
+        points = ' '.join('"_non" ' + pt(item[k]) for k in ('start', 'end', 'position'))
+        code = f'(command-s "_.DIMALIGNED" {points})'
+    else:
+        entity = dict(item, type=kind)
+        if kind == 'rectangle':
+            (x, y), (u, v) = item['start'], item['end']
+            entity.update(type='polyline', closed=True, points=[[x, y], [u, y], [u, v], [x, v]])
+        elif kind == 'line':
+            entity['points'] = [item['start'], item['end']]
+        elif kind in ('circle', 'text'):
+            entity['points'] = [item.get('position') or item['center']]
+        code = mac._draw_lisp([entity])
+    return f'(setq ic-last (entlast)) {code} (setq ic-e (entlast)) (if (eq ic-e ic-last) (exit)) {props(item)} (setq ic-created (cons (cdr (assoc 5 (entget ic-e))) ic-created))'
+
+
+def edit(spec):
+    kind = spec['kind']
+    handles = ' '.join(map(quote, spec['handles']))
+    if kind == 'delete':
+        action = '(if (not (entdel ic-e)) (exit))'
+    elif kind in ('move', 'copy'):
+        action = f'(command-s "_.{kind}" ic-e "" "_non" (list 0 0 0) "_non" {pt(spec["offset"])})'
+    elif kind in ('rotate', 'scale'):
+        action = f'(command-s "_.{kind}" ic-e "" "_non" {pt(spec["center"])} {spec.get("degrees", spec.get("factor"))})'
+    else:
+        action = props(spec)
+    return f'''(foreach ic-h (list {handles}) (setq ic-e (handent ic-h))
+    (if (not (and ic-e (entget ic-e) (= "Model" (cdr (assoc 410 (entget ic-e)))))) (exit)) {action}) "OK"'''
+
+
+def inspect(data):
+    if data['kind'] == 'drawing':
+        return '''(mapcar '(lambda (k) (cons k (getvar k))) '("DWGNAME" "INSUNITS" "CLAYER" "EXTMIN" "EXTMAX" "DBMOD"))'''
+    if data['kind'] == 'layers':
+        return '''(setq ic-l (tblnext "LAYER" T) ic-layers nil)
+        (while ic-l (setq ic-layers (cons (list (assoc 2 ic-l) (assoc 62 ic-l)) ic-layers) ic-l (tblnext "LAYER"))) ic-layers'''
+    handles = ' '.join(map(quote, data.get('handles', [])))
+    layer = f'(= (cdr (assoc 8 ic-d)) {quote(data["layer"])})' if data.get('layer') else 'T'
+    return f'''(setq ic-ss (ssget "_X" '((410 . "Model"))) ic-i 0 ic-rows nil ic-hs (list {handles}))
+    (if ic-ss (repeat (sslength ic-ss) (setq ic-d (entget (ssname ic-ss ic-i)) ic-i (1+ ic-i))
+    (if (and {layer} (or (null ic-hs) (member (cdr (assoc 5 ic-d)) ic-hs)))
+    (setq ic-rows (cons (vl-remove-if-not '(lambda (g) (member (car g) '(0 1 2 5 8 10 11 13 14 40 42 50 62))) ic-d) ic-rows))))) ic-rows'''
+
+
+def execute(op, target, data):
+    global pending
+    if op == 'launch':
+        return launch()
+    if op == 'open':
+        return open_doc(target, data)
+    if op == 'convert':
+        if not pending or target != pending[0] or target.exists():
+            raise RuntimeError('switched')
+        current = pending[1]
+        pending = None
+        lisp(f'(if (= {full_name} {quote(current)}) (command-s "_.SAVEAS" "" {quote(str(target))}) "IC_WRONG_DOCUMENT")', 300)
+        if identity(active()) != identity(target):
+            raise RuntimeError('save')
+        return
+    if op == 'save':
+        if checked(target, '(command-s "_.QSAVE") (getvar "DBMOD")', 300) != '0':
+            raise RuntimeError('save')
+        return
+    if op == 'inspect':
+        code = inspect(data)
+    elif op == 'draw':
+        code = '(setq ic-created nil) ' + ' '.join(map(draw, data['entities'])) + ' (reverse ic-created)'
+    elif op == 'edit':
+        code = edit(data)
+    elif op == 'layer':
+        name = quote(data['name'])
+        code = f'(if (not (tblsearch "LAYER" {name})) (entmake (list (cons 0 "LAYER") (cons 100 "AcDbSymbolTableRecord") (cons 100 "AcDbLayerTableRecord") (cons 2 {name}) (cons 70 0) (cons 62 7))))'
+        code += f' (setq ic-e (tblobjname "LAYER" {name}) ic-d (entget ic-e) ic-c (assoc 62 ic-d))'
+        sign = ('1' if data['visible'] else '-1') if 'visible' in data else '(if (minusp (cdr ic-c)) -1 1)'
+        code += f' (if (not (entmod (subst (cons 62 (* {sign} {data.get("color", "(abs (cdr ic-c))")})) ic-c ic-d))) (exit)) "OK"'
+    elif op == 'zoom':
+        window = data.get('window')
+        args = f'"_W" "_non" {pt(window[0])} "_non" {pt(window[1])}' if window else '"_E"'
+        code = f'(command-s "_.ZOOM" {args}) "OK"'
+    elif op == 'native':
+        code = data['code']
+        if data['kind'] == 'command':
+            args = ' '.join(map(quote, code.split('\n')))
+            code = f'(command-s {args}) "命令已结束，请核实图纸变化"'
+    else:
+        raise RuntimeError('operation')
+    return checked(target, code)
