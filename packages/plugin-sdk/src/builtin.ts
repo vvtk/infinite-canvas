@@ -1,3 +1,5 @@
+import type { CadState } from "@infinite-canvas/shared/autocad";
+import type { CapabilityCallContext } from "./runtime/contracts";
 import { agentArtifactSchema } from "@infinite-canvas/shared/agent-artifact";
 import { fileAssetData } from "@infinite-canvas/shared/sync-records";
 import { z } from "zod";
@@ -126,6 +128,20 @@ export const canvasViewportSchema = z.object({ x: z.number().finite(), y: z.numb
 /** 文档由事务边界校验，此处只检查会话快照外形并保留缓存身份。 */
 export const canvasSnapshotSchema = z.custom<CanvasSnapshot>((value) => Boolean(value && typeof value.projectId === "string" && typeof value.revision === "number" && Array.isArray(value.nodes) && Array.isArray(value.connections) && Array.isArray(value.selection?.nodeIds) && (value.selection.connectionId === null || typeof value.selection.connectionId === "string") && typeof value.viewport?.x === "number" && typeof value.viewport.y === "number" && typeof value.viewport.k === "number" && typeof value.canUndo === "boolean" && typeof value.canRedo === "boolean"));
 const canvasTransactionSchema = z.object({ ops: z.array(canvasDocumentOpSchema), selection: canvasSelectionSchema.optional(), viewport: canvasViewportSchema.optional() }).strict();
+
+export type { CadState };
+export type AutoCadCapability = {
+    watch(input: { nodeId: string; update(state: CadState): void }, context: CapabilityCallContext): () => void;
+    open(input: { nodeId: string; blank?: boolean }, context: CapabilityCallContext): Promise<void>;
+};
+/** 工作区仅探测是否支持。调用需绑定真实画布，插件不传入会话标识、路径或命令。 */
+export const autoCadDrawing = defineCapability<AutoCadCapability>({
+    id: "builtin:autocad-drawing", scope: "workspace",
+    methods: {
+        watch: { input: z.object({ nodeId: id, update: callback }).strict(), output: callback },
+        open: { input: z.object({ nodeId: id, blank: z.boolean().optional() }).strict(), output: z.void() },
+    },
+});
 
 export const canvasSession = defineCapability<CanvasSessionCapability>({
     id: "builtin:canvas-session", scope: "project",

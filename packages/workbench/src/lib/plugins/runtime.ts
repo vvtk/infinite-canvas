@@ -1,3 +1,4 @@
+import { autoCadMethods } from "./autocad";
 import { liveCanvas } from "@workbench/lib/canvas/live-sessions";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import React from "react";
@@ -11,7 +12,7 @@ import { PluginScope } from "@infinite-canvas/plugin-sdk/scope";
 import { readonlySnapshot } from "@infinite-canvas/plugin-sdk/readonly-snapshot";
 import type { NodeAgentRun, CanvasChangeSource, CanvasNodeDefinition, CanvasPlugin, CanvasSession, CanvasSessionCapability, ModelsCapability, NetworkCapability, PluginAppearance, PluginCanvas, PluginCanvasEvents, PluginCommand, PluginContext, PluginEvents } from "@infinite-canvas/plugin-sdk";
 import { assertBinding, type CapabilityCallContext, type ExtensionPoint, type RegistryInstance, type RegisteredContribution, type ScopeBinding } from "@infinite-canvas/plugin-sdk/runtime";
-import { layouts, themes, nodes, commands, models, projectData, canvasSession, canvasApply, canvasUndo, canvasRedo, canvasSelect, canvasViewport, resources, tasks, network as networkCapability } from "@infinite-canvas/plugin-sdk/builtin";
+import { layouts, themes, nodes, commands, models, projectData, canvasSession, autoCadDrawing, canvasApply, canvasUndo, canvasRedo, canvasSelect, canvasViewport, resources, tasks, network as networkCapability } from "@infinite-canvas/plugin-sdk/builtin";
 import { PluginError, type InstalledPlugin, type PluginErrorCode, type PluginPackage, type PluginRuntimeStatus } from "@infinite-canvas/shared/plugins";
 import { builtinPlugin, pluginRegistry, workspaceBinding } from "./registry";
 import { workspaceModelMethods, workspaceTaskMethods } from "./models";
@@ -582,6 +583,9 @@ builtinPlugin.capabilities.provide(tasks, workspaceTaskMethods);
 builtinPlugin.capabilities.provide(resources, resourceMethods);
 builtinPlugin.capabilities.provide(networkCapability, networkMethods);
 builtinPlugin.capabilities.provide(canvasSession, canvasMethods);
+if (typeof window !== "undefined" && window.canvasDesktop?.autocad) {
+    builtinPlugin.capabilities.provide(autoCadDrawing, autoCadMethods(capabilityCanvas));
+}
 const canvasCommands: PluginCommand<any, any>[] = [
     { command: canvasApply, title: "修改画布", run: ({ ops, ...options }, { canvas }) => canvas!.transact(ops, options) },
     { command: canvasUndo, title: "撤销", enabled: (_, { canvas }) => canvas!.getSnapshot().canUndo, run: (_, { canvas }) => canvas!.undo() },

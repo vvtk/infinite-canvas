@@ -13,6 +13,7 @@
 @source "../";
 @source "../../../plugin-sdk/src/ui";
 @source "../../../../plugins/cadcraft/src";
+@source "../../../../plugins/autocad/src";
 
 @custom-variant dark (&:is(.dark *));
 

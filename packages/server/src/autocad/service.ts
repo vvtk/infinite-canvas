@@ -101,6 +101,8 @@ export function mountAutoCad(app: Express, storage: FsStorage) {
                 const row = await storage.read<{ cad?: CadDrawing }>("agentRecords", session);
                 const location = await folders.workingDirectory(`session:${session}`);
                 if (creating ? !!row : row?.value.cad?.id !== drawing || location.project !== binding?.project) throw unavailable();
+                const origin = row?.value.cad?.origin;
+                if (!creating && (origin?.canvasId !== node?.canvasId || origin?.nodeId !== node?.nodeId)) throw unavailable();
                 if (node) {
                     const board = await storage.read<{ nodes: { id: string; type: string }[] }>("projects", node.canvasId);
                     if (!board?.value.nodes.some(n => n.id === node.nodeId && n.type === "autocad:drawing") ||

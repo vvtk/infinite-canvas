@@ -63,7 +63,10 @@ export function saveAgentThread(thread: CreateAgentThread) {
 
 export function deleteAgentThread(id: string) {
     sessionSummaries.delete(id);
-    return storage.agentRecords.removeItem(id).then(() => { notifyCreateSessionsChanged(); });
+    return storage.agentRecords.removeItem(id).then(() => {
+        useThreads.setState(s => ({ threads: s.threads.filter(t => t.id !== id) }));
+        notifyCreateSessionsChanged();
+    });
 }
 
 export function agentSession(thread: CreateAgentThread): CreateSession {

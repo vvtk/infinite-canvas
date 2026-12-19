@@ -14,6 +14,7 @@ export const chatKey = (projectId: string, threadId: string) => runKey({ project
 const visible = new Set<string>();
 let openThread: (url: string) => void;
 export function bindAgentNavigation(navigate: (url: string) => void) { openThread = navigate; }
+export function openCreationThread(id: string) { openThread(`/create?session=${encodeURIComponent(id)}`); }
 export function isAgentVisible(key: string) { return visible.has(key) && !document.hidden; }
 export function showAgent(key: string) {
     visible.add(key);
