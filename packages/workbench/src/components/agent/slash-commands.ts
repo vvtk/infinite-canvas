@@ -1,4 +1,4 @@
-import { Brain, CircleGauge, Cpu, Folder, History, Minimize2, Plug, Plus, Settings2 } from "lucide-react";
+import { Brain, CircleGauge, Cpu, Folder, History, Minimize2, ListChecks, Target, Plug, Plus, Settings2 } from "lucide-react";
 import { toast } from "sonner";
 import type { AgentCommandControls } from "@infinite-canvas/plugin-sdk";
 import type { ReasoningEffort } from "@infinite-canvas/shared/model-execution";
@@ -48,6 +48,16 @@ export function agentCommands(c: AgentCommandControls & { recent?: RecentConvers
             }));
         }
         items.push(history);
+    }
+    const control = c.codexMode;
+    if (control) {
+        const current = control.interaction;
+        items.push(
+            { id: "plan", label: "计划", detail: "让 Codex 先制定执行计划", icon: ListChecks, checked: current?.mode === "plan", forward: true,
+                run: () => control.choose({ mode: "plan" }) },
+            { id: "goal", label: "目标", detail: "设置当前 Codex 目标", icon: Target, checked: current?.mode === "goal", forward: true,
+                run: () => control.choose({ mode: "goal", goal: current?.mode === "goal" ? current.goal : undefined, editingGoal: true }) },
+        );
     }
     items.push({ id: "mcp", label: "MCP", detail: "查看外部 MCP 连接", icon: Plug, children: [
         { id: "connection", label: "外部 MCP 连接", icon: Plug, run: c.mcp ?? (() => settings("mcp")) },

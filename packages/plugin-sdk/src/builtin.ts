@@ -1,3 +1,4 @@
+import { codexInteractionSchema } from "@infinite-canvas/shared/agent-runtime";
 import type { CadState } from "@infinite-canvas/shared/autocad";
 import type { CapabilityCallContext } from "./runtime/contracts";
 import { agentArtifactSchema } from "@infinite-canvas/shared/agent-artifact";
@@ -221,7 +222,7 @@ export const tasks = defineCapability<TasksCapability>({
 });
 
 const reasoningEffort = z.enum(["auto", "low", "medium", "high", "xhigh"]);
-const codexSelection = z.object({ model: z.string().min(1), effort: reasoningEffort }).strict();
+const codexSelection = z.object({ interaction: codexInteractionSchema.optional(), model: z.string().min(1), effort: reasoningEffort }).strict();
 const agentSettings = z.object({ contextWindow: z.number().int().positive().optional(), reasoningEffort: reasoningEffort.optional(), autoCompact: z.boolean().optional(), webSearch: z.boolean().optional() }).strict();
 const textInput = z.object({
     ...generationInput,
@@ -263,7 +264,7 @@ export const models = defineCapability<ModelsCapability>({
             input: z.object({ nodeId: z.string().min(1), threadId: z.string().min(1).optional() }).strict(),
             output: z.object({
                 model: z.string().optional(), nativeLabel: z.string().optional(), missing: z.boolean().optional(),
-                codex: z.object({ groupId: z.string().optional(), models: z.array(z.string()), effort: reasoningEffort }).optional(),
+                codex: z.object({ interaction: codexInteractionSchema.optional(), groupId: z.string().optional(), models: z.array(z.string()), effort: reasoningEffort }).optional(),
             }),
         },
         setCodexSession: {

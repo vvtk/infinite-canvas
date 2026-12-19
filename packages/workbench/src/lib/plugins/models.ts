@@ -107,7 +107,7 @@ function selectCodex(binding: AgentSessionBinding, selection?: CodexSelection) {
     if (binding.engineId !== "codex" || !nativeModelsFor(useAgentEngine.getState(), binding).includes(selection?.model ?? binding.model)) {
         throw new PluginError("PLUGIN_CODEX_MODEL_UNAVAILABLE");
     }
-    return selection ? { ...binding, model: selection.model, effort: selection.effort } : binding;
+    return selection ? { ...binding, ...selection } : binding;
 }
 
 /** 工作区与项目使用同一模型服务，实际请求继续交给当前 ModelAdapter。 */
@@ -186,7 +186,7 @@ export const workspaceModelMethods: ModelsCapability = {
         const saved = session && await session.bindings.getItem<AgentSessionBinding>(session.key);
         const binding = saved ? bindingFor({ binding: agentBindingSchema.parse(saved) }) : bindingFor(threadId ? {} : undefined);
         if (binding.engineId === "system") return { model: saved ? binding.textModel : undefined };
-        const codex = { groupId: binding.groupId, models: nativeModelsFor(useAgentEngine.getState(), binding), effort: (binding.effort ?? "auto") as CodexSelection["effort"] };
+        const codex = { interaction: binding.interaction, groupId: binding.groupId, models: nativeModelsFor(useAgentEngine.getState(), binding), effort: (binding.effort ?? "auto") as CodexSelection["effort"] };
         const result = { model: binding.model, nativeLabel: nativeModelLabel(binding), codex };
         const running = threadId && agentRun(runKey({ projectId: context.scope.projectId, nodeId, threadId }));
         if (!binding.nativeThreadId || !session || running) return result;
@@ -236,7 +236,7 @@ export const workspaceModelMethods: ModelsCapability = {
         const initial = saved ? bindingFor({ binding: agentBindingSchema.parse(saved) }) : input.history?.length || input.context?.summary ? bindingFor({}, selectedModel) : bindingFor(parent, selectedModel);
         // 只有手动发起的首轮可带入草稿；续聊和委派分别使用已保存的绑定和主会话的绑定。
         const draft = !saved && !nodeRun?.delegated && !conversation?.delegated ? conversation?.codexDraft : undefined;
-        let binding = !saved && initial.engineId === "codex" ? { ...initial, nativeThreadId: undefined, directoryId: undefined } : initial;
+        let binding = !saved && initial.engineId === "codex" ? { ...initial, interaction: undefined, nativeThreadId: undefined, directoryId: undefined } : initial;
         if (draft || (session && binding.engineId === "codex")) binding = selectCodex(binding, draft);
         const model = sessionModel(binding, selectedModel);
         const config = generationDefaults(base, model, "text");

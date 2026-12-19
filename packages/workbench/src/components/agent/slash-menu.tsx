@@ -18,6 +18,7 @@ export type SlashItem = {
     group?: "工具" | "Skills";
     source?: string;
     checked?: boolean;
+    forward?: boolean;
     children?: SlashItem[];
     emptyText?: string;
     onOpen?: () => void;
@@ -290,7 +291,10 @@ export function useSlashMenu(options?: SlashOptions) {
             return;
         }
         if (!editor) return;
-        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        const row = rows[active];
+        if (row?.forward && (e.key === "ArrowRight" || e.key === " " && [row.id, row.label].includes(trigger?.query.toLowerCase() ?? ""))) {
+            choose(row);
+        } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
             if (rows.length) setIndex((active + (e.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length);
         } else if (e.key === "Escape") branch ? back() : reset();
         else if (e.key === "ArrowLeft" && branch) back();
@@ -330,7 +334,7 @@ export function useSlashMenu(options?: SlashOptions) {
                 <Icon size={17} className="shrink-0" strokeWidth={1.65} />
                 <span className="min-w-0 shrink-0 truncate" style={{ maxWidth: "calc(100% - 6rem)" }}>{row.label}</span>
                 <span className="min-w-0 flex-1 truncate" style={{ color: muted }}>{row.detail}</span>
-                {row.children ? <ChevronRight className="size-4 shrink-0" style={{ color: muted }} /> : row.checked ? <Check className="size-4 shrink-0" /> : row.source && <span className="shrink-0 text-sm" style={{ color: muted }}>{row.source}</span>}
+                {row.children || row.forward && !row.checked ? <ChevronRight className="size-4 shrink-0" style={{ color: muted }} /> : row.checked ? <Check className="size-4 shrink-0" /> : row.source && <span className="shrink-0 text-sm" style={{ color: muted }}>{row.source}</span>}
             </button>
         </Fragment>)}
         {!rows.length && <div className="px-3 py-2 text-sm" style={{ color: muted }}>{branch?.emptyText ?? "未找到匹配项"}</div>}

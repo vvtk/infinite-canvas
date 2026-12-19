@@ -1,3 +1,4 @@
+import type { CodexSessionMode } from "@infinite-canvas/shared/agent-runtime";
 import { create } from "zustand";
 import { useLayoutEffect } from "react";
 import { toast } from "sonner";
@@ -28,13 +29,14 @@ export function useVisibleAgent(key?: string) {
 }
 export type AgentRun = Target & {
     key: string; controller: AbortController; done: Promise<void>;
-    update(patch: { liveItems?: AgentChatItem[]; compacting?: boolean }): void;
+    update(patch: LiveState): void;
     status(status: Status): void;
     finish(status?: Status): void;
 };
+type LiveState = { liveItems?: AgentChatItem[]; compacting?: boolean; nextMode?: CodexSessionMode };
 type State = {
     runs: Record<string, AgentRun | undefined>;
-    live: Record<string, { liveItems?: AgentChatItem[]; compacting?: boolean } | undefined>;
+    live: Record<string, LiveState | undefined>;
     statuses: Record<string, Status | undefined>;
 };
 export const useAgentRuns = create<State>(() => ({ runs: {}, live: {}, statuses: {} }));

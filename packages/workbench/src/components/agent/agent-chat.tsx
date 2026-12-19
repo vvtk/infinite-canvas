@@ -1,5 +1,6 @@
 import { displayReferences } from "@infinite-canvas/shared/agent-references";
 import { toolLabels } from "@workbench/lib/agent/tool-labels";
+import { useCodexMode } from "./use-codex-mode";
 import { useSlashMenu } from "./slash-menu";
 import { agentCommands, modelControls } from "./slash-commands";
 import { ArtifactContext, ArtifactList } from "@workbench/components/agent/agent-files";
@@ -133,11 +134,20 @@ export function AgentChat() {
         } });
     };
 
+    const codexMode = useCodexMode(key, codex && {
+        interaction: codex.interaction,
+        choose(interaction) {
+            const history = useAgentChatStore.getState();
+            const saved = history.threads.find(t => t.id === draftThread && t.projectId === projectId)?.binding;
+            if (saved?.engineId === "codex") history.updateThread(draftThread, { binding: { ...saved, interaction } });
+            else if (!thread) setDraftBinding({ ...codex, interaction });
+        },
+    });
     const slash = useSlashMenu({ theme, textarea: { value: prompt, change: value => { editedPrompt.current = value; setPrompt(value); } }, scope: { canvasId: projectId, groupId: codex?.groupId, model }, items: () => agentCommands({
         ...modelControls(config, codex?.model ?? model, !!settingsDisabled,
             codex ? model => updateCodex({ model }) : thread?.items.length ? undefined : model => updateConfig("textModel", model),
             codex ? { models: nativeModelsFor(engineState, codex), effort: codex.effort as ReasoningEffort, update: effort => updateCodex({ effort }) } : undefined),
-        usage, contextTokens: thread?.contextTokens, contextWindow,
+        codexMode, usage, contextTokens: thread?.contextTokens, contextWindow,
         history: () => useAgentStore.getState().setAgentState({ activeTab: "history" }),
         mcp: () => useAgentStore.getState().setAgentState({ activeTab: "mcp" }),
         create: ready && !storageError && !adding ? () => {

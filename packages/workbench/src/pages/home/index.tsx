@@ -28,6 +28,7 @@ import { ALL_PROMPTS_OPTION, type Prompt } from "@workbench/services/api/prompts
 import { savePromptAssets } from "@workbench/services/prompt-assets";
 import { nativeModelLabel } from "@workbench/services/agent/runtime";
 import { bindingFor, nativeModelsFor, setEngineOptions, useAgentEngine } from "@workbench/stores/use-agent-engine";
+import type { CodexSessionMode } from "@infinite-canvas/shared/agent-runtime";
 import { stageCreateDraft } from "@workbench/services/create/draft";
 import { greeting } from "@workbench/lib/greeting";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
@@ -45,6 +46,7 @@ export default function HomePage() {
     const config = useEffectiveConfig();
     const engineState = useAgentEngine();
     const engineBinding = bindingFor();
+    const [interaction, setInteraction] = useState<CodexSessionMode>();
     const [draftModel, setDraftModel] = useState<string>();
     const nativeModels = nativeModelsFor(engineState, engineBinding);
     const nativeModel = engineBinding.engineId === "codex"
@@ -99,7 +101,7 @@ export default function HomePage() {
         try {
             for (const item of references) await readReference(item, pageAbort());
             pageAbort().throwIfAborted();
-            stageCreateDraft({ type, prompt: type === "agent" ? text : undefined, references, creativeProjectId, nativeModel: type === "agent" ? nativeModel : undefined });
+            stageCreateDraft({ type, prompt: type === "agent" ? text : undefined, references, creativeProjectId, interaction: type === "agent" && engineBinding.engineId === "codex" ? interaction : undefined, nativeModel: type === "agent" ? nativeModel : undefined });
             navigate(`/create?${type === "agent" ? "" : `prompt=${encodeURIComponent(text)}&`}type=${type}&run=1${creativeProjectId ? `&project=${encodeURIComponent(creativeProjectId)}` : ""}`);
         } catch (error) {
             console.error("[home] prepare create", error);
@@ -145,6 +147,7 @@ export default function HomePage() {
                 {mode === "create" ? <CreateComposer
                     inline
                     commands={{
+                        codexMode: engineBinding.engineId === "codex" ? { interaction, choose: setInteraction } : undefined,
                         groupId: engineBinding.engineId === "codex" ? engineBinding.groupId : undefined,
                         recent: {
                             load: () => void history.refetch(),

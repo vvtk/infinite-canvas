@@ -160,12 +160,12 @@ export type TextAgentTool = {
 
 export type AgentWebSearchEvent = { query: string; status: "running" | "done" | "failed" };
 
-export type CodexSelection = { model: string; effort: ReasoningEffort };
+export type CodexSelection = { interaction?: import("@infinite-canvas/shared/agent-runtime").CodexSessionMode; model: string; effort: ReasoningEffort };
 export type NodeAgentSession = {
     model?: string;
     nativeLabel?: string;
     missing?: boolean;
-    codex?: { groupId?: string; models: string[]; effort: ReasoningEffort };
+    codex?: { interaction?: CodexSelection["interaction"]; groupId?: string; models: string[]; effort: ReasoningEffort };
 };
 
 export type RunTextAgentInput = GenerateTextInput & {
@@ -320,6 +320,10 @@ export type ImageMaskEditParams = {
 
 export type CanvasNodeContentProps = { ctx: CanvasNodeContext };
 export type AgentCommandControls = {
+    codexMode?: {
+        interaction?: CodexSelection["interaction"];
+        choose(value: NonNullable<CodexSelection["interaction"]>): void;
+    };
     groupId?: string;
     node?: { canvasId: string; descriptions: Record<string, string>; labels: Record<string, string> };
     textModel?: string;

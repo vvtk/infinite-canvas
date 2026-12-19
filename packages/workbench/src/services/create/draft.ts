@@ -5,6 +5,7 @@ export type PendingCreateDraft = {
     type: CreateMode;
     creativeProjectId?: string;
     nativeModel?: string;
+    interaction?: import("@infinite-canvas/shared/agent-runtime").CodexSessionMode;
     prompt?: string;
     references: ReferenceImage[];
 };

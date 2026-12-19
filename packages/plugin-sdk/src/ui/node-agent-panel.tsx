@@ -44,7 +44,7 @@ export function useNodeAgentSession(ctx: CanvasNodeContext, history: {
 
     const codex = session?.codex;
     const selection = codex && (choice?.id === selected ? choice.selection
-        : { model: session?.model ?? "", effort: codex.effort });
+        : { model: session?.model ?? "", effort: codex.effort, interaction: codex.interaction });
     const unavailable = !!selection && !codex?.models.includes(selection.model);
     async function updateCodex(patch: Partial<CodexSelection>) {
         if (!selection || saving || history.busy(selected) || session?.missing) return;
@@ -56,7 +56,7 @@ export function useNodeAgentSession(ctx: CanvasNodeContext, history: {
         try {
             await models.setCodexSession({ nodeId, threadId: selected, selection: next });
             setLoaded(previous => previous?.id === selected ? { id: selected, session: {
-                ...session, model: next.model, codex: { ...codex, effort: next.effort },
+                ...session, model: next.model, codex: { ...codex, effort: next.effort, interaction: next.interaction },
             } } : previous);
         } catch {
             setFailed(selected);
@@ -173,6 +173,7 @@ export function nodeAgentCommands(agent: ComposerAgent, history?: () => void): C
     const options = selection ? session?.codex?.models.map(value => ({ value, label: value })) : agent.models.map(option => ({ value: option.value, label: modelOptionDisplay(option).name }));
     return {
         node: { canvasId: agent.artifactScope.canvasId, descriptions: agent.toolDescriptions, labels: agent.toolLabels },
+        codexMode: selection && enabled ? { interaction: selection.interaction, choose: interaction => void updateCodex({ interaction }) } : undefined,
         groupId: session?.codex?.groupId, textModel: agent.selectedModel,
         model: options?.find(m => m.value === agent.selectedModel)?.label ?? agent.selectedModel,
         models: enabled && (selection || !session?.model) ? options?.map(m => ({ ...m, checked: m.value === agent.selectedModel,

@@ -2,9 +2,16 @@ import { z } from "zod";
 
 export const agentSettingsKey = "agent-engine-v2";
 
+export const codexInteractionSchema = z.discriminatedUnion("mode", [
+    z.object({ mode: z.literal("none") }),
+    z.object({ mode: z.literal("plan") }),
+    z.object({ mode: z.literal("goal"), goal: z.string().trim().min(1).optional(), editingGoal: z.literal(true).optional() }),
+]);
+export type CodexSessionMode = z.infer<typeof codexInteractionSchema>;
+export type CodexInteractionMode = CodexSessionMode["mode"];
 export const agentBindingSchema = z.discriminatedUnion("engineId", [
     z.object({ engineId: z.literal("system"), textModel: z.string().optional() }),
-    z.object({ engineId: z.literal("codex"), effort: z.string().optional(), groupId: z.string(), model: z.string(), nativeThreadId: z.string().optional(), directoryId: z.string().optional() }),
+    z.object({ engineId: z.literal("codex"), interaction: codexInteractionSchema.optional(), effort: z.string().optional(), groupId: z.string(), model: z.string(), nativeThreadId: z.string().optional(), directoryId: z.string().optional() }),
 ]);
 export type AgentSessionBinding = z.infer<typeof agentBindingSchema>;
 export type CodexBinding = Extract<AgentSessionBinding, { engineId: "codex" }>;

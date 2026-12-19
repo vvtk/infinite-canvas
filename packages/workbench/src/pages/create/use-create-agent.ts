@@ -1,3 +1,4 @@
+import type { CodexSessionMode } from "@infinite-canvas/shared/agent-runtime";
 import { toast } from "sonner";
 import { prepareReferences, referenceScope } from "@workbench/services/agent/references";
 import { artifactTools, deliveryInstruction } from "@workbench/services/agent/artifacts";
@@ -24,7 +25,7 @@ import { createAgentSystemPrompt, createCreateAgentTools, isGenerationConfirmati
 import { collectCreateAgentImages, referenceSource } from "./create-agent-images";
 
 type SendOptions = { accepted?(): void; references: ReferenceImage[]; logs: CreateLog[]; model?: string };
-type RunOptions = SendOptions & { visible?: boolean; notice?: string };
+type RunOptions = SendOptions & { interaction?: CodexSessionMode; visible?: boolean; notice?: string };
 
 function usageOf(usage: { inputTokens?: number; outputTokens?: number; outputTokenDetails?: { reasoningTokens?: number }; inputTokenDetails?: { cacheReadTokens?: number } }): AgentTokenUsage {
     return {
@@ -109,7 +110,9 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
         const sessionBinding = bindingFor(current);
         const thread: CreateAgentThread = {
             cad: current?.cad, cadSaved: current?.cadSaved,
-            id: sessionId, binding: sessionBinding.engineId === "codex" && options.model ? { ...sessionBinding, model: options.model } : sessionBinding,
+            id: sessionId, binding: sessionBinding.engineId === "codex" ? {
+                ...sessionBinding, model: options.model ?? sessionBinding.model, interaction: current ? sessionBinding.interaction : options.interaction,
+            } : sessionBinding,
             title: current?.title || agentTitle(text),
             createdAt: current?.createdAt ?? now,
             updatedAt: now,
@@ -372,6 +375,11 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
 
     const stop = useCallback(() => running?.controller.abort(), [running]);
 
+    const setInteraction = (sessionId: string, interaction: CodexSessionMode) => {
+        const current = useThreads.getState().threads.find(thread => thread.id === sessionId);
+        if (current?.binding?.engineId === "codex") return commit({ ...current, binding: { ...current.binding, interaction } }, true);
+    };
+
     const setModel = useCallback(async (sessionId: string, model: string) => {
         const current = useThreads.getState().threads.find(thread => thread.id === sessionId);
         if (agentRun(createKey(sessionId)) || !current || current.binding?.engineId !== "codex") return;
@@ -395,6 +403,6 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
 
     return {
         threads, ready: historyState !== "loading", historyError: historyState === "failed",
-        running, compacting, compact, send, continueGeneration, stop, remove, patchItem, setModel, setEffort,
+        running, compacting, compact, send, continueGeneration, stop, remove, patchItem, setModel, setEffort, setInteraction,
     };
 }

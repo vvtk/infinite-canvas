@@ -35,6 +35,8 @@ import { readMediaBlob } from "@workbench/services/file-storage";
 import { saveGeneratedAsset } from "@workbench/stores/use-asset-store";
 import { getTextAgentSettings, useConfigStore, useEffectiveConfig, type AiConfig } from "@workbench/stores/use-config-store";
 import { nanoid } from "nanoid";
+import type { CodexSessionMode } from "@infinite-canvas/shared/agent-runtime";
+import { useCodexMode } from "@workbench/components/agent/use-codex-mode";
 import { takeCreateDraft } from "@workbench/services/create/draft";
 import type { ReferenceImage } from "@workbench/types/image";
 import { greeting } from "@workbench/lib/greeting";
@@ -76,6 +78,7 @@ export default function CreatePage() {
     const projectsReady = useCreativeProjects(s => s.ready);
     const savedProject = useCreativeProjects(s => ownerOf(`session:${activeSessionId}`, s));
     const [binding, setBinding] = useState(false);
+    const [draftModes, setDraftModes] = useState<Record<string, CodexSessionMode>>({});
     const [draftModels, setDraftModels] = useState<Record<string, string>>({});
     const submitting = useRef(false);
     const currentSession = useRef(activeSessionId);
@@ -125,6 +128,13 @@ export default function CreatePage() {
     useVisibleAgent(agentMode ? createKey(activeSessionId) : undefined);
     const engineState = useAgentEngine();
     const engineBinding = bindingFor(agentThread);
+    const codexMode = useCodexMode(createKey(activeSessionId), engineBinding.engineId === "codex" ? {
+        interaction: agentThread ? engineBinding.interaction : draftModes[activeSessionId],
+        choose(interaction) {
+            if (agentThread || agentRunning) void agent.setInteraction(activeSessionId, interaction)?.catch(() => toast.error("模式未保存，请重试。"));
+            else setDraftModes(current => ({ ...current, [activeSessionId]: interaction }));
+        },
+    } : undefined);
     const nativeModels = nativeModelsFor(engineState, engineBinding);
     const nativeModel = engineBinding.engineId === "codex" ? (agentThread ? engineBinding.model : draftModels[activeSessionId] || engineBinding.model) : undefined;
     const missingSession = useMissingSession(activeSessionId, engineBinding, agentRunning);
@@ -162,6 +172,8 @@ export default function CreatePage() {
         if (pending.creativeProjectId && pending.creativeProjectId !== draftProject) return;
         if (pending.type) setType(pending.type);
         if (pending.prompt) setPrompt(pending.prompt);
+        const interaction = pending.interaction;
+        if (interaction) setDraftModes(current => ({ ...current, [activeSessionId]: interaction }));
         const model = pending.nativeModel;
         if (model) setDraftModels(current => ({ ...current, [activeSessionId]: model }));
         setReferences(pending.references);
@@ -375,7 +387,7 @@ export default function CreatePage() {
             touched.current = true;
             const text = prompt;
             const sent = references;
-            void agent.send(activeSessionId, text, { references: sent, logs: entries, model: nativeModel, accepted() {
+            void agent.send(activeSessionId, text, { references: sent, logs: entries, interaction: codexMode?.interaction, model: nativeModel, accepted() {
                 if (currentSession.current !== activeSessionId) return;
                 setPrompt(value => value === text ? "" : value);
                 setReferences(value => value === sent ? [] : value);
@@ -576,6 +588,7 @@ export default function CreatePage() {
     const session = sessions.find((item) => item.id === activeSessionId);
     const composerProps = {
         commands: {
+            codexMode,
             groupId: engineBinding.engineId === "codex" ? engineBinding.groupId : undefined,
             create: blocked ? undefined : () => createSession(true),
             recent: { threads: agent.ready ? agent.threads : undefined, failed: agent.historyError, activeId: activeSessionId, choose: openSession },
