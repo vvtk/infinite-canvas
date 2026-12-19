@@ -171,7 +171,7 @@ export default function HomePage() {
                     type={type}
                     onTypeChange={setType}
                     onCadOpen={id => {
-                        stageCreateDraft({ type: "cad", prompt: editedPrompt.current, references });
+                        stageCreateDraft({ type: "cad", prompt: editedPrompt.current, references, creativeProjectId, nativeModel });
                         navigate(`/create?session=${encodeURIComponent(id)}`);
                     }}
                     prompt={prompt}

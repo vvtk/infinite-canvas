@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from "react";
 import { DraftingCompass, FilePlus2, FolderOpen, MessageSquare } from "lucide-react";
 import type { CanvasNodeContentProps, CanvasNodeContext, CanvasNodeDefinition } from "@infinite-canvas/plugin-sdk";
-import { autoCadDrawing, imageNodeDefaultSize, type CadState } from "@infinite-canvas/plugin-sdk/builtin";
+import { autoCadDrawing, imageNodeDefaultSize, type AutoCadCapability, type CadState } from "@infinite-canvas/plugin-sdk/builtin";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 
 function open(ctx: CanvasNodeContext, blank?: boolean) {
-    const host = ctx.plugin.capabilities.get(autoCadDrawing, ctx.scope);
+    const host = ctx.plugin.capabilities.get<AutoCadCapability>(autoCadDrawing, ctx.scope);
     return host?.open({ nodeId: ctx.node.id, blank }).catch(error => {
         if (!ctx.scope.signal.aborted) console.error("[autocad] 打开会话失败", error);
     });
@@ -15,7 +15,7 @@ function DrawingCard({ ctx }: CanvasNodeContentProps) {
     const { node, theme, scope, plugin } = ctx;
     const [state, setState] = useState<CadState>();
     const [busy, setBusy] = useState(false);
-    useEffect(() => plugin.capabilities.get(autoCadDrawing, scope)?.watch({ nodeId: node.id, update: setState }), [plugin, scope, node.id]);
+    useEffect(() => plugin.capabilities.get<AutoCadCapability>(autoCadDrawing, scope)?.watch({ nodeId: node.id, update: setState }), [plugin, scope, node.id]);
     async function choose(blank?: boolean) {
         setBusy(true);
         try { await open(ctx, blank); } finally { setBusy(false); }
