@@ -132,7 +132,7 @@ export function NodeAgentPrompt({ Input, ...props }: CanvasAgentPromptInputProps
 
 type ModelSettings = Parameters<typeof AgentModelSettingsPopover>[0];
 type ComposerAgent = {
-    artifactScope: { canvasId: string };
+    artifactScope: { canvasId: string; nodeId: string; threadId: string };
     toolDescriptions: Record<string, string>;
     toolLabels: Record<string, string>;
     usage: NonNullable<CanvasAgentPromptInputProps["commands"]>["usage"];
@@ -172,7 +172,7 @@ export function nodeAgentCommands(agent: ComposerAgent, history?: () => void): C
     const enabled = session && !agent.settingsSaving && !agent.missingSession;
     const options = selection ? session?.codex?.models.map(value => ({ value, label: value })) : agent.models.map(option => ({ value: option.value, label: modelOptionDisplay(option).name }));
     return {
-        node: { canvasId: agent.artifactScope.canvasId, descriptions: agent.toolDescriptions, labels: agent.toolLabels },
+        node: { canvasId: agent.artifactScope.canvasId, nodeId: agent.artifactScope.nodeId, threadId: agent.artifactScope.threadId, descriptions: agent.toolDescriptions, labels: agent.toolLabels },
         codexMode: selection && enabled ? { interaction: selection.interaction, choose: interaction => void updateCodex({ interaction }) } : undefined,
         groupId: session?.codex?.groupId, textModel: agent.selectedModel,
         model: options?.find(m => m.value === agent.selectedModel)?.label ?? agent.selectedModel,

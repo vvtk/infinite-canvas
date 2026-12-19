@@ -1,3 +1,5 @@
+import { CodexConfirmation, positionComposerPopup } from "./codex-confirmation";
+import { useAgentRuns } from "@workbench/stores/use-agent-runs";
 import { localSkills, publicSkills, type SkillChoice } from "@workbench/services/agent/skills";
 import { useCloudSession } from "@workbench/services/cloud/runtime";
 import { displayReferences, referenceText, referencesIn } from "@infinite-canvas/shared/agent-references";
@@ -27,6 +29,7 @@ export type SlashItem = {
 };
 type TextDraft = { value: string; change(text: string): void };
 export type SlashOptions = {
+    sessionKey?: string;
     textarea?: TextDraft;
     scope?: ReferenceScope;
     items: (parent: string) => SlashItem[];
@@ -236,20 +239,7 @@ export function useSlashMenu(options?: SlashOptions) {
         let frame = 0;
         const position = () => {
             if (document.activeElement !== editor || !anchor.getClientRects().length || editor.closest('[inert]')) return setTrigger(undefined);
-            const r = anchor.getBoundingClientRect();
-            const viewport = window.visualViewport;
-            const top = viewport?.offsetTop ?? 0;
-            const bottom = top + (viewport?.height ?? window.innerHeight);
-            const above = r.top - top - 18, below = bottom - r.bottom - 18;
-            // Keep the list above the composer while filtering; flip only near the viewport edge.
-            const up = above >= 3 * 36 + 12 || above >= below;
-            const width = Math.min(r.width, document.documentElement.clientWidth - 16);
-            const style = box.style;
-            style.width = `${width}px`;
-            style.left = `${Math.max(8, Math.min(r.left, document.documentElement.clientWidth - width - 8))}px`;
-            style.maxHeight = `${Math.max(0, Math.min(400, up ? above : below))}px`;
-            style.top = up ? "auto" : `${r.bottom + 10}px`;
-            style.bottom = up ? `${window.innerHeight - r.top + 10}px` : "auto";
+            positionComposerPopup(box, anchor);
             frame = requestAnimationFrame(position);
         };
         const outside = (event: PointerEvent) => {
@@ -346,5 +336,6 @@ export function useSlashMenu(options?: SlashOptions) {
         if (draft) draft.change(editText(draft.value, target.value, target.selectionStart));
         if (!(event.nativeEvent as InputEvent).isComposing) reset(match(target));
     };
-    return { handlers, menu, onTextChange };
+    const pending = useAgentRuns(state => options?.sessionKey ? state.live[options.sessionKey]?.pendingPlan : undefined);
+    return { handlers, menu: pending ? <><CodexConfirmation key={options?.sessionKey} pending={pending} theme={theme} />{menu}</> : menu, onTextChange };
 }

@@ -173,7 +173,7 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
 
     return (
         <div className="relative">
-            {menu}
+            {!expanded && menu}
             {mention && options.length ? (
                 <div className="absolute bottom-full left-0 mb-2 max-h-52 w-72 overflow-y-auto rounded-xl border bg-popover p-1 text-popover-foreground shadow-lg">
                     {options.map(({ item, label }, index) => (

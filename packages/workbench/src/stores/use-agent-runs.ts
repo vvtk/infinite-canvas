@@ -33,7 +33,12 @@ export type AgentRun = Target & {
     status(status: Status): void;
     finish(status?: Status): void;
 };
-type LiveState = { liveItems?: AgentChatItem[]; compacting?: boolean; nextMode?: CodexSessionMode };
+export type ProposalDecision = { action: "accept" | "skip" | "close" } | { action: "revise"; text: string };
+export type PlanApprovalState = {
+    mode: "plan" | "goal"; model: string; effort?: string;
+    decide(decision: ProposalDecision): void;
+};
+type LiveState = { pendingPlan?: PlanApprovalState; liveItems?: AgentChatItem[]; compacting?: boolean; nextMode?: CodexSessionMode };
 type State = {
     runs: Record<string, AgentRun | undefined>;
     live: Record<string, LiveState | undefined>;

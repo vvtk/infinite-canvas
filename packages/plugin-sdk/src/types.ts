@@ -325,7 +325,7 @@ export type AgentCommandControls = {
         choose(value: NonNullable<CodexSelection["interaction"]>): void;
     };
     groupId?: string;
-    node?: { canvasId: string; descriptions: Record<string, string>; labels: Record<string, string> };
+    node?: { canvasId: string; nodeId?: string; threadId?: string; descriptions: Record<string, string>; labels: Record<string, string> };
     textModel?: string;
     model?: string;
     models?: { value: string; label: string; checked: boolean; choose(): void }[];

@@ -141,7 +141,7 @@ export function CreateComposer({ commands, engineLabel, nativeModel, nativeModel
                 </div>
                 <CreationPromptEditor
                     expandedHeader={drawing}
-                    slash={agentMode ? { scope: { cad: type === "cad", projectId, groupId: commands.groupId, model: boundModel || config.textModel }, items: parent => agentCommands({
+                    slash={agentMode ? { sessionKey: sessionId ? createKey(sessionId) : undefined, scope: { cad: type === "cad", projectId, groupId: commands.groupId, model: boundModel || config.textModel }, items: parent => agentCommands({
                         ...commands,
                         ...modelControls(config, engineLabel ? nativeModel || "" : boundModel || config.textModel, running || !!blocked,
                             engineLabel ? onNativeModelChange : boundModel ? undefined : model => updateConfig("textModel", model),
