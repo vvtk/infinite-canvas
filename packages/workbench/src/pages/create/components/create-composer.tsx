@@ -1,7 +1,11 @@
+import { AgentApprovals } from "@workbench/components/agent/agent-approvals";
+import { createKey } from "@workbench/stores/use-agent-runs";
+import { CadPicker } from "./cad-files";
+import { cadPrompts, useCadConnections } from "@workbench/services/create/autocad";
 import { displayReferences } from "@infinite-canvas/shared/agent-references";
 import { agentCommands, modelControls, type RecentConversations } from "@workbench/components/agent/slash-commands";
 import type { AgentCommandControls } from "@infinite-canvas/plugin-sdk";
-import { AudioLines, Bot, ImageIcon, Video, BookOpen, FolderPlus, LoaderCircle, Plus, Send, SlidersHorizontal, Square, X } from "lucide-react";
+import { AudioLines, Bot, PencilRuler, ImageIcon, Video, BookOpen, FolderPlus, LoaderCircle, Plus, Send, SlidersHorizontal, Square, X } from "lucide-react";
 import { useRef, type ReactNode } from "react";
 import { ProjectPicker } from "@workbench/components/layout/project-picker";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
@@ -27,11 +31,11 @@ import type { CreateMode } from "@workbench/services/create/logs";
 import { useVideoSettings } from "@workbench/hooks/use-video-settings";
 import { CreationPromptEditor } from "./create-prompt-editor";
 
-const createTypes = [["agent", "Agent 模式", Bot], ["image", "图片生成", ImageIcon], ["video", "视频生成", Video], ["audio", "音频生成", AudioLines]] as const;
+const createTypes = [["agent", "Agent 模式", Bot], ["cad", "CAD 模式", PencilRuler], ["image", "图片生成", ImageIcon], ["video", "视频生成", Video], ["audio", "音频生成", AudioLines]] as const;
 
 type UpdateAiConfig = <K extends Exclude<keyof AiConfig, "channels">>(key: K, value: AiConfig[K]) => unknown;
 
-export function CreateComposer({ commands, engineLabel, nativeModel, nativeModels, onNativeModelChange, agentReasoningEffort, onAgentReasoningChange, boundModel, projectId, sessionId, onProjectChange, blocked, type, onTypeChange, prompt, onPromptChange, references, running, config, updateConfig, onGenerate, onAddFiles, onRemoveReference, onPreviewReference, onOpenPrompts, onOpenAssets, openConfigDialog, onStop, inline = false }: {
+export function CreateComposer({ commands, engineLabel, nativeModel, nativeModels, onNativeModelChange, agentReasoningEffort, onAgentReasoningChange, boundModel, projectId, sessionId, onProjectChange, onCadOpen, blocked, type, onTypeChange, prompt, onPromptChange, references, running, config, updateConfig, onGenerate, onAddFiles, onRemoveReference, onPreviewReference, onOpenPrompts, onOpenAssets, openConfigDialog, onStop, inline = false }: {
     commands: AgentCommandControls & { recent: RecentConversations };
     engineLabel?: string;
     nativeModel?: string;
@@ -44,6 +48,7 @@ export function CreateComposer({ commands, engineLabel, nativeModel, nativeModel
     sessionId?: string;
     blocked?: boolean;
     onProjectChange: (id: string) => void;
+    onCadOpen: (id: string) => void;
     type: CreateMode;
     onTypeChange: (type: CreateMode) => void;
     prompt: string;
@@ -66,17 +71,27 @@ export function CreateComposer({ commands, engineLabel, nativeModel, nativeModel
     const fileInput = useRef<HTMLInputElement>(null);
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const { config: videoConfig, settings } = useVideoSettings({ ...config, model: config.videoModel || config.model });
+    const agentMode = type === "agent" || type === "cad";
+    const cadReady = useCadConnections(s => !!sessionId && s[sessionId]);
     const maxImages = type === "video" ? settings.maxImages : undefined;
-    const disabled = !prompt || running || blocked || (maxImages !== undefined && references.length > maxImages);
-    const summary = type === "agent" ? "" : type === "image"
+    const disabled = (type === "cad" && !cadReady) || !prompt || running || blocked || (maxImages !== undefined && references.length > maxImages);
+    const summary = agentMode ? "" : type === "image"
         ? `${imageSizeLabel(config.size).replace(/^(\d+)k/i, "$1K")} · ${Math.max(1, Math.min(10, Number(config.count) || 1))} 张`
         : type === "video"
             ? `${videoResolutionLabel(videoConfig.vquality)} · ${videoSizeLabel(videoConfig.videoSize)} · ${videoSecondsLabel(videoConfig.videoSeconds)}`
             : `${audioVoiceLabel(config.audioVoice)} · ${audioFormatLabel(config.audioFormat)} · ${audioSpeedLabel(config.audioSpeed)}`;
-    const modelKey = type === "agent" ? "textModel" : type === "image" ? "imageModel" : type === "video" ? "videoModel" : "audioModel";
+    const modelKey = agentMode ? "textModel" : type === "image" ? "imageModel" : type === "video" ? "videoModel" : "audioModel";
+    const drawing = type === "cad" && <>
+        <CadPicker key={sessionId || "draft"} session={sessionId} project={projectId} model={nativeModel} disabled={running || !!blocked} onOpen={onCadOpen} />
+        {!prompt && !running && <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 px-1">
+            {cadPrompts.map(text => <button type="button" className="text-xs text-muted-foreground hover:text-foreground" key={text} onClick={() => onPromptChange(text)}>{text}</button>)}
+        </div>}
+    </>;
     return (
         <div className={inline ? "relative w-full" : "pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-background via-background to-transparent px-3 pb-3 pt-12 sm:px-6 sm:pb-5"}>
-            <div data-agent-composer className="pointer-events-auto mx-auto max-w-[1000px] rounded-[24px] border bg-card px-3 pb-3 pt-3 sm:px-4 shadow-[0_16px_50px_rgba(0,0,0,0.09)]">
+            <div data-agent-composer className={cn("pointer-events-auto mx-auto max-w-[1000px] rounded-[24px] border bg-card px-3 pb-3 pt-3 sm:px-4 shadow-[0_16px_50px_rgba(0,0,0,0.09)]", type === "cad" && running && "max-h-[85dvh] overflow-y-auto")}>
+                {drawing && sessionId && <AgentApprovals session={createKey(sessionId)} />}
+                {drawing}
                 <div
                     className="flex min-h-[84px] items-center gap-3 overflow-x-auto px-1 py-2"
                     onDragOver={(event) => event.preventDefault()}
@@ -125,43 +140,44 @@ export function CreateComposer({ commands, engineLabel, nativeModel, nativeModel
                     </TooltipProvider>
                 </div>
                 <CreationPromptEditor
-                    slash={type === "agent" ? { scope: { projectId, groupId: commands.groupId, model: boundModel || config.textModel }, items: parent => agentCommands({
+                    expandedHeader={drawing}
+                    slash={agentMode ? { scope: { cad: type === "cad", projectId, groupId: commands.groupId, model: boundModel || config.textModel }, items: parent => agentCommands({
                         ...commands,
                         ...modelControls(config, engineLabel ? nativeModel || "" : boundModel || config.textModel, running || !!blocked,
                             engineLabel ? onNativeModelChange : boundModel ? undefined : model => updateConfig("textModel", model),
                             engineLabel ? { models: nativeModels, effort: agentReasoningEffort, update: onAgentReasoningChange } : undefined),
-                        project: running || blocked ? undefined : { id: projectId, choose: id => chooseProject.current?.(id) },
+                        project: running || blocked || type === "cad" && !!sessionId ? undefined : { id: projectId, choose: id => chooseProject.current?.(id) },
                     }, parent) } : undefined}
                     value={prompt}
                     references={references}
-                    placeholder={type === "agent" ? "描述你想完成的任务，Agent 会先给出生成卡片，确认后再生成…" : type === "image" ? "描述画面主体、风格、构图、光线和用途，输入 @ 引用参考图…" : type === "video" ? "描述镜头运动、主体动作、场景氛围和画面风格，输入 @ 引用参考图…" : "描述要生成的声音内容、语气和用途，例如温暖自然的中文旁白…"}
+                    placeholder={type === "cad" ? "描述你希望 AutoCAD 完成的绘图或修改任务…" : agentMode ? "描述你想完成的任务，Agent 会先给出生成卡片，确认后再生成…" : type === "image" ? "描述画面主体、风格、构图、光线和用途，输入 @ 引用参考图…" : type === "video" ? "描述镜头运动、主体动作、场景氛围和画面风格，输入 @ 引用参考图…" : "描述要生成的声音内容、语气和用途，例如温暖自然的中文旁白…"}
                     onChange={onPromptChange}
-                    onSubmit={onGenerate}
+                    onSubmit={() => { if (disabled) return false; onGenerate(); }}
                 />
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5 sm:gap-2">
-                    <ProjectPicker chooseRef={chooseProject} key={sessionId || "draft"} draft={projectId} member={sessionId ? `session:${sessionId}` : undefined} disabled={running || blocked} onChange={onProjectChange} />
+                    <ProjectPicker chooseRef={chooseProject} key={sessionId || "draft"} draft={projectId} member={sessionId ? `session:${sessionId}` : undefined} disabled={running || blocked || type === "cad" && !!sessionId} onChange={onProjectChange} />
                     <Select value={type} onValueChange={value => {
-                        if (type === "agent" && value !== type) onPromptChange(displayReferences(prompt));
+                        if (agentMode && value !== "cad" && value !== "agent") onPromptChange(displayReferences(prompt));
                         onTypeChange(value as CreateMode);
                     }}>
                         <SelectTrigger aria-label="创作类型" className="h-8 shrink-0 rounded-lg border-0 bg-muted/50 shadow-none data-[state=open]:bg-accent [&[data-state=open]>.canvas-select-chevron]:rotate-180"><SelectValue /></SelectTrigger>
                         <SelectContent side="top" align="start" className="w-56 rounded-xl p-0.5">
                             <SelectGroup>
                                 <SelectLabel className="px-3 py-2 text-xs text-muted-foreground">创作类型</SelectLabel>
-                                {createTypes.map(([value, label, Icon]) => <SelectItem key={value} value={value} className="rounded-lg py-3 pl-3 data-[state=checked]:bg-accent"><Icon className="size-4" />{label}</SelectItem>)}
+                                {createTypes.filter(([value]) => value !== "cad" || window.canvasDesktop?.autocad).map(([value, label, Icon]) => <SelectItem key={value} value={value} className="rounded-lg py-3 pl-3 data-[state=checked]:bg-accent"><Icon className="size-4" />{label}</SelectItem>)}
                             </SelectGroup>
                         </SelectContent>
                     </Select>
-                    {type === "agent" && engineLabel ? <ModelPickerControl value={nativeModel} options={nativeModels} label={model => model} onChange={onNativeModelChange} disabled={running || blocked} placeholder="选择模型" unavailableLabel={nativeModel ? `${nativeModel}（当前不可用）` : "暂无可用模型"} className="min-w-28 max-w-[min(100%,220px)] flex-1 sm:flex-none" />
-                    : type === "agent" && boundModel ? <span className="truncate text-sm" title="新建对话可更换模型">{modelOptionLabel(config, boundModel)}</span> : <ModelPicker
+                    {agentMode && engineLabel ? <ModelPickerControl value={nativeModel} options={nativeModels} label={model => model} onChange={onNativeModelChange} disabled={running || blocked} placeholder="选择模型" unavailableLabel={nativeModel ? `${nativeModel}（当前不可用）` : "暂无可用模型"} className="min-w-28 max-w-[min(100%,220px)] flex-1 sm:flex-none" />
+                    : agentMode && boundModel ? <span className="truncate text-sm" title="新建对话可更换模型">{modelOptionLabel(config, boundModel)}</span> : <ModelPicker
                         config={config}
-                        value={type === "agent" ? config.textModel : config[modelKey] || config.model}
-                        capability={type === "agent" ? "text" : type}
+                        value={agentMode ? config.textModel : config[modelKey] || config.model}
+                        capability={agentMode ? "text" : type}
                         onChange={(model) => updateConfig(modelKey, model)}
                         className="min-w-28 max-w-[min(100%,220px)] flex-1 sm:flex-none"
                         onMissingConfig={() => openConfigDialog(false)}
                     />}
-                    {type === "agent" ? engineLabel ? <AgentReasoningSelect value={agentReasoningEffort ?? "auto"} onChange={effort => onAgentReasoningChange?.(effort)} disabled={running || blocked} /> : <CreateAgentSettings model={boundModel || config.textModel} /> : <Popover>
+                    {agentMode ? engineLabel ? <AgentReasoningSelect value={agentReasoningEffort ?? "auto"} onChange={effort => onAgentReasoningChange?.(effort)} disabled={running || blocked} /> : <CreateAgentSettings model={boundModel || config.textModel} /> : <Popover>
                         <PopoverTrigger asChild>
                             <Button type="button" variant="outline" aria-label="生成参数" className="h-8 shrink-0 rounded-full px-2.5 font-normal sm:px-3">
                                 <SlidersHorizontal data-icon="inline-start" />

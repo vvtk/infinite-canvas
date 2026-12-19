@@ -172,7 +172,7 @@ export function useSlashMenu(options?: SlashOptions) {
     const [index, setIndex] = useState(0);
     const list = useRef<HTMLDivElement>(null);
     const editor = options && trigger?.editor;
-    const { canvasId, projectId: draft, model, groupId, node } = options?.scope ?? {};
+    const { canvasId, projectId: draft, model, groupId, node, cad } = options?.scope ?? {};
     const descriptions = node?.descriptions, labels = node?.labels;
     const projectId = useCreativeProjects(state => editor && canvasId ? ownerOf(`canvas:${canvasId}`, state)?.id : draft);
     const [tools, setTools] = useState<SlashItem[]>([]);
@@ -185,7 +185,7 @@ export function useSlashMenu(options?: SlashOptions) {
             const { signal } = controller;
             try {
                 const { availableTools } = await import("@workbench/services/agent/references");
-                const list = await availableTools({ canvasId, projectId, groupId, model,
+                const list = await availableTools({ canvasId, projectId, groupId, model, cad,
                     node: descriptions && labels && canvasId ? { canvasId, descriptions, labels } : undefined }, signal);
                 if (!signal.aborted) setTools(list.map(row => ({ ...row, group: "工具",
                     icon: row.id === "generate_image" ? Image : row.id === "web_search" ? Globe : row.id.startsWith("canvas_") ? Layers : Wrench,
@@ -196,7 +196,7 @@ export function useSlashMenu(options?: SlashOptions) {
         void refresh();
         const unsubscribe = canvasId && !descriptions ? usePluginStore.subscribe(refresh) : undefined;
         return () => { controller.abort(); unsubscribe?.(); setTools([]); };
-    }, [editor, canvasId, projectId, groupId, model, descriptions, labels]);
+    }, [editor, canvasId, projectId, groupId, model, descriptions, labels, cad]);
     const cloud = useCloudSession();
     const [local, setLocal] = useState<SkillChoice[]>([]);
     const [shared, setShared] = useState<SkillChoice[]>([]);

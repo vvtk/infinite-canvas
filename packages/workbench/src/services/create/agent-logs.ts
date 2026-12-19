@@ -1,3 +1,5 @@
+import { create } from "zustand";
+import type { CadDrawing } from "@infinite-canvas/shared/autocad";
 import { displayReferences } from "@infinite-canvas/shared/agent-references";
 import type { ModelMessage } from "ai";
 import type { AgentRound, AgentTokenUsage } from "@infinite-canvas/plugin-sdk";
@@ -13,7 +15,10 @@ export type CreateAgentItem = { artifacts?: import("@infinite-canvas/shared/agen
     | { id: string; role: "notice"; text: string; usage?: AgentTokenUsage; createdAt: number }
     | { id: string; role: "error"; text: string; createdAt: number });
 
+export const useThreads = create<{ threads: CreateAgentThread[] }>(() => ({ threads: [] }));
 export type CreateAgentThread = {
+    cad?: CadDrawing;
+    cadSaved?: { bytes: number; at: number };
     binding?: import("@infinite-canvas/shared/agent-runtime").AgentSessionBinding;
     id: string;
     title: string;

@@ -1,5 +1,5 @@
 import { referenceNodes, useSlashMenu, type SlashOptions } from "@workbench/components/agent/slash-menu";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Maximize2, X } from "lucide-react";
 import { Dialog } from "radix-ui";
 
@@ -44,12 +44,13 @@ function agentDraftNodes(value: string, images: ReferenceImage[]) {
     });
 }
 
-export function CreationPromptEditor({ value, references, placeholder, onChange, onSubmit, slash, dialog = false }: {
+export function CreationPromptEditor({ value, references, placeholder, onChange, onSubmit, slash, expandedHeader, dialog = false }: {
     value: string;
     references: ReferenceImage[];
     placeholder: string;
     onChange: (value: string) => void;
-    onSubmit: () => void;
+    onSubmit: () => void | boolean;
+    expandedHeader?: ReactNode;
     dialog?: boolean;
     slash?: SlashOptions;
 }) {
@@ -251,6 +252,7 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
                                 </Dialog.Close>
                             </div>
                             <Dialog.Description className="sr-only">在更大的输入框中编辑提示词，支持输入 @ 引用参考图。</Dialog.Description>
+                            {expandedHeader}
                             <div className="mt-3">
                                 <CreationPromptEditor
                                     dialog
@@ -262,8 +264,7 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
                                     placeholder={placeholder}
                                     onChange={onChange}
                                     onSubmit={() => {
-                                        setExpanded(false);
-                                        onSubmit();
+                                        if (onSubmit() !== false) setExpanded(false);
                                     }}
                                 />
                             </div>

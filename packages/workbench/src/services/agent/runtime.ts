@@ -29,7 +29,7 @@ interface AgentRuntime {
 }
 type Approval = AgentApproval & { session: string; source?: string; decide(allow: boolean): void };
 export const useApprovals = create<{ requests: Approval[] }>(() => ({ requests: [] }));
-function requestApproval(session: Session, event: AgentApproval, signal: AbortSignal) {
+export function requestApproval(session: Pick<Session, "id" | "approvalId" | "source">, event: AgentApproval, signal: AbortSignal) {
     return new Promise<boolean>(resolve => {
         signal.throwIfAborted();
         const key = session.approvalId ?? session.id;

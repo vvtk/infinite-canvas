@@ -4,7 +4,7 @@ import type { ReferenceImage } from "@workbench/types/image";
 import { normalizeAudioFormatValue, normalizeAudioSpeedValue, normalizeAudioVoiceValue } from "@workbench/lib/audio-generation";
 
 export type CreateKind = "image" | "video" | "audio";
-export type CreateMode = CreateKind | "agent";
+export type CreateMode = CreateKind | "agent" | "cad";
 
 export type ImageLogConfig = Pick<AiConfig, "model" | "imageModel" | "quality" | "size" | "count">;
 export type VideoLogConfig = Pick<AiConfig, "model" | "videoModel" | "size" | "vquality" | "videoSeconds" | "videoGenerateAudio" | "videoWatermark" | "videoMode">;

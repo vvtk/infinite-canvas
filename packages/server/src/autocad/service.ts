@@ -8,13 +8,13 @@ import { cadApproval, cadInputs, cadOrigin, type CadAction, type CadDrawing, typ
 import type { FsStorage } from "../storage/fs-storage.js";
 import { readDiskJson, writeDiskJson } from "../storage/records.js";
 import { requestSignal } from "../server/request-signal.js";
-import { CadClient } from "./client.js";
+import { AutoCadMissing, CadClient } from "./client.js";
 import { cadRoot, CadError } from "./install.js";
 
 const request = z.object({
-    action: z.enum(["create", "resume", "begin", "tool", "reveal", "export"]),
+    action: z.enum(["create", "resume", "begin", "tool", "confirm", "reveal", "export"]),
     session: z.string().regex(/^[\w-]+$/), lease: z.string().uuid(), drawing: z.string().uuid().optional(),
-    origin: cadOrigin.optional(), blank: z.boolean().optional(), op: z.string().optional(), input: z.unknown(),
+    origin: cadOrigin.optional(), blank: z.boolean().optional(), op: z.string().optional(), input: z.unknown().optional(), approval: z.string().uuid().optional(),
 }).strict();
 type Binding = CadDrawing & { session: string; project?: string; relative: string };
 const unavailable = () => new CadError("图纸或项目归属已改变，请重新打开工作副本");
@@ -51,7 +51,7 @@ async function checkDwg(path: string) {
 /** 仅挂在桌面凭证中间件之后。流连接持有整轮文件锁，刷新/退出/停止释放，不能跨会话借用。 */
 export function mountAutoCad(app: Express, storage: FsStorage) {
     const cad = new CadClient();
-    let current: { id: string; session: string; signal: AbortSignal; busy: boolean; drawing?: string } | undefined;
+    let current: { id: string; session: string; signal: AbortSignal; busy: boolean; drawing?: string; pending?: { id: string; target: string; tool: CadAction } } | undefined;
     let active: string | undefined;
     let interrupted = false;
     let queue = Promise.resolve();
@@ -91,6 +91,7 @@ export function mountAutoCad(app: Express, storage: FsStorage) {
         const signal = AbortSignal.any([requestSignal(res), owner.signal]);
         owner.busy = true;
         try {
+            if (owner.pending && action !== "confirm") throw unavailable();
             const creating = action === "create";
             if (creating && drawing || !creating && origin) throw unavailable();
             const binding = drawing ? await readDiskJson<Binding>(mapping(drawing)) : undefined;
@@ -142,14 +143,26 @@ export function mountAutoCad(app: Express, storage: FsStorage) {
                 await copyFile(target, dest, constants.COPYFILE_EXCL).catch(() => { throw new CadError("另存失败，请选择未占用的新文件名"); });
                 return void res.json({ ok: true });
             }
-            if (action === "tool") {
-                if (interrupted || !drawing || owner.drawing !== drawing || !op || !Object.hasOwn(cadInputs, op)) throw unavailable();
-                const tool = { op, input: cadInputs[op as CadOperation].parse(input) } as CadAction;
-                const approval = cadApproval(tool);
-                if (approval && !await ask<boolean>(signal, "approve", { name, ...approval })) return void res.json({ rejected: true });
+            if (action === "tool" || action === "confirm") {
+                if (interrupted || !drawing || owner.drawing !== drawing) throw unavailable();
+                let tool: CadAction;
+                if (action === "confirm") {
+                    const pending = owner.pending;
+                    owner.pending = undefined;
+                    if (!pending || pending.id !== parsed.data.approval || pending.target !== target) throw unavailable();
+                    tool = pending.tool;
+                } else {
+                    if (owner.pending || !op || !Object.hasOwn(cadInputs, op)) throw unavailable();
+                    tool = { op, input: cadInputs[op as CadOperation].parse(input) } as CadAction;
+                    const approval = cadApproval(tool);
+                    if (approval) {
+                        owner.pending = { id: randomUUID(), target, tool };
+                        return void res.json({ approval: { ...approval, id: owner.pending.id, directory: name } });
+                    }
+                }
                 await recheck(); await verified(target);
-                const value = await cad.call(op, target, tool.input, signal);
-                const bytes = op === "save" ? await checkDwg(target) : undefined;
+                const value = await cad.call(tool.op, target, tool.op === "edit" ? tool.input.change : tool.input, signal);
+                const bytes = tool.op === "save" ? await checkDwg(target) : undefined;
                 return void res.json({ value, bytes });
             }
             if (action === "begin" && interrupted) throw new CadError("上次操作未确认，请检查 AutoCAD 后重新连接");
@@ -173,7 +186,8 @@ export function mountAutoCad(app: Express, storage: FsStorage) {
             interrupted = false;
             res.json({ drawing: cadDrawing, note });
         } catch (error) {
-            if (current === owner && (action === "tool" || action === "begin")) interrupted = true;
+            if (current === owner && (action === "tool" || action === "confirm" || action === "begin")) interrupted = true;
+            if (error instanceof AutoCadMissing && !signal.aborted) await ask(signal, "missing").catch(() => {});
             res.status(400).json({ message: error instanceof CadError ? error.message : "无法操作本机图纸，请检查工作目录、文件和连接状态" });
         } finally { owner.busy = false; }
     });

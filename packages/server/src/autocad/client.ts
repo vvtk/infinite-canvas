@@ -12,6 +12,8 @@ const failures: Record<string, string> = {
     operation: "AutoCAD 未确认操作完成，可能已部分执行。请核实图纸后手动继续。",
 };
 
+export class AutoCadMissing extends CadError {}
+
 export class CadClient {
     private client?: Client;
     async connect(confirm: () => Promise<boolean>, signal: AbortSignal) {
@@ -35,6 +37,7 @@ export class CadClient {
             const first = Array.isArray(result.content) && result.content[0];
             if (result.isError || first?.type !== "text") throw new CadError(failures.operation);
             const reply = JSON.parse(first.text);
+            if (reply.error === "missing") throw new AutoCadMissing(failures.missing);
             if (!reply.ok) throw new CadError(failures[reply.error] ?? failures.operation);
             return reply.value as string;
         } catch (error) {

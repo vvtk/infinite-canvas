@@ -1,3 +1,4 @@
+import { useCadConnections } from "@workbench/services/create/autocad";
 import { getAgentUsage } from "@infinite-canvas/plugin-sdk";
 import { nativeModelLabel } from "@workbench/services/agent/runtime";
 import { useMissingSession, transcript } from "@workbench/components/agent/use-native-session";
@@ -7,12 +8,12 @@ import { createKey, isAgentVisible, useVisibleAgent, startAgentRun, agentRun } f
 import { assignProject, ownerOf, useCreativeProjects, useProjectRuns } from "@workbench/stores/use-creative-project-store";
 import { generationDefaults, useSystemChannelStore } from "@workbench/features/llmroam/system-channel";
 import { subscribeCreateSessionsChanged } from "@workbench/lib/create-sessions-events";
-import { History, Plus } from "lucide-react";
+import { ArrowLeft, History, Plus } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { saveAs } from "file-saver";
 import mime from "mime";
 import { toast } from "sonner";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 
 import type { CanvasAssetInput } from "@infinite-canvas/plugin-sdk";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
@@ -65,6 +66,8 @@ export default function CreatePage() {
     const [logs, setLogs] = useState<CreateLog[]>([]);
     const [activeSessionId, setActiveSessionId] = useState<string>(() => createSessionId());
     const [type, setType] = useState<CreateMode>("agent");
+    const navigate = useNavigate();
+    const agentMode = type === "agent" || type === "cad";
     const [prompt, setPrompt] = useState("");
     const [loaded, setLoaded] = useState(false);
     const [searchParams, setSearchParams] = useSearchParams();
@@ -97,7 +100,7 @@ export default function CreatePage() {
     const remove = useCallback((ids: string[]) => setLogs((items) => items.filter((item) => !ids.includes(item.id))), []);
     const systemPreferences = useSystemChannelStore();
     const [runtimeOptions, setRuntimeOptions] = useState<Record<string, RuntimeOptions>>({});
-    const runtimeModel = (type === "agent" ? effectiveConfig.textModel : effectiveConfig[`${type}Model`]) || effectiveConfig.model;
+    const runtimeModel = (agentMode ? effectiveConfig.textModel : effectiveConfig[`${type}Model`]) || effectiveConfig.model;
     const generationConfig = useMemo(() => {
         let config = effectiveConfig;
         for (const capability of ["image", "video", "text", "audio"] as const) {
@@ -119,7 +122,7 @@ export default function CreatePage() {
     const sessions = useMemo(() => mergeSessions(createSessions(logs), agent.threads.map(agentSession)), [logs, agent.threads]);
     const entries = useMemo(() => sessionLogs(logs, activeSessionId), [logs, activeSessionId]);
     const agentRunning = Boolean(agent.running);
-    useVisibleAgent(type === "agent" ? createKey(activeSessionId) : undefined);
+    useVisibleAgent(agentMode ? createKey(activeSessionId) : undefined);
     const engineState = useAgentEngine();
     const engineBinding = bindingFor(agentThread);
     const nativeModels = nativeModelsFor(engineState, engineBinding);
@@ -139,7 +142,8 @@ export default function CreatePage() {
     };
 
     const applySessionMode = useCallback((id: string) => {
-        if (agent.threads.some((thread) => thread.id === id)) setType("agent");
+        const thread = agent.threads.find(item => item.id === id);
+        if (thread) setType(thread.cad ? "cad" : "agent");
         else {
             const target = sessionLogs(logs, id)[0];
             if (target) setType(target.kind);
@@ -234,7 +238,7 @@ export default function CreatePage() {
         if (sessionParam || promptParam || runParam) return;
         const id = createSessionId();
         setActiveSessionId(id);
-        setType(requestedType === "video" ? "video" : "agent");
+        setType(requestedType === "cad" && window.canvasDesktop?.autocad ? "cad" : requestedType === "video" ? "video" : "agent");
         setSearchParams({ session: id, ...(draftProject ? { project: draftProject } : {}) }, { replace: true });
         // 创作页没有指定对话时始终从空白对话开始，不自动打开最近记录。
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -350,7 +354,7 @@ export default function CreatePage() {
     };
 
     const generate = async () => {
-        if (!prompt || running || blocked || submitting.current) return;
+        if (!prompt || running || blocked || submitting.current || Boolean(agentThread?.cad) !== (type === "cad")) return;
         if (blank && creativeProjectId && !savedProject) {
             submitting.current = true;
             setBinding(true);
@@ -366,7 +370,8 @@ export default function CreatePage() {
                 setBinding(false);
             }
         }
-        if (type === "agent") {
+        if (type === "cad" && (!agentThread?.cad || !useCadConnections.getState()[activeSessionId])) return;
+        if (agentMode) {
             touched.current = true;
             const text = prompt;
             const sent = references;
@@ -599,13 +604,22 @@ export default function CreatePage() {
             setBinding(true);
             void agent.setModel(activeSessionId, model).catch(() => toast.error("模型选择未保存，请重试。")).finally(() => setBinding(false));
         },
-        boundModel: agentThread ? agentModel : undefined,
+        boundModel: agentThread && (!agentThread.cad || agentThread.items.some(item => item.role === "user")) ? agentModel : undefined,
         projectId: creativeProjectId,
         sessionId: blank && !savedProject ? undefined : activeSessionId,
         onProjectChange: chooseProject,
         blocked,
         type,
-        onTypeChange: setType,
+        onCadOpen: (id: string) => {
+            if (currentSession.current !== activeSessionId) return;
+            setType("cad");
+            setActiveSessionId(id);
+            setSearchParams({ session: id }, { replace: true });
+        },
+        onTypeChange: (next: CreateMode) => {
+            if (!blank && (type === "cad" || next === "cad")) createSession(true);
+            setType(next);
+        },
         prompt,
         onPromptChange: setPrompt,
         references,
@@ -632,9 +646,9 @@ export default function CreatePage() {
         openConfigDialog,
         onStop: agentRunning ? agent.stop : undefined,
     };
-    const composer = missingSession && type === "agent" ? <div className="space-x-2 p-3 text-sm">本机无法恢复原生会话，历史记录可查看。
+    const composer = agentThread?.cad && !window.canvasDesktop?.autocad ? <p className="p-4 text-center text-sm text-muted-foreground">请使用 Windows 或 macOS 桌面版继续 CAD 对话</p> : missingSession && agentMode ? <div className="space-x-2 p-3 text-sm">本机无法恢复原生会话，历史记录可查看。
         <Button variant="outline" onClick={() => { createSession(); setPrompt(transcript(agentThread?.items ?? [])); }}>基于此记录新建对话</Button>
-    </div> : <><AgentApprovals session={createKey(activeSessionId)} /><CreateComposer {...composerProps} /></>;
+    </div> : <>{type !== "cad" && <AgentApprovals session={createKey(activeSessionId)} />}<CreateComposer {...composerProps} /></>;
 
     return (
         <main className="flex h-full min-w-0 overflow-hidden bg-background text-foreground">
@@ -643,7 +657,7 @@ export default function CreatePage() {
                     <Button type="button" variant="ghost" size="sm" className="absolute right-4 top-4 lg:hidden" onClick={() => setHistoryOpen(true)}><History data-icon="inline-start" />创作记录</Button>
                     <h2 className="text-balance text-center text-3xl font-semibold tracking-tight sm:text-[38px]">{greeting()}，今天想要创作什么？</h2>
                     <div className="mt-6 flex w-full max-w-[900px] flex-wrap items-center justify-center gap-2">
-                        {PRESET_PROMPTS.map((preset) => (
+                        {type !== "cad" && PRESET_PROMPTS.map((preset) => (
                             <button key={preset} type="button" title="点击填入输入框" aria-label={`填入提示词：${preset}`} onClick={() => setPrompt(preset)}
                                 className="rounded-full border border-border/70 bg-card px-4 py-2 text-sm text-muted-foreground shadow-sm transition-colors hover:border-foreground/20 hover:text-foreground">
                                 {preset}
@@ -655,6 +669,7 @@ export default function CreatePage() {
                     <div ref={feed} onScroll={({ currentTarget: el }) => { followFeed.current = Math.ceil(el.scrollTop + el.clientHeight) >= el.scrollHeight; }} className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-6 pb-96 sm:pb-80 pt-8 lg:px-10 lg:pt-10">
                         <div className="mx-auto w-full max-w-[1000px]">
                             <div className="mb-10 flex items-center justify-between gap-4">
+                                {agentThread?.cad?.origin && <Button variant="ghost" size="sm" onClick={() => navigate(`/canvas/${encodeURIComponent(agentThread.cad!.origin!.canvasId)}`)}><ArrowLeft />返回画布</Button>}
                                 <h2 className="min-w-0 truncate text-[26px] font-semibold tracking-[-0.03em]">{session?.title || "新对话"}</h2>
                                 <div className="flex shrink-0 items-center gap-2">
                                     <Button variant="outline" size="sm" onClick={() => createSession()}><Plus data-icon="inline-start" />新建对话</Button>
@@ -665,7 +680,7 @@ export default function CreatePage() {
                                 <CreateAgentConversation onRestore={prompt || references.length || missingSession ? undefined : item => {
                                     setPrompt(item.text);
                                     setReferences(item.references ?? []);
-                                }} thread={agentThread} logs={entries} actions={actions} running={agentRunning} agentMode={type === "agent"} compacting={agent.compacting} contextWindow={contextWindow} config={generationConfig} onChangeCard={changeGenerationCard} onConfirmGeneration={confirmAgentGeneration} onRejectGeneration={rejectAgentGeneration} />
+                                }} thread={agentThread} logs={entries} actions={actions} running={agentRunning} agentMode={agentMode} compacting={agent.compacting} contextWindow={contextWindow} config={generationConfig} onChangeCard={changeGenerationCard} onConfirmGeneration={confirmAgentGeneration} onRejectGeneration={rejectAgentGeneration} />
                             ) : (
                                 <div className="flex flex-col gap-10">
                                     {entries.map((log) => <CreateEntry key={log.id} log={log} actions={actions} />)}

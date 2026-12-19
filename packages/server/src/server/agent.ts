@@ -154,7 +154,9 @@ export function mountAgents(app: Express, storage: FsStorage) {
                     signal.addEventListener("abort",cancel,{once:true});
                     emit({ ...event as object, id });
                 });
-                await runCodex({ ...input,binding,cwd,workspace:storage.directory,baseUrl:channel.baseUrl,apiKey:secret,signal,emit,ask });
+                const cad = !!input.sessionId && member === `session:${input.sessionId}` &&
+                    !!(await storage.read<{ cad?: unknown }>("agentRecords", input.sessionId))?.value.cad;
+                await runCodex({ ...input,cad,binding,cwd,workspace:storage.directory,baseUrl:channel.baseUrl,apiKey:secret,signal,emit,ask });
             }
             emit({type:"completed"});
         } catch (error) {

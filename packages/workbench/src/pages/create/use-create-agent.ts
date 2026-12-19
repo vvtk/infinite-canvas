@@ -9,7 +9,7 @@ import { persistentMessages, persistentToolInput, temporaryTool } from "@workben
 import { generationDefaults, generationSystemPrompt } from "@workbench/features/llmroam/system-channel";
 import { useCallback, useEffect, useState } from "react";
 import { isAgentVisible, agentRun, createKey, startAgentRun, useAgentRuns } from "@workbench/stores/use-agent-runs";
-import { create } from "zustand";
+import { cadPrompt, cadSupportTools, startCadRound } from "./cad-tools";
 import { nanoid } from "nanoid";
 import { channelWrites, getModelConfigIssue, resolveModelRequestConfig, type AiConfig } from "@workbench/stores/use-config-store";
 import { callScriptsReady } from "@workbench/stores/use-call-script-store";
@@ -17,7 +17,7 @@ import type { AgentTokenUsage } from "@infinite-canvas/plugin-sdk";
 import { toModelError } from "@infinite-canvas/model-runtime/execute";
 import type { FilePart, ModelMessage } from "ai";
 import type { ReferenceImage } from "@workbench/types/image";
-import { agentTitle, deleteAgentThread, readAgentThreads, saveAgentThread, type CreateAgentItem, type CreateAgentThread } from "@workbench/services/create/agent-logs";
+import { useThreads, agentTitle, deleteAgentThread, readAgentThreads, saveAgentThread, type CreateAgentItem, type CreateAgentThread } from "@workbench/services/create/agent-logs";
 import { readImageBlob } from "@workbench/services/image-storage";
 import type { CreateLog } from "@workbench/services/create/logs";
 import { createAgentSystemPrompt, createCreateAgentTools, isGenerationConfirmation, projectImagePrompt } from "./create-agent-tools";
@@ -47,7 +47,6 @@ function safeOutput(output: unknown) {
 /**
  * 创作页 Agent 会话：复用文本模型的工具循环，生成结果继续写入普通创作记录。
  */
-const useThreads = create<{ threads: CreateAgentThread[] }>(() => ({ threads: [] }));
 const writes = new Map<string, Promise<unknown>>();
 function commit(thread: CreateAgentThread, persist: boolean) {
     useThreads.setState(state => ({ threads: [thread, ...state.threads.filter(item => item.id !== thread.id)] }));
@@ -109,6 +108,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
         const now = Date.now();
         const sessionBinding = bindingFor(current);
         const thread: CreateAgentThread = {
+            cad: current?.cad, cadSaved: current?.cadSaved,
             id: sessionId, binding: sessionBinding.engineId === "codex" && options.model ? { ...sessionBinding, model: options.model } : sessionBinding,
             title: current?.title || agentTitle(text),
             createdAt: current?.createdAt ?? now,
@@ -126,13 +126,14 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
         const { controller } = run;
         let failed = false;
         const { signal } = controller;
-        if (entry.role === "user" && !await prepareReferences(run, text, referenceScope(sessionBinding))) {
+        if (entry.role === "user" && !await prepareReferences(run, text, { ...referenceScope(sessionBinding), cad: !!current?.cad })) {
             run.finish("已停止");
             return;
         }
         options.accepted?.();
         const toolItemIds = new Map<string, string>();
         let assistantId = "";
+        let cad: Awaited<ReturnType<typeof startCadRound>> | undefined;
 
         try {
             await Promise.all([commit(thread, true), callScriptsReady, channelWrites.flush()]);
@@ -190,13 +191,20 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
                 attachments.set(reference.id, attachment);
                 return true;
             }, [...attachments.keys()], sessionId, project.current, delivery.get);
+            if (thread.cad) cad = await startCadRound(run, thread.cad, bytes => {
+                latest = { ...latest, cadSaved: bytes ? { bytes, at: Date.now() } : undefined };
+                commit(latest, true);
+            });
             const result = await runAgent({
                 binding, id: sessionId, approvalId: run.key, referenceRun: run, member: `session:${sessionId}`,
                 save: async binding => { latest = { ...latest, binding }; await commit(latest, true); },
             }, {
                 capability: "text",
                 config: requestConfig,
-                tools: { ...project.tools, ...creation.tools, ...delivery.tools },
+                tools: cad ? {
+                    ...project.tools, ...cad.tools,
+                    ...Object.fromEntries(Object.entries(creation.tools).filter(([name]) => cadSupportTools.includes(name))),
+                } : { ...project.tools, ...creation.tools, ...delivery.tools },
                 // Chat Completions 工具响应会转换为文字。图片放在当轮用户消息里，原件不写入消息历史。
                 mapAgentStepMessages: (messages, includeAttachments) => {
                     if (!attachments.size && !missing.length) return messages;
@@ -210,9 +218,9 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
                         ])] : text,
                     });
                 },
-                stopAfterTool: isGenerationConfirmation,
-                stopWhen: ({ steps }) => steps.at(-1)?.toolResults.some(({ output }) => isGenerationConfirmation(output)) ?? false,
-                messages: [{ role: "system", content: [createAgentSystemPrompt, deliveryInstruction, project.current && projectImagePrompt, generationSystemPrompt(agentConfig, model, "text"), project.prompt].filter(Boolean).join("\n\n") }, ...messages],
+                stopAfterTool: cad ? value => Boolean((value as { stop?: boolean })?.stop) : isGenerationConfirmation,
+                stopWhen: ({ steps }) => steps.at(-1)?.toolResults.some(({ output }) => cad ? Boolean((output as { stop?: boolean })?.stop) : isGenerationConfirmation(output)) ?? false,
+                messages: [{ role: "system", content: (cad ? [cadPrompt, project.prompt] : [createAgentSystemPrompt, deliveryInstruction, project.current && projectImagePrompt, generationSystemPrompt(agentConfig, model, "text"), project.prompt]).filter(Boolean).join("\n\n") }, ...messages],
                 contextTokens: latest.contextTokens,
                 signal,
                 onAgentCompacting: (compacting) => run.update({ compacting }),
@@ -289,6 +297,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
             });
             if (typeof result === "string" || !result.messages) throw new Error("TEXT_TOOLS_UNSUPPORTED");
             signal.throwIfAborted();
+            await cad?.finish();
             const lastUser = latest.items.findLastIndex((item) => item.role === "user");
             const responded = latest.items.slice(lastUser + 1).some((item) => item.role === "tool" || item.role === "assistant" && (item.text.trim() || item.references?.length));
             if (!responded) {
@@ -300,7 +309,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
             failed = true;
             const aborted = signal.aborted;
             const modelError = toModelError(error);
-            const message = aborted ? "已停止本次 Agent 运行，已完成的生成保留在记录中。"
+            const message = aborted && thread.cad ? "已停止。已发送的操作可能已执行，请在 AutoCAD 核实副本。" : aborted ? "已停止本次 Agent 运行，已完成的生成保留在记录中。"
                 : error instanceof Error && error.message === "TEXT_TOOLS_UNSUPPORTED" ? "当前调用方式不支持工具调用，请在渠道设置中选择支持工具调用的文本模型或调用方式。"
                     : error instanceof Error && error.message === "TEXT_CONFIG_MISSING" ? "请先在渠道设置中选择可用的文本模型。"
                         : error instanceof Error && error.message === "CHAT_COMPACTION_FAILED" ? "上下文压缩没有完成，本次运行已停止。可稍后重试，或新建对话继续。"
@@ -310,6 +319,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
             latest = { ...latest, items: [...nextItems, { id: nanoid(), role: "error", text: message, createdAt: Date.now() }] };
             commit(latest, true);
         } finally {
+            cad?.close();
             const waiting = latest.items.slice(items.length).some(item => item.role === "tool" && item.status === "waiting");
             const round = { startedAt: entry.createdAt, endedAt: Date.now(),
                 outcome: signal.aborted ? "stopped" : failed ? "failed" : waiting ? "paused" : "done" } as const;
@@ -347,7 +357,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
                 save: async next => { latest = { ...latest, binding: next }; await commit(latest, true); },
             }, {
                 capability: "text", signal, config: request, tools: {}, compactContext: true,
-                messages: [{ role: "system", content: createAgentSystemPrompt }, ...thread.messages],
+                messages: [{ role: "system", content: thread.cad ? cadPrompt : createAgentSystemPrompt }, ...thread.messages],
                 onAgentCompacting: compacting => run.update({ compacting }),
                 onAgentContextCompacted: (messages, usage) => finish("已压缩较早的对话，保留最近两轮原文。", persistentMessages(messages.slice(1)), usageOf(usage)),
                 onNativeCompacted: () => finish("Codex 已压缩上下文。完整聊天记录仍可查看。"),

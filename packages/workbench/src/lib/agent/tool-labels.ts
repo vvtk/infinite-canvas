@@ -1,6 +1,8 @@
 import { cadTool, sketchupTool } from "./professional-agents";
 
 export const toolLabels: Record<string, string> = {
+    autocad_inspect: "查看图纸", autocad_draw: "绘制图元", autocad_edit: "编辑图元", autocad_layer: "设置图层",
+    autocad_native: "执行 AutoCAD 命令", autocad_zoom: "调整视图", autocad_save: "保存 DWG 工作副本",
     canvas_get_state: "读取画布",
     canvas_get_nodes: "读取节点详情",
     canvas_list_models: "查看模型",

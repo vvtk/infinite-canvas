@@ -1,3 +1,4 @@
+import { CadFileCard } from "./cad-files";
 import { displayReferences } from "@infinite-canvas/shared/agent-references";
 import { toolLabels } from "@workbench/lib/agent/tool-labels";
 import { ArtifactContext, ArtifactList } from "@workbench/components/agent/agent-files";
@@ -74,6 +75,7 @@ export function CreateAgentConversation({ thread, logs, actions, running, agentM
                     </div>
                 ))}
             </ArtifactContext.Provider>
+            {thread.cad && <CadFileCard key={thread.id} thread={thread} running={running} />}
             {onRestore && agentMode && !running && !pending && request?.role === "user" && request.round?.outcome === "failed" && displayReferences(request.text) !== request.text &&
                 <Button type="button" variant="ghost" size="xs" className="self-start" onClick={() => onRestore(request)}>恢复草稿重试</Button>}
             {waiting && !running ? <p role="status" className="text-sm text-muted-foreground">等待你在生成卡片中确认后继续…</p> : null}

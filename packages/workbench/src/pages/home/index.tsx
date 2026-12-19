@@ -59,6 +59,7 @@ export default function HomePage() {
     const [type, setType] = useState<CreateMode>("agent");
     const [prompt, setPrompt] = useState("");
     const editedPrompt = useRef("");
+    editedPrompt.current = prompt;
     const history = useQuery({
         queryKey: ["recent-create-agent-threads"], enabled: false, networkMode: "always",
         queryFn: async ({ signal }) => (await readAgentThreads(signal)).map(({ id, title, updatedAt }) => ({ id, title, updatedAt })),
@@ -93,7 +94,7 @@ export default function HomePage() {
 
     const startCreate = async () => {
         const text = prompt.trim();
-        if (!text || preparing) return;
+        if (!text || preparing || type === "cad") return;
         setPreparing(true);
         try {
             for (const item of references) await readReference(item, pageAbort());
@@ -155,8 +156,8 @@ export default function HomePage() {
                             },
                         },
                         create: () => {
-                            stageCreateDraft({ type: "agent", prompt: editedPrompt.current, references, creativeProjectId, nativeModel });
-                            navigate(creativeProjectId ? `/create?project=${encodeURIComponent(creativeProjectId)}` : "/create");
+                            stageCreateDraft({ type, prompt: editedPrompt.current, references, creativeProjectId, nativeModel });
+                            navigate(`/create?type=${type}${creativeProjectId ? `&project=${encodeURIComponent(creativeProjectId)}` : ""}`);
                         },
                     }}
                     engineLabel={nativeModelLabel(engineBinding)}
@@ -169,6 +170,10 @@ export default function HomePage() {
                     onProjectChange={setCreativeProjectId}
                     type={type}
                     onTypeChange={setType}
+                    onCadOpen={id => {
+                        stageCreateDraft({ type: "cad", prompt: editedPrompt.current, references });
+                        navigate(`/create?session=${encodeURIComponent(id)}`);
+                    }}
                     prompt={prompt}
                     onPromptChange={text => { editedPrompt.current = text; setPrompt(text); }}
                     references={references}

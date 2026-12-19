@@ -11,7 +11,7 @@ import type { CodexBinding } from "@infinite-canvas/shared/agent-runtime";
 
 export const digest = (id: string) => createHash("sha256").update(id).digest("hex");
 export type Run = {
-    sessionId?: string; binding: CodexBinding; cwd: string; workspace: string; apiKey: string; baseUrl: string;
+    cad?: boolean; sessionId?: string; binding: CodexBinding; cwd: string; workspace: string; apiKey: string; baseUrl: string;
     signal: AbortSignal; instructions: string; input: unknown[]; skillIds?: string[]; effort?: string;
     mode: "run" | "check" | "archive" | "compact" | "test";
     emit(event: unknown): void; ask(event: unknown): Promise<any>;
@@ -57,7 +57,12 @@ enabled = false
     signal.throwIfAborted();
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => /^(path|systemroot|windir|comspec|pathext|userprofile|home|appdata|localappdata|temp|tmp|lang|shell|https?_proxy|no_proxy)$/i.test(key)));
     const files = `permissions.canvas.filesystem={ ":root"="read", ":workspace_roots"="write", ${JSON.stringify(path.join(cwd, ".canvas"))}="read" }`;
-    const child = spawn(executable, ["app-server", "-c", 'default_permissions="canvas"', "-c", files], {
+    // Per-process overrides only: other conversations may be using this CODEX_HOME concurrently.
+    const settingsForRun = run.cad ? [
+        'permissions.canvas.filesystem={ ":workspace_roots"="read" }', 'approval_policy="never"',
+        ...["shell_tool", "unified_exec", "computer_use", "browser_use", "view_image", "plugins", "code_mode", "multi_agent"].map(key => `features.${key}=false`),
+    ] : [files];
+    const child = spawn(executable, ["app-server", "-c", 'default_permissions="canvas"', ...settingsForRun.flatMap(value => ["-c", value])], {
         cwd: home, windowsHide: true, env: { ...env, CODEX_HOME: home, PATH: `${path.join(runtime, "codex-path")}${path.delimiter}${process.env.PATH}` },
     });
     child.stderr.resume();
@@ -105,7 +110,7 @@ enabled = false
             }
             if (["item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/permissions/requestApproval"].includes(method)) {
                 const permissions = method.includes("permissions");
-                const approved = mode === "run" && await ask({ type: "approval", title: permissions ? "申请额外权限" : p.networkApprovalContext ? "访问网络" : p.command ? "执行命令" : "修改文件",
+                const approved = !run.cad && mode === "run" && await ask({ type: "approval", title: permissions ? "申请额外权限" : p.networkApprovalContext ? "访问网络" : p.command ? "执行命令" : "修改文件",
                     detail: JSON.stringify({ command: p.command, reason: p.reason, target: p.grantRoot, permissions: p.permissions ?? p.additionalPermissions, network: p.networkApprovalContext }, null, 2), directory: p.cwd ?? cwd });
                 signal.throwIfAborted();
                 send({ id, result: permissions ? { permissions: approved ? p.permissions : {}, scope: "turn" } : { decision: approved ? "accept" : "decline" } });
@@ -150,7 +155,7 @@ enabled = false
             signal.throwIfAborted();
             input.push(...await skillInputs(selected, list?.data?.[0]?.skills ?? []));
         }
-        const params = { cwd, model: binding.model, approvalPolicy: "on-request", permissions: "canvas", developerInstructions: `${run.instructions}\n先用 list_canvas_tools 获取当前工具，调用 call_canvas_tool 执行业务操作。不要直接访问或修改 .canvas 和应用配置。` };
+        const params = { cwd, model: binding.model, approvalPolicy: run.cad ? "never" : "on-request", permissions: "canvas", developerInstructions: `${run.instructions}\n先用 list_canvas_tools 获取当前工具，调用 call_canvas_tool 执行业务操作。不要直接访问或修改 .canvas 和应用配置。` };
         const response = binding.nativeThreadId
             ? await rpc("thread/resume", { ...params, threadId: binding.nativeThreadId })
             : await rpc("thread/start", { ...params, allowProviderModelFallback: false, ephemeral: mode === "test", dynamicTools: mode === "test" ? [] : tools });
