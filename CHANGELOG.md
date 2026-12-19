@@ -2,6 +2,9 @@
 
 ## Unreleased
 
++ [新增] 桌面版创作页新增 CAD 模式，可选择 DWG/DXF 工作副本或新建空白图纸，复用系统 Agent 与 Codex 操作本机 AutoCAD，并在保存后提供打开、定位和另存 DWG。
++ [新增] 新增 AutoCAD 画布节点 `autocad:drawing`，与创作页 CAD 对话共用会话和状态；Windows 使用 multiCAD-mcp，macOS 使用 autocad-mac-mcp，原 CADCraft 节点保持独立。
+
 + [调整] Agent 的 `/` 菜单仅在行首或空格后触发，首页和创作页可通过 `/history` 直接切换最近 20 条 Agent 对话。
 + [新增] 首页、创作、画布、CAD 和 SketchUp 的 Agent 输入框支持用 `/` 搜索快捷命令、引用当前工具及公共或本地技能。
 + [修复] 画布助手插入 SketchUp 交付图片或从对话文件卡片手动添加图片时，自动连回原模型节点。
