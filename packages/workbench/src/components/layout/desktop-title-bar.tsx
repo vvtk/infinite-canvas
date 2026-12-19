@@ -22,6 +22,7 @@ declare global {
             startup(phase: "projects" | "plugins" | "rendering" | "ready" | "failed"): void;
             update(action: "check" | "recheck" | "skip" | "close" | "download" | "cancel" | "install" | "show"): void;
             onUpdate(callback: (state: UpdateState) => void): () => void;
+            autocad?: boolean;
             selectFolder(): Promise<string | undefined>;
             login(): Promise<string>;
             tray?: {

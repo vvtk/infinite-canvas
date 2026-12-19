@@ -1,0 +1,51 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { CadError, runtime } from "./install.js";
+
+const deadlines: Record<string, number> = { launch: 120_000, open: 300_000, convert: 300_000, save: 300_000 };
+const failures: Record<string, string> = {
+    missing: "未检测到可自动化的 AutoCAD，请从 Autodesk 安装并激活完整版后重试。",
+    permission: "请在 macOS 隐私与安全性中允许辅助功能和自动化，确认 AutoCAD 的脚本加载授权后重新连接。",
+    switched: "活动图纸已改变或无法核实，请检查工作副本后重新连接。",
+    busy: "AutoCAD 正忙或有待处理的对话框，请先回到软件检查，再重新连接。",
+    save: "未确认 DWG 已保存，请在 AutoCAD 检查图纸与写入权限。",
+    operation: "AutoCAD 未确认操作完成，可能已部分执行。请核实图纸后手动继续。",
+};
+
+export class CadClient {
+    private client?: Client;
+    async connect(confirm: () => Promise<boolean>, signal: AbortSignal) {
+        if (this.client) return;
+        const options = await runtime(confirm, signal);
+        signal.throwIfAborted();
+        const client = this.client = new Client({ name: "infinite-canvas-autocad", version: "1" });
+        client.onclose = () => { if (client === this.client) this.client = undefined; };
+        const transport = new StdioClientTransport({ ...options, stderr: "ignore" });
+        try {
+            await client.connect(transport, { signal, timeout: deadlines.launch });
+        } catch {
+            await this.close();
+            throw new CadError("AutoCAD 连接组件启动失败，请检查本机组件或重新安装");
+        }
+    }
+    async call(op: string, target: string, input: unknown, signal: AbortSignal) {
+        if (!this.client) throw new CadError("AutoCAD 已断开，请重新连接");
+        try {
+            const result = await this.client.callTool({ name: "canvas_cad", arguments: { op, target, input } }, undefined, { signal, timeout: deadlines[op] ?? 60_000 });
+            const first = Array.isArray(result.content) && result.content[0];
+            if (result.isError || first?.type !== "text") throw new CadError(failures.operation);
+            const reply = JSON.parse(first.text);
+            if (!reply.ok) throw new CadError(failures[reply.error] ?? failures.operation);
+            return reply.value as string;
+        } catch (error) {
+            await this.close();
+            if (error instanceof CadError) throw error;
+            throw new CadError("AutoCAD 操作超时或连接中断，请检查是否已执行，不会自动重试。");
+        }
+    }
+    async close() {
+        const client = this.client;
+        this.client = undefined;
+        await client?.close().catch(() => {});
+    }
+}

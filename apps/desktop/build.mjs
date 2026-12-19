@@ -42,7 +42,7 @@ async function installer() {
             asar: false, npmRebuild: false, forceCodeSigning: signed,
             win: { executableName: productName, signtoolOptions: { certificateSha1: process.env.WIN_CERT_SHA1 } },
             nsis: { oneClick: false, perMachine: false, deleteAppDataOnUninstall: false },
-            mac: { identity: signed ? undefined : '-', notarize: signed, hardenedRuntime: signed },
+            mac: { extendInfo: { NSAppleEventsUsageDescription: '在您选择图纸后，允许工作台通过系统事件操作 AutoCAD 工作副本。' }, identity: signed ? undefined : '-', notarize: signed, hardenedRuntime: signed },
             afterPack: ({ appOutDir }) => {
                 macApp = join(appOutDir, `${productName}.app`);
                 return copyRuntime(mac ? join(macApp, 'Contents/Resources/app') : join(appOutDir, 'resources/app'));
@@ -64,7 +64,7 @@ async function installer() {
 }
 
 try {
-    for (const file of ['main.mjs', 'cloud.mjs', 'workbench.mjs', 'tray.png', 'preload.cjs', 'update', 'splash']) {
+    for (const file of ['main.mjs', 'cloud.mjs', 'workbench.mjs', 'tray.png', 'preload.cjs', 'autocad', 'update', 'splash']) {
         await cp(new URL(file, import.meta.url), join(temporary, file), { recursive: true });
     }
     await cp(join(root, 'packages/workbench/public/logo.svg'), join(temporary, 'splash/logo.svg'));

@@ -4,6 +4,7 @@ if (process.isMainFrame) window.addEventListener("error", event => {
 }, true);
 if (process.isMainFrame) contextBridge.exposeInMainWorld("canvasDesktop", {
     startup: phase => ipcRenderer.send("canvas:startup", phase),
+    autocad: (process.platform === "win32" && process.arch === "x64") || (process.platform === "darwin" && ["x64", "arm64"].includes(process.arch)),
     selectFolder: () => ipcRenderer.invoke("canvas:select-folder"),
     tray: process.platform === "win32" ? {
         recent: entries => ipcRenderer.send("canvas:tray-recent", entries),

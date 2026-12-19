@@ -1,0 +1,162 @@
+import { randomUUID } from "node:crypto";
+import { copyFile, constants, lstat, mkdir, open, realpath } from "node:fs/promises";
+import { basename, extname, join, relative } from "node:path";
+import { waitForLock } from "fs-native-extensions";
+import type { Express } from "express";
+import { z } from "zod";
+import { cadApproval, cadInputs, cadOrigin, type CadAction, type CadDrawing, type CadOperation } from "@infinite-canvas/shared/autocad";
+import type { FsStorage } from "../storage/fs-storage.js";
+import { readDiskJson, writeDiskJson } from "../storage/records.js";
+import { requestSignal } from "../server/request-signal.js";
+import { CadClient } from "./client.js";
+import { cadRoot, CadError } from "./install.js";
+
+const request = z.object({
+    action: z.enum(["create", "resume", "begin", "tool", "reveal", "export"]),
+    session: z.string().regex(/^[\w-]+$/), lease: z.string().uuid(), drawing: z.string().uuid().optional(),
+    origin: cadOrigin.optional(), blank: z.boolean().optional(), op: z.string().optional(), input: z.unknown(),
+}).strict();
+type Binding = CadDrawing & { session: string; project?: string; relative: string };
+const unavailable = () => new CadError("图纸或项目归属已改变，请重新打开工作副本");
+function ask<T>(signal: AbortSignal, action: string, fields = {}) {
+    signal.throwIfAborted();
+    return new Promise<T>((resolve, reject) => {
+        const id = randomUUID();
+        function cleanup() { process.off("message", receive); signal.removeEventListener("abort", cancel); }
+        function cancel() { cleanup(); reject(new CadError("已取消")); }
+        function receive(data: any) {
+            if (data?.type !== "cad-dialog-result" || data.id !== id) return;
+            cleanup(); resolve(data.value);
+        }
+        process.on("message", receive);
+        signal.addEventListener("abort", cancel, { once: true });
+        process.send!({ type: "cad-dialog", id, action, ...fields });
+    });
+}
+async function verified(path: string) {
+    const stat = await lstat(path);
+    if (!stat.isFile() || stat.nlink !== 1 || !stat.size || relative(path, await realpath(path))) throw unavailable();
+    return stat;
+}
+async function checkDwg(path: string) {
+    const stat = await verified(path);
+    const file = await open(path, "r");
+    try {
+        const { buffer } = await file.read(Buffer.alloc(6), 0, 6, 0);
+        if (!/^AC\d{4}$/.test(buffer.toString())) throw new CadError("未能验证保存的 DWG 文件");
+    } finally { await file.close(); }
+    return stat.size;
+}
+
+/** 仅挂在桌面凭证中间件之后。流连接持有整轮文件锁，刷新/退出/停止释放，不能跨会话借用。 */
+export function mountAutoCad(app: Express, storage: FsStorage) {
+    const cad = new CadClient();
+    let current: { id: string; session: string; signal: AbortSignal; busy: boolean; drawing?: string } | undefined;
+    let active: string | undefined;
+    let interrupted = false;
+    const mapping = (id: string) => join(storage.directory, "private", "autocad", `${id}.json`);
+    process.once("disconnect", () => { void cad.close(); });
+    app.post("/api/agent/autocad/lock", async (req, res) => {
+        const session = req.body?.session;
+        if (typeof session !== "string" || !/^[\w-]+$/.test(session)) return void res.sendStatus(400);
+        const signal = requestSignal(res);
+        await mkdir(cadRoot, { recursive: true, mode: 0o700 });
+        const file = await open(join(cadRoot, "machine.lock"), "a+", 0o600);
+        try {
+            await waitForLock(file.fd);
+            if (signal.aborted) return;
+            const owner = current = { id: randomUUID(), session, signal, busy: false };
+            res.setHeader("Content-Type", "application/x-ndjson");
+            res.write(`${owner.id}\n`);
+            await new Promise<void>(done => signal.addEventListener("abort", () => done(), { once: true }));
+            if (current === owner) current = undefined;
+            if (owner.busy) { interrupted = true; await cad.close(); }
+        } finally { await file.close(); }
+    });
+    app.post("/api/agent/autocad", async (req, res) => {
+        const parsed = request.safeParse(req.body);
+        const owner = current;
+        if (!parsed.success || !owner || owner.busy || owner.id !== parsed.data.lease || owner.session !== parsed.data.session) return void res.sendStatus(403);
+        const { action, session, drawing, origin, blank, op, input } = parsed.data;
+        const signal = AbortSignal.any([requestSignal(res), owner.signal]);
+        owner.busy = true;
+        try {
+            const creating = action === "create";
+            const binding = drawing ? await readDiskJson<Binding>(mapping(drawing)) : undefined;
+            if (!creating && (!binding || binding.session !== session || binding.id !== drawing)) throw unavailable();
+            const node = binding?.origin ?? origin;
+            const where = () => storage.projectOperation(async folders => {
+                const row = await storage.read<{ cad?: CadDrawing }>("agentRecords", session);
+                const location = await folders.workingDirectory(`session:${session}`);
+                if (creating ? !!row : row?.value.cad?.id !== drawing || location.project !== binding?.project) throw unavailable();
+                if (node) {
+                    const board = await storage.read<{ nodes: { id: string; type: string }[] }>("projects", node.canvasId);
+                    if (!board?.value.nodes.some(n => n.id === node.nodeId && n.type === "autocad:drawing") ||
+                        (await folders.workingDirectory(`canvas:${node.canvasId}`)).project !== location.project) throw unavailable();
+                }
+                return location;
+            });
+            const { cwd, project } = await where();
+            if (relative(cwd, await realpath(cwd))) throw unavailable();
+            const id = binding?.id ?? randomUUID();
+            const folder = join(cwd, "AutoCAD", id);
+            if (creating) {
+                await mkdir(join(cwd, "AutoCAD"), { recursive: true });
+                if (relative(join(cwd, "AutoCAD"), await realpath(join(cwd, "AutoCAD")))) throw unavailable();
+            }
+            const source = creating && !blank ? await ask<string>(signal, "pick") : undefined;
+            if (creating && !blank && !source) return void res.json({ cancelled: true });
+            if (source && !/\.(dwg|dxf)$/i.test(source)) throw new CadError("请选择 DWG 或 DXF 文件");
+            const name = binding?.name ?? `${source ? basename(source, extname(source)) : "未命名"}-${id.slice(0, 8)}.dwg`;
+            if (name !== basename(name) || !/\.dwg$/i.test(name)) throw unavailable();
+            const target = join(folder, name);
+            if (!creating) {
+                if (relative(cwd, target) !== binding?.relative) throw unavailable();
+                await verified(target);
+            }
+            if (action === "reveal") {
+                await ask(signal, "reveal", { file: target });
+                return void res.json({ ok: true });
+            }
+            if (action === "export") {
+                const dest = await ask<string>(signal, "export", { name });
+                if (!dest) return void res.json({ cancelled: true });
+                if (!/\.dwg$/i.test(dest)) throw new CadError("另存文件需要使用 .dwg 扩展名");
+                await where(); await checkDwg(target);
+                await copyFile(target, dest, constants.COPYFILE_EXCL).catch(() => { throw new CadError("另存失败，请选择未占用的新文件名"); });
+                return void res.json({ ok: true });
+            }
+            if (action === "tool") {
+                if (interrupted || !drawing || owner.drawing !== drawing || !op || !Object.hasOwn(cadInputs, op)) throw unavailable();
+                const tool = { op, input: cadInputs[op as CadOperation].parse(input) } as CadAction;
+                const approval = cadApproval(tool);
+                if (approval && !await ask<boolean>(signal, "approve", { name, ...approval })) return void res.json({ rejected: true });
+                await where(); await verified(target);
+                const value = await cad.call(op, target, tool.input, signal);
+                const bytes = op === "save" ? await checkDwg(target) : undefined;
+                return void res.json({ value, bytes });
+            }
+            if (action === "begin" && interrupted) throw new CadError("上次操作未确认，请检查 AutoCAD 后重新连接");
+            await cad.connect(() => ask(signal, "install"), signal);
+            await cad.call("launch", target, {}, signal);
+            if ((await where()).cwd !== cwd) throw unavailable();
+            const dxf = source && /\.dxf$/i.test(source) ? join(folder, `${id}.dxf`) : undefined;
+            if (creating) {
+                await mkdir(folder);
+                if (source) { await verified(source); await copyFile(source, dxf || target, constants.COPYFILE_EXCL); }
+            }
+            const note = await cad.call("open", target, { blank: creating && blank, dxf, previous: action === "begin" ? active : undefined }, signal);
+            if (dxf || creating && blank) await cad.call("convert", target, { dxf }, signal);
+            await checkDwg(target);
+            const cadDrawing: CadDrawing = { id, name, origin: node };
+            if (creating) await writeDiskJson(mapping(id), { ...cadDrawing, project, session, relative: relative(cwd, target) });
+            owner.drawing = id;
+            active = target;
+            interrupted = false;
+            res.json({ drawing: cadDrawing, note });
+        } catch (error) {
+            if (action === "tool" || action === "begin") interrupted = true;
+            res.status(400).json({ message: error instanceof CadError ? error.message : "无法操作本机图纸，请检查工作目录、文件和连接状态" });
+        } finally { owner.busy = false; }
+    });
+}
