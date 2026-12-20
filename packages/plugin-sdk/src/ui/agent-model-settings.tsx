@@ -2,7 +2,7 @@ import { useId, useState, type ReactNode } from "react";
 import { Popover as PopoverPrimitive } from "radix-ui";
 import { Settings2 } from "lucide-react";
 import type { AgentModelSettings, ReasoningEffort } from "@infinite-canvas/shared/model-execution";
-import type { CanvasTheme } from "../types";
+import type { AgentRuntimeSnapshot, CanvasTheme } from "../types";
 import { Button } from "./button";
 import { Input } from "./input";
 import { Popover, PopoverContent, PopoverTrigger } from "./popover";
@@ -11,7 +11,8 @@ import { Switch } from "./switch";
 
 export const effortLabels: Record<ReasoningEffort, string> = { auto: "自动", low: "低", medium: "中", high: "高", xhigh: "极高" };
 
-export function AgentModelSettingsPopover({ settings, theme, open, busy, canCompact, update, onCompact, onOpenChange, children, compactDisabledReason, settingsError, triggerLabel, triggerClassName, canvasTrigger }: {
+export function AgentModelSettingsPopover({ native, settings, theme, open, busy, canCompact, update, onCompact, onOpenChange, children, compactDisabledReason, settingsError, triggerLabel, triggerClassName, canvasTrigger }: {
+    native?: { model?: string; effort?: string; snapshot?: AgentRuntimeSnapshot };
     settings?: AgentModelSettings & { reasoningEffort: ReasoningEffort; gemini: boolean };
     theme: CanvasTheme;
     open: boolean;
@@ -29,7 +30,7 @@ export function AgentModelSettingsPopover({ settings, theme, open, busy, canComp
 }) {
     const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
     const [popup, setPopup] = useState<HTMLDivElement | null>(null);
-    const container = trigger?.closest<HTMLElement>('[role="dialog"]');
+    const container = trigger?.closest<HTMLElement>('dialog[open], [role="dialog"]');
     const contextId = useId();
     const effortId = useId();
     const efforts = (Object.keys(effortLabels) as ReasoningEffort[]).filter(value => value !== "xhigh" || !settings?.gemini);
@@ -38,26 +39,33 @@ export function AgentModelSettingsPopover({ settings, theme, open, busy, canComp
         if (input instanceof HTMLInputElement && input.id === contextId) input.blur();
     };
 
-    const label = canvasTrigger ? `推理 · ${effortLabels[settings?.reasoningEffort ?? "auto"]}` : triggerLabel;
+    const effort = native ? native.effort : settings?.reasoningEffort;
+    const label = canvasTrigger ? `推理 · ${effortLabels[effort as ReasoningEffort] ?? effort ?? "自动"}` : triggerLabel;
+    const snapshot = native?.snapshot?.config.engine === "codex" ? native.snapshot : undefined;
+    const statuses = { running: "进行中", completed: "已完成", failed: "失败" };
     return (
         <Popover onOpenChange={onOpenChange}>
             <PopoverTrigger asChild>
                 <Button ref={setTrigger} type="button" variant="ghost" size={label ? "sm" : "icon-sm"}
                     className={canvasTrigger ? "h-8 w-full min-w-0 justify-start rounded-full px-2.5" : triggerClassName ?? "agent-panel-action"}
                     style={canvasTrigger ? { background: theme.node.fill, color: theme.node.text } : undefined}
-                    aria-label="助手模型设置" title="上下文、思考强度与联网搜索" disabled={!settings}>
+                    aria-label="助手模型设置" title={native ? "Codex 模型与运行信息" : "上下文、思考强度与联网搜索"} disabled={!native && !settings}>
                     <Settings2 className={canvasTrigger ? "size-3.5" : "size-4"} />
                     {label && <span className="truncate">{label}</span>}
                 </Button>
             </PopoverTrigger>
-            {open && settings && <PopoverContent ref={setPopup} container={container} side="top" align="start" sideOffset={4} onOpenAutoFocus={(event) => {
+            {open && (native || settings) && <PopoverContent ref={setPopup} container={container} side="top" align="start" sideOffset={4} onOpenAutoFocus={(event) => {
                 if (!document.activeElement?.matches(":focus-visible")) event.preventDefault();
             }} onCloseAutoFocus={container ? event => {
                 event.preventDefault();
                 trigger?.focus({ preventScroll: true });
             } : undefined} onEscapeKeyDown={finishNumberEdit} onPointerDownOutside={finishNumberEdit} aria-label="助手模型设置" data-canvas-shortcuts-ignore
-                className="agent-settings-card generation-workspace-controls workbench-dialog space-y-3" style={{ color: theme.node.text }}>
-                <div className="space-y-2">
+                className="agent-settings-card generation-workspace-controls workbench-dialog space-y-3" style={{ color: theme.node.text, background: theme.node.panel, borderColor: theme.node.stroke }}>
+                {native ? <dl className="space-y-2 text-sm">
+                    <div className="flex justify-between gap-2"><dt>引擎</dt><dd>Codex</dd></div>
+                    {native.model && <div className="flex justify-between gap-2"><dt>模型</dt><dd className="min-w-0 truncate" title={native.model}>{native.model}</dd></div>}
+                    {snapshot?.usage.contextWindow && <div className="flex justify-between gap-2"><dt>模型上下文容量</dt><dd>{snapshot.usage.contextWindow.toLocaleString()}</dd></div>}
+                </dl> : <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
                         <label htmlFor={contextId} className="text-sm">上下文上限</label>
                         <div className="flex gap-1">
@@ -66,16 +74,20 @@ export function AgentModelSettingsPopover({ settings, theme, open, busy, canComp
                         </div>
                     </div>
                     <ContextWindowInput id={contextId} value={settings?.contextWindow} disabled={busy} onChange={(contextWindow) => update({ contextWindow })} />
-                </div>
+                </div>}
                 <div className="flex items-center justify-between gap-3">
                     <label htmlFor={effortId} className="text-sm">思考强度</label>
-                    <Select disabled={busy} value={settings.reasoningEffort} onValueChange={(value) => update({ reasoningEffort: value as ReasoningEffort })}>
+                    <Select disabled={busy} value={effort ?? "auto"} onValueChange={(value) => update({ reasoningEffort: value as ReasoningEffort })}>
                         <SelectTrigger id={effortId} className="agent-settings-field w-32"><SelectValue /></SelectTrigger>
                         <SelectContent container={container ? popup : undefined} position="popper" align="start" data-canvas-shortcuts-ignore className="agent-settings-options workbench-dialog">
                             {efforts.map((value) => <SelectItem key={value} value={value}>{effortLabels[value]}</SelectItem>)}
                         </SelectContent>
                     </Select>
                 </div>
+                {native ? <>
+                    {snapshot?.search && <p className="text-sm">搜索：{statuses[snapshot.search.status]}</p>}
+                    {snapshot?.compaction && <p className="text-sm">上下文压缩：{statuses[snapshot.compaction.status]}</p>}
+                </> : settings && <>
                 <label className="flex items-center justify-between gap-3 text-sm">
                     联网搜索
                     <Switch size="sm" aria-label="联网搜索" checked={settings.webSearch ?? false} disabled={busy || settings.webSearch === undefined} onCheckedChange={(webSearch) => update({ webSearch })} />
@@ -90,6 +102,7 @@ export function AgentModelSettingsPopover({ settings, theme, open, busy, canComp
                     </PopoverPrimitive.Close>
                 </div>
                 {compactDisabledReason && !canCompact && <p className="m-0 text-xs text-muted-foreground">{compactDisabledReason}</p>}
+                </>}
                 {settingsError && <p role="alert" className="m-0 text-xs text-destructive">{settingsError}</p>}
                 {children}
             </PopoverContent>}

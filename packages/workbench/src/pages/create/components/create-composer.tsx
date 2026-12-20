@@ -15,9 +15,8 @@ import { Select, SelectContent, SelectGroup, SelectLabel, SelectItem, SelectTrig
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@infinite-canvas/plugin-sdk/ui/tooltip";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import { AudioSettingsPanel } from "@workbench/components/audio-settings-panel";
-import { AgentReasoningSelect } from "@workbench/components/agent/agent-chat-settings";
+import { AgentChatSettings } from "@workbench/components/agent/agent-chat-settings";
 import type { ReasoningEffort } from "@infinite-canvas/shared/model-execution";
-import { CreateAgentSettings } from "./create-agent-settings";
 import { ImageSettingsPanel, imageSizeLabel } from "@workbench/components/image-settings-panel";
 import { ImageThumbnail } from "@workbench/components/image-thumbnail";
 import { ModelPicker } from "@workbench/components/model-picker";
@@ -180,7 +179,10 @@ export function CreateComposer({ commands, engineLabel, nativeModel, nativeModel
                         className="min-w-28 max-w-[min(100%,220px)] flex-1 sm:flex-none"
                         onMissingConfig={() => openConfigDialog(false)}
                     />}
-                    {agentMode ? engineLabel ? <AgentReasoningSelect value={agentReasoningEffort ?? "auto"} onChange={effort => onAgentReasoningChange?.(effort)} disabled={running || blocked} /> : <CreateAgentSettings model={boundModel || config.textModel} /> : <Popover>
+                    {agentMode ? <AgentChatSettings model={engineLabel ? nativeModel ?? "" : boundModel || config.textModel} theme={theme}
+                        busy={running || !!blocked} compact={commands.compact} native={engineLabel ? {
+                            effort: agentReasoningEffort, change: onAgentReasoningChange, snapshot: commands.snapshot,
+                        } : undefined} /> : <Popover>
                         <PopoverTrigger asChild>
                             <Button type="button" variant="outline" aria-label="生成参数" className="h-8 shrink-0 rounded-full px-2.5 font-normal sm:px-3">
                                 <SlidersHorizontal data-icon="inline-start" />

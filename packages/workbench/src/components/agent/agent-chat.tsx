@@ -38,7 +38,7 @@ import { useAgentStore } from "@workbench/stores/use-agent-store";
 import { holdChatDraft, useAgentChatStore, type AgentChatItem, type ChatSubmission } from "@workbench/stores/use-agent-chat-store";
 import { cadTool, sketchupTool, delegationCard } from "@workbench/lib/agent/professional-agents";
 import { createChatSubmission, sendAgentMessage } from "@workbench/services/api/agent-chat";
-import { AgentChatSettings, AgentReasoningSelect } from "./agent-chat-settings";
+import { AgentChatSettings } from "./agent-chat-settings";
 import { AgentChatImages } from "./agent-chat-images";
 import { useAgentImages } from "./use-agent-images";
 import "./agent-chat.css";
@@ -159,6 +159,7 @@ export function AgentChat() {
         },
     });
     const { codexMode, goalLine } = useGoalMenu(key, missingSession ? undefined : mode, theme);
+    const compact = !settingsDisabled && threadId && items?.some(i => i.role === "user") ? () => void sendAgentMessage(projectId, "", { compact: true }) : undefined;
     const slash = useSlashMenu({ theme, textarea: { value: prompt, change: value => { editedPrompt.current = value; setPrompt(value); } }, scope: { canvasId: projectId, groupId: codex?.groupId, model }, items: () => agentCommands({
         ...modelControls(config, codex?.model ?? model, !!settingsDisabled,
             codex ? model => updateCodex({ model }) : thread?.items.length ? undefined : model => updateConfig("textModel", model),
@@ -170,7 +171,7 @@ export function AgentChat() {
             transferred.current = { text: editedPrompt.current, images };
             useAgentChatStore.getState().createThread(projectId);
         } : undefined,
-        compact: !settingsDisabled && threadId && items?.some(i => i.role === "user") ? () => void sendAgentMessage(projectId, "", { compact: true }) : undefined,
+        compact,
     }) });
 
     const renderItem = (item: AgentChatItem) => {
@@ -246,7 +247,8 @@ export function AgentChat() {
                     <div key={draftThread} className={`${agentComposerToolbar} -mx-1`}>
                         <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(event) => { void addImages(Array.from(event.target.files!)); event.target.value = ""; }} />
                         <Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label="添加参考图" title="添加参考图，也可粘贴或拖入" disabled={busy || threadLocked || adding || !ready || storageError} onClick={() => fileRef.current?.click()}><Upload className="size-4" /></Button>
-                        {codex ? <AgentReasoningSelect value={codex.effort || "auto"} onChange={effort => updateCodex({ effort })} disabled={settingsDisabled} /> : <AgentChatSettings model={model} />}
+                        <AgentChatSettings theme={theme} model={codex?.model ?? model} busy={!!settingsDisabled} compact={compact}
+                            native={codex && { effort: codex.effort, change: effort => updateCodex({ effort }) }} />
                         <div className="min-w-0 flex-1">
                             {codex ? <ModelPickerControl className={modelTrigger} value={codex.model} options={nativeModelsFor(engineState, codex)} label={name => name}
                                 disabled={settingsDisabled} triggerTitle={codex.model || undefined} onChange={model => updateCodex({ model })} unavailableLabel={`${codex.model}（当前不可用）`} />
