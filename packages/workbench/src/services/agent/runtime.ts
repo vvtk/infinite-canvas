@@ -47,6 +47,7 @@ export function requestApproval(session: Pick<Session, "id" | "approvalId" | "so
             signal.removeEventListener("abort", cancel);
             useApprovals.setState(state => ({ requests: state.requests.filter(r => r.decide !== decide) }));
             if (!useApprovals.getState().requests.some(r => r.session === key)) owner?.status("运行中");
+            if (!allow && owner) owner.outcome = "rejected";
             resolve(allow);
         };
         signal.addEventListener("abort", cancel, { once: true });
@@ -72,6 +73,7 @@ function enqueueQuestions(owner: AgentRun, session: Session, id: string, questio
             const next = { ...current, ...draft, submitting: submit, error: undefined };
             owner.update({ pendingQuestions: [next, ...rest] });
             if (!submit) return;
+            if (draft.choices.some(choice => !choice.answer)) owner.outcome = "skipped";
             const result: CodexAnswers = { answers: Object.fromEntries(questions.map((q, i) => {
                 const answer = draft.choices[i].answer;
                 return [q.id, { answers: answer == null ? [] : [answer] }];
@@ -224,6 +226,7 @@ const codex: AgentRuntime = {
                 current = next;
                 await session.save(next);
             } }, scenario, followUp);
+            if (preview && owner && (result.clarification || !result.finalText.trim())) owner.outcome = "paused";
             if (!preview || !owner || result.clarification || !result.finalText.trim()) {
                 scenario.onAgentEvent?.({ type: "completed" });
                 return result;
@@ -244,6 +247,7 @@ const codex: AgentRuntime = {
             current = { ...current, interaction };
             await session.save(current);
             if (!accepted) {
+                owner.outcome = "skipped";
                 scenario.onAgentEvent?.({ type: "completed" });
                 return result;
             }
@@ -322,6 +326,7 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
                     return;
                 }
                 if (response?.result === "rejected") throw Error("当前轮次无法接收补充，可以改为排队发送。");
+                run.outcome = "unconfirmed";
                 run.update({ uncertain: messageId });
                 throw Error("补充指令的接收结果尚未确认，请先核对。");
             })();
@@ -557,6 +562,12 @@ function observeRun(run: AgentRun, binding: AgentSessionBinding, original: Agent
                 usage: { ...snapshot.usage, currentTurn: undefined, outputTokensPerSecond: undefined } });
         },
         onAgentEvent(event) {
+            if (event.type === "tool-error") run.outcome = "failed";
+            if (event.type === "tool-result") {
+                const output = event.output as { ok?: boolean; result?: { status?: string } } | undefined;
+                if (output?.ok === false || output?.result?.status === "failed") run.outcome = "failed";
+                if (output?.result?.status === "paused") run.outcome = "paused";
+            }
             if (event.type === "snapshot") {
                 if (!native || event.threadId !== nativeThreadId) return;
                 const { usage, ...patch } = event.patch;

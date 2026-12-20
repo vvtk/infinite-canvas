@@ -267,6 +267,7 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
         if (!result.text && !toolItemIds.size) throw new Error("TEXT_EMPTY");
         const tool = toolItemIds.size ? items.findLast(item => item.role === "tool") : undefined;
         const outcome = (tool?.toolOutput as { result?: { status?: string } })?.result?.status;
+        if (waitingForCad.size || outcome === "paused") run.outcome = "paused";
         endRound(tool?.status === "failed" ? "failed" : outcome === "paused" || run.goalOutcome ? "paused" : "done");
         history.updateThread(threadId, { items, messages: [...messages], contextMessages: [...contextMessages], contextTokens });
         return true;

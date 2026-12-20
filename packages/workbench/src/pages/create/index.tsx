@@ -1,3 +1,4 @@
+import { messageQueue } from "@workbench/stores/use-agent-queue";
 import { useCadConnections } from "@workbench/services/create/autocad";
 import { useChatSnapshot } from "@workbench/components/agent/use-chat-snapshot";
 import { nativeModelLabel } from "@workbench/services/agent/runtime";
@@ -356,6 +357,7 @@ export default function CreatePage() {
                 await patch(current => ({ ...current, status: completed ? "done" : "failed", resultNote: item.goalCard ? note : undefined }));
                 signal.throwIfAborted();
                 const logs = stored ? [...entries.filter((entry) => entry.id !== logId), { ...stored, kind } as CreateLog] : entries;
+                if (!completed || failed) run.outcome = "failed";
                 run.finish(agentThread.items.some(other => other.id !== item.id && other.role === "tool" && other.status === "waiting") ? "待确认" : "运行中");
                 void agent.continueGeneration(agentThread.id, item.id, note, { references: [], logs });
             } else await patch(current => ({ ...current, status: "failed", resultNote: "生成已中断或未取得结果，不要声称成功。" }));
@@ -372,6 +374,7 @@ export default function CreatePage() {
         const patch = (updater: (current: Extract<CreateAgentItem, { role: "tool" }>) => Extract<CreateAgentItem, { role: "tool" }>) => agent.patchItem(agentThread.id, item.id, (current) => current.role === "tool" ? updater(current) : current);
         if (agentRun(createKey(agentThread.id)) || !waitingCard(item.id)) return;
         const note = item.goalCard ? "用户已拒绝这次生成，未生成任何内容。不要再次创建相同的付费任务。" : "用户拒绝了这个生成卡片，没有生成任何内容。请根据用户意图调整提示词、参数或方式；需要时可以重新创建待确认卡片，或先询问用户。";
+        messageQueue(createKey(agentThread.id)).pause("已拒绝生成，请核对后继续队列。");
         // 先写入拒绝状态，避免续跑用旧快照把卡片覆盖回待确认。
         try { await patch(current => ({ ...current, status: "rejected", resultNote: item.goalCard ? note : undefined })); }
         catch { toast.error("拒绝状态未保存，未继续执行。"); return; }
