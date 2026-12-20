@@ -276,15 +276,9 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
     let started = performance.now();
     let text = "";
     let usage: AgentTokenCounts = {};
-    let firstOutput: number | undefined, lastOutput: number | undefined;
-    const visibleOutput = () => {
-        lastOutput = performance.now();
-        firstOutput ??= lastOutput;
-    };
+    let outputTokensPerSecond: number | undefined;
     const finishTurn = () => {
         const tokens = { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, inputTokenDetails: { cacheReadTokens: usage.cachedInputTokens }, outputTokenDetails: { reasoningTokens: usage.reasoningOutputTokens } };
-        const duration = lastOutput !== undefined && firstOutput !== undefined ? lastOutput - firstOutput : 0;
-        const outputTokensPerSecond = duration > 0 && usage.outputTokens ? usage.outputTokens * 1000 / duration : undefined;
         emit({ type: "finish-step", proposal: !clarification && finalText.trim() ? proposalMode(binding.interaction) : undefined, usage: tokens, performance: { responseTimeMs: performance.now() - started, outputTokensPerSecond } });
     };
     const controller = new AbortController();
@@ -338,7 +332,7 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
             } else if (event.type === "turn-boundary") {
                 finishTurn();
                 scenario.onNativeTurn?.();
-                firstOutput = lastOutput = undefined;
+                outputTokensPerSecond = undefined;
                 usage = {};
                 started = performance.now();
                 phase = undefined;
@@ -369,7 +363,6 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
                 finalText = "";
             } else if (event.type === "text-delta") {
                 startContent();
-                if (event.text) visibleOutput();
                 text += event.text;
                 if (phase !== "commentary") finalText += event.text;
                 scenario.onDelta?.(text);
@@ -378,8 +371,10 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
                 scenario.onNativeSummary?.(event.text);
             }
             else if (event.type === "snapshot") {
-                if (event.patch.draft) visibleOutput();
-                if (event.patch.usage) usage = event.patch.usage.currentTurn ?? {};
+                if (event.patch.usage) {
+                    usage = event.patch.usage.currentTurn ?? {};
+                    outputTokensPerSecond = event.patch.usage.outputTokensPerSecond;
+                }
                 emit(event);
             } else if (event.type === "tool-call" || event.type === "tool-result") emit?.(event);
             else if (event.type === "tool" || event.type === "approval") {
@@ -543,15 +538,16 @@ function observeRun(run: AgentRun, binding: AgentSessionBinding, original: Agent
                 const steps = readPlanSteps(event.input);
                 if (steps.length) publish({ plan: { source: native ? "business" : "system-agent", steps } });
             }
-            if (event.type === "finish-step") {
-                const outputTokensPerSecond = event.performance?.outputTokensPerSecond;
-                if (native) publish({ usage: { ...snapshot.usage, outputTokensPerSecond } });
-                else {
-                    const { inputTokens, outputTokens, inputTokenDetails, outputTokenDetails } = event.usage;
-                    steps.push({ inputTokens, outputTokens, cacheReadTokens: inputTokenDetails?.cacheReadTokens, reasoningTokens: outputTokenDetails?.reasoningTokens });
-                    const contextTokens = inputTokens !== undefined && outputTokens !== undefined ? inputTokens + outputTokens : undefined;
-                    publish({ usage: { ...snapshot.usage, currentTurn: systemCounts(getAgentUsage(steps)), contextTokens, outputTokensPerSecond } });
-                }
+            if (!native && event.type === "finish-step") {
+                const { inputTokens, outputTokens, inputTokenDetails, outputTokenDetails } = event.usage;
+                steps.push({ inputTokens, outputTokens, cacheReadTokens: inputTokenDetails?.cacheReadTokens, reasoningTokens: outputTokenDetails?.reasoningTokens });
+                const contextTokens = inputTokens !== undefined && outputTokens !== undefined ? inputTokens + outputTokens : undefined;
+                const performance = event.performance;
+                const speed = performance?.outputTokensPerSecond;
+                const measured = outputTokens !== undefined && performance?.timeToFirstOutputMs !== undefined
+                    && performance.responseTimeMs > performance.timeToFirstOutputMs && Number.isFinite(speed);
+                publish({ usage: { ...snapshot.usage, currentTurn: systemCounts(getAgentUsage(steps)), contextTokens,
+                    outputTokensPerSecond: measured ? speed : undefined } });
             }
             original.onAgentEvent?.(event);
         },

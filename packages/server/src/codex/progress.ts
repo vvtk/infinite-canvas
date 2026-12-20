@@ -18,6 +18,7 @@ export function nativeProgress(send: (patch: AgentSnapshotEvent["patch"]) => voi
     let searchStart: number | undefined, compactStart: number | undefined;
     let draft = "", lastPlan = "", retrying = false, compacted = false;
     let measuredDuringCompaction = false;
+    let firstOutput: number | undefined, lastOutput: number | undefined;
     function finishCompaction(completedAt: number) {
         compacted = true;
         // Do not report pre-compaction occupancy while waiting for the CLI's next measurement.
@@ -29,6 +30,7 @@ export function nativeProgress(send: (patch: AgentSnapshotEvent["patch"]) => voi
         receive(method: string, p: any) {
             if (method === "error" && p.willRetry) {
                 if (!retrying) send({ retry: "retrying" });
+                firstOutput = lastOutput = undefined;
                 retrying = true;
                 return;
             }
@@ -37,6 +39,10 @@ export function nativeProgress(send: (patch: AgentSnapshotEvent["patch"]) => voi
                 method === "turn/completed" && p.turn.status === "completed")) {
                 retrying = false;
                 send({ retry: "recovered" });
+            }
+            if ((method === "item/agentMessage/delta" || method === "item/plan/delta") && p.delta && !closed.has(p.itemId)) {
+                lastOutput = performance.now();
+                firstOutput ??= lastOutput;
             }
             if (method === "thread/tokenUsage/updated" && p.tokenUsage) {
                 const { last, total, modelContextWindow } = p.tokenUsage;
@@ -47,6 +53,13 @@ export function nativeProgress(send: (patch: AgentSnapshotEvent["patch"]) => voi
                     contextTokens: measured ? last.totalTokens : usage.contextTokens,
                     contextWindow: Number.isSafeInteger(modelContextWindow) && modelContextWindow > 0 ? modelContextWindow : usage.contextWindow };
                 if (JSON.stringify(usage) !== JSON.stringify(next)) {
+                    // Time the same request as `last`, before client-side saves or user confirmations can delay delivery.
+                    if (last) {
+                        const duration = firstOutput !== undefined && lastOutput !== undefined ? lastOutput - firstOutput : 0;
+                        next.outputTokensPerSecond = duration > 0 && Number.isSafeInteger(last.outputTokens) && last.outputTokens > 0
+                            ? last.outputTokens * 1000 / duration : undefined;
+                        firstOutput = lastOutput = undefined;
+                    }
                     usage = next;
                     send({ usage });
                 }
