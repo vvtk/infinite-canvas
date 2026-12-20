@@ -245,7 +245,10 @@ export const workspaceModelMethods: ModelsCapability = {
         let binding = !saved && initial.engineId === "codex" ? { ...initial, interaction: undefined, nativeThreadId: undefined, directoryId: undefined } : initial;
         if ((nodeRun?.delegated || conversation?.delegated) && binding.engineId === "codex") binding = { ...binding, interaction: undefined };
         if (draft || (session && binding.engineId === "codex")) binding = selectCodex(binding, draft);
-        const model = sessionModel(binding, selectedModel);
+        const choice = nodeRun?.selection;
+        if (choice?.engine === "codex" && binding.engineId === "codex") binding = { ...binding, model: choice.model, effort: choice.effort,
+            interaction: { mode: choice.mode === "plan" || choice.mode === "goal" ? choice.mode : "none" } };
+        const model = choice?.engine === "system" ? choice.textModel : sessionModel(binding, selectedModel);
         const config = generationDefaults(base, model, "text");
         signal.throwIfAborted();
         const save = async (binding: AgentSessionBinding) => {
@@ -255,6 +258,7 @@ export const workspaceModelMethods: ModelsCapability = {
         if (!saved) await save(binding);
         const native = engines[binding.engineId].capabilities.nativeSession;
         const call = native ? undefined : resolveModelRequestConfig(config, model);
+        if (call && choice?.engine === "system") call.agentSettings = choice.settings;
         if (call) call.reasoningEffort = input.reasoningEffort ?? call.agentSettings?.reasoningEffort ?? config.reasoningEffort;
         const images = await Promise.all((input.references ?? []).map(async ({ storageKey, url }) => {
             const blob = await readImageBlob(storageKey, url, { signal });
@@ -309,6 +313,7 @@ export const workspaceModelMethods: ModelsCapability = {
             let started = false;
             const result = await runAgent({
                 resumeGoal: !!conversation?.resumeGoal && !!nodeRun && !nodeRun.delegated && !conversation.delegated && !!saved,
+                recordContext: saved && !nodeRun?.delegated && input.history?.length ? JSON.stringify(input.history.map(({ role, content }) => ({ role, content }))) : undefined,
                 binding, save, member: canvas ? `canvas:${canvas}` : undefined,
                 approvalId: parentRun?.key ?? nodeRun?.key, snapshotRun: nodeRun, referenceRun: project ? nodeRun : undefined, id: session?.sessionId ?? `plugin:${pluginId}:${crypto.randomUUID()}`,
                 source: pluginId === "cadcraft" ? "CAD Agent" : pluginId === "sketchup-viewer" ? "SketchUp Agent" : pluginId,

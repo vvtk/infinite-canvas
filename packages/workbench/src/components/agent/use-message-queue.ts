@@ -29,7 +29,7 @@ export function verifyQueue(item: Queued, binding: AgentSessionBinding, drawingI
     }
 }
 export function useMessageQueue(key: string, target: AgentQueueTarget, selection: AgentQueueSelection, sender: QueueSender,
-    compose: { draft: Queued["draft"]; restore(draft: Queued["draft"]): void; clear(): void; disabled?: boolean }) {
+    compose: { snapshot?(): Queued["draft"] | null; draft: Queued["draft"]; restore(draft: Queued["draft"]): void; clear(): void; disabled?: boolean }) {
     const queue = messageQueue(key);
     const state = useAgentQueues(s => s[key]) ?? queue.state;
     const live = useAgentRuns(s => s.live[key]);
@@ -48,13 +48,16 @@ export function useMessageQueue(key: string, target: AgentQueueTarget, selection
     };
     async function submit(steer = false) {
         if (busy.current || compose.disabled) return;
-        const draft = compose.draft;
-        const images = (draft.images ?? draft.references ?? []) as { storageKey?: string }[];
+        const draft = compose.snapshot ? compose.snapshot() : compose.draft;
+        if (!draft) return;
+        const files = draft.attachments as import("@infinite-canvas/plugin-sdk").AgentAttachment[] | undefined;
+        const images = (draft.images ?? draft.references ?? files?.filter(f => f.mimeType.startsWith("image/")).map(f => ({ storageKey: f.modelStorageKey ?? f.storageKey })) ?? []) as { storageKey?: string }[];
         if (!draft.text.trim() && !images.length) return;
         busy.current = true;
         try {
             if (images.some(i => !i.storageKey)) throw Error("请等待附件保存完成或重新添加图片。");
             if (steer) {
+                if (files?.some(f => !f.mimeType.startsWith("image/")) || (draft.textReferences as unknown[])?.length) throw Error("当前内容需要新的授权，请改为排队发送。");
                 if (!live?.steer) throw Error("当前轮次已结束，请改为排队发送。");
                 await live.steer(draft.text, await Promise.all(images.map(i => imageToDataUrl(i))));
             } else if (state.editing) {

@@ -31,6 +31,7 @@ export function useVisibleAgent(key?: string) {
     }, [key]);
 }
 export type AgentRun = Target & {
+    selection?: import("@infinite-canvas/shared/agent-runtime").AgentQueueSelection;
     outcome?: AgentDispatchOutcome;
     roundId?: string;
     supplements?: { id: string; text: string }[];

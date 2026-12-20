@@ -360,6 +360,9 @@ export type CanvasInlinePanel = {
     delegation?: NodeAgentDelegation;
     subscribeAgentSettings?(refresh: () => void): () => void;
     agentRuns?: {
+        useQueue?(input: NodeQueueInput): AgentQueueControls;
+        removeQueue?(id: string): Promise<boolean>;
+        branch?(input: NodeBranchInput): Promise<void>;
         enqueue: ReturnType<typeof createNodeAgentQueue>;
         requested?: { key: string; threadId: string };
         hold(): () => void;
@@ -369,6 +372,7 @@ export type CanvasInlinePanel = {
         status(threadId: string): string | undefined;
         snapshot?(threadId: string): AgentRuntimeSnapshot | undefined;
         start(threadId: string, controller: AbortController, delegated: boolean): {
+            round?(id: string): import("./agent-progress").AgentRound["supplements"];
             onQuestions?(record: (value: import("@infinite-canvas/shared/agent-runtime").QuestionRecord) => void): void;
             onProposalAccepted?(accept: () => void): void;
             prepare?(text: string, model: string, groupId: string | undefined, descriptions: Record<string, string>): Promise<boolean>;
@@ -860,4 +864,20 @@ export type AgentQueueControls = {
     expanded?: boolean; paused: boolean; reason?: string; editing?: string;
     expand(value: boolean): void; toggle(): void; remove(id: string): void;
     edit(id?: string): void; submit(): void; steer?(): void;
+};
+
+export type NodeQueueDraft = {
+    text: string; attachments: import("./agent-attachments").AgentAttachment[];
+    textReferences: import("./agent-prompt-references").AgentTextReference[];
+};
+export type NodeDispatch = { id: string; saved(): Promise<void> };
+export type NodeQueueInput = {
+    id: string; model: string; session?: NodeAgentSession; disabled: boolean;
+    draft: NodeQueueDraft; snapshot(): NodeQueueDraft | null;
+    restore(draft: NodeQueueDraft): void; clear(): void;
+    send(draft: NodeQueueDraft, model: string, dispatch: NodeDispatch): Promise<unknown>;
+};
+export type NodeBranchInput = {
+    id: string; roundId: string; title: string; native: boolean; position: "before" | "after";
+    valid(): boolean; save(id: string, origin: import("@infinite-canvas/shared/agent-runtime").AgentBranchOrigin): Promise<void>;
 };

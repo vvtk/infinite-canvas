@@ -5,6 +5,7 @@ import type { NodeAgentRun } from "../node-agent";
 import type { AgentAttachment } from "../agent-attachments";
 import type { AgentTextReference } from "../agent-prompt-references";
 import type { CanvasAgentPromptInputProps, CanvasInlinePanel, CanvasNodeContext, CodexSelection, NodeAgentSession } from "../types";
+import { QueueBar, QueueSend } from "./agent-queue";
 import { AttachmentCard, TextReferenceCard } from "./agent-attachment";
 import { agentActivity } from "../agent-usage";
 import { AgentPrompt, AgentNativeProgress, AgentUsageBar, useAgentStatus, agentComposerModel } from "./agent-panel";
@@ -132,6 +133,7 @@ export function NodeAgentPrompt({ Input, ...props }: CanvasAgentPromptInputProps
 
 type ModelSettings = Parameters<typeof AgentModelSettingsPopover>[0];
 type ComposerAgent = {
+    queue?: import("../types").AgentQueueControls;
     artifactScope: { canvasId: string; nodeId: string; threadId: string };
     toolDescriptions: Record<string, string>;
     toolLabels: Record<string, string>;
@@ -241,11 +243,12 @@ export function NodeAgentPanel({ ctx, inline, agent, attachments, remove, fileTy
     </div>, inline.target);
     const { PromptInput, PromptLibrary } = inline;
     const pinned = Boolean(ctx.node.metadata?.panelPinned);
-    const disabled = running || agent.uploading || agent.settingsSaving;
+    const queue = agent.queue && (running || agent.queue.items.length && !canContinue && !retrySave) ? agent.queue : undefined;
+    const disabled = (running && !queue) || agent.uploading || agent.settingsSaving;
     const { session, unavailable, error } = agent.agentSession;
     const sendDisabled = !running && (disabled || !canSend || (!retrySave && (!session || unavailable || (!canContinue && !agent.prompt.trim()))));
     const add = (files: File[]) => { if (!disabled && files.length) void agent.addFiles(files); };
-    const submit = () => { if (!running && !sendDisabled && !agent.missingSession) (retrySave ?? send)(); };
+    const submit = () => { if (queue) return queue.submit(); if (!running && !sendDisabled && !agent.missingSession) (retrySave ?? send)(); };
     const statusText = agent.referenceError || error;
     const actionText = retrySave ? "重试保存" : canContinue ? "继续任务" : "发送";
     return createPortal(<div data-agent-composer data-canvas-shortcuts-ignore data-canvas-no-zoom
@@ -277,8 +280,10 @@ export function NodeAgentPanel({ ctx, inline, agent, attachments, remove, fileTy
         {(agent.snapshot?.draft || agent.snapshot?.plan?.source === "codex-native") && <div className="max-h-36 overflow-y-auto"><AgentNativeProgress snapshot={agent.snapshot} /></div>}
         {activity && <p role="status" className="truncate text-xs" style={{ color: theme.node.muted }}>{activity}</p>}
         <AgentUsageBar theme={theme} snapshot={agent.snapshot} onOpen={openStatus} />
+        <QueueBar queue={agent.queue} theme={theme}/>
+        {queue && agent.prompt && <QueueSend queue={queue}/>}
         <NodeAgentPrompt compact commands={nodeAgentCommands(agent)} Input={PromptInput} value={agent.prompt} references={agent.promptReferences} signal={agent.signal}
-            readOnly={running} onChange={agent.setPrompt} onSend={submit} />
+            readOnly={running && !queue} onChange={agent.setPrompt} onSend={submit} />
         <div className="mt-2 grid min-w-0 grid-cols-[auto_minmax(0,1fr)_minmax(0,1.15fr)] items-center gap-2">
             <div className="flex shrink-0 items-center gap-1">
                 <Button id={`node-agent-open-${ctx.node.id}`} type="button" size="icon-sm" variant="ghost" className="rounded-full" aria-label="张开节点编辑界面" title="张开" onClick={ctx.openPanel}>
@@ -286,9 +291,9 @@ export function NodeAgentPanel({ ctx, inline, agent, attachments, remove, fileTy
                 </Button>
                 {PromptLibrary && <PromptLibrary onSelect={agent.setPrompt} disabled={disabled} />}
             </div>
-            <NodeAgentModelControls agent={agent} theme={theme} busy={disabled} canvas />
+            <NodeAgentModelControls agent={agent} theme={theme} busy={running || disabled} canvas />
             {agent.missingSession ? <Button variant="outline" className="col-span-full" onClick={agent.fromRecord}>基于此记录新建对话</Button> :
-            <Button type="button" variant={running ? "destructive" : "default"} className="col-span-full h-9 w-full gap-1.5 rounded-lg px-3 disabled:border disabled:opacity-100"
+            (!queue || running) && <Button type="button" variant={running ? "destructive" : "default"} className="col-span-full h-9 w-full gap-1.5 rounded-lg px-3 disabled:border disabled:opacity-100"
                 style={sendDisabled ? { background: theme.toolbar.activeBg, borderColor: theme.node.stroke, color: theme.node.faint } : undefined}
                 disabled={sendDisabled} aria-label={running ? "停止任务" : actionText} onClick={running ? stop : submit}>
                 {running ? <><LoaderCircle className="size-4 animate-spin" /><Square className="size-3.5 fill-current" /></> : <Play className="size-4" />}

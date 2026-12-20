@@ -1,3 +1,10 @@
+import { createBranch } from "@workbench/services/agent/branch";
+import { useMessageQueue, verifyQueue, queueChoice } from "@workbench/components/agent/use-message-queue";
+import { messageQueue } from "@workbench/stores/use-agent-queue";
+import { ownerOf } from "@workbench/stores/use-creative-project-store";
+import { storage } from "@workbench/services/storage/runtime";
+import type { AgentSessionBinding } from "@infinite-canvas/shared/agent-runtime";
+import type { NodeQueueDraft } from "@infinite-canvas/plugin-sdk";
 import { prepareReferences } from "@workbench/services/agent/references";
 import { CodexQuestions, QuestionWaiting } from "@workbench/components/agent/codex-questions";
 import { AgentApprovals } from "@workbench/components/agent/agent-approvals";
@@ -80,6 +87,10 @@ export function InlineNodeEditor({ node, record, visible, host, theme, activate,
     if (!binding || !Panel) return null;
     const ctx = buildNodeContext({ ...host, closePanel: end }, node, theme, host.canvas.getSnapshot().viewport.k, false, binding);
     // A closed dialog remains laid out so the CAD iframe and SketchUp viewport can still run.
+    const pluginId = ctx.plugin.id;
+    const bindings = storage.pluginData(pluginId);
+    const bindingKey = (id: string) => `agent-binding:${JSON.stringify([projectId, node.id, id])}`;
+    const queueFor = (id: string) => messageQueue(runKey(target(id)));
     return createPortal(<dialog ref={setContainer} role="dialog" inert={!visible} aria-hidden={!visible || undefined} aria-label={record.definition.title}
         data-canvas-shortcuts-ignore data-canvas-no-zoom
         className="fixed inset-0 m-0 block h-dvh max-h-none w-full max-w-none overflow-hidden border-0 bg-background p-0 text-foreground outline-none"
@@ -92,6 +103,45 @@ export function InlineNodeEditor({ node, record, visible, host, theme, activate,
             subscribeAgentSettings,
             agentRuns: {
                 enqueue: record.enqueue,
+                useQueue(input) {
+                    const { id, model, session, draft, clear, restore, disabled } = input;
+                    const groupId = session?.codex?.groupId;
+                    const selection = queueChoice(groupId ? { engineId: "codex", model, groupId, effort: session?.codex?.effort } : { engineId: "system" }, model);
+                    return useMessageQueue(runKey(target(id)), { surface: "node", canvasId: projectId, nodeId: node.id, pluginId,
+                        sessionId: id, projectId: ownerOf(`canvas:${projectId}`)?.id }, selection, async (item, saved) => {
+                        const current = await bindings.getItem<AgentSessionBinding>(bindingKey(id));
+                        if (ctx.scope.signal.aborted || !current || !ctx.getNode(node.id) || item.target.sessionId !== id || item.target.nodeId !== node.id ||
+                            item.target.canvasId !== projectId || item.target.pluginId !== pluginId) throw Error("请返回原项目核对节点和对话。");
+                        verifyQueue(item, current);
+                        const message = item.draft as NodeQueueDraft;
+                        if (message.attachments.some(a => a.nodeId && !ctx.getNode(a.nodeId)) || message.textReferences.some(t => !ctx.getNode(t.id))) throw Error("部分引用已失效，请编辑后继续。");
+                        await input.send(message, item.selection.engine === "system" ? item.selection.textModel : item.selection.model, { id: item.id, saved });
+                    }, { clear, draft, disabled, restore: value => restore(value as NodeQueueDraft), snapshot() {
+                        const value = input.snapshot();
+                        if (!value) return null;
+                        if (value.attachments.some(a => !a.modelStorageKey && !a.storageKey)) return null;
+                        return { text: value.text, textReferences: value.textReferences, attachments: value.attachments.map(({ url, ...file }) => file) };
+                    } });
+                },
+                async removeQueue(id) {
+                    const queue = queueFor(id);
+                    await queue.load();
+                    if (queue.state.items.length && !window.confirm("删除会话将移除未发送的消息，确定继续？")) return false;
+                    await queue.clear();
+                    return true;
+                },
+                async branch(input) {
+                    const { id, roundId, position, title, native } = input;
+                    if (id.startsWith("delegate:")) return;
+                    const binding = await bindings.getItem<AgentSessionBinding>(bindingKey(id));
+                    if (!binding) return;
+                    await createBranch({ key: runKey(target(id)), sessionId: id, title, roundId, position, native, canvasId: projectId, nodeId: node.id,
+                        binding, session: next => `plugin:${pluginId}:${bindingKey(next)}`, valid: () => !ctx.scope.signal.aborted && input.valid(),
+                        async save(next, value, origin) {
+                            await bindings.setItem(bindingKey(next), value);
+                            await input.save(next, origin);
+                        } });
+                },
                 requested: threadId ? { key, threadId } : undefined,
                 hold: () => retainCanvas(projectId),
                 show,
@@ -108,7 +158,9 @@ export function InlineNodeEditor({ node, record, visible, host, theme, activate,
                 },
                 start: (id, controller, delegated) => {
                     const run = startAgentRun({ ...target(id), delegated }, node.title, controller);
-                    return { ...run, onQuestions(record) { run.recordQuestions = record; }, onProposalAccepted(accept) { run.acceptDraft = accept; }, prepare: (text, model, groupId, descriptions) => prepareReferences(run, text, {
+                    const head = queueFor(id).state.items[0];
+                    if (!delegated && head?.state === "dispatching") run.selection = head.selection;
+                    return { ...run, round(roundId) { run.roundId = roundId; return run.supplements; }, onQuestions(record) { run.recordQuestions = record; }, onProposalAccepted(accept) { run.acceptDraft = accept; }, prepare: (text, model, groupId, descriptions) => prepareReferences(run, text, {
                         canvasId: projectId, model, groupId, node: { canvasId: projectId, descriptions, labels: {} },
                     }) };
                 },

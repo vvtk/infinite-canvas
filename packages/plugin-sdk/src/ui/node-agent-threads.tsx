@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import type { CanvasInlinePanel, CanvasNodeContext } from "../types";
+import type { AgentBranchOrigin } from "@infinite-canvas/shared/agent-runtime";
+import type { HistoryActions } from "./agent-queue";
+import type { CanvasInlinePanel, CanvasNodeContext, NodeQueueInput, NodeQueueDraft } from "../types";
 import { proposalMode, type CodexSessionMode } from "@infinite-canvas/shared/agent-runtime";
 import type { AgentRound } from "../agent-progress";
 import { createNodeAgentQueue } from "../node-agent";
@@ -10,7 +12,7 @@ type Result = "已完成" | "失败" | "已停止" | "待确认";
 export function useNodeAgentThreads<Turn extends { id: string; parts?: unknown[]; round?: AgentRound }, Context, Task = never, Progress = never>(
     ctx: CanvasNodeContext, inline: CanvasInlinePanel | undefined, prefix: string, label: string,
 ) {
-    type Thread = { id: string; updatedAt: number; turns: Turn[]; context?: Context };
+    type Thread = { title?: string; origin?: AgentBranchOrigin; id: string; updatedAt: number; turns: Turn[]; context?: Context };
     type History = { activeId: string | null; threads: Thread[] };
     type Live = { id: string; parts: NonNullable<Turn["parts"]> };
     const { projectId, signal } = ctx.scope;
@@ -90,6 +92,7 @@ export function useNodeAgentThreads<Turn extends { id: string; parts?: unknown[]
     function createSlot(id: string) {
         const running = { current: null as AbortController | null };
         const task = { current: null as Task | null };
+        let round: ((id: string) => AgentRound["supplements"]) | undefined;
         const slot = {
             id, startedAt: 0, queued: false, active: undefined as AbortSignal | undefined, running, task, status: "", liveTurn: null as Live | null, compactNotice: "", taskProgress: null as Progress | null,
             setStatus(value: string) { slot.status = value; draw(); },
@@ -100,6 +103,7 @@ export function useNodeAgentThreads<Turn extends { id: string; parts?: unknown[]
             begin(controller: AbortController, active: AbortSignal, delegated = false, modify = true) {
                 if (running.current) throw new Error("当前会话正在运行");
                 const run = host?.start(id, controller, delegated);
+                round = run?.round;
                 run?.onQuestions?.(record => {
                     const turn = current.current?.threads.find(t => t.id === id)?.turns.at(-1);
                     if (!turn?.round || turn.round.endedAt || active.aborted || running.current !== controller) return;
@@ -151,7 +155,13 @@ export function useNodeAgentThreads<Turn extends { id: string; parts?: unknown[]
                     const questions = turns[index].round?.questions;
                     turns[index] = questions && turn.round?.endedAt ? { ...turn, round: { ...turn.round, questions } } : turn;
                 }
-                const next = { id, updatedAt: Date.now(), turns, context: context ?? thread?.context };
+                const item = turns[index < 0 ? turns.length - 1 : index];
+                if (item.round && round) {
+                    const roundId = item.round.roundId ?? thread?.turns[index]?.round?.roundId ?? item.id;
+                    const supplements = round(roundId);
+                    turns[index < 0 ? turns.length - 1 : index] = { ...item, round: { ...item.round, roundId, supplements } };
+                }
+                const next = { ...thread, id, updatedAt: Date.now(), turns, context: context ?? thread?.context };
                 const activeId = mode === "submit" && !delegated && !saved.activeId && draft.current === id ? id : saved.activeId;
                 return persist({ activeId, threads: [next, ...saved.threads.filter(t => t.id !== id)] }, mode);
             },
@@ -181,6 +191,13 @@ export function useNodeAgentThreads<Turn extends { id: string; parts?: unknown[]
                 return { artifacts, error: "节点已保存，但未能登记交付文件，请从节点下载原件。" };
             }
         },
+        lookup: (id: string) => current.current?.threads.find(t => t.id === id),
+        async branch(id: string, origin: AgentBranchOrigin, turns: Turn[]) {
+            const saved = current.current;
+            if (!saved || unsaved.current || busy(selected) || saved.activeId !== selected) throw Error("原对话已改变");
+            const target = { id, title: `${origin.sourceTitle} · 分支`, origin, turns, updatedAt: Date.now() };
+            if (!await persist({ activeId: id, threads: [target, ...saved.threads.filter(t => t.id !== id)] })) throw Error("分支保存失败");
+        },
         questions: host?.questions?.(selected),
         activity, selected, forThread, busy, show: shown ? host?.show : undefined, anyRunning: () => [...slots.current.keys()].some(busy),
         status: (id: string) => host?.status(id), requested,
@@ -196,6 +213,8 @@ export function useNodeAgentThreads<Turn extends { id: string; parts?: unknown[]
         async remove(id: string) {
             const saved = current.current;
             if (!saved || unsaved.current || busy(id)) return false;
+            if (host?.removeQueue && !await host.removeQueue(id)) return false;
+            if (saved !== current.current || busy(id)) return false;
             const threads = saved.threads.filter(t => t.id !== id);
             const ok = await persist({ activeId: saved.activeId === id ? threads[0]?.id ?? null : saved.activeId, threads });
             if (ok) slots.current.delete(id);
@@ -205,6 +224,52 @@ export function useNodeAgentThreads<Turn extends { id: string; parts?: unknown[]
             const saved = current.current;
             if (!saved) return Promise.resolve(false);
             return persist({ ...saved, threads: saved.threads.map(t => t.id === selected ? { ...t, context } : t) }, "finish");
+        },
+    };
+}
+
+export function useNodeConversation<T extends { id: string; prompt: string; round?: AgentRound }>(inline: CanvasInlinePanel | undefined, history: {
+    selected: string; active?: { title?: string; turns: T[] }; busy(id: string): boolean;
+    lookup(id: string): unknown; branch(id: string, origin: AgentBranchOrigin, turns: T[]): Promise<void>;
+}, input: Omit<NodeQueueInput, "id"> & { original(turn: T): NodeQueueDraft }) {
+    const host = inline?.agentRuns;
+    const id = history.selected;
+    const drafts = useRef(new Map<string, NodeQueueDraft>());
+    const latest = useRef(input);
+    latest.current = input;
+    const queue = host?.useQueue?.({ ...input, id });
+    const actions = new Map<string, HistoryActions>();
+    const source = history.active;
+    let last: HistoryActions | undefined;
+    if (!id.startsWith("delegate:") && source && host?.branch && !history.busy(id)) {
+        for (const [index, turn] of source.turns.entries()) {
+            const first = turn.round?.roundId ?? turn.id;
+            if (source.turns[index + 1]?.round?.roundId === first) continue;
+            const start = source.turns.findIndex(t => t.id === first);
+            if (start < 0) continue;
+            const user = source.turns[start];
+            const available = !!input.session?.codex && !input.session.missing && !!turn.round?.roundId && turn.round.outcome === "done";
+            const branch = (position: "before" | "after", native: boolean) => host.branch!({
+                id, roundId: user.id, position, native, title: source.title || source.turns[0].prompt,
+                valid: () => history.lookup(id) === source && !history.busy(id),
+                async save(next, origin) {
+                    drafts.current.set(id, latest.current.draft);
+                    await history.branch(next, origin, source.turns.slice(0, position === "before" ? start : index + 1));
+                    input.restore(position === "before" ? input.original(user) : { text: "", attachments: [], textReferences: [] });
+                },
+            });
+            last = { text: user.prompt, edit: () => void branch("before", available && start > 0),
+                record: () => void branch("after", false), fork: available ? () => void branch("after", true) : undefined };
+            actions.set(first, last);
+        }
+    }
+    return { queue: id.startsWith("delegate:") ? undefined : queue, actions, last,
+        restore(id: string | null) {
+            const draft = id && drafts.current.get(id);
+            if (!draft) return false;
+            drafts.current.delete(id!);
+            input.restore(draft);
+            return true;
         },
     };
 }
