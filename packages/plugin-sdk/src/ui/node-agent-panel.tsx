@@ -5,7 +5,7 @@ import type { NodeAgentRun } from "../node-agent";
 import type { AgentAttachment } from "../agent-attachments";
 import type { AgentTextReference } from "../agent-prompt-references";
 import type { CanvasAgentPromptInputProps, CanvasInlinePanel, CanvasNodeContext, CodexSelection, NodeAgentSession } from "../types";
-import { QueueBar, QueueSend } from "./agent-queue";
+import { QueueBar, QueueSend, queueEscape } from "./agent-queue";
 import { AttachmentCard, TextReferenceCard } from "./agent-attachment";
 import { agentActivity } from "../agent-usage";
 import { AgentPrompt, AgentNativeProgress, AgentUsageBar, useAgentStatus, agentComposerModel } from "./agent-panel";
@@ -256,7 +256,7 @@ export function NodeAgentPanel({ ctx, inline, agent, attachments, remove, fileTy
         className="relative isolate rounded-2xl border p-3 shadow-2xl backdrop-blur"
         style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text, "--agent-input-border": theme.node.stroke } as CSSProperties}
         onPointerDown={event => event.stopPropagation()} onMouseDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}
-        onDoubleClick={event => event.stopPropagation()} onWheel={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}
+        onDoubleClick={event => event.stopPropagation()} onWheel={event => event.stopPropagation()} onKeyDown={event => { queueEscape(event, queue); event.stopPropagation(); }}
         onDragOver={event => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
         onDrop={event => { if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); add(Array.from(event.dataTransfer.files)); } }}
         onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); add(Array.from(event.clipboardData.files)); } }}>

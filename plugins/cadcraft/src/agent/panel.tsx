@@ -1,4 +1,4 @@
-import { QueueBar, QueueSend, BranchSource, HistoryMenu } from "@infinite-canvas/plugin-sdk/ui/agent-queue";
+import { QueueBar, QueueSend, queueEscape, BranchSource, HistoryMenu } from "@infinite-canvas/plugin-sdk/ui/agent-queue";
 import { Supplements } from "@infinite-canvas/plugin-sdk/ui/agent-process";
 import { History, Upload, MessageSquare, PanelRightClose, Plus, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type Ref } from "react";
@@ -138,7 +138,7 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
             </div>}
             {statusDialog}
             <AgentUsageBar theme={theme} snapshot={agent.snapshot} onOpen={openStatus} />
-            <AgentComposer theme={theme}
+            <AgentComposer theme={theme} onKeyDown={e => queueEscape(e, queue)}
                 onDragOver={event => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
                 onDrop={event => {
                     if (!event.dataTransfer.files.length) return;

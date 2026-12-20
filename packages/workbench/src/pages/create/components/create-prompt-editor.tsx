@@ -44,12 +44,13 @@ function agentDraftNodes(value: string, images: ReferenceImage[]) {
     });
 }
 
-export function CreationPromptEditor({ value, references, placeholder, onChange, onSubmit, slash, goalLine, expandedHeader, dialog = false }: {
+export function CreationPromptEditor({ value, references, placeholder, onChange, onSubmit, slash, goalLine, expandedHeader, onCancelEdit, dialog = false }: {
     value: string;
     references: ReferenceImage[];
     placeholder: string;
     onChange: (value: string) => void;
     onSubmit: () => void | boolean;
+    onCancelEdit?(): void;
     goalLine?: ReactNode;
     expandedHeader?: ReactNode;
     dialog?: boolean;
@@ -58,6 +59,7 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
     const { menu, handlers } = useSlashMenu(slash);
     const editorRef = useRef<HTMLDivElement>(null);
     const composing = useRef(false);
+    const editingQueue = useRef(!!onCancelEdit);
     const [mention, setMention] = useState<MentionState | null>(null);
     const [activeIndex, setActiveIndex] = useState(0);
     const [expanded, setExpanded] = useState(false);
@@ -74,11 +76,13 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
     useEffect(() => {
         const editor = editorRef.current;
         if (!editor) return;
+        const switchedDraft = editingQueue.current !== !!onCancelEdit;
+        editingQueue.current = !!onCancelEdit;
         if (!value) {
             editor.replaceChildren();
             return;
         }
-        if (document.activeElement === editor || readPrompt(editor) === value) return;
+        if ((!switchedDraft && document.activeElement === editor) || readPrompt(editor) === value) return;
         // 弹层打开时由弹层内的编辑器负责显示，避免覆盖其中的 @ 引用节点。
         if (expanded && !dialog) return;
         if (slash) editor.replaceChildren(...agentDraftNodes(value, images));
@@ -89,7 +93,7 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
         const selection = window.getSelection();
         selection?.removeAllRanges();
         selection?.addRange(range);
-    }, [value, expanded, dialog]);
+    }, [value, expanded, dialog, !!onCancelEdit]);
 
     useEffect(() => {
         if (dialog) editorRef.current?.focus();
@@ -247,7 +251,8 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
                         <Dialog.Content onEscapeKeyDown={event => {
                             const status = document.activeElement?.closest<HTMLDialogElement>('dialog[open][aria-label="会话状态"]');
                             if (status) { event.preventDefault(); status.close(); return; }
-                            if (document.activeElement?.matches('[role="textbox"][aria-controls]')) event.preventDefault();
+                            if (event.isComposing || document.activeElement?.matches('[role="textbox"][aria-controls]')) { event.preventDefault(); return; }
+                            if (onCancelEdit) { event.preventDefault(); onCancelEdit(); }
                         }} className="fixed left-1/2 top-1/2 z-[1100] w-[min(760px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-2xl border bg-card p-5 shadow-2xl" onOpenAutoFocus={(event) => event.preventDefault()}>
                             <div className="flex items-center justify-between gap-2">
                                 <Dialog.Title className="text-base font-semibold">编辑提示词</Dialog.Title>
@@ -261,6 +266,7 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
                             <div className="mt-3">
                                 <CreationPromptEditor
                                     dialog
+                                    onCancelEdit={onCancelEdit}
                                     slash={slash && { ...slash, onSelect: parent => {
                                         if (parent === "history") setExpanded(false);
                                     } }}

@@ -1,4 +1,4 @@
-import { QueueBar, QueueSend, BranchSource, HistoryMenu } from "@infinite-canvas/plugin-sdk/ui/agent-queue";
+import { QueueBar, QueueSend, queueEscape, BranchSource, HistoryMenu } from "@infinite-canvas/plugin-sdk/ui/agent-queue";
 import { Supplements } from "@infinite-canvas/plugin-sdk/ui/agent-process";
 import { ChevronDown, History, ImagePlus, MessageSquare, PanelRightClose, Plus, Trash2, Upload } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type Ref } from "react";
@@ -129,7 +129,7 @@ export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClos
             {(agent.referenceError || agent.uploading) && <p role="status" className="mb-2 text-xs" style={{ color: theme.node.muted }}>{agent.uploading ? "正在添加附件…" : agent.referenceError}</p>}
             {statusDialog}
             <AgentUsageBar theme={theme} snapshot={agent.snapshot} onOpen={openStatus} />
-            <AgentComposer theme={theme} onDragOver={event => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }} onDrop={event => { if (!event.dataTransfer.files.length) return; event.preventDefault(); referenceInput(Array.from(event.dataTransfer.files)); }} onPaste={event => { const files = Array.from(event.clipboardData.files); if (!files.length) return; event.preventDefault(); referenceInput(files); }}>
+            <AgentComposer theme={theme} onKeyDown={e => queueEscape(e, queue)} onDragOver={event => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }} onDrop={event => { if (!event.dataTransfer.files.length) return; event.preventDefault(); referenceInput(Array.from(event.dataTransfer.files)); }} onPaste={event => { const files = Array.from(event.clipboardData.files); if (!files.length) return; event.preventDefault(); referenceInput(files); }}>
                 {(agent.references.length > 0 || agent.textReferences.length > 0) && <div className="mb-2 flex max-h-24 flex-wrap items-center gap-2 overflow-y-auto p-1">
                     {agent.references.map(reference => <AttachmentCard key={`${threadId ?? ""}:${reference.id}`} attachment={reference} images={agent.images} media={agent.media} readAttachmentFile={agent.readAttachmentFile} signal={agent.signal} disabled={busy} onRemove={() => agent.removeReference(reference)} />)}
                     {agent.textReferences.map(reference => <TextReferenceCard key={reference.id} reference={reference} disabled={busy} onRemove={() => agent.removeReferenceNode(reference.id)} />)}

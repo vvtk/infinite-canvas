@@ -1,6 +1,6 @@
 import { Supplements } from "@infinite-canvas/plugin-sdk/ui/agent-process";
 import { branchActions, createBranch, visibleMessages } from "@workbench/services/agent/branch";
-import { BranchSource, HistoryMenu, QueueBar, QueueSend } from "@infinite-canvas/plugin-sdk/ui/agent-queue";
+import { BranchSource, HistoryMenu, QueueBar, QueueSend, queueEscape } from "@infinite-canvas/plugin-sdk/ui/agent-queue";
 import { ownerOf } from "@workbench/stores/use-creative-project-store";
 import { useMessageQueue, queueChoice, checkImages, verifyQueue } from "./use-message-queue";
 import { displayReferences } from "@infinite-canvas/shared/agent-references";
@@ -285,7 +285,7 @@ export function AgentChat() {
                 </>}
                 <AgentApprovals session={key} />
                 {questions ? <CodexQuestions pending={questions} theme={theme} /> : panelOpen && live?.pendingPlan ? <CodexConfirmation key={key} pending={live.pendingPlan} theme={theme} /> : missingSession ? <div className="space-y-2 text-xs">本机无法恢复原生会话，历史记录可查看。
-                    <Button variant="outline" size="sm" onClick={history.record}>基于此记录新建对话</Button></div> : <AgentComposer theme={theme} onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.stopPropagation(); } }} onDrop={(event) => { if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); void addImages(Array.from(event.dataTransfer.files)); } }} onPaste={(event) => { const files = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith("image/")); if (files.length) { event.preventDefault(); event.stopPropagation(); void addImages(files); } }}>
+                    <Button variant="outline" size="sm" onClick={history.record}>基于此记录新建对话</Button></div> : <AgentComposer theme={theme} onKeyDown={e => queueEscape(e, queue)} onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.stopPropagation(); } }} onDrop={(event) => { if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); void addImages(Array.from(event.dataTransfer.files)); } }} onPaste={(event) => { const files = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith("image/")); if (files.length) { event.preventDefault(); event.stopPropagation(); void addImages(files); } }}>
                     <QueueBar queue={queue} theme={theme}/>
                     {goalLine}
                     {images.length ? <AgentChatImages key={`${projectId}:${threadId}`} images={images} activePreview={activeImagePreview} onRemove={removeImage} removeDisabled={saving} /> : null}
