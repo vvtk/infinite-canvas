@@ -1,8 +1,8 @@
 import { toolDescriptions } from "./tool-descriptions";
 import { useNodeAgentSession } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
-import { useNodeAgentThreads } from "@infinite-canvas/plugin-sdk/ui/node-agent-threads";
+import { useNodeConversation, useNodeAgentThreads } from "@infinite-canvas/plugin-sdk/ui/node-agent-threads";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { displayReferences, createNodeAgentProgress, agentCanvasAttachmentAccept, attachmentDraftKey, removeAgentReference, attachmentImageReferences, attachmentMimeType, buildAgentPromptSources, decodeDxfText, formatAgentTextReferences, formatAttachmentContext, getAgentReferenceNodes, agentDisplaySnapshot, getAgentUsage, markAgentAttachments, resolveAgentPrompt, retainAgentAttachmentVisibility,
+import { type NodeDispatch, createNodeAgentProgress, agentCanvasAttachmentAccept, attachmentDraftKey, removeAgentReference, attachmentImageReferences, attachmentMimeType, buildAgentPromptSources, decodeDxfText, formatAgentTextReferences, formatAttachmentContext, getAgentReferenceNodes, agentDisplaySnapshot, getAgentUsage, markAgentAttachments, resolveAgentPrompt, retainAgentAttachmentVisibility,
     historicalFileAttachments, isFileAttachment, resolveAttachment, savedAttachments, upstreamAttachments,
     type AgentAttachment, type AgentAttachmentVisibility, type AgentTextReference, type CanvasInlinePanel, type CodexSelection, type NodeAgentRun, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult, type TextAgentToolResult } from "@infinite-canvas/plugin-sdk";
 import { z } from "zod";
@@ -229,7 +229,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
     }
 
     async function addFiles(files: File[]) {
-        if (!files.length || uploadInFlight.current || running.current) return;
+        if (!files.length || uploadInFlight.current) return;
         uploadInFlight.current = true;
         setUploading(true);
         setReferenceError("");
@@ -275,10 +275,10 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         }
     }
 
-    async function start(text: string, caller: AbortSignal, draftReferences: AgentAttachment[], runModel: string, textReferences: AgentTextReference[], retry = false, delegated = false, threadId = history.selected, codexDraft?: CodexSelection, report?: Parameters<NodeAgentRun>[3], resumeGoal = false) {
+    async function start(text: string, caller: AbortSignal, draftReferences: AgentAttachment[], runModel: string, textReferences: AgentTextReference[], retry = false, delegated = false, threadId = history.selected, codexDraft?: CodexSelection, report?: Parameters<NodeAgentRun>[3], resumeGoal = false, dispatch?: NodeDispatch) {
         const slot = history.forThread(threadId);
         const { running, setStatus, setLiveTurn, setCompactNotice, record } = slot;
-        const thread = history.threads.find(t => t.id === threadId);
+        const thread = history.lookup(threadId);
         const turns = thread?.turns ?? [];
         const storedContext = thread?.context;
         const boundary = storedContext?.throughTurnId ? turns.findIndex(turn => turn.id === storedContext.throughTurnId) : -1;
@@ -290,11 +290,11 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         const active = AbortSignal.any([signal, caller, controller.signal]);
         active.throwIfAborted();
         if (currentTask?.snapshot()?.retrySave) throw new Error("请先重试保存已验收的 GLB。");
-        const entry: SketchupTurn = { id: crypto.randomUUID(), prompt: text };
+        const entry: SketchupTurn = { id: dispatch?.id ?? crypto.randomUUID(), prompt: text };
         if (textReferences.length) entry.textReferences = textReferences;
         const run = slot.begin(controller, active, delegated);
         let outcome: "已完成" | "失败" | "待确认" = "失败";
-        entry.round = { startedAt: slot.startedAt };
+        entry.round = { startedAt: slot.startedAt, roundId: resumeGoal ? turns.at(-1)?.round?.roundId : entry.id };
         const progress = createNodeAgentProgress(toolLabels, active, slot.startedAt, parts => setLiveTurn({ id: entry.id, parts }), report);
         let accepted = false;
         let task: SketchupTask | undefined;
@@ -309,7 +309,8 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
             if (!delegated && run.prepare && !await run.prepare(text, runModel, session?.codex?.groupId, toolDescriptions)) throw new Error("本轮引用未确认");
             if (!await record(entry, "submit", undefined, delegated)) throw new Error("SketchUp Agent 消息尚未保存");
             accepted = true;
-            if (!retry && !delegated && !resumeGoal) run.consumeDraft(selection?.interaction, () => {
+            await dispatch?.saved();
+            if (!dispatch && !retry && !delegated && !resumeGoal) run.consumeDraft(selection?.interaction, () => {
                 setPrompt(value => value === prompt ? "" : value);
                 const sentUploads = new Set(draftReferences.filter(item => item.source === "upload").map(item => item.id));
                 setUploads(list => list.filter(item => !sentUploads.has(item.id)));
@@ -462,7 +463,28 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         void removeAgentReference(ctx, sourceNodeId).catch(error => { if (!signal.aborted) setReferenceError(errorText(error)); });
     }
 
+    const conversation = useNodeConversation<SketchupTurn>(options.inline, history, {
+        model: selectedModel, session, disabled: uploading || !session || agentSession.saving || !prompt.trim() || !!session.missing,
+        draft: { text: prompt, attachments: references, textReferences },
+        snapshot: () => resolveAgentPrompt(prompt.trim(), promptSources, references, textReferences, id => ctx.getNode(id)?.title),
+        original: turn => ({ text: turn.prompt, attachments: savedAttachments(turn), textReferences: turn.textReferences ?? [] }),
+        restore(draft) {
+            setPrompt(draft.text);
+            setUploads(draft.attachments.filter(a => a.source === "upload"));
+            setReferenceError(draft.attachments.some(a => a.nodeId && !ctx.getNode(a.nodeId)) ? "部分引用已失效，请重新选择后发送。" : "");
+        },
+        clear() {
+            setPrompt(value => value === prompt ? "" : value);
+            setUploads(list => list.filter(a => !uploads.includes(a)));
+        },
+        async send(draft, model, dispatch) {
+            const thread = history.lookup(history.selected);
+            if (!thread || thread.turns.some(t => t.id === dispatch.id)) throw Error("请先核对原对话的提交记录。");
+            return start(draft.text, signal, draft.attachments, model, draft.textReferences, false, false, history.selected, undefined, undefined, false, dispatch);
+        },
+    });
     return {
+        conversation, queue: conversation.queue,
         toolDescriptions, toolLabels,
         artifactScope: { canvasId: ctx.scope.projectId ?? snapshot.projectId, nodeId: ctx.node.id, pluginId: "sketchup-viewer" as const, threadId: history.selected },
         nodeTask: tasks.current.get(history.activity?.id ?? history.threads[0]?.id)?.snapshot(),
@@ -478,11 +500,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
             await ctx.models.archiveAgentSession?.({ nodeId: ctx.node.id, threadId: id }).catch(() => setSettingsError("会话绑定未能移除"));
         },
         agentSession, missingSession: session?.missing,
-        async fromRecord() {
-            if (running.current || uploading || !await history.select(null)) return;
-            setUploads([]);
-            setPrompt(displayReferences(turns.flatMap(turn => [turn.prompt, turn.result?.summary]).filter(Boolean).join("\n\n")));
-        },
+        fromRecord: conversation.last?.record,
         restoreDraft(turn: SketchupTurn) {
             if (running.current || prompt || uploads.length || uploading) return;
             setUploads(savedAttachments(turn).filter(item => item.source === "upload"));
@@ -503,7 +521,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         uploading, referenceError, signal, images: ctx.images, media: ctx.media, readAttachmentFile: ctx.plugin.files.read, removeReferenceNode,
         async selectChat(id: string | null, keepDraft = false) {
             if (uploading || !await history.select(id)) return false;
-            if (!keepDraft) { setPrompt(""); setUploads([]); }
+            if (!keepDraft && !conversation.restore(id)) { setPrompt(""); setUploads([]); }
             setHiddenDefaults(new Map());
             setReferenceError("");
             setCompactNotice("");

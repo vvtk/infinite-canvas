@@ -1,3 +1,5 @@
+import { QueueBar, QueueSend, BranchSource, HistoryMenu } from "@infinite-canvas/plugin-sdk/ui/agent-queue";
+import { Supplements } from "@infinite-canvas/plugin-sdk/ui/agent-process";
 import { ChevronDown, History, ImagePlus, MessageSquare, PanelRightClose, Plus, Trash2, Upload } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type Ref } from "react";
 import type { CanvasInlinePanel, CanvasTheme } from "@infinite-canvas/plugin-sdk";
@@ -34,12 +36,14 @@ export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClos
     const questions = open && agent.history.questions;
     const feed = useAgentFeed(open && tab === "chat", threadId);
     const busy = Boolean(agent.status);
+    const queue = agent.queue && (busy || agent.queue.items.length && (!agent.task || agent.task.done)) ? agent.queue : undefined;
+    const origin = agent.history.active?.origin;
     const activity = agentActivity(agent.snapshot);
     const { statusDialog, openStatus } = useAgentStatus(agent.history.selected, agent.snapshot, theme);
     const settingsError = agent.agentSession.error || agent.settingsError;
     const modelPending = !agent.agentSession.session || agent.agentSession.unavailable || agent.settingsSaving;
     const historyDisabled = agent.agentSession.saving || agent.uploading || agent.history.saving || !agent.history.ready || Boolean(agent.history.error);
-    const uploadDisabled = !ready || busy || agent.uploading;
+    const uploadDisabled = !ready || busy && !queue || agent.uploading;
     const referenceInput = (files: File[]) => { if (!uploadDisabled) void agent.addFiles(files); };
 
     useEffect(() => { if (agent.history.requested) setTab("chat"); }, [agent.history.requested?.key]);
@@ -89,19 +93,22 @@ export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClos
         {tab === "history" ? <div ref={historyList} className={agentHistoryList}>
             {!agent.history.threads.length && <AgentEmptyHistory theme={theme} />}
             {agent.history.threads.map(thread => {
-                const title = thread.turns[0]?.prompt ?? "新对话";
+                const title = thread.title ?? thread.turns[0]?.prompt ?? "新对话";
                 return <AgentHistoryRow key={thread.id} title={title} date={[agent.history.status(thread.id), dateFormat.format(thread.updatedAt)].filter(Boolean).join(" · ")} theme={theme} selected={thread.id === threadId} disabled={historyDisabled} onSelect={async () => { if (await agent.selectChat(thread.id)) setTab("chat"); }}>
                     <Popover><PopoverTrigger asChild><Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label={`删除对话：${title}`} disabled={historyDisabled || agent.history.busy(thread.id)}><Trash2 className="size-3.5" /></Button></PopoverTrigger><PopoverContent container={container} side="top" role="alertdialog" aria-label="删除这段对话？" className="agent-history-confirm generation-workspace-controls workbench-dialog" onKeyDown={event => event.stopPropagation()}><strong className="font-semibold">删除这段对话？</strong><p className="mt-1 text-xs">模型和图纸内容会保留。</p><div className="mt-2 flex justify-end gap-2"><PopoverClose asChild><Button size="xs" variant="outline">取 消</Button></PopoverClose><PopoverClose asChild><Button size="xs" onClick={() => { focusHistory.current = true; void agent.removeChat(thread.id); }}>删 除</Button></PopoverClose></div></PopoverContent></Popover>
                 </AgentHistoryRow>;
             })}
         </div> : <>
             {!agent.turns.length && !agent.status ? <div className="flex min-h-0 flex-1 overflow-y-auto"><div className="flex min-h-fit w-full flex-col"><AgentEmptyChat title="生成模型，或读取参考图和附件" prompts={suggestions} theme={theme} disabled={busy} onSelect={agent.setPrompt} /></div></div> : <div {...feed} className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-5 text-sm" aria-live="polite">
+                <BranchSource origin={origin} open={origin && agent.history.threads.some(t => t.id === origin.sourceSessionId) ? () => void agent.selectChat(origin.sourceSessionId) : undefined}/>
                 {agent.turns.map(turn => {
                     const parts = turn.parts ?? (turn.id === agent.liveTurn?.id ? agent.liveTurn.parts : undefined);
                     const attachments = savedAttachments(turn);
-                    return <div key={turn.id} className="space-y-2">
+                    return <div key={turn.id} className="group/history relative space-y-2">
+                        <HistoryMenu actions={agent.conversation.actions.get(turn.id)}/>
                         {attachments.length ? <div className="ml-auto flex max-w-[85%] flex-wrap justify-end gap-2">{attachments.map(attachment => <AttachmentCard key={attachment.id} attachment={attachment} images={agent.images} media={agent.media} readAttachmentFile={agent.readAttachmentFile} signal={agent.signal} />)}</div> : null}
                         <p className="ml-auto w-fit max-w-[85%] rounded-lg bg-secondary px-4 py-3 whitespace-pre-wrap wrap-anywhere leading-7 text-foreground">{displayReferences(turn.prompt)}</p>
+                        <Supplements items={turn.round?.supplements}/>
                         <NodeAgentTurn scope={agent.artifactScope} artifacts={turn.artifacts} round={turn.round} parts={parts} labels={toolLabels}
                             running={turn.id === agent.liveTurn?.id && !turn.round?.endedAt} summary={turn.result?.summary} />
                         {turn.error && !turn.retryable && !agent.task?.retrySave && displayReferences(turn.prompt) !== turn.prompt && !agent.prompt && !agent.references.some(item => item.source === "upload") &&
@@ -127,13 +134,15 @@ export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClos
                     {agent.references.map(reference => <AttachmentCard key={`${threadId ?? ""}:${reference.id}`} attachment={reference} images={agent.images} media={agent.media} readAttachmentFile={agent.readAttachmentFile} signal={agent.signal} disabled={busy} onRemove={() => agent.removeReference(reference)} />)}
                     {agent.textReferences.map(reference => <TextReferenceCard key={reference.id} reference={reference} disabled={busy} onRemove={() => agent.removeReferenceNode(reference.id)} />)}
                 </div>}
-                <NodeAgentPrompt commands={nodeAgentCommands(agent, () => setTab("history"))} Input={PromptInput} references={agent.promptReferences} signal={agent.signal} readOnly={busy || agent.history.saving || agent.missingSession} value={agent.prompt} onChange={agent.setPrompt} onSend={() => { if (ready && !busy && !agent.history.saving && agent.history.canSend && !agent.task?.retrySave) agent.submit(); }} />
+                <QueueBar queue={agent.queue} theme={theme}/>
+                <NodeAgentPrompt commands={nodeAgentCommands(agent, () => setTab("history"))} Input={PromptInput} references={agent.promptReferences} signal={agent.signal} readOnly={busy && !queue || agent.history.saving || agent.missingSession} value={agent.prompt} onChange={agent.setPrompt} onSend={() => { if (queue) return queue.submit(); if (ready && !busy && !agent.history.saving && agent.history.canSend && !agent.task?.retrySave) agent.submit(); }} />
                 <div className={agentComposerToolbar}>
                     <input ref={picker} type="file" accept={agent.fileTypes} multiple hidden onChange={event => { referenceInput(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
                     <Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label="添加附件" title="添加附件，也可粘贴或拖入" disabled={uploadDisabled} onClick={() => picker.current?.click()}><Upload className="size-4" /></Button>
                     {open && <NodeAgentModelControls key={agent.history.selected} agent={agent} theme={theme} container={container} busy={busy || agent.history.saving} />}
+                    {queue && agent.prompt && <QueueSend queue={queue}/>}
                     {agent.missingSession ? <Button size="sm" disabled={busy} onClick={agent.fromRecord}>基于此记录新建对话</Button> :
-                    <AgentSend running={busy} disabled={!busy && (agent.history.saving || modelPending || (!ready || !agent.history.canSend || agent.task?.retrySave || !agent.prompt.trim()))} onClick={busy ? agent.stop : agent.submit} />}
+                    (!queue || busy) && <AgentSend running={busy} disabled={!busy && (agent.history.saving || modelPending || (!ready || !agent.history.canSend || agent.task?.retrySave || !agent.prompt.trim()))} onClick={busy ? agent.stop : agent.submit} />}
                 </div>
             </AgentComposer>
         </div>}
