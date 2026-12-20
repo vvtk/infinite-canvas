@@ -8,12 +8,12 @@ import { createInterface } from "node:readline";
 import { executable, root, runtime } from "./install.js";
 import { readDiskJson, writeDiskJson } from "../storage/records.js";
 import { version } from "./packages.js";
-import type { AgentSteerRequest, AgentSteerResult } from "@infinite-canvas/shared/agent-runtime";
+import type { AgentFork, AgentSteerRequest, AgentSteerResult } from "@infinite-canvas/shared/agent-runtime";
 import { nativeGoalStatusSchema, type NativeGoalStatus, codexQuestionSchema, proposalMode, type CodexQuestion, type CodexBinding } from "@infinite-canvas/shared/agent-runtime";
 
 export const digest = (id: string) => createHash("sha256").update(id).digest("hex");
 export type Run = {
-    roundId?: string;
+    roundId?: string; fork?: AgentFork; member?: string;
     controlTurn?(id: string, steer?: (request: AgentSteerRequest) => Promise<AgentSteerResult>): void;
     reconcile?: boolean; resumeGoal?: boolean; goalResult?: string;
     claimThread?(id: string): void;
@@ -21,7 +21,7 @@ export type Run = {
     goalAction?: "probe" | "read" | "clear" | "pause";
     adoptGoal?: boolean; cad?: boolean; sessionId?: string; binding: CodexBinding; cwd: string; workspace: string; apiKey: string; baseUrl: string;
     signal: AbortSignal; instructions: string; input: unknown[]; skillIds?: string[]; effort?: string;
-    mode: "run" | "check" | "archive" | "compact" | "test" | "goal";
+    mode: "fork" | "run" | "check" | "archive" | "compact" | "test" | "goal";
     emit(event: unknown): void; ask(event: object, input?: { questions: CodexQuestion[]; signal: AbortSignal }): Promise<any>;
 };
 const tools = [
@@ -34,6 +34,10 @@ export function channelHome(workspace: string, groupId: string) {
 export async function clearAuth(workspace: string, groupId: string) {
     await rm(path.join(channelHome(workspace, groupId), "auth.json"), { force: true });
 }
+type ThreadRecord = {
+    sessionId: string; groupId: string; model: string; path?: string; member?: string; directoryId: string; cad: boolean;
+    rounds: { id: string; first: string; last: string }[];
+};
 function sessionFile(workspace: string, threadId: string) {
     return path.join(workspace, "private", "codex-threads", `${digest(threadId)}.json`);
 }
@@ -159,6 +163,7 @@ enabled = false
             if (error) request?.reject(Object.assign(Error(error.message), { rpcCode: error.code })); else request?.resolve(result);
             return;
         }
+        if (mode === "fork" && method === "turn/started") throw Error("分支意外启动，已中止");
         if (signal.aborted || (p?.threadId && p.threadId !== threadId)) return;
         if (method === "thread/status/changed" && p.status.type === "systemError") return fail(Error("Codex 线程运行异常"));
         if (native && method === "thread/goal/updated" && p.goal.objective === goal) return updateGoal(p.goal.status);
@@ -331,6 +336,47 @@ enabled = false
             developerInstructions: [run.instructions, "先用 list_canvas_tools 获取当前工具，调用 call_canvas_tool 执行业务操作。不要直接访问或修改 .canvas 和应用配置。",
                 guidance && `下列要求只适用于本轮，不影响后续轮次：${guidance}`].filter(Boolean).join("\n"),
         };
+        if (mode === "fork") {
+            const fork = run.fork!, source = binding.nativeThreadId!;
+            const record = await readDiskJson<ThreadRecord>(sessionFile(run.workspace, source));
+            const anchor = record?.rounds?.find(b => b.id === fork.roundId);
+            const unsafe = Error("无法确认原生分支，请基于历史记录新建对话。");
+            if (!record || !anchor || record.member !== run.member || record.directoryId !== digest(cwd) || record.cad !== !!run.cad) throw unsafe;
+            const file = path.join(run.workspace, "private", "codex-forks", `${fork.operationId}.json`);
+            const key = digest(JSON.stringify([source, fork.targetSessionId, fork.roundId, fork.position, binding.groupId]));
+            const existing = await readDiskJson<{ key: string; ready?: string }>(file);
+            const deliver = (id: string) => emit({ type: "binding", binding: { ...binding, interaction: undefined, nativeThreadId: id, directoryId: digest(cwd) } });
+            if (existing) {
+                if (existing.key !== key || !existing.ready || !await ownsThread(run.workspace, { ...binding, nativeThreadId: existing.ready }, fork.targetSessionId)) throw unsafe;
+                return deliver(existing.ready);
+            }
+            const history = (await rpc("thread/read", { threadId: source, includeTurns: true })).thread;
+            if (history.id !== source || !["idle", "notLoaded"].includes(history.status.type) || history.cwd !== cwd) throw unsafe;
+            const ids: string[] = history.turns.map((turn: { id: string }) => turn.id);
+            const first = ids.indexOf(anchor.first), last = ids.indexOf(anchor.last);
+            if (first < 0 || last < first || history.turns.slice(first, last + 1).some((t: { status: string }) => t.status !== "completed")) throw unsafe;
+            const before = fork.position === "before";
+            const inherited = ids.slice(0, before ? first : last + 1);
+            await writeDiskJson(file, { key, state: "pending" });
+            const result = await rpc("thread/fork", { ...params, threadId: source, deferGoalContinuation: true,
+                ...(before ? { beforeTurnId: anchor.first } : { lastTurnId: anchor.last }) });
+            const branch = result.thread;
+            threadId = branch.id;
+            if (!threadId || threadId === source || !branch.path || branch.path === record.path || await readDiskJson(sessionFile(run.workspace, threadId))) throw unsafe;
+            run.claimThread?.(threadId);
+            await writeDiskJson(file, { key, orphan: threadId });
+            if (result.model !== binding.model || result.cwd !== cwd || branch.cwd !== cwd || result.approvalPolicy !== params.approvalPolicy ||
+                result.activePermissionProfile?.id !== "canvas" || result.sandbox?.networkAccess || result.sandbox?.type !== (restricted ? "readOnly" : "workspaceWrite") ||
+                branch.status.type !== "idle" || JSON.stringify(branch.turns.map((t: { id: string }) => t.id)) !== JSON.stringify(inherited)) throw unsafe;
+            if (await readGoal()) await rpc("thread/goal/clear", { threadId, origin: "user" });
+            const checked = (await rpc("thread/read", { threadId, includeTurns: false })).thread;
+            if (await readGoal() !== null || checked.id !== threadId || checked.status.type !== "idle" || seenTurns.size || signal.aborted) throw unsafe;
+            await writeDiskJson(sessionFile(run.workspace, threadId), { ...record, sessionId: fork.targetSessionId, path: branch.path,
+                member: run.member?.startsWith("session:") ? `session:${fork.targetSessionId}` : run.member,
+                rounds: record.rounds.filter(r => inherited.includes(r.first) && inherited.includes(r.last)) });
+            await writeDiskJson(file, { key, ready: threadId });
+            return deliver(threadId);
+        }
         const response = binding.nativeThreadId
             ? await rpc("thread/resume", { ...params, threadId: binding.nativeThreadId })
             : await rpc("thread/start", { ...params, allowProviderModelFallback: false, ephemeral: mode === "test", dynamicTools: mode === "test" ? [] : tools });
@@ -338,7 +384,7 @@ enabled = false
         if (response.model !== binding.model) throw Error("Codex 未使用指定模型");
         if (!binding.nativeThreadId && mode === "run") {
             run.claimThread?.(threadId);
-            await writeDiskJson(sessionFile(run.workspace, threadId), { sessionId: run.sessionId, groupId: binding.groupId, model: binding.model, path: response.thread.path });
+            await writeDiskJson(sessionFile(run.workspace, threadId), { sessionId: run.sessionId, groupId: binding.groupId, model: binding.model, path: response.thread.path, directoryId: digest(cwd), member: run.member, cad: !!run.cad, rounds: [] });
         }
         signal.throwIfAborted();
         const directoryId = digest(cwd);
@@ -384,6 +430,18 @@ enabled = false
         const failure = await ended;
         if (failure) throw failure;
         await Promise.all(supplements.values());
+        if (mode === "run" && run.roundId && seenTurns.size) {
+            const file = sessionFile(run.workspace, threadId);
+            const record = await readDiskJson<ThreadRecord>(file);
+            if (record) {
+                const ids = [...seenTurns];
+                const rounds = record.rounds ?? [];
+                const previous = rounds.at(-1);
+                if (previous?.id === run.roundId) previous.last = ids[ids.length - 1];
+                else rounds.push({ id: run.roundId, first: ids[0], last: ids[ids.length - 1] });
+                await writeDiskJson(file, { ...record, rounds, member: run.member, cad: !!run.cad, directoryId: digest(cwd) });
+            }
+        }
         // Native plan turns can end with a clarification rather than a proposed plan.
         if (awaitingPlan) emit({ type: "clarification" });
     } finally {

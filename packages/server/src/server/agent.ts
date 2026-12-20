@@ -5,7 +5,7 @@ import { realpath, mkdir } from "node:fs/promises";
 import path from "node:path";
 import type { Express } from "express";
 import { z } from "zod";
-import { agentBindingSchema, agentInputSchema, steerSchema, codexAnswersSchema } from "@infinite-canvas/shared/agent-runtime";
+import { agentBindingSchema, agentInputSchema, forkSchema, steerSchema, codexAnswersSchema } from "@infinite-canvas/shared/agent-runtime";
 import { accountChannelPrefix } from "@infinite-canvas/shared/models";
 import { desktopChannels, findChannelGroup } from "../models/channels.js";
 import type { FsStorage } from "../storage/fs-storage.js";
@@ -21,7 +21,8 @@ const body = z.object({
     goalResult: z.string().optional(), goalAction: z.enum(["probe", "read", "pause", "clear"]).optional(),
     controlId: z.string().uuid().optional(), roundId: z.string().min(1).optional(),
     sessionId: z.string().min(1).optional(), binding: agentBindingSchema, member: z.string().regex(/^(canvas|session):.+/).optional(),
-    mode: z.enum(["run", "archive", "check", "test", "compact", "goal"]),
+    fork: forkSchema.optional(),
+    mode: z.enum(["fork", "run", "archive", "check", "test", "compact", "goal"]),
     input: agentInputSchema.default([]),
     instructions: z.string().default(""), effort: z.enum(["auto","low","medium","high","xhigh"]).optional(),
 });
@@ -29,6 +30,16 @@ const inside = (base: string, child: string) => {
     const relative = path.relative(base,child);
     return !relative || (!relative.startsWith("..") && !path.isAbsolute(relative));
 };
+function validTarget(member: string, source: string, target: string) {
+    if (source === target || source.startsWith("delegate:")) return false;
+    if (member.startsWith("session:")) return member === `session:${source}` && z.string().uuid().safeParse(target).success;
+    if (!source.startsWith("plugin:")) return z.string().uuid().safeParse(target).success;
+    const prefix = source.split("[")[0];
+    if (!target.startsWith(prefix)) return false;
+    const [canvas, node, id] = JSON.parse(source.slice(prefix.length));
+    const [other, destination, next] = JSON.parse(target.slice(prefix.length));
+    return member === `canvas:${canvas}` && canvas === other && node === destination && !id.startsWith("delegate:") && z.string().uuid().safeParse(next).success;
+}
 export function mountAgents(app: Express, storage: FsStorage) {
     async function openFolder(target: string) {
         const command = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer.exe" : "xdg-open";
@@ -121,7 +132,7 @@ export function mountAgents(app: Express, storage: FsStorage) {
         if (!respond(req.body.result, req.body.sessionId)) return void res.sendStatus(400);
         res.sendStatus(204);
     });
-    app.post(["/api/agent/install", "/api/agent/run", "/api/agent/goal"], async (req,res) => {
+    app.post(["/api/agent/install", "/api/agent/run", "/api/agent/fork", "/api/agent/goal"], async (req,res) => {
         const controller = new AbortController();
         const own = new Set<string>();
         const connection = AbortSignal.any([controller.signal,requestSignal(res)]);
@@ -136,6 +147,8 @@ export function mountAgents(app: Express, storage: FsStorage) {
             } else {
                 const input = body.parse(req.body);
                 const { binding, member } = input;
+                if ((input.mode === "fork") !== req.path.endsWith("/fork") || (input.mode === "fork") !== !!input.fork) throw Error("分支请求无效");
+                if (input.fork && (binding.engineId !== "codex" || !binding.nativeThreadId || !member || !input.sessionId || !validTarget(member, input.sessionId, input.fork.targetSessionId))) throw Error("对话归属不匹配");
                 if ((input.mode === "goal") !== req.path.endsWith("/goal") || (input.adoptGoal && input.resumeGoal)
                     || (input.goalResult && !input.resumeGoal)) throw Error("无效的目标请求");
                 if (!["check", "test"].includes(input.mode) && !input.sessionId) throw Error("缺少应用会话标识");
@@ -173,6 +186,10 @@ export function mountAgents(app: Express, storage: FsStorage) {
                 }
                 const { cwd } = await storage.projectOperation(async folders => {
                     const directory = await folders.workingDirectory(member);
+                    if (input.fork && member?.startsWith("session:")) {
+                        const target = await folders.workingDirectory(`session:${input.fork.targetSessionId}`);
+                        if (target.cwd !== directory.cwd || target.project !== directory.project) throw Error("原项目已改变");
+                    }
                     if (directory.project) activeProjects.set(controller,directory.project);
                     return directory;
                 });
@@ -210,7 +227,7 @@ export function mountAgents(app: Express, storage: FsStorage) {
                     emit({ ...event, id });
                 });
                 const cad = !!input.sessionId && member === `session:${input.sessionId}` &&
-                    !!(await storage.read<{ cad?: unknown }>("agentRecords", input.sessionId))?.value.cad;
+                    !!(await storage.read<{ cad?: unknown }>("agentRecords", input.sessionId))?.value?.cad;
                 await runCodex({ ...input, cad, binding, cwd, workspace: storage.directory, baseUrl: channel.baseUrl, apiKey: secret, signal, ask,
                     emit, claimThread: claim,
                     controlTurn: input.controlId ? (id, steer) => {
