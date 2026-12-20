@@ -344,7 +344,9 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
             run.update({ steering: true });
             submitting = (async () => {
                 const input = images.map(url => ({ type: "image", url } as const));
-                const content = text.trim() ? [{ type: "text", text: displayReferences(text) }, ...input] : input;
+                const content: import("@infinite-canvas/shared/agent-runtime").AgentSteerInput = text.trim()
+                    ? [{ type: "text", text: displayReferences(text) }, ...input]
+                    : input;
                 const response = await localRequest("steer", { sessionId: session.id, groupId: binding.groupId, nativeThreadId: event.threadId,
                     expectedTurnId: event.turnId, controlId, messageId, input: content }, active).then(r => r.json()).catch(() => undefined);
                 if (response?.result === "accepted" || echoes.has(messageId)) {

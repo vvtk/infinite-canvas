@@ -117,6 +117,7 @@ export const steerSchema = z.object({
     sessionId: z.string().min(1), groupId: z.string(), nativeThreadId: z.string().min(1),
     controlId: z.string().uuid(), expectedTurnId: z.string().min(1), messageId: z.string().uuid(), input: agentInputSchema.min(1),
 });
+export type AgentSteerInput = z.infer<typeof agentInputSchema>;
 export type AgentSteerRequest = z.infer<typeof steerSchema>;
 export type AgentSteerResult = "accepted" | "rejected" | "unconfirmed";
 export const forkSchema = z.object({
