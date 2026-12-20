@@ -133,7 +133,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
             run.finish("已停止");
             return;
         }
-        if (thread.binding?.engineId === "codex" && proposalMode(thread.binding.interaction)) run.acceptDraft = options.accepted;
+        if (thread.binding?.engineId === "codex" && proposalMode(thread.binding.interaction) === "goal") run.acceptDraft = options.accepted;
         else options.accepted?.();
         const toolItemIds = new Map<string, string>();
         let assistantId = "";

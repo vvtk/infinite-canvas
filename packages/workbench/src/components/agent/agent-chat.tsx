@@ -133,7 +133,7 @@ export function AgentChat() {
                 setPrompt(value => value === prompt ? "" : value);
             };
             const run = agentRun(key);
-            if (state === "current" && run && proposalMode(codex?.interaction)) run.acceptDraft = clear;
+            if (state === "current" && run && proposalMode(codex?.interaction) === "goal") run.acceptDraft = clear;
             else clear();
             if (state === "advanced") setNotice({ threadId: submission.threadId, text: "消息已保存，对话已有后续内容，本次未再请求回复。" });
         }, onSaveError(error) {

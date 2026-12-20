@@ -116,7 +116,7 @@ export function useNodeAgentThreads<Turn extends { id: string; parts?: unknown[]
                 return {
                     prepare: run?.prepare,
                     consumeDraft(interaction: CodexSessionMode | undefined, consume: () => void) {
-                        if (!proposalMode(interaction) || !run?.onProposalAccepted) return consume();
+                        if (proposalMode(interaction) !== "goal" || !run?.onProposalAccepted) return consume();
                         run.onProposalAccepted(() => {
                             if ((current.current?.activeId ?? draft.current) === id && !active.aborted) consume();
                         });
