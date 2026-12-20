@@ -234,9 +234,13 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
         needsStep = false;
         hasContent = true;
     };
-    const started = performance.now();
+    let started = performance.now();
     let text = "";
-    const usage: Partial<Record<"inputTokens" | "outputTokens" | "cachedInputTokens" | "reasoningOutputTokens", number>> = {};
+    let usage: Partial<Record<"inputTokens" | "outputTokens" | "cachedInputTokens" | "reasoningOutputTokens", number>> = {};
+    const finishTurn = () => {
+        const tokens = { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, inputTokenDetails: { cacheReadTokens: usage.cachedInputTokens }, outputTokenDetails: { reasoningTokens: usage.reasoningOutputTokens } };
+        emit({ type: "finish-step", proposal: !clarification && finalText.trim() ? proposalMode(binding.interaction) : undefined, usage: tokens, performance: { responseTimeMs: performance.now() - started } });
+    };
     let total: number | undefined;
     const controller = new AbortController();
     const active = AbortSignal.any([signal, controller.signal]);
@@ -255,6 +259,14 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
                 await session.save(event.binding);
                 active.throwIfAborted();
                 if (!compactContext) emit?.({ type: "start-step" });
+            } else if (event.type === "turn-boundary") {
+                finishTurn();
+                usage = {};
+                started = performance.now();
+                phase = undefined;
+                finalText = "";
+                needsStep = hasContent = false;
+                emit({ type: "start-step" });
             } else if (event.type === "questions") {
                 if (!owner || agentRun(owner.key) !== owner) throw new LocalAgentError("提问所属会话已结束");
                 pending.set(event.id, enqueueQuestions(owner, session, event.id, event.questions, active));
@@ -308,9 +320,8 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
         }, active);
         active.throwIfAborted();
         if (pending.size) throw new LocalAgentError("Codex 提问已中断，请重新发送消息");
-        const tokens = { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, inputTokenDetails: { cacheReadTokens: usage.cachedInputTokens }, outputTokenDetails: { reasoningTokens: usage.reasoningOutputTokens } };
         if (compactContext) scenario.onNativeCompacted?.();
-        else emit({ type: "finish-step", proposal: !clarification && finalText.trim() ? proposalMode(binding.interaction) : undefined, usage: tokens, performance: { responseTimeMs: performance.now() - started } });
+        else finishTurn();
         return { text, finalText, messages: [], clarification };
     } catch (error) {
         if (controller.signal.aborted) throw controller.signal.reason;

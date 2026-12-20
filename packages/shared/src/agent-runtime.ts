@@ -2,12 +2,19 @@ import { z } from "zod";
 
 export const agentSettingsKey = "agent-engine-v2";
 
+export const nativeGoalStatusSchema = z.enum(["active", "paused", "blocked", "usageLimited", "budgetLimited", "complete"]);
+export type NativeGoalStatus = z.infer<typeof nativeGoalStatusSchema>;
 export const codexInteractionSchema = z.discriminatedUnion("mode", [
     z.object({ mode: z.literal("none") }),
     z.object({ mode: z.literal("plan") }),
-    z.object({ mode: z.literal("goal"), goal: z.string().trim().min(1).optional(), editingGoal: z.literal(true).optional() }),
+    z.object({
+        mode: z.literal("goal"), goal: z.string().trim().min(1).optional(), editingGoal: z.literal(true).optional(),
+        execution: z.enum(["native", "single"]).optional(),
+        status: z.union([nativeGoalStatusSchema, z.enum(["interrupted", "waiting", "pending"])]).optional(),
+    }),
 ]);
 export type CodexSessionMode = z.infer<typeof codexInteractionSchema>;
+export type CodexGoal = Extract<CodexSessionMode, { mode: "goal" }>;
 export type CodexInteractionMode = CodexSessionMode["mode"];
 export function proposalMode(interaction?: CodexSessionMode) {
     if (interaction?.mode === "plan") return "plan";

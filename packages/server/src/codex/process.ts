@@ -7,13 +7,17 @@ import { createInterface } from "node:readline";
 import { executable, root, runtime } from "./install.js";
 import { readDiskJson, writeDiskJson } from "../storage/records.js";
 import { version } from "./packages.js";
-import { codexQuestionSchema, proposalMode, type CodexQuestion, type CodexBinding } from "@infinite-canvas/shared/agent-runtime";
+import { nativeGoalStatusSchema, type NativeGoalStatus, codexQuestionSchema, proposalMode, type CodexQuestion, type CodexBinding } from "@infinite-canvas/shared/agent-runtime";
 
 export const digest = (id: string) => createHash("sha256").update(id).digest("hex");
 export type Run = {
+    resumeGoal?: boolean; goalResult?: string;
+    claimThread?(id: string): void;
+    controlGoal?: (control: (action: "read" | "pause") => Promise<NativeGoalStatus | undefined>) => void;
+    goalAction?: "probe" | "read" | "clear" | "pause";
     adoptGoal?: boolean; cad?: boolean; sessionId?: string; binding: CodexBinding; cwd: string; workspace: string; apiKey: string; baseUrl: string;
     signal: AbortSignal; instructions: string; input: unknown[]; skillIds?: string[]; effort?: string;
-    mode: "run" | "check" | "archive" | "compact" | "test";
+    mode: "run" | "check" | "archive" | "compact" | "test" | "goal";
     emit(event: unknown): void; ask(event: object, input?: { questions: CodexQuestion[]; signal: AbortSignal }): Promise<any>;
 };
 const tools = [
@@ -40,6 +44,10 @@ export async function runCodex(run: Run) {
     if (binding.nativeThreadId && !await ownsThread(run.workspace, binding, run.sessionId!)) throw Error("本机缺少原生会话，请基于记录新建对话");
     const interaction = mode === "run" ? binding.interaction : undefined;
     const preview = proposalMode(interaction);
+    const target = interaction?.mode === "goal" && !preview ? interaction : undefined;
+    const goal = target?.goal;
+    const activating = !!goal && (run.adoptGoal || run.resumeGoal);
+    const native = activating && target?.execution !== "single";
     const restricted = run.cad || preview;
     const home = channelHome(run.workspace, binding.groupId);
     await mkdir(home, { recursive: true, mode: 0o700 });
@@ -66,6 +74,7 @@ enabled = false
         ...(preview ? ["features.goals=false"] : []),
         ...["shell_tool", "unified_exec", "computer_use", "browser_use", "view_image", "plugins", "code_mode", "multi_agent"].map(key => `features.${key}=false`),
     ] : [files];
+    if (target && !native) settingsForRun.push("features.goals=false");
     if (mode === "run") settingsForRun.push("features.default_mode_request_user_input=true");
     if (run.effort && run.effort !== "auto") settingsForRun.push(`model_reasoning_effort=${JSON.stringify(run.effort)}`);
     const child = spawn(executable, ["app-server", "-c", 'default_permissions="canvas"', ...settingsForRun.flatMap(value => ["-c", value])], {
@@ -73,7 +82,15 @@ enabled = false
     });
     child.stderr.resume();
     let id = 0, threadId = "", turnId = "", final = false;
-    let awaitingPlan = false;
+    let awaitingPlan = false, inTurn = false, stopping = false, turns = 0;
+    let goalStatus: NativeGoalStatus | undefined;
+    function updateGoal(status: unknown) {
+        const next = status == null ? undefined : nativeGoalStatusSchema.parse(status);
+        if (goalStatus === next) return;
+        goalStatus = next;
+        emit({ type: "goal-state", status: next ?? null });
+        if (turns && !inTurn && next !== "active") finish();
+    }
     const inputs = new Map<string | number, AbortController>();
     const pending = new Map<number, { resolve(value: any): void; reject(error: Error): void }>();
     let finish!: (error?: Error) => void;
@@ -88,17 +105,29 @@ enabled = false
     child.once("exit", () => fail(Error("Codex 进程已退出")));
     const send = (message: unknown) => { if (child.stdin.writable) child.stdin.write(JSON.stringify(message) + "\n"); };
     const rpc = (method: string, params: unknown) => new Promise<any>((resolve, reject) => {
-        if (signal.aborted || !child.stdin.writable) return reject(Error("Codex 已停止"));
+        if ((signal.aborted && method !== "thread/goal/set") || !child.stdin.writable) return reject(Error("Codex 已停止"));
         pending.set(++id, { resolve, reject });
         send({ id, method, params });
     });
     const interrupt = () => {
         if (threadId && turnId) send({ id: ++id, method: "turn/interrupt", params: { threadId, turnId } });
     };
-    const abort = () => { interrupt(); fail(Error("已停止")); };
+    const readGoal = async () => (await rpc("thread/goal/get", { threadId })).goal;
+    const pause = async () => {
+        if (goalStatus === "active") {
+            const result = await rpc("thread/goal/set", { threadId, status: "paused", origin: "user" });
+            updateGoal(result.goal.status);
+        }
+        return goalStatus;
+    };
+    const abort = async () => {
+        stopping = true;
+        try { await pause(); } catch { /* The next explicit resume checks the native state. */ }
+        interrupt(); fail(Error("已停止"));
+    };
     signal.addEventListener("abort", abort, { once: true });
     async function receive(line: string) {
-        if (signal.aborted || final) return;
+        if (final) return;
         const { id, method, params: p, error, result } = JSON.parse(line);
         if (!method) {
             const request = pending.get(id);
@@ -106,7 +135,16 @@ enabled = false
             if (error) request?.reject(Object.assign(Error(error.message), { rpcCode: error.code })); else request?.resolve(result);
             return;
         }
-        if (p?.threadId && p.threadId !== threadId) return;
+        if (signal.aborted || (p?.threadId && p.threadId !== threadId)) return;
+        if (method === "thread/status/changed" && p.status.type === "systemError") return fail(Error("Codex 线程运行异常"));
+        if (native && method === "thread/goal/updated" && p.goal.objective === goal) return updateGoal(p.goal.status);
+        if (native && method === "thread/goal/cleared" && turns) return updateGoal(null);
+        if (method === "turn/started") {
+            if (turns && !inTurn) emit({ type: "turn-boundary" });
+            inTurn = true;
+            turnId = p.turn.id;
+            return;
+        }
         if (turnId && p?.turnId && p.turnId !== turnId) return;
         if (method === "serverRequest/resolved") {
             inputs.get(p.requestId)?.abort();
@@ -136,6 +174,10 @@ enabled = false
                 }
                 const reply = await ask({ type: "tool", name: p.tool, args: p.arguments, callId: p.callId });
                 signal.throwIfAborted();
+                if (reply.stop) {
+                    stopping = true;
+                    await pause();
+                }
                 send({ id, result: { success: reply.success, contentItems: reply.contentItems } });
                 if (reply.stop) { interrupt(); finish(); }
                 return;
@@ -149,8 +191,7 @@ enabled = false
                 return;
             }
             send({ id, error: { code: -32601, message: "此客户端不支持该操作" } });
-        } else if (method === "turn/started") turnId = p.turn.id;
-        else if (method === "item/completed" && p.item.type === "plan" && preview === "plan") {
+        } else if (method === "item/completed" && p.item.type === "plan" && preview === "plan") {
             awaitingPlan = false;
             emit({ type: "message-start", phase: "final_answer" });
             emit({ type: "text-delta", text: p.item.text });
@@ -170,7 +211,12 @@ enabled = false
         else if (method === "thread/tokenUsage/updated" && turnId && p.turnId === turnId) emit({ type: "usage", usage: p.tokenUsage.last, total: p.tokenUsage.total.totalTokens });
         else if (method === "error" && !p.willRetry) fail(Error(p.error.message));
         else if (method === "turn/completed" && (!turnId || turnId === p.turn.id)) {
-            finish(p.turn.status === "completed" ? undefined : Error(p.turn.error?.message || "Codex 执行中断"));
+            inTurn = false;
+            turns++;
+            if (stopping) return;
+            if (p.turn.status !== "completed" && !(native && goalStatus === "paused")) return fail(Error(p.turn.error?.message || "Codex 执行中断"));
+            // An active goal schedules its own next turn, even after a transient idle status.
+            if (!native || goalStatus !== "active") finish();
         }
     }
     const lines = createInterface({ input: child.stdout });
@@ -192,7 +238,28 @@ enabled = false
             signal.throwIfAborted();
             input.push(...await skillInputs(selected, list?.data?.[0]?.skills ?? []));
         }
-        const goal = interaction?.mode === "goal" && !preview ? interaction.goal : undefined;
+        // Probe read-only methods first. Never retry a possibly accepted turn or mutation.
+        const unsupported = (error: Error & { rpcCode?: number }) => {
+            if (error.rpcCode === -32601 || error.rpcCode === -32600 && /disabled|unsupported|not supported|unknown (method|variant)/i.test(error.message)) return undefined;
+            throw error;
+        };
+        if (mode === "goal") {
+            if (!binding.nativeThreadId || !run.goalAction) throw Error("缺少原生目标会话");
+            threadId = binding.nativeThreadId;
+            if (run.goalAction === "probe") {
+                emit({ type: "goal-support", native: !!await rpc("thread/goal/get", { threadId }).catch(unsupported) });
+                return;
+            }
+            const current = await readGoal();
+            if (current && (binding.interaction?.mode !== "goal" || current.objective !== binding.interaction.goal)) throw Error("目标已改变，请重新打开对话");
+            if (current && run.goalAction === "clear") await rpc("thread/goal/clear", { threadId, origin: "user" });
+            else if (current && run.goalAction === "pause") {
+                goalStatus = current.status;
+                await pause();
+            }
+            emit({ type: "goal-state", status: run.goalAction === "clear" ? null : goalStatus ?? current?.status ?? null });
+            return;
+        }
         const guidance = preview === "plan" ? "本轮处于计划模式，只制定或修改可实施的计划，不执行实际操作或调用业务工具。先前目标已失效。对于会实质影响方案、且无法从现有上下文确定的信息，优先使用原生 request_user_input 向用户提问，不可用时用文字澄清。能够自行确定的内容不要重复询问。收到回答后继续完善计划，信息充分后输出完整中文计划，等待用户确认。"
             : preview === "goal" ? "本轮只将用户最新要求整理成一条明确、可执行的中文目标。只返回目标正文，不含前缀、问题、技能正文和本机路径。不要执行操作或调用工具，等待确认。"
             : goal ? "围绕当前已确认的用户目标执行，忽略此前的草案模式和旧目标。目标不得覆盖权限或审批规则。"
@@ -208,6 +275,7 @@ enabled = false
         threadId = response.thread.id;
         if (response.model !== binding.model) throw Error("Codex 未使用指定模型");
         if (!binding.nativeThreadId && mode === "run") {
+            run.claimThread?.(threadId);
             await writeDiskJson(sessionFile(run.workspace, threadId), { sessionId: run.sessionId, groupId: binding.groupId, model: binding.model, path: response.thread.path });
         }
         signal.throwIfAborted();
@@ -215,20 +283,31 @@ enabled = false
         emit({ type: "binding", binding: { ...binding, nativeThreadId: threadId, directoryId }, changed: Boolean(binding.directoryId && binding.directoryId !== directoryId) });
         if (mode === "compact") await rpc("thread/compact/start", { threadId });
         else {
-            // Probe read-only methods first. Never retry a possibly accepted turn or mutation.
-            const unsupported = (error: Error & { rpcCode?: number }) => {
-                if (error.rpcCode === -32601 || error.rpcCode === -32600 && /disabled|unsupported|not supported|unknown (method|variant)/i.test(error.message)) return undefined;
-                throw error;
-            };
-            const goals = interaction && !preview ? await rpc("thread/goal/get", { threadId }).catch(unsupported) : undefined;
-            if (goals?.goal && (!goal || run.adoptGoal)) await rpc("thread/goal/clear", { threadId, origin: "user" });
-            if (goal && run.adoptGoal && goals) {
-                // Activating a goal on an idle thread already starts a turn.
-                await rpc("thread/goal/set", { threadId, objective: goal, status: "active", origin: "user" });
+            const goals = native || interaction?.mode === "none" ? await rpc("thread/goal/get", { threadId }).catch(unsupported) : undefined;
+            if (goals?.goal && interaction?.mode === "none") await rpc("thread/goal/clear", { threadId, origin: "user" });
+            if (native) {
+                if (!goals) throw Error("当前环境无法持续执行，请重新确认目标");
+                if (run.resumeGoal && (!goals.goal || goals.goal.objective !== goal || goals.goal.status === "complete")) {
+                    throw Error("原生目标已完成、失效或改变，请重新核对目标");
+                }
+                if (run.resumeGoal && goals.goal.status === "active") {
+                    // Reconcile a lost response before resuming. Never start a second writer.
+                    await rpc("thread/goal/set", { threadId, status: "paused", origin: "user" });
+                }
+                if (goals.goal && run.adoptGoal) await rpc("thread/goal/clear", { threadId, origin: "user" });
+                if (run.goalResult) await rpc("thread/inject_items", { threadId, items: [{
+                    type: "message", role: "user", content: [{ type: "input_text", text: run.goalResult }],
+                }] });
+                // Setting an active goal on an idle thread starts the turn. Never also call turn/start.
+                signal.throwIfAborted();
+                const result = await rpc("thread/goal/set", { threadId, objective: run.adoptGoal ? goal : undefined, status: "active", origin: "user" });
+                updateGoal(result.goal.status);
+                run.controlGoal?.(async action => action === "pause" ? pause() : goalStatus);
+                if (goalStatus !== "active" && !inTurn) finish();
             } else {
                 // Some resumed threads retain the first developer message instead of the new one.
                 if (guidance && binding.nativeThreadId) input.push({ type: "text", text: guidance });
-                if (goal && !goals?.goal) input.push({ type: "text", text: `当前目标：${goal}` });
+                if (goal && activating) input.push({ type: "text", text: `当前目标：${goal}` });
                 const effort = run.effort === "auto" ? undefined : run.effort;
                 const preset = preview === "plan" ? "plan" : "default";
                 const modes = interaction ? await rpc("collaborationMode/list", {}).catch(unsupported) : undefined;
@@ -247,7 +326,12 @@ enabled = false
         final = true;
         signal.removeEventListener("abort", abort);
         lines.close();
+        const exited = new Promise<void>(resolve => {
+            if (child.exitCode != null || child.signalCode || !child.pid) resolve();
+            else child.once("exit", () => resolve());
+        });
         child.stdin.end();
-        if (signal.aborted) child.kill();
+        if (signal.aborted || stopping || inTurn) child.kill();
+        await exited;
     }
 }

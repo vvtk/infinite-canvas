@@ -17,9 +17,11 @@ import { type Run, channelHome, clearAuth, ownsThread, runCodex } from "../codex
 
 const skillIds = z.array(z.string().regex(/^[a-f0-9]{64}$/));
 const body = z.object({
-    skillIds: skillIds.optional(), adoptGoal: z.boolean().optional(),
+    skillIds: skillIds.optional(), adoptGoal: z.boolean().optional(), resumeGoal: z.boolean().optional(),
+    goalResult: z.string().optional(), goalAction: z.enum(["probe", "read", "pause", "clear"]).optional(),
+    controlId: z.string().uuid().optional(),
     sessionId: z.string().min(1).optional(), binding: agentBindingSchema, member: z.string().regex(/^(canvas|session):.+/).optional(),
-    mode: z.enum(["run", "archive", "check", "test", "compact"]),
+    mode: z.enum(["run", "archive", "check", "test", "compact", "goal"]),
     input: z.array(z.union([z.object({type:z.literal("text"),text:z.string()}),z.object({type:z.literal("image"),url:z.string().startsWith("data:image/")})])).default([]),
     instructions: z.string().default(""), effort: z.enum(["auto","low","medium","high","xhigh"]).optional(),
 });
@@ -37,6 +39,8 @@ export function mountAgents(app: Express, storage: FsStorage) {
     mountArtifacts(app, storage, openFolder);
     const replies = new Map<string,(result: unknown, sessionId?: string) => boolean>();
     const running = new Map<AbortController, z.infer<typeof body>["mode"]>();
+    const threads = new Map<string, { controller: AbortController; sessionId: string; groupId: string;
+        controlId?: string; control?: Parameters<NonNullable<Run["controlGoal"]>>[0] }>();
     const activeProjects = new Map<AbortController,string>();
     const accountSignals = new WeakSet<AbortSignal>();
     const folders = storage.folders;
@@ -108,7 +112,7 @@ export function mountAgents(app: Express, storage: FsStorage) {
         if (!respond(req.body.result, req.body.sessionId)) return void res.sendStatus(400);
         res.sendStatus(204);
     });
-    app.post(["/api/agent/install", "/api/agent/run"], async (req,res) => {
+    app.post(["/api/agent/install", "/api/agent/run", "/api/agent/goal"], async (req,res) => {
         const controller = new AbortController();
         const own = new Set<string>();
         const connection = AbortSignal.any([controller.signal,requestSignal(res)]);
@@ -123,6 +127,8 @@ export function mountAgents(app: Express, storage: FsStorage) {
             } else {
                 const input = body.parse(req.body);
                 const { binding, member } = input;
+                if ((input.mode === "goal") !== req.path.endsWith("/goal") || (input.adoptGoal && input.resumeGoal)
+                    || (input.goalResult && !input.resumeGoal)) throw Error("无效的目标请求");
                 if (!["check", "test"].includes(input.mode) && !input.sessionId) throw Error("缺少应用会话标识");
                 if (binding.engineId !== "codex" || !await installed()) throw Error("请先安装指定版本的 Codex");
                 running.set(controller, input.mode);
@@ -139,6 +145,23 @@ export function mountAgents(app: Express, storage: FsStorage) {
                     account.addEventListener("abort", () => { void clearAuth(storage.directory,binding.groupId).catch(() => {}); }, {once:true});
                 }
                 const signal = account ? AbortSignal.any([connection,account]) : connection;
+                const claim = (id: string) => {
+                    if (threads.has(id)) throw Error("当前原生会话正在运行");
+                    threads.set(id, { controller, groupId: binding.groupId, sessionId: input.sessionId!, controlId: input.controlId });
+                };
+                if (binding.nativeThreadId) {
+                    const live = threads.get(binding.nativeThreadId);
+                    if (input.mode === "goal" && (live || input.controlId)) {
+                        if (!live?.control || !input.controlId || input.controlId !== live.controlId || live.controller.signal.aborted ||
+                            live.sessionId !== input.sessionId || live.groupId !== binding.groupId ||
+                            (input.goalAction !== "read" && input.goalAction !== "pause")) throw Error("目标运行已改变，请重新核对");
+                        const status = await live.control(input.goalAction);
+                        emit({ type: "goal-state", status: status ?? null });
+                        emit({ type: "completed" });
+                        return;
+                    }
+                    claim(binding.nativeThreadId);
+                }
                 const { cwd } = await storage.projectOperation(async folders => {
                     const directory = await folders.workingDirectory(member);
                     if (directory.project) activeProjects.set(controller,directory.project);
@@ -179,7 +202,13 @@ export function mountAgents(app: Express, storage: FsStorage) {
                 });
                 const cad = !!input.sessionId && member === `session:${input.sessionId}` &&
                     !!(await storage.read<{ cad?: unknown }>("agentRecords", input.sessionId))?.value.cad;
-                await runCodex({ ...input,cad,binding,cwd,workspace:storage.directory,baseUrl:channel.baseUrl,apiKey:secret,signal,emit,ask });
+                await runCodex({ ...input, cad, binding, cwd, workspace: storage.directory, baseUrl: channel.baseUrl, apiKey: secret, signal, ask,
+                    emit, claimThread: claim,
+                    controlGoal(control) {
+                        const live = threads.get(binding.nativeThreadId!);
+                        if (live?.controller === controller) live.control = control;
+                    },
+                });
             }
             emit({type:"completed"});
         } catch (error) {
@@ -187,6 +216,7 @@ export function mountAgents(app: Express, storage: FsStorage) {
             emit({ type:"error",message: message === "MODEL_CONFIG_MISSING" ? "原账号或渠道未授权，请检查 Codex 配置" : secret ? message.replaceAll(secret,"***") : message });
         } finally {
             for (const id of own) replies.delete(id);
+            for (const [id, live] of threads) if (live.controller === controller) threads.delete(id);
             activeProjects.delete(controller);
             running.delete(controller);
             res.end();
