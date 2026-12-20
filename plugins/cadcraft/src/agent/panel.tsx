@@ -1,7 +1,8 @@
 import { History, Upload, MessageSquare, PanelRightClose, Plus, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type Ref } from "react";
 import { displayReferences, savedAttachments, type CanvasInlinePanel, type CanvasTheme } from "@infinite-canvas/plugin-sdk";
-import { AgentComposer, AgentEmptyChat, AgentEmptyHistory, AgentHistoryRow, AgentPanelAction, AgentPanelTabs, AgentResizeHandle, AgentSend, AgentUsageBar, agentComposerToolbar, agentHistoryList } from "@infinite-canvas/plugin-sdk/ui/agent-panel";
+import { agentActivity } from "@infinite-canvas/plugin-sdk";
+import { AgentNativeProgress, useAgentStatus, AgentComposer, AgentEmptyChat, AgentEmptyHistory, AgentHistoryRow, AgentPanelAction, AgentPanelTabs, AgentResizeHandle, AgentSend, AgentUsageBar, agentComposerToolbar, agentHistoryList } from "@infinite-canvas/plugin-sdk/ui/agent-panel";
 import { NodeAgentTurn, useAgentFeed } from "@infinite-canvas/plugin-sdk/ui/agent-process";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { AttachmentCard, TextReferenceCard } from "@infinite-canvas/plugin-sdk/ui/agent-attachment";
@@ -30,6 +31,8 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
     const questions = open && agent.history.questions;
     const feed = useAgentFeed(open && tab === "chat", threadId);
     const busy = Boolean(agent.status);
+    const activity = agentActivity(agent.snapshot);
+    const { statusDialog, openStatus } = useAgentStatus(agent.history.selected, agent.snapshot, theme);
     const progress = agent.taskProgress;
     const settingsError = agent.agentSession.error || agent.settingsError;
     const modelPending = !agent.agentSession.session || agent.agentSession.unavailable || agent.settingsSaving;
@@ -110,7 +113,8 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
                 {agent.compactNotice && <p role="status" className="m-0 px-1 text-xs text-muted-foreground">{agent.compactNotice}</p>}
                 {!busy && agent.agentSession.session?.codex && agent.turns.at(-1)?.round && !agent.turns.at(-1)?.round?.endedAt &&
                     <p role="status" className="text-sm text-muted-foreground">上次任务已中断，请重新发送消息。</p>}
-                {questions ? questions.waiting : agent.status && (!agent.liveTurn?.parts.length || /保存|交付|排队|压缩/.test(agent.status)) && <p className="m-0 px-1 text-xs text-muted-foreground" role="status">{agent.status}</p>}
+                <AgentNativeProgress snapshot={agent.snapshot} />
+                {questions ? questions.waiting : activity ? <p role="status" className="m-0 truncate px-1 text-xs text-muted-foreground">{activity}</p> : agent.status && (!agent.liveTurn?.parts.length || /保存|交付|排队|压缩/.test(agent.status)) && <p className="m-0 px-1 text-xs text-muted-foreground" role="status">{agent.status}</p>}
             </div>}
         </>}
         {agent.history.error && <p className="px-3 pb-2 text-xs" role="alert" style={{ color: theme.node.muted }}>
@@ -125,7 +129,8 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
                 </Button>
                 <Button type="button" size="xs" variant="ghost" onClick={agent.invalidateTask}>结束任务</Button>
             </div>}
-            <AgentUsageBar showMissing theme={theme} usage={agent.usage} outputTokensPerSecond={agent.outputTokensPerSecond} contextTokens={agent.contextTokens} contextWindow={agent.contextWindow} />
+            {statusDialog}
+            <AgentUsageBar theme={theme} snapshot={agent.snapshot} onOpen={openStatus} />
             <AgentComposer theme={theme}
                 onDragOver={event => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
                 onDrop={event => {

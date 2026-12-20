@@ -70,6 +70,8 @@ export function InlineNodeEditor({ node, record, visible, host, theme, activate,
         return () => { hide(); setShown(undefined); };
     }, [projectId, node.id]);
     const questions = useAgentRuns(state => shown ? state.live[shown]?.pendingQuestions?.[0] : undefined);
+    const snapshot = useAgentRuns(state => shown ? state.snapshots[shown] : undefined);
+    const goal = useAgentRuns(state => shown ? state.live[shown]?.goal : undefined);
     const owner = useAgentRuns(state => shown ? state.runs[shown] : undefined);
     const approvals = shown && <aside className="fixed right-4 bottom-4 z-[1200] max-h-[85dvh] w-[min(380px,90vw)] overflow-auto empty:hidden">
         <AgentApprovals session={shown} />
@@ -99,6 +101,11 @@ export function InlineNodeEditor({ node, record, visible, host, theme, activate,
                 } : undefined,
                 stop: id => void stopAgentRun(agentRun(runKey(target(id)))),
                 status: id => statuses[runKey(target(id))],
+                snapshot: id => {
+                    const key = runKey(target(id));
+                    if (shown !== key) return useAgentRuns.getState().snapshots[key];
+                    return snapshot && goal ? { ...snapshot, goal } : snapshot;
+                },
                 start: (id, controller, delegated) => {
                     const run = startAgentRun({ ...target(id), delegated }, node.title, controller);
                     return { ...run, onQuestions(record) { run.recordQuestions = record; }, onProposalAccepted(accept) { run.acceptDraft = accept; }, prepare: (text, model, groupId, descriptions) => prepareReferences(run, text, {

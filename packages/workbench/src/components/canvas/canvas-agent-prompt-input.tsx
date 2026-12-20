@@ -1,3 +1,4 @@
+import { useAgentStatus } from "@infinite-canvas/plugin-sdk/ui/agent-panel";
 import { useGoalMenu } from "@workbench/components/agent/use-goal-menu";
 import { CodexConfirmation } from "@workbench/components/agent/codex-confirmation";
 import { runKey, useAgentRuns } from "@workbench/stores/use-agent-runs";
@@ -40,11 +41,13 @@ export function CanvasAgentPromptInput({ commands, value, references, onChange, 
     const node = commands?.node;
     const sessionKey = node?.threadId && node.nodeId ? runKey({ projectId: node.canvasId, nodeId: node.nodeId, threadId: node.threadId }) : undefined;
     const { codexMode, goalLine } = useGoalMenu(sessionKey ?? "", commands?.codexMode, theme);
+    const { statusDialog, openStatus } = useAgentStatus(sessionKey ?? "", commands?.snapshot, theme);
     const pending = useAgentRuns(state => sessionKey ? state.live[sessionKey]?.pendingPlan : undefined);
     return <>
+        {statusDialog}
         {pending && <CodexConfirmation floating key={sessionKey} pending={pending} theme={theme} />}
         {!pending && goalLine}
-        <CanvasPromptChipInput slash={{ theme, scope: commands?.node && { canvasId: commands.node.canvasId, node: commands.node, groupId: commands.groupId, model: commands.textModel }, items: () => agentCommands({ ...commands, codexMode }) }} value={value} references={displayed} onChange={onChange} onSubmit={onSend} readOnly={readOnly}
+        <CanvasPromptChipInput slash={{ theme, scope: commands?.node && { canvasId: commands.node.canvasId, node: commands.node, groupId: commands.groupId, model: commands.textModel }, items: () => agentCommands({ ...commands, codexMode, openStatus }) }} value={value} references={displayed} onChange={onChange} onSubmit={onSend} readOnly={readOnly}
             ariaLabel="聊天内容" placeholder="输入提示词，按 @ 引用已连接的素材或组"
             className={compact
                 ? "block h-20 w-full box-border thin-scrollbar overscroll-contain rounded-xl border border-transparent px-3 py-2 text-sm leading-5 focus-within:border-[var(--agent-input-border)]"

@@ -2,7 +2,7 @@ import { toolDescriptions } from "./tool-descriptions";
 import { useNodeAgentSession } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
 import { useNodeAgentThreads } from "@infinite-canvas/plugin-sdk/ui/node-agent-threads";
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { displayReferences, createNodeAgentProgress, agentCanvasAttachmentAccept, attachmentImageReferences, removeAgentReference, buildAgentPromptSources, formatAgentTextReferences, formatAttachmentContext, resolveAgentPrompt, getAgentReferenceNodes, getAgentUsage, historicalFileAttachments, savedAttachments, upstreamAttachments, type AgentAttachment, type AgentTextReference, type CanvasInlinePanel, type NodeAgentRun, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult } from "@infinite-canvas/plugin-sdk";
+import { displayReferences, createNodeAgentProgress, agentCanvasAttachmentAccept, attachmentImageReferences, removeAgentReference, buildAgentPromptSources, formatAgentTextReferences, formatAttachmentContext, resolveAgentPrompt, getAgentReferenceNodes, agentDisplaySnapshot, getAgentUsage, historicalFileAttachments, savedAttachments, upstreamAttachments, type AgentAttachment, type AgentTextReference, type CanvasInlinePanel, type NodeAgentRun, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult } from "@infinite-canvas/plugin-sdk";
 import { network as networkCapability } from "@infinite-canvas/plugin-sdk/builtin";
 import { errorText } from "../editor/protocol";
 import { savedCad } from "../nodes/drawing";
@@ -60,10 +60,15 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     const selectedModel = selection?.model ?? (session?.model || model || ctx.models.defaultModel({ capability: "text" }));
     const settings = session && !session.nativeLabel ? ctx.models.getTextAgentSettings?.({ model: selectedModel }) : undefined;
     const storedContext = history.active?.context;
-    const usage = useMemo(() => getAgentUsage(history.active?.turns.flatMap(turn => turn.metrics?.usage ? [turn.metrics.usage] : []) ?? []), [history.active?.turns]);
+    const usage = useMemo(() => selection ? undefined : getAgentUsage(history.active?.turns.flatMap(turn => turn.metrics?.usage ? [turn.metrics.usage] : []) ?? []), [!!selection, history.active?.turns]);
     const latestMetrics = turns.findLast(turn => turn.metrics)?.metrics;
-    const contextWindow = storedContext?.model === selectedModel ? settings?.contextWindow
-        : storedContext && ctx.models.getTextAgentSettings?.({ model: storedContext.model })?.contextWindow;
+    const saved = options.inline?.agentRuns?.snapshot?.(history.selected);
+    const agentSnapshot = session && agentDisplaySnapshot(saved, {
+        native: !!selection, model: selection?.model ?? models.find(option => option.value === selectedModel)?.label ?? selectedModel,
+        effort: selection?.effort, settings, running: history.busy(history.selected), status: history.status(history.selected),
+        goal: saved?.goal ?? selection?.interaction, usage, current: latestMetrics?.usage, speed: latestMetrics?.outputTokensPerSecond,
+        contextTokens: storedContext?.model === selectedModel ? storedContext.tokens : undefined,
+    });
     const boundary = storedContext?.throughTurnId ? turns.findIndex(turn => turn.id === storedContext.throughTurnId) : -1;
     const contextTurns = turns.slice(boundary + 1);
     const contextMessages = (rows = contextTurns): NonNullable<RunTextAgentInput["history"]> => rows.flatMap(turn => {
@@ -278,7 +283,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
 
     return {
         toolDescriptions, toolLabels,
-        artifactScope: { canvasId: ctx.scope.projectId, nodeId: ctx.node.id, pluginId: "cadcraft" as const, threadId: history.selected },
+        artifactScope: { canvasId: ctx.scope.projectId ?? snapshot.projectId, nodeId: ctx.node.id, pluginId: "cadcraft" as const, threadId: history.selected },
         agentSession, missingSession: session?.missing,
         async fromRecord() {
             if (running.current || uploading || !await history.select(null)) return;
@@ -312,7 +317,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             }
         },
         turns,
-        history, status, liveTurn, attachments, textReferences, usage, outputTokensPerSecond: latestMetrics?.outputTokensPerSecond, contextTokens: storedContext?.tokens, contextWindow, uploading, referenceError, taskProgress, invalidateTask,
+        history, status, liveTurn, attachments, textReferences, snapshot: agentSnapshot, uploading, referenceError, taskProgress, invalidateTask,
         images: ctx.images, media: ctx.media, readAttachmentFile: ctx.plugin.files.read, signal, removeReferenceNode,
         async removeChat(id: string) {
             if (!await history.remove(id)) return;

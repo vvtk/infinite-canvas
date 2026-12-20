@@ -1,7 +1,8 @@
 import { ChevronDown, History, ImagePlus, MessageSquare, PanelRightClose, Plus, Trash2, Upload } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type Ref } from "react";
 import type { CanvasInlinePanel, CanvasTheme } from "@infinite-canvas/plugin-sdk";
-import { AgentComposer, AgentEmptyChat, AgentEmptyHistory, AgentHistoryRow, AgentPanelAction, AgentPanelTabs, AgentResizeHandle, AgentSend, AgentUsageBar, agentComposerToolbar, agentHistoryList } from "@infinite-canvas/plugin-sdk/ui/agent-panel";
+import { agentActivity } from "@infinite-canvas/plugin-sdk";
+import { AgentNativeProgress, useAgentStatus, AgentComposer, AgentEmptyChat, AgentEmptyHistory, AgentHistoryRow, AgentPanelAction, AgentPanelTabs, AgentResizeHandle, AgentSend, AgentUsageBar, agentComposerToolbar, agentHistoryList } from "@infinite-canvas/plugin-sdk/ui/agent-panel";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@infinite-canvas/plugin-sdk/ui/collapsible";
 import { NodeAgentTurn, useAgentFeed } from "@infinite-canvas/plugin-sdk/ui/agent-process";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
@@ -33,6 +34,8 @@ export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClos
     const questions = open && agent.history.questions;
     const feed = useAgentFeed(open && tab === "chat", threadId);
     const busy = Boolean(agent.status);
+    const activity = agentActivity(agent.snapshot);
+    const { statusDialog, openStatus } = useAgentStatus(agent.history.selected, agent.snapshot, theme);
     const settingsError = agent.agentSession.error || agent.settingsError;
     const modelPending = !agent.agentSession.session || agent.agentSession.unavailable || agent.settingsSaving;
     const historyDisabled = agent.agentSession.saving || agent.uploading || agent.history.saving || !agent.history.ready || Boolean(agent.history.error);
@@ -109,14 +112,16 @@ export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClos
                 {agent.compactNotice && <p role="status" className="m-0 px-1 text-xs text-muted-foreground">{agent.compactNotice}</p>}
                 {!busy && agent.agentSession.session?.codex && agent.turns.at(-1)?.round && !agent.turns.at(-1)?.round?.endedAt &&
                     <p role="status" className="text-sm text-muted-foreground">上次任务已中断，请重新发送消息。</p>}
-                {questions ? questions.waiting : agent.status && (!agent.liveTurn?.parts.length || agent.status !== "生成中") && <p className="m-0 px-1 text-xs text-muted-foreground" role="status">{agent.status}</p>}
+                <AgentNativeProgress snapshot={agent.snapshot} />
+                {questions ? questions.waiting : activity ? <p role="status" className="m-0 truncate px-1 text-xs text-muted-foreground">{activity}</p> : agent.status && (!agent.liveTurn?.parts.length || agent.status !== "生成中") && <p className="m-0 px-1 text-xs text-muted-foreground" role="status">{agent.status}</p>}
             </div>}
         </>}
         {agent.history.error && <p className="px-3 pb-2 text-xs" role="alert" style={{ color: theme.node.muted }}>{agent.history.error}<Button type="button" size="xs" variant="ghost" disabled={agent.history.saving} onClick={() => void agent.history.retry()}>重试聊天记录</Button></p>}
         {tab === "chat" && questions ? <div className="flex min-h-0 max-h-[75%] flex-col px-3 pb-3">{questions.card}</div> : tab === "chat" && <div className="shrink-0 px-3 pb-3">
             {settingsError && <p role="alert" className="mb-2 text-xs text-destructive">{settingsError}</p>}
             {(agent.referenceError || agent.uploading) && <p role="status" className="mb-2 text-xs" style={{ color: theme.node.muted }}>{agent.uploading ? "正在添加附件…" : agent.referenceError}</p>}
-            <AgentUsageBar showMissing theme={theme} usage={agent.usage} outputTokensPerSecond={agent.outputTokensPerSecond} contextTokens={agent.contextTokens} contextWindow={agent.contextWindow} />
+            {statusDialog}
+            <AgentUsageBar theme={theme} snapshot={agent.snapshot} onOpen={openStatus} />
             <AgentComposer theme={theme} onDragOver={event => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }} onDrop={event => { if (!event.dataTransfer.files.length) return; event.preventDefault(); referenceInput(Array.from(event.dataTransfer.files)); }} onPaste={event => { const files = Array.from(event.clipboardData.files); if (!files.length) return; event.preventDefault(); referenceInput(files); }}>
                 {(agent.references.length > 0 || agent.textReferences.length > 0) && <div className="mb-2 flex max-h-24 flex-wrap items-center gap-2 overflow-y-auto p-1">
                     {agent.references.map(reference => <AttachmentCard key={`${threadId ?? ""}:${reference.id}`} attachment={reference} images={agent.images} media={agent.media} readAttachmentFile={agent.readAttachmentFile} signal={agent.signal} disabled={busy} onRemove={() => agent.removeReference(reference)} />)}

@@ -2,7 +2,7 @@ import { toolDescriptions } from "./tool-descriptions";
 import { useNodeAgentSession } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
 import { useNodeAgentThreads } from "@infinite-canvas/plugin-sdk/ui/node-agent-threads";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { displayReferences, createNodeAgentProgress, agentCanvasAttachmentAccept, attachmentDraftKey, removeAgentReference, attachmentImageReferences, attachmentMimeType, buildAgentPromptSources, decodeDxfText, formatAgentTextReferences, formatAttachmentContext, getAgentReferenceNodes, getAgentUsage, markAgentAttachments, resolveAgentPrompt, retainAgentAttachmentVisibility,
+import { displayReferences, createNodeAgentProgress, agentCanvasAttachmentAccept, attachmentDraftKey, removeAgentReference, attachmentImageReferences, attachmentMimeType, buildAgentPromptSources, decodeDxfText, formatAgentTextReferences, formatAttachmentContext, getAgentReferenceNodes, agentDisplaySnapshot, getAgentUsage, markAgentAttachments, resolveAgentPrompt, retainAgentAttachmentVisibility,
     historicalFileAttachments, isFileAttachment, resolveAttachment, savedAttachments, upstreamAttachments,
     type AgentAttachment, type AgentAttachmentVisibility, type AgentTextReference, type CanvasInlinePanel, type CodexSelection, type NodeAgentRun, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult, type TextAgentToolResult } from "@infinite-canvas/plugin-sdk";
 import { z } from "zod";
@@ -97,9 +97,15 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         ...defaultReferences.filter(reference => !hiddenDefaults.has(attachmentDraftKey(reference))),
         ...uploads,
     ];
-    const usage = useMemo(() => getAgentUsage(turns.flatMap(turn => turn.metrics?.usage ? [turn.metrics.usage] : [])), [turns]);
+    const usage = useMemo(() => selection ? undefined : getAgentUsage(turns.flatMap(turn => turn.metrics?.usage ? [turn.metrics.usage] : [])), [!!selection, turns]);
     const latestMetrics = turns.findLast(turn => turn.metrics)?.metrics;
-    const contextWindow = storedContext?.model === selectedModel ? settings?.contextWindow : storedContext && ctx.models.getTextAgentSettings?.({ model: storedContext.model })?.contextWindow;
+    const saved = options.inline?.agentRuns?.snapshot?.(history.selected);
+    const agentSnapshot = session && agentDisplaySnapshot(saved, {
+        native: !!selection, model: selection?.model ?? models.find(option => option.value === selectedModel)?.label ?? selectedModel,
+        effort: selection?.effort, settings, running: history.busy(history.selected), status: history.status(history.selected),
+        goal: saved?.goal ?? selection?.interaction, usage, current: latestMetrics?.usage, speed: latestMetrics?.outputTokensPerSecond,
+        contextTokens: storedContext?.model === selectedModel ? storedContext.tokens : undefined,
+    });
     const boundary = storedContext?.throughTurnId ? turns.findIndex(turn => turn.id === storedContext.throughTurnId) : -1;
     const contextTurns = turns.slice(boundary + 1).filter(turn => turn.result || turn.images?.length || turn.attachments?.length || turn.error);
     const contextMessages = (rows = contextTurns): NonNullable<RunTextAgentInput["history"]> => rows.flatMap(turn => [
@@ -458,7 +464,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
 
     return {
         toolDescriptions, toolLabels,
-        artifactScope: { canvasId: ctx.scope.projectId, nodeId: ctx.node.id, pluginId: "sketchup-viewer" as const, threadId: history.selected },
+        artifactScope: { canvasId: ctx.scope.projectId ?? snapshot.projectId, nodeId: ctx.node.id, pluginId: "sketchup-viewer" as const, threadId: history.selected },
         nodeTask: tasks.current.get(history.activity?.id ?? history.threads[0]?.id)?.snapshot(),
         task: currentTask?.snapshot(), retryImport, retrySave, delegate,
         continueTask() {
@@ -493,7 +499,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
             catch (error) { if (!signal.aborted) setSettingsError(`模型设置未保存：${errorText(error)}`); }
             finally { if (!signal.aborted) setSettingsSaving(false); }
         },
-        prompt, setPrompt(value: string) { setPrompt(value); setReferenceError(""); }, promptReferences: [...promptSources.values()], textReferences, turns, history, status, liveTurn, references, usage, outputTokensPerSecond: latestMetrics?.outputTokensPerSecond, contextTokens: storedContext?.tokens, contextWindow,
+        prompt, setPrompt(value: string) { setPrompt(value); setReferenceError(""); }, promptReferences: [...promptSources.values()], textReferences, turns, history, status, liveTurn, references, snapshot: agentSnapshot,
         uploading, referenceError, signal, images: ctx.images, media: ctx.media, readAttachmentFile: ctx.plugin.files.read, removeReferenceNode,
         async selectChat(id: string | null, keepDraft = false) {
             if (uploading || !await history.select(id)) return false;

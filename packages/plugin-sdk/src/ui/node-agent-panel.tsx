@@ -1,4 +1,4 @@
-import { LoaderCircle, Maximize2, Pin, PinOff, Play, Plus, Settings2, Square } from "lucide-react";
+import { LoaderCircle, Maximize2, Pin, PinOff, Play, Plus, Square } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import type { NodeAgentRun } from "../node-agent";
@@ -6,12 +6,12 @@ import type { AgentAttachment } from "../agent-attachments";
 import type { AgentTextReference } from "../agent-prompt-references";
 import type { CanvasAgentPromptInputProps, CanvasInlinePanel, CanvasNodeContext, CodexSelection, NodeAgentSession } from "../types";
 import { AttachmentCard, TextReferenceCard } from "./agent-attachment";
-import { AgentPrompt, agentComposerModel } from "./agent-panel";
-import { AgentModelSettingsPopover, effortLabels } from "./agent-model-settings";
+import { agentActivity } from "../agent-usage";
+import { AgentPrompt, AgentNativeProgress, AgentUsageBar, useAgentStatus, agentComposerModel } from "./agent-panel";
+import { AgentModelSettingsPopover } from "./agent-model-settings";
 import { Button } from "./button";
 import { ModelPickerControl, modelOptionDisplay } from "./model-picker";
 import { PopoverClose } from "./popover";
-import { Select, SelectContent, SelectItem, SelectTrigger } from "./select";
 
 export function useNodeAgentSession(ctx: CanvasNodeContext, history: {
     selected: string; active?: { id: string; updatedAt: number }; ready: boolean; busy(id: string): boolean;
@@ -135,9 +135,7 @@ type ComposerAgent = {
     artifactScope: { canvasId: string; nodeId: string; threadId: string };
     toolDescriptions: Record<string, string>;
     toolLabels: Record<string, string>;
-    usage: NonNullable<CanvasAgentPromptInputProps["commands"]>["usage"];
-    contextTokens?: number;
-    contextWindow?: number;
+    snapshot?: NonNullable<CanvasAgentPromptInputProps["commands"]>["snapshot"];
     selectChat(id: string | null, keepDraft?: boolean): Promise<boolean>;
     prompt: string;
     setPrompt(value: string): void;
@@ -189,7 +187,7 @@ export function nodeAgentCommands(agent: ComposerAgent, history?: () => void): C
             : agent.settings ? reasoningEffort => agent.updateSettings({ reasoningEffort }) : undefined,
         compact: enabled && agent.canCompact ? agent.compact : undefined,
         create: enabled && !agent.uploading ? () => void agent.selectChat(null, true) : undefined, history,
-        usage: agent.usage, contextTokens: agent.contextTokens, contextWindow: agent.contextWindow,
+        snapshot: agent.snapshot,
     };
 }
 
@@ -208,16 +206,9 @@ export function NodeAgentModelControls({ agent, theme, busy, canvas = false, con
         onChange={selection ? model => void updateCodex({ model }) : agent.setModel} options={session?.codex?.models ?? [...models.keys()]}
         label={value => models.get(value)?.name ?? value} description={value => models.get(value)?.description ?? ""}
         triggerTitle={selection?.model || undefined} unavailableLabel={selection?.model ? `${selection.model}（当前不可用）` : undefined} />;
-    const settings = selection ? <Select value={selection.effort} disabled={disabled || unavailable} onValueChange={effort => void updateCodex({ effort: effort as CodexSelection["effort"] })}>
-        <SelectTrigger hideChevron className={canvas ? "h-8 w-full min-w-0 justify-start rounded-full border-0 pl-2.5 pr-1 font-medium" : "agent-panel-action size-8 shrink-0 justify-center border-0 p-0 dark:bg-transparent"}
-            style={canvas ? { background: theme.node.fill, color: theme.node.text } : undefined} aria-label="思考强度" title={`思考强度：${effortLabels[selection.effort]}`}>
-            <Settings2 className={canvas ? "size-3.5" : "size-4"} />
-            {canvas && <span className="truncate">推理 · {effortLabels[selection.effort]}</span>}
-        </SelectTrigger>
-        <SelectContent container={container} side="top" align="start" data-canvas-shortcuts-ignore data-canvas-no-zoom>
-            {Object.entries(effortLabels).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
-        </SelectContent>
-    </Select> : <AgentModelSettingsPopover settings={agent.settings} theme={theme} open busy={disabled} canCompact={agent.canCompact} settingsError={agent.settingsError}
+    const settings = selection ? <AgentModelSettingsPopover theme={theme} open canvasTrigger={canvas} busy={disabled || unavailable}
+        native={{ ...selection, snapshot: agent.snapshot }} canCompact={agent.canCompact} onCompact={agent.compact}
+        update={patch => { if (patch.reasoningEffort) void updateCodex({ effort: patch.reasoningEffort }); }} /> : <AgentModelSettingsPopover settings={agent.settings} theme={theme} open busy={disabled} canCompact={agent.canCompact} settingsError={agent.settingsError}
         canvasTrigger={canvas} compactDisabledReason={canvas ? undefined : "至少需要三轮有效对话，且聊天记录可用。"}
         update={agent.updateSettings} onCompact={agent.compact} onOpenChange={open => { if (open) agent.refreshSettings(); }}>
         {agent.model && <PopoverClose asChild><Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={() => agent.setModel("")}>跟随画布文本模型</Button></PopoverClose>}
@@ -240,6 +231,8 @@ export function NodeAgentPanel({ ctx, inline, agent, attachments, remove, fileTy
     stop(): void;
 }) {
     const picker = useRef<HTMLInputElement>(null);
+    const { statusDialog, openStatus } = useAgentStatus(agent.artifactScope.threadId, agent.snapshot, ctx.theme);
+    const activity = agentActivity(agent.snapshot);
     if (!inline.target) return null;
     const { theme } = ctx;
     const questions = inline.agentRuns?.questions?.(agent.artifactScope.threadId);
@@ -280,6 +273,10 @@ export function NodeAgentPanel({ ctx, inline, agent, attachments, remove, fileTy
                 <input ref={picker} hidden type="file" accept={fileTypes} multiple onChange={event => { add(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
             </div>
         </div>
+        {statusDialog}
+        {(agent.snapshot?.draft || agent.snapshot?.plan?.source === "codex-native") && <div className="max-h-36 overflow-y-auto"><AgentNativeProgress snapshot={agent.snapshot} /></div>}
+        {activity && <p role="status" className="truncate text-xs" style={{ color: theme.node.muted }}>{activity}</p>}
+        <AgentUsageBar theme={theme} snapshot={agent.snapshot} onOpen={openStatus} />
         <NodeAgentPrompt compact commands={nodeAgentCommands(agent)} Input={PromptInput} value={agent.prompt} references={agent.promptReferences} signal={agent.signal}
             readOnly={running} onChange={agent.setPrompt} onSend={submit} />
         <div className="mt-2 grid min-w-0 grid-cols-[auto_minmax(0,1fr)_minmax(0,1.15fr)] items-center gap-2">
