@@ -1,10 +1,8 @@
 import { useState, useRef, type ComponentProps, type PointerEvent, type ReactNode } from "react";
-import { ArrowDownLeft, ArrowUp, ArrowUpRight, ChartPie, Gauge, Square } from "lucide-react";
+import { ArrowDownLeft, ArrowUp, ArrowUpRight, ChartPie, CheckCircle2, Circle, CircleDot, Gauge, Square, X } from "lucide-react";
 import { getAgentUsage } from "../agent-usage";
-import type { AgentRuntimeSnapshot, AgentTokenCounts } from "../types";
+import type { AgentRuntimeSnapshot, AgentTokenCounts, CanvasTheme } from "../types";
 import { effortLabels } from "./agent-model-settings";
-import { X, Circle, CircleDot, CheckCircle2 } from "lucide-react";
-import type { CanvasTheme } from "../types";
 import { Button } from "./button";
 import { Textarea } from "./textarea";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./tooltip";
@@ -111,6 +109,11 @@ export function AgentEmptyHistory({ theme }: { theme: CanvasTheme }) {
 
 const tokenCountFormat = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 
+function contextPercent(used: number, capacity: number) {
+    const percent = used / capacity * 100;
+    return percent > 0 && percent < 0.1 ? "<0.1%" : `${percent.toFixed(1)}%`;
+}
+
 export function AgentUsageBar({ snapshot, usage = getAgentUsage([]), outputTokensPerSecond, contextTokens, contextWindow, theme, onOpen }: {
     snapshot?: AgentRuntimeSnapshot;
     onOpen?(): void;
@@ -138,14 +141,14 @@ export function AgentUsageBar({ snapshot, usage = getAgentUsage([]), outputToken
             `累计输出：${full(usage.outputTokens)} Token（含思考）`,
             usage.reasoningTokens !== undefined && `思考：${full(usage.reasoningTokens)} Token`,
         ].filter(Boolean).join("\n") },
+        { label: "上下文", icon: ChartPie, display: contextTokens !== undefined && contextWindow ? contextPercent(contextTokens, contextWindow) : tokens(contextTokens),
+            detail: contextTokens === undefined ? undefined : `最近一次上下文：${full(contextTokens)} Token${contextWindow ? ` / ${full(contextWindow)} Token` : ""}\n包含输入、输出、工具与思考，尚未计入新输入。` },
         { label: "输出速度", icon: Gauge, display: outputTokensPerSecond === undefined ? undefined : `${outputTokensPerSecond.toFixed(1)} TPS`,
             detail: outputTokensPerSecond === undefined ? undefined : `最近一次模型请求：${full(outputTokensPerSecond)} Token/秒（含思考）` },
-        { label: "上下文", icon: ChartPie, display: contextTokens !== undefined && contextWindow ? `${(contextTokens / contextWindow * 100).toFixed(1)}%` : tokens(contextTokens),
-            detail: contextTokens === undefined ? undefined : `最近一次上下文：${full(contextTokens)} Token${contextWindow ? ` / ${full(contextWindow)} Token` : ""}\n包含输入、输出、工具与思考，尚未计入新输入。` },
     ];
     if (fields.every(field => field.display === undefined)) return null;
     const Container = onOpen ? "button" : "div";
-    return <Container type={onOpen ? "button" : undefined} onClick={onOpen} className="mb-2 flex w-full items-center justify-center gap-x-2 overflow-x-auto whitespace-nowrap px-1 text-xs leading-5 tabular-nums" style={{ color: theme.node.muted }} aria-label="当前对话用量">
+    return <Container type={onOpen ? "button" : undefined} onClick={onOpen} className="mb-2 flex w-full items-center [justify-content:safe_center] gap-x-2 overflow-x-auto whitespace-nowrap px-1 text-xs leading-5 tabular-nums" style={{ color: theme.node.muted }} aria-label="当前对话用量">
         {fields.map(({ label, icon: Icon, display, detail }) => display !== undefined && (
             <span key={label} className="inline-flex shrink-0 items-center gap-1" aria-label={label} title={detail ?? `${label}：暂无记录或模型未提供完整数据`}>
                 <Icon className="size-3.5" aria-hidden="true" />
@@ -204,7 +207,7 @@ export function AgentStatusDetails({ snapshot }: { snapshot: AgentRuntimeSnapsho
         </dl>
         <dl><dt className="mb-1 font-medium">运行</dt>
             {row("当前状态", snapshot.status)}{row("当前目标", goal?.status && goalLabels[goal.status])}
-            {row("当前上下文", usage.contextTokens !== undefined ? `${number(usage.contextTokens)}${usage.contextWindow ? ` / ${number(usage.contextWindow)} (${(usage.contextTokens / usage.contextWindow * 100).toFixed(1)}%)` : ""}` : undefined)}
+            {row("当前上下文", usage.contextTokens !== undefined ? `${number(usage.contextTokens)}${usage.contextWindow ? ` / ${number(usage.contextWindow)} (${contextPercent(usage.contextTokens, usage.contextWindow)})` : ""}` : undefined)}
             {row("输出速度", usage.outputTokensPerSecond !== undefined ? `${usage.outputTokensPerSecond.toFixed(1)} Token/秒` : undefined)}
             {row("上下文压缩", compaction && stateLabels[compaction.status])}{row("压缩错误", compaction?.message)}
             {row(search?.action ? actionLabels[search.action] : "搜索", search && stateLabels[search.status])}

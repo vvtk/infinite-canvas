@@ -64,7 +64,8 @@ export function agentDisplaySnapshot(saved: AgentRuntimeSnapshot | undefined, op
     };
     const result: AgentRuntimeSnapshot = {
         ...last, usage, lastUpdatedAt: last?.lastUpdatedAt ?? 0,
-        config: active ? active.config : { engine, model, reasoningEffort: native ? effort : settings?.reasoningEffort,
+        config: active ? { ...active.config, reasoningEffort: active.config.reasoningEffort ?? (native ? effort : settings?.reasoningEffort) }
+            : { engine, model, reasoningEffort: native ? effort : settings?.reasoningEffort,
             configuredContextWindow: settings?.contextWindow, autoCompact: settings?.autoCompact, webSearch: settings?.webSearch,
             contextWindowSource: window ? native ? "codex-native" : "system-agent-settings" : "unavailable" },
         goal: goal?.status === "active" && !running ? { ...goal, status: "interrupted" } : goal,
@@ -75,7 +76,7 @@ export function agentDisplaySnapshot(saved: AgentRuntimeSnapshot | undefined, op
 }
 
 export function agentActivity(snapshot?: AgentRuntimeSnapshot) {
-    if (!snapshot || ["等待回答", "等待审批", "待确认", "排队中"].includes(snapshot.status ?? "")) return;
+    if (!snapshot || ["等待回答", "等待审批", "待确认", "排队中", "已停止", "失败", "已完成"].includes(snapshot.status ?? "")) return;
     if (snapshot.retry === "retrying") return "Codex 正在重试";
     if (snapshot.compaction?.status === "running") return "正在压缩上下文";
     if (snapshot.search?.status === "running") return "正在搜索网页";

@@ -39,9 +39,9 @@ export function AgentModelSettingsPopover({ native, settings, theme, open, busy,
         if (input instanceof HTMLInputElement && input.id === contextId) input.blur();
     };
 
-    const effort = native ? native.effort : settings?.reasoningEffort;
-    const label = canvasTrigger ? `推理 · ${effortLabels[effort as ReasoningEffort] ?? effort ?? "自动"}` : triggerLabel;
     const snapshot = native?.snapshot?.config.engine === "codex" ? native.snapshot : undefined;
+    const effort = native ? snapshot?.config.reasoningEffort ?? native.effort : settings?.reasoningEffort;
+    const label = canvasTrigger ? effort ? `推理 · ${effortLabels[effort as ReasoningEffort] ?? effort}` : "模型设置" : triggerLabel;
     const statuses = { running: "进行中", completed: "已完成", failed: "失败" };
     return (
         <Popover onOpenChange={onOpenChange}>
@@ -75,7 +75,7 @@ export function AgentModelSettingsPopover({ native, settings, theme, open, busy,
                     </div>
                     <ContextWindowInput id={contextId} value={settings?.contextWindow} disabled={busy} onChange={(contextWindow) => update({ contextWindow })} />
                 </div>}
-                <div className="flex items-center justify-between gap-3">
+                {(!native || effort) && <div className="flex items-center justify-between gap-3">
                     <label htmlFor={effortId} className="text-sm">思考强度</label>
                     <Select disabled={busy} value={effort ?? "auto"} onValueChange={(value) => update({ reasoningEffort: value as ReasoningEffort })}>
                         <SelectTrigger id={effortId} className="agent-settings-field w-32"><SelectValue /></SelectTrigger>
@@ -83,7 +83,7 @@ export function AgentModelSettingsPopover({ native, settings, theme, open, busy,
                             {efforts.map((value) => <SelectItem key={value} value={value}>{effortLabels[value]}</SelectItem>)}
                         </SelectContent>
                     </Select>
-                </div>
+                </div>}
                 {native ? <>
                     {snapshot?.search && <p className="text-sm">搜索：{statuses[snapshot.search.status]}</p>}
                     {snapshot?.compaction && <p className="text-sm">上下文压缩：{statuses[snapshot.compaction.status]}</p>}
