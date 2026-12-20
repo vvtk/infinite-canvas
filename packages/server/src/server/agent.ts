@@ -5,7 +5,7 @@ import { realpath, mkdir } from "node:fs/promises";
 import path from "node:path";
 import type { Express } from "express";
 import { z } from "zod";
-import { agentBindingSchema } from "@infinite-canvas/shared/agent-runtime";
+import { agentBindingSchema, codexAnswersSchema } from "@infinite-canvas/shared/agent-runtime";
 import { accountChannelPrefix } from "@infinite-canvas/shared/models";
 import { desktopChannels, findChannelGroup } from "../models/channels.js";
 import type { FsStorage } from "../storage/fs-storage.js";
@@ -13,7 +13,7 @@ import { requestSignal } from "./request-signal.js";
 import { bundle, install, installed, platform, root, runtime } from "../codex/install.js";
 import { version } from "../codex/packages.js";
 import { discoverSkills, selectedSkills } from "../codex/skills.js";
-import { channelHome, clearAuth, ownsThread, runCodex } from "../codex/process.js";
+import { type Run, channelHome, clearAuth, ownsThread, runCodex } from "../codex/process.js";
 
 const skillIds = z.array(z.string().regex(/^[a-f0-9]{64}$/));
 const body = z.object({
@@ -35,7 +35,7 @@ export function mountAgents(app: Express, storage: FsStorage) {
         child.unref();
     }
     mountArtifacts(app, storage, openFolder);
-    const replies = new Map<string,(result: unknown) => void>();
+    const replies = new Map<string,(result: unknown, sessionId?: string) => boolean>();
     const running = new Map<AbortController, z.infer<typeof body>["mode"]>();
     const activeProjects = new Map<AbortController,string>();
     const accountSignals = new WeakSet<AbortSignal>();
@@ -105,8 +105,7 @@ export function mountAgents(app: Express, storage: FsStorage) {
     app.post("/api/agent/reply", (req,res) => {
         const respond = replies.get(req.body.id);
         if (!respond) return void res.sendStatus(409);
-        replies.delete(req.body.id);
-        respond(req.body.result);
+        if (!respond(req.body.result, req.body.sessionId)) return void res.sendStatus(400);
         res.sendStatus(204);
     });
     app.post(["/api/agent/install", "/api/agent/run"], async (req,res) => {
@@ -145,14 +144,36 @@ export function mountAgents(app: Express, storage: FsStorage) {
                     if (directory.project) activeProjects.set(controller,directory.project);
                     return directory;
                 });
-                const ask = (event: unknown) => new Promise((resolve,reject) => {
+                const ask: Run["ask"] = (event, prompt) => new Promise((resolve,reject) => {
                     signal.throwIfAborted();
                     const id = randomUUID();
-                    const cancel = () => reject(Error("操作已取消"));
+                    const cleanup = () => {
+                        own.delete(id);
+                        replies.delete(id);
+                        signal.removeEventListener("abort", cancel);
+                        prompt?.signal.removeEventListener("abort", expired);
+                    };
+                    const cancel = () => { cleanup(); reject(Error("操作已取消")); };
+                    const expired = () => { cleanup(); emit({ type: "questions-expired", id }); resolve(undefined); };
                     own.add(id);
-                    replies.set(id,result => { own.delete(id);signal.removeEventListener("abort",cancel);resolve(result); });
+                    replies.set(id, (result, sessionId) => {
+                        if (prompt) {
+                            const parsed = codexAnswersSchema.safeParse(result);
+                            if (sessionId !== input.sessionId || !parsed.success) return false;
+                            const { answers } = parsed.data;
+                            if (Object.keys(answers).length !== prompt.questions.length || prompt.questions.some(q => !Object.hasOwn(answers, q.id))) return false;
+                            result = parsed.data;
+                            // Acknowledge on the same stream before the native turn can resume or finish.
+                            emit({ type: "questions-answered", id, entries: prompt.questions.map(q => q.isSecret ? { hidden: true }
+                                : { question: q.question, answer: answers[q.id].answers.join("\n") || undefined }) });
+                        }
+                        cleanup();
+                        resolve(result);
+                        return true;
+                    });
                     signal.addEventListener("abort",cancel,{once:true});
-                    emit({ ...event as object, id });
+                    prompt?.signal.addEventListener("abort", expired, { once: true });
+                    emit({ ...event, id });
                 });
                 const cad = !!input.sessionId && member === `session:${input.sessionId}` &&
                     !!(await storage.read<{ cad?: unknown }>("agentRecords", input.sessionId))?.value.cad;

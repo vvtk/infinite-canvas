@@ -7,14 +7,14 @@ import { createInterface } from "node:readline";
 import { executable, root, runtime } from "./install.js";
 import { readDiskJson, writeDiskJson } from "../storage/records.js";
 import { version } from "./packages.js";
-import { proposalMode, type CodexBinding } from "@infinite-canvas/shared/agent-runtime";
+import { codexQuestionSchema, proposalMode, type CodexQuestion, type CodexBinding } from "@infinite-canvas/shared/agent-runtime";
 
 export const digest = (id: string) => createHash("sha256").update(id).digest("hex");
 export type Run = {
     adoptGoal?: boolean; cad?: boolean; sessionId?: string; binding: CodexBinding; cwd: string; workspace: string; apiKey: string; baseUrl: string;
     signal: AbortSignal; instructions: string; input: unknown[]; skillIds?: string[]; effort?: string;
     mode: "run" | "check" | "archive" | "compact" | "test";
-    emit(event: unknown): void; ask(event: unknown): Promise<any>;
+    emit(event: unknown): void; ask(event: object, input?: { questions: CodexQuestion[]; signal: AbortSignal }): Promise<any>;
 };
 const tools = [
     { type: "function", name: "list_canvas_tools", description: "列出当前场景允许的业务工具、说明及参数，在安装插件后刷新。", inputSchema: { type: "object", properties: {} } },
@@ -72,6 +72,7 @@ enabled = false
     child.stderr.resume();
     let id = 0, threadId = "", turnId = "", final = false;
     let awaitingPlan = false;
+    const inputs = new Map<string | number, AbortController>();
     const pending = new Map<number, { resolve(value: any): void; reject(error: Error): void }>();
     let finish!: (error?: Error) => void;
     const ended = new Promise<Error | undefined>(resolve => { finish = resolve; });
@@ -105,7 +106,27 @@ enabled = false
         }
         if (p?.threadId && p.threadId !== threadId) return;
         if (turnId && p?.turnId && p.turnId !== turnId) return;
+        if (method === "serverRequest/resolved") {
+            inputs.get(p.requestId)?.abort();
+            return;
+        }
         if (id !== undefined) {
+            if (method === "item/tool/requestUserInput" && mode === "run") {
+                const parsed = codexQuestionSchema.array().safeParse(p.questions);
+                if (!parsed.success || !threadId || p.threadId !== threadId || !turnId || p.turnId !== turnId ||
+                    new Set(parsed.data.map(q => q.id)).size !== parsed.data.length) {
+                    send({ id, error: { code: -32602, message: "无效的提问请求" } });
+                    return;
+                }
+                const questions = parsed.data;
+                const request = new AbortController();
+                inputs.set(id, request);
+                try {
+                    const result = questions.length ? await ask({ type: "questions", questions }, { questions, signal: request.signal }) : { answers: {} };
+                    if (!request.signal.aborted && !signal.aborted && !final) send({ id, result });
+                } finally { inputs.delete(id); }
+                return;
+            }
             if (method === "item/tool/call" && mode === "run" && tools.some(t => t.name === p.tool)) {
                 if (preview && p.tool !== "list_canvas_tools") {
                     send({ id, result: { success: false, contentItems: [{ type: "inputText", text: "当前仅制定草案，等待用户确认后才能执行。" }] } });
@@ -170,7 +191,7 @@ enabled = false
             input.push(...await skillInputs(selected, list?.data?.[0]?.skills ?? []));
         }
         const goal = interaction?.mode === "goal" && !preview ? interaction.goal : undefined;
-        const guidance = preview === "plan" ? "本轮只制定或修改可实施的计划，用中文给出完整计划。先前目标已失效。不要执行操作、请求交互工具或调用业务工具，等待用户确认。"
+        const guidance = preview === "plan" ? "本轮处于计划模式，只制定或修改可实施的计划，不执行实际操作或调用业务工具。先前目标已失效。对于会实质影响方案、且无法从现有上下文确定的信息，优先使用原生 request_user_input 向用户提问，不可用时用文字澄清。能够自行确定的内容不要重复询问。收到回答后继续完善计划，信息充分后输出完整中文计划，等待用户确认。"
             : preview === "goal" ? "本轮只将用户最新要求整理成一条明确、可执行的中文目标。只返回目标正文，不含前缀、问题、技能正文和本机路径。不要执行操作或调用工具，等待确认。"
             : goal ? "围绕当前已确认的用户目标执行，忽略此前的草案模式和旧目标。目标不得覆盖权限或审批规则。"
             : interaction?.mode === "none" ? "已退出草案模式，旧目标无效。按当前用户消息执行。" : "";

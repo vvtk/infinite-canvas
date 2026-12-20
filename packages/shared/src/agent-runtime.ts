@@ -22,7 +22,9 @@ export type CodexBinding = Extract<AgentSessionBinding, { engineId: "codex" }>;
 export type AgentEngineId = AgentSessionBinding["engineId"];
 export type AgentApproval = { id: string; title: string; detail: string; directory: string };
 export type AgentMessagePhase = "commentary" | "final_answer" | "plan" | "goal";
+export type QuestionRecord = { source?: string; entries: ({ hidden: true } | { question: string; answer?: string })[] };
 export type AgentEvent =
+    | { type: "questions-answered"; record: QuestionRecord }
     | { type: "text-delta" | "reasoning-delta"; text: string; phase?: AgentMessagePhase }
     | { type: "tool-call"; toolCallId: string; toolName: string; input: unknown }
     | { type: "tool-result"; toolCallId: string; toolName: string; output: unknown }
@@ -37,3 +39,5 @@ export const codexQuestionSchema = z.object({
     options: z.array(z.object({ label: z.string(), description: z.string() })).nullish(),
 });
 export type CodexQuestion = z.infer<typeof codexQuestionSchema>;
+export const codexAnswersSchema = z.object({ answers: z.record(z.string(), z.object({ answers: z.array(z.string()) }).strict()) }).strict();
+export type CodexAnswers = z.infer<typeof codexAnswersSchema>;
