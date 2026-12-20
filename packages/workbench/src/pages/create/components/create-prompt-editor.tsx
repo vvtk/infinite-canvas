@@ -32,7 +32,7 @@ function imageMention(item: ReferenceImage, label: string) {
 
 function agentDraftNodes(value: string, images: ReferenceImage[]) {
     const nodes = referenceNodes(value);
-    if (!images.length || nodes.length === 1) return nodes;
+    if (!images.length) return nodes;
     // Rehydrate mixed drafts without searching inside tool or skill labels.
     const mentions = new Map(images.map((item, index) => [`@${imageReferenceLabel(index)}`, item]));
     return nodes.flatMap((node): Node[] => {
@@ -59,7 +59,6 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
     const { menu, handlers } = useSlashMenu(slash);
     const editorRef = useRef<HTMLDivElement>(null);
     const composing = useRef(false);
-    const editingQueue = useRef(!!onCancelEdit);
     const [mention, setMention] = useState<MentionState | null>(null);
     const [activeIndex, setActiveIndex] = useState(0);
     const [expanded, setExpanded] = useState(false);
@@ -75,16 +74,13 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
 
     useEffect(() => {
         const editor = editorRef.current;
-        if (!editor) return;
-        const switchedDraft = editingQueue.current !== !!onCancelEdit;
-        editingQueue.current = !!onCancelEdit;
+        if (!editor || composing.current || expanded) return;
+        // 键入时保留光标；外部恢复草稿时，即使编辑器仍聚焦也要同步。
+        if (promptValue(editor) === value) return;
         if (!value) {
             editor.replaceChildren();
             return;
         }
-        if ((!switchedDraft && document.activeElement === editor) || readPrompt(editor) === value) return;
-        // 弹层打开时由弹层内的编辑器负责显示，避免覆盖其中的 @ 引用节点。
-        if (expanded && !dialog) return;
         if (slash) editor.replaceChildren(...agentDraftNodes(value, images));
         else editor.textContent = value;
         const range = document.createRange();
@@ -93,7 +89,7 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
         const selection = window.getSelection();
         selection?.removeAllRanges();
         selection?.addRange(range);
-    }, [value, expanded, dialog, !!onCancelEdit]);
+    }, [value, expanded]);
 
     useEffect(() => {
         if (dialog) editorRef.current?.focus();
@@ -101,14 +97,16 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
 
     useEffect(() => {
         const editor = editorRef.current;
-        if (!editor || expanded) return;
+        if (!editor || expanded || composing.current) return;
+        const tokens = editor.querySelectorAll<HTMLElement>("[data-reference-id]");
+        if (!tokens.length || promptValue(editor) !== value) return;
         const labels = new Map(images.map((item, index) => [item.id, `@${imageReferenceLabel(index)}`]));
-        editor.querySelectorAll<HTMLElement>("[data-reference-id]").forEach((node) => {
+        tokens.forEach((node) => {
             const label = labels.get(node.dataset.referenceId || "");
             if (!label) node.remove();
             else node.dataset.mention = label;
         });
-        const next = readPrompt(editor).replace(/\n{3,}/g, "\n\n");
+        const next = promptValue(editor);
         if (next !== value) onChange(next);
     }, [expanded, images, onChange, value]);
 
@@ -320,7 +318,11 @@ function insertPlainText(editor: HTMLDivElement, text: string) {
 }
 
 function syncValue(editor: HTMLElement, onChange: (value: string) => void) {
-    onChange(readPrompt(editor).replace(/\n{3,}/g, "\n\n"));
+    onChange(promptValue(editor));
+}
+
+function promptValue(editor: HTMLElement) {
+    return readPrompt(editor).replace(/\n{3,}/g, "\n\n");
 }
 
 function readPrompt(node: Node): string {
