@@ -25,7 +25,7 @@ import { createAgentSystemPrompt, createCreateAgentTools, isGenerationConfirmati
 import { collectCreateAgentImages, referenceSource } from "./create-agent-images";
 
 type SendOptions = { accepted?(): void; references: ReferenceImage[]; logs: CreateLog[]; model?: string };
-type RunOptions = SendOptions & { resumeGoal?: boolean; goalResult?: string; interaction?: CodexSessionMode; visible?: boolean; notice?: string };
+type RunOptions = SendOptions & { queued?: import("@workbench/stores/use-agent-queue").Queued; saved?(): Promise<void>; resumeGoal?: boolean; goalResult?: string; interaction?: CodexSessionMode; visible?: boolean; notice?: string };
 
 function usageOf(usage: { inputTokens?: number; outputTokens?: number; outputTokenDetails?: { reasoningTokens?: number }; inputTokenDetails?: { cacheReadTokens?: number } }): AgentTokenUsage {
     return {
@@ -110,17 +110,19 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
         }
         const entry: CreateAgentItem = options.visible === false
             ? { id: nanoid(), role: "notice", text: options.notice || "继续执行后续步骤。", createdAt: Date.now() }
-            : { id: nanoid(), role: "user", text, createdAt: Date.now(), references: options.references };
+            : { id: options.queued?.id ?? nanoid(), role: "user", text, createdAt: Date.now(), references: options.references };
         entry.round = { startedAt: entry.createdAt };
         const items = [...(current?.items ?? []), entry];
         const message: ModelMessage = { role: "user", content: text };
         const messages = [...(current?.messages ?? []), message];
         const now = Date.now();
-        const sessionBinding = bindingFor(current);
+        const choice = options.queued?.selection;
+        const sessionBinding = choice?.engine === "system" ? { engineId: "system" as const, textModel: choice.textModel } : bindingFor(current);
         const thread: CreateAgentThread = {
             cad: current?.cad, cadSaved: current?.cadSaved,
             id: sessionId, binding: sessionBinding.engineId === "codex" ? {
-                ...sessionBinding, model: options.model ?? sessionBinding.model, interaction: current ? sessionBinding.interaction : options.interaction,
+                ...sessionBinding, model: options.model ?? sessionBinding.model, effort: choice?.engine === "codex" ? choice.effort : sessionBinding.effort,
+                interaction: choice?.engine === "codex" ? { mode: choice.mode === "plan" || choice.mode === "goal" ? choice.mode : "none" } : current ? sessionBinding.interaction : options.interaction,
             } : sessionBinding,
             title: current?.title || agentTitle(text),
             createdAt: current?.createdAt ?? now,
@@ -135,6 +137,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
             commit(latest, false);
         };
         const run = startAgentRun({ threadId: sessionId }, thread.title);
+        run.roundId = entry.role === "user" ? entry.id : current?.items.findLast(item => item.role === "user")?.id;
         const { controller } = run;
         let failed = false;
         const { signal } = controller;
@@ -151,6 +154,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
 
         try {
             await Promise.all([commit(thread, true), callScriptsReady, channelWrites.flush()]);
+            await options.saved?.();
             signal.throwIfAborted();
             const binding = bindingFor(thread);
             const model = sessionModel(binding, config.textModel);
@@ -160,6 +164,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
                 throw new Error("TEXT_CONFIG_MISSING");
             }
             const requestConfig = engines[binding.engineId].capabilities.nativeSession ? undefined : resolveModelRequestConfig(agentConfig, model);
+            if (requestConfig && choice?.engine === "system") requestConfig.agentSettings = choice.settings;
             if (requestConfig) requestConfig.reasoningEffort = requestConfig.agentSettings?.reasoningEffort ?? agentConfig.reasoningEffort;
             const images = collectCreateAgentImages(sessionId, items, options.logs);
             const attachments = new Map<string, { name: string; part: FilePart }>();
@@ -345,7 +350,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
                 latest = { ...latest, binding: { ...latest.binding, interaction: { ...latest.binding.interaction, status: "waiting", waitingIds } } };
                 run.goalOutcome = "待确认";
             }
-            const round = { startedAt: entry.createdAt, endedAt: Date.now(),
+            const round = { roundId: run.roundId, lastItemId: latest.items.at(-1)?.id, supplements: run.supplements, startedAt: entry.createdAt, endedAt: Date.now(),
                 outcome: signal.aborted ? "stopped" : failed ? "failed" : waiting || run.goalOutcome ? "paused" : "done" } as const;
             latest = { ...latest, items: latest.items.map(item => item.id === entry.id ? { ...item, round } : item) };
             try { await commit(latest, true); } catch { failed = true; }

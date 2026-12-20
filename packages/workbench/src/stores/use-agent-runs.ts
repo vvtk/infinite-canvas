@@ -1,3 +1,5 @@
+import { messageQueue } from "./use-agent-queue";
+import type { AgentDispatchOutcome } from "@infinite-canvas/shared/agent-runtime";
 import type { PendingQuestionState } from "@workbench/components/agent/codex-questions";
 import type { AgentRuntimeSnapshot, CodexGoal, CodexSessionMode, QuestionRecord } from "@infinite-canvas/shared/agent-runtime";
 import { create } from "zustand";
@@ -29,6 +31,7 @@ export function useVisibleAgent(key?: string) {
     }, [key]);
 }
 export type AgentRun = Target & {
+    outcome?: AgentDispatchOutcome;
     roundId?: string;
     supplements?: { id: string; text: string }[];
     pauseGoal?(): Promise<void>;
@@ -77,6 +80,8 @@ export const canvasRuns = (id?: string) => Object.values(useAgentRuns.getState()
 export function startAgentRun(target: Target, title: string, controller = new AbortController()): AgentRun {
     const key = runKey(target);
     if (agentRun(key)) throw new Error("当前会话正在运行");
+    const queue = !target.delegated ? messageQueue(key) : undefined;
+    queue?.start();
     const { projectId, nodeId, threadId } = target;
     const release = projectId ? retainCanvas(projectId) : undefined;
     const end = beginProjectRun(projectId ? `canvas:${projectId}` : `session:${threadId}`);
@@ -125,6 +130,12 @@ export function startAgentRun(target: Target, title: string, controller = new Ab
                     compaction: saved.compaction?.status === "running" ? undefined : saved.compaction };
                 return { runs, live, snapshots: { ...state.snapshots, [key]: { ...entry, value } } };
             });
+            if (!account.aborted && getSession() === owner) {
+                const outcome = controller.signal.aborted ? "stopped" : status === "失败" ? "failed" : run.outcome ??
+                    (run.goalOutcome === "待确认" || status === "待确认" || status === "运行中" ? "waiting"
+                        : run.goalOutcome || status !== "已完成" ? "paused" : "completed");
+                queue?.finish(outcome);
+            }
             end(); release?.(); resolve();
             if (!account.aborted && getSession() === owner) run.applyNextMode?.();
         },

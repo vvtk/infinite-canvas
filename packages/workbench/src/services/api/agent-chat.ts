@@ -26,7 +26,7 @@ import { createCanvasTools } from "@workbench/lib/agent/canvas-tools";
 
 const instructions = "你是无限画布助手。先用 canvas_get_state 读取精简概览，需要完整内容时用 canvas_get_nodes 按 ID 查询；选中内容用 selectedOnly，批量修改用 canvas_apply_ops。写操作只返回本次变化，无需每次再读取全图。用 canvas_list_models 查询模型，不猜模型名；普通图像、视频、音频和文本生成用 canvas_create_generation_flow，autoRun=true 提交生成，false 只创建流程。只操作当前项目，尊重节点原始内容与图片比例。需要分组时用 canvas_apply_ops 的 group_nodes 创建真实组，不要用文本标题代替；成员用 set_group_members 调整，ungroup_nodes 解散。移动组会带动成员，删除组会保留成员。用户上传的参考图可以直接查看；将原图或「我的素材」放入画布时用 canvas_insert_media（参考图传 storageKey，素材传 assetId），不要重画、编造图片地址或编码。本地或委派交付的图片用 artifact_list 查询，调用 assets_add（kind=image，artifactId 传交付的 id）后调用 canvas_insert_media，assetId 传返回的素材 id，artifactId 传原交付 id，SketchUp 图片按回执 sourceNodeId 确认连线，失败时不要用占位图继续生成。需要早先的参考图时用 canvas_list_references；要判断图片内容或生成结果时用 canvas_view_image；插入后返回的节点 ID 可以用于生成流程的 referenceNodeIds。生成任务提交后使用 generation_get_status 查询结果，不要把已提交说成已完成。工具失败或操作中断后先确认画布实际状态，不重复提交付费生成。不要向用户暴露密钥、内部错误或工具的原始响应。使用中文回答。";
 
-type AgentMessageOptions = { resumeGoal?: boolean; images?: AgentChatImage[]; compact?: boolean; submission?: ChatSubmission; signal?: AbortSignal; onSaved?: (state: "current" | "advanced" | "previous") => void; onSaveError?: (error: unknown) => void };
+type AgentMessageOptions = { queued?: import("@workbench/stores/use-agent-queue").Queued; saved?(): Promise<void>; resumeGoal?: boolean; images?: AgentChatImage[]; compact?: boolean; submission?: ChatSubmission; signal?: AbortSignal; onSaved?: (state: "current" | "advanced" | "previous") => void; onSaveError?: (error: unknown) => void };
 
 export function createChatSubmission(projectId: string, prompt: string, images?: AgentChatImage[], reservedThread?: string, previous?: ChatSubmission): ChatSubmission {
     const selected = useAgentChatStore.getState().activeThreadIds[projectId];
@@ -50,18 +50,28 @@ export async function sendAgentMessage(projectId: string, prompt: string, option
     const agent = useAgentStore.getState();
     const context = agent.canvasContext;
     const history = useAgentChatStore.getState();
-    const selected = history.activeThreadIds[projectId];
+    const selected = options.queued?.target.sessionId ?? history.activeThreadIds[projectId];
     if ((!prompt && !options.images?.length && !options.compact && !options.resumeGoal) || history.receiving.has(selected) || history.deletions.has(selected) || !useCanvasStore.getState().openProject(projectId)) return;
-    if (!context || context.snapshot.projectId !== projectId || context.signal.aborted || options.signal?.aborted) return;
+    if (!options.queued && (!context || context.snapshot.projectId !== projectId || context.signal.aborted || options.signal?.aborted)) return;
+    const view = options.queued ? undefined : context;
     const submission = options.compact || options.resumeGoal ? undefined : options.submission ?? createChatSubmission(projectId, prompt, options.images);
+    if (options.queued && submission && selected) {
+        submission.selected = submission.threadId = selected;
+        submission.item.id = options.queued.id;
+        const source = history.threads.find(t => t.projectId === projectId && t.id === selected);
+        if (!source || source.items.some(i => i.id === submission.item.id)) throw Error("请核对原会话提交记录。");
+        const binding = bindingFor(source), choice = options.queued.selection;
+        if (binding.engineId === "codex" && choice.engine === "codex") submission.codexBinding = { ...binding, model: choice.model, effort: choice.effort,
+            interaction: { mode: choice.mode === "plan" || choice.mode === "goal" ? choice.mode : "none" } };
+    }
     if (submission && (submission.started || submission.projectId !== projectId || submission.selected !== selected)) return;
     const threadId = submission?.threadId ?? selected;
     if (!threadId || agentRun(chatKey(projectId, threadId))) return;
     const run = startAgentRun({ projectId, threadId }, history.threads.find(t => t.id === threadId)?.title || displayReferences(prompt).slice(0, 40) || "画布助手");
     const { controller } = run;
     let succeeded = false;
-    const stop = () => controller.abort(context.signal.reason);
-    context.signal.addEventListener("abort", stop, { once: true });
+    const stop = () => controller.abort(view?.signal.reason);
+    view?.signal.addEventListener("abort", stop, { once: true });
     try {
         await Promise.all([agentHistoryReady, callScriptsReady]);
         controller.signal.throwIfAborted();
@@ -75,6 +85,7 @@ export async function sendAgentMessage(projectId: string, prompt: string, option
             const state = await confirmChatSubmission(submission, controller.signal);
             controller.signal.throwIfAborted();
             submission.started = true;
+            await options.saved?.();
             options.onSaved?.(state);
             if (!selected && !useAgentChatStore.getState().activeThreadIds[projectId]) current.selectThread(projectId, submission.threadId);
             if (state !== "current") return;
@@ -92,7 +103,7 @@ export async function sendAgentMessage(projectId: string, prompt: string, option
             }
         }
     } finally {
-        context.signal.removeEventListener("abort", stop);
+        view?.signal.removeEventListener("abort", stop);
         run.finish(succeeded ? "已完成" : "失败");
     }
 }
@@ -109,6 +120,7 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
     const submitted: AgentChatItem | undefined = options.compact ? undefined : options.resumeGoal
         ? { id: nanoid(), role: "notice", text: "继续目标", round: { startedAt: Date.now() } } : items.findLast(item => item.role === "user");
     if (submitted && options.resumeGoal) items.push(submitted);
+    run.roundId = options.resumeGoal ? items.findLast(item => item.role === "user")?.id : submitted?.id;
     const toolItemIds = new Map<string, string>();
     let assistantId = "";
     let compacted = false;
@@ -137,16 +149,18 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
         if (id && !signal.aborted && items.some(item => item.id === id && item.status === "running")) updateItem(id, { childParts });
     } });
     const endRound = (outcome: "done" | "failed" | "stopped" | "paused") => {
-        if (submitted?.round) updateItem(submitted.id, { round: { ...submitted.round, endedAt: Date.now(), outcome } });
+        if (submitted?.round) updateItem(submitted.id, { round: { ...submitted.round, roundId: run.roundId, lastItemId: items.at(-1)?.id, supplements: run.supplements, endedAt: Date.now(), outcome } });
     };
     try {
         await channelWrites.flush();
         signal.throwIfAborted();
         const base = useConfigStore.getState().config;
-        const binding = bindingFor(thread);
+        const choice = options.queued?.selection;
+        const binding = choice?.engine === "system" ? { engineId: "system" as const, textModel: choice.textModel } : bindingFor(thread);
         const model = sessionModel(binding, base.textModel);
         const config = generationDefaults(base, model, "text");
         const requestConfig = engines[binding.engineId].capabilities.nativeSession ? undefined : resolveModelRequestConfig(config, model);
+        if (requestConfig && choice?.engine === "system") requestConfig.agentSettings = choice.settings;
         if (requestConfig) requestConfig.reasoningEffort = requestConfig.agentSettings?.reasoningEffort ?? config.reasoningEffort;
         failureMessage = "本次回复未完成，请稍后重试，或在渠道设置中检查模型与调用方式。";
         const project = options.compact ? undefined : await projectContext(`canvas:${projectId}`,
