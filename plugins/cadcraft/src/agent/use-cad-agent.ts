@@ -1,8 +1,8 @@
 import { toolDescriptions } from "./tool-descriptions";
 import { useNodeAgentSession } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
-import { useNodeAgentThreads } from "@infinite-canvas/plugin-sdk/ui/node-agent-threads";
+import { useNodeConversation, useNodeAgentThreads } from "@infinite-canvas/plugin-sdk/ui/node-agent-threads";
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { displayReferences, createNodeAgentProgress, agentCanvasAttachmentAccept, attachmentImageReferences, removeAgentReference, buildAgentPromptSources, formatAgentTextReferences, formatAttachmentContext, resolveAgentPrompt, getAgentReferenceNodes, agentDisplaySnapshot, getAgentUsage, historicalFileAttachments, savedAttachments, upstreamAttachments, type AgentAttachment, type AgentTextReference, type CanvasInlinePanel, type NodeAgentRun, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult } from "@infinite-canvas/plugin-sdk";
+import { type NodeDispatch, createNodeAgentProgress, agentCanvasAttachmentAccept, attachmentImageReferences, removeAgentReference, buildAgentPromptSources, formatAgentTextReferences, formatAttachmentContext, resolveAgentPrompt, getAgentReferenceNodes, agentDisplaySnapshot, getAgentUsage, historicalFileAttachments, savedAttachments, upstreamAttachments, type AgentAttachment, type AgentTextReference, type CanvasInlinePanel, type NodeAgentRun, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult } from "@infinite-canvas/plugin-sdk";
 import { network as networkCapability } from "@infinite-canvas/plugin-sdk/builtin";
 import { errorText } from "../editor/protocol";
 import { savedCad } from "../nodes/drawing";
@@ -111,10 +111,10 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         }
     }
 
-    async function start(text: string, delegated: boolean, caller: AbortSignal, resume = false, draft = snapshotDraft(""), threadId = history.selected, report?: Parameters<NodeAgentRun>[3], resumeGoal = false) {
+    async function start(text: string, delegated: boolean, caller: AbortSignal, resume = false, draft = snapshotDraft(""), threadId = history.selected, report?: Parameters<NodeAgentRun>[3], resumeGoal = false, dispatch?: NodeDispatch) {
         const slot = history.forThread(threadId);
         const { running, setStatus, setLiveTurn, setCompactNotice, record, task, setTaskProgress, invalidateTask } = slot;
-        const thread = history.threads.find(t => t.id === threadId);
+        const thread = history.lookup(threadId);
         const turns = thread?.turns ?? [];
         const storedContext = thread?.context;
         const boundary = storedContext?.throughTurnId ? turns.findIndex(turn => turn.id === storedContext.throughTurnId) : -1;
@@ -130,11 +130,11 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         active.throwIfAborted();
         const run = slot.begin(controller, active, delegated);
         let outcome: "已完成" | "失败" | "待确认" = "失败";
-        const entry: Turn = { id: crypto.randomUUID(), prompt: resume ? text ? `继续任务：${text}` : "继续任务" : text, delegated };
+        const entry: Turn = { id: dispatch?.id ?? crypto.randomUUID(), prompt: resume ? text ? `继续任务：${text}` : "继续任务" : text, delegated };
         const sent = snapshotAttachments(entry.id, draft.attachments);
         if (sent.length) entry.attachments = sent;
         if (draft.textReferences.length) entry.textReferences = draft.textReferences;
-        entry.round = { startedAt: slot.startedAt };
+        entry.round = { startedAt: slot.startedAt, roundId: resume || resumeGoal ? turns.at(-1)?.round?.roundId : entry.id };
         const progress = createNodeAgentProgress(toolLabels, active, slot.startedAt, parts => setLiveTurn({ id: entry.id, parts }), report);
         let accepted = false;
         let nextContext: ThreadContext | undefined;
@@ -148,7 +148,8 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             if (!delegated && run.prepare && !await run.prepare(text, draft.selectedModel, session?.codex?.groupId, toolDescriptions)) throw new Error("本轮引用未确认");
             if (!await record(entry, "submit", undefined, delegated)) throw new Error("CAD 消息尚未保存");
             accepted = true;
-            if (!delegated && !resumeGoal) run.consumeDraft(selection?.interaction, () => {
+            await dispatch?.saved();
+            if (!dispatch && !delegated && !resumeGoal) run.consumeDraft(selection?.interaction, () => {
                 if (!currentTask?.state.pendingSave && !currentTask?.state.finalized) setPrompt(value => value === prompt ? "" : value);
                 const sentIds = new Set(draft.attachments.map(item => item.id));
                 setUploads(list => list.filter(item => !sentIds.has(item.id)));
@@ -257,7 +258,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     };
 
     async function addFiles(files: File[]) {
-        if (!files.length || uploadInFlight.current || running.current) return;
+        if (!files.length || uploadInFlight.current) return;
         uploadInFlight.current = true;
         setUploading(true);
         setReferenceError("");
@@ -281,15 +282,32 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         }
     }
 
+    const conversation = useNodeConversation<Turn>(options.inline, history, {
+        model: selectedModel, session, disabled: uploading || !session || agentSession.saving || !prompt.trim() || !!session.missing,
+        draft: { text: prompt, attachments: attachments, textReferences },
+        snapshot: () => resolveAgentPrompt(prompt.trim(), promptSources, attachments, textReferences, id => ctx.getNode(id)?.title),
+        original: turn => ({ text: turn.prompt, attachments: savedAttachments(turn), textReferences: turn.textReferences ?? [] }),
+        restore(draft) {
+            setPrompt(draft.text);
+            setUploads(draft.attachments.filter(a => a.source === "upload"));
+            setReferenceError(draft.attachments.some(a => a.nodeId && !ctx.getNode(a.nodeId)) ? "部分引用已失效，请重新选择后发送。" : "");
+        },
+        clear() {
+            setPrompt(value => value === prompt ? "" : value);
+            setUploads(list => list.filter(a => !uploads.includes(a)));
+        },
+        async send(draft, model, dispatch) {
+            const thread = history.lookup(history.selected);
+            if (!thread || thread.turns.some(t => t.id === dispatch.id)) throw Error("请先核对原对话的提交记录。");
+            return start(draft.text, false, signal, false, { ...draft, resume: false, selectedModel: model, codexDraft: undefined }, history.selected, undefined, false, dispatch);
+        },
+    });
     return {
+        conversation, queue: conversation.queue,
         toolDescriptions, toolLabels,
         artifactScope: { canvasId: ctx.scope.projectId ?? snapshot.projectId, nodeId: ctx.node.id, pluginId: "cadcraft" as const, threadId: history.selected },
         agentSession, missingSession: session?.missing,
-        async fromRecord() {
-            if (running.current || uploading || !await history.select(null)) return;
-            setUploads([]);
-            setPrompt(displayReferences(turns.flatMap(turn => [turn.prompt, turn.result?.summary]).filter(Boolean).join("\n\n")));
-        },
+        fromRecord: conversation.last?.record,
         restoreDraft(turn: Turn) {
             if (running.current || prompt || uploads.length || uploading) return;
             setUploads(savedAttachments(turn).filter(item => item.source === "upload"));
@@ -325,7 +343,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         },
         async selectChat(id: string | null, keepDraft = false) {
             if (uploading || !await history.select(id)) return false;
-            if (!keepDraft) { setPrompt(""); setUploads([]); }
+            if (!keepDraft && !conversation.restore(id)) { setPrompt(""); setUploads([]); }
             setReferenceError("");
             setCompactNotice("");
             return true;

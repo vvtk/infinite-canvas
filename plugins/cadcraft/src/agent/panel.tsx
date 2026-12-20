@@ -1,3 +1,5 @@
+import { QueueBar, QueueSend, BranchSource, HistoryMenu } from "@infinite-canvas/plugin-sdk/ui/agent-queue";
+import { Supplements } from "@infinite-canvas/plugin-sdk/ui/agent-process";
 import { History, Upload, MessageSquare, PanelRightClose, Plus, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type Ref } from "react";
 import { displayReferences, savedAttachments, type CanvasInlinePanel, type CanvasTheme } from "@infinite-canvas/plugin-sdk";
@@ -31,6 +33,8 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
     const questions = open && agent.history.questions;
     const feed = useAgentFeed(open && tab === "chat", threadId);
     const busy = Boolean(agent.status);
+    const queue = agent.queue && (busy || agent.queue.items.length && !agent.taskProgress) ? agent.queue : undefined;
+    const origin = agent.history.active?.origin;
     const activity = agentActivity(agent.snapshot);
     const { statusDialog, openStatus } = useAgentStatus(agent.history.selected, agent.snapshot, theme);
     const progress = agent.taskProgress;
@@ -38,7 +42,7 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
     const modelPending = !agent.agentSession.session || agent.agentSession.unavailable || agent.settingsSaving;
     const canDeliver = progress?.retrySave || progress?.status === "delivery";
     const historyDisabled = agent.agentSession.saving || agent.uploading || agent.history.saving || !agent.history.ready || Boolean(agent.history.error);
-    const uploadDisabled = !ready || busy || agent.uploading;
+    const uploadDisabled = !ready || busy && !queue || agent.uploading;
     const attachmentAccess = { images: agent.images, media: agent.media, readAttachmentFile: agent.readAttachmentFile, signal: agent.signal };
     const referenceInput = (files: File[]) => { if (!uploadDisabled) void agent.addFiles(files); };
 
@@ -66,7 +70,7 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
         {tab === "history" ? <div ref={historyList} className={agentHistoryList}>
             {!agent.history.threads.length && <AgentEmptyHistory theme={theme} />}
             {agent.history.threads.map(thread => {
-                const title = thread.turns[0].prompt;
+                const title = thread.title ?? thread.turns[0]?.prompt ?? "新对话";
                 return <AgentHistoryRow key={thread.id} title={title} date={[agent.history.status(thread.id), dateFormat.format(thread.updatedAt)].filter(Boolean).join(" · ")} theme={theme}
                     selected={thread.id === threadId} disabled={historyDisabled} onSelect={async () => { if (await agent.selectChat(thread.id)) setTab("chat"); }}>
                     <Popover>
@@ -86,14 +90,17 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
             {!agent.turns.length && !agent.status ? <div className="flex min-h-0 flex-1 overflow-y-auto">
                 <div className="flex min-h-fit w-full flex-col"><AgentEmptyChat title="查看图纸，或描述要绘制的内容" prompts={suggestions} theme={theme} disabled={busy} onSelect={agent.setPrompt} /></div>
             </div> : <div {...feed} className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-5 text-sm" aria-live="polite">
+                <BranchSource origin={origin} open={origin && agent.history.threads.some(t => t.id === origin.sourceSessionId) ? () => void agent.selectChat(origin.sourceSessionId) : undefined}/>
                 {agent.turns.map(turn => {
                     const parts = turn.parts ?? (turn.id === agent.liveTurn?.id ? agent.liveTurn.parts : undefined);
                     const attachments = savedAttachments(turn);
-                    return <div key={turn.id} className="space-y-2">
+                    return <div key={turn.id} className="group/history relative space-y-2">
+                        <HistoryMenu actions={agent.conversation.actions.get(turn.id)}/>
                         {attachments.length ? <div className="ml-auto flex max-w-[85%] flex-wrap justify-end gap-2">
                             {attachments.map((attachment, index) => <AttachmentCard key={`${attachment.id}:${index}`} attachment={attachment} {...attachmentAccess} />)}
                         </div> : null}
                         <p className="ml-auto w-fit max-w-[85%] rounded-lg bg-secondary px-4 py-3 whitespace-pre-wrap wrap-anywhere leading-7 text-foreground">{turn.delegated && <span className="mb-1 block text-xs text-muted-foreground">画布 Agent 委派</span>}{displayReferences(turn.prompt)}</p>
+                        <Supplements items={turn.round?.supplements}/>
                         <NodeAgentTurn scope={agent.artifactScope} artifacts={turn.artifacts} round={turn.round} parts={parts ?? turn.tools?.map(call => ({ kind: "tool" as const, call }))} labels={toolLabels}
                             running={turn.id === agent.liveTurn?.id && !turn.round?.endedAt} summary={turn.result?.summary} />
                         {turn.error && !turn.delegated && !canDeliver && displayReferences(turn.prompt) !== turn.prompt && !agent.prompt && !agent.attachments.some(item => item.source === "upload") &&
@@ -148,7 +155,8 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
                     {agent.attachments.map(attachment => <AttachmentCard key={attachment.id} attachment={attachment} {...attachmentAccess} disabled={busy} onRemove={() => agent.removeAttachment(attachment)} />)}
                     {agent.textReferences.map(reference => <TextReferenceCard key={reference.id} reference={reference} disabled={busy} onRemove={() => agent.removeReferenceNode(reference.id)} />)}
                 </div>}
-                <NodeAgentPrompt commands={nodeAgentCommands(agent, () => setTab("history"))} Input={PromptInput} references={agent.promptReferences} signal={agent.signal} readOnly={busy || agent.history.saving || agent.missingSession} value={agent.prompt} onChange={agent.setPrompt} onSend={() => {
+                <QueueBar queue={agent.queue} theme={theme}/>
+                <NodeAgentPrompt commands={nodeAgentCommands(agent, () => setTab("history"))} Input={PromptInput} references={agent.promptReferences} signal={agent.signal} readOnly={busy && !queue || agent.history.saving || agent.missingSession} value={agent.prompt} onChange={agent.setPrompt} onSend={() => { if (queue) return queue.submit();
                     if (!ready || busy || agent.history.saving || !agent.history.canSend) return;
                     if (agent.taskProgress) agent.continueTask(); else agent.submit();
                 }} />
@@ -156,8 +164,9 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
                     <input ref={picker} type="file" accept={agent.fileTypes} multiple hidden onChange={event => { referenceInput(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
                     <Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label="添加附件" title="添加附件，也可粘贴或拖入" disabled={uploadDisabled} onClick={() => picker.current?.click()}><Upload className="size-4" /></Button>
                     {open && <NodeAgentModelControls key={agent.history.selected} agent={agent} theme={theme} container={container} busy={busy || agent.history.saving} />}
+                    {queue && agent.prompt && <QueueSend queue={queue}/>}
                     {agent.missingSession ? <Button size="sm" disabled={busy} onClick={agent.fromRecord}>基于此记录新建对话</Button> :
-                    <AgentSend running={busy} disabled={!busy && (agent.history.saving || (!canDeliver && modelPending) || (!ready || !agent.history.canSend || (!agent.taskProgress && !agent.prompt.trim())))} onClick={busy ? agent.stop : agent.taskProgress ? agent.continueTask : agent.submit} />}
+                    (!queue || busy) && <AgentSend running={busy} disabled={!busy && (agent.history.saving || (!canDeliver && modelPending) || (!ready || !agent.history.canSend || (!agent.taskProgress && !agent.prompt.trim())))} onClick={busy ? agent.stop : agent.taskProgress ? agent.continueTask : agent.submit} />}
                 </div>
             </AgentComposer>
         </div>}
