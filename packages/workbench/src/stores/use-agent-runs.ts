@@ -29,6 +29,8 @@ export function useVisibleAgent(key?: string) {
     }, [key]);
 }
 export type AgentRun = Target & {
+    roundId?: string;
+    supplements?: { id: string; text: string }[];
     pauseGoal?(): Promise<void>;
     goalOutcome?: Status;
     recordQuestions?(record: QuestionRecord): void;
@@ -44,7 +46,11 @@ export type PlanApprovalState = {
     single?: boolean; mode: "plan" | "goal"; text: string; model: string; effort?: string;
     decide(decision: ProposalDecision): void;
 };
-type LiveState = { goal?: CodexGoal; pendingQuestions?: PendingQuestionState[]; pendingPlan?: PlanApprovalState; liveItems?: AgentChatItem[]; compacting?: boolean; nextMode?: CodexSessionMode };
+type LiveState = {
+    steer?(text: string, images: string[]): Promise<void>;
+    steering?: boolean;
+    uncertain?: string;
+ goal?: CodexGoal; pendingQuestions?: PendingQuestionState[]; pendingPlan?: PlanApprovalState; liveItems?: AgentChatItem[]; compacting?: boolean; nextMode?: CodexSessionMode };
 type State = {
     snapshots: Record<string, { nativeThreadId?: string; value: AgentRuntimeSnapshot } | undefined>;
     runs: Record<string, AgentRun | undefined>;

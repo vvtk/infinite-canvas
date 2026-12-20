@@ -1,7 +1,7 @@
 import { getAgentUsage, systemCounts, type AgentTokenUsage } from "@infinite-canvas/plugin-sdk";
 import type { AgentRuntimeSnapshot, AgentTokenCounts } from "@infinite-canvas/shared/agent-runtime";
 import { readPlanSteps } from "@workbench/lib/agent/plan";
-import { displayReferences } from "@infinite-canvas/shared/agent-references";
+import { displayReferences, referencesIn } from "@infinite-canvas/shared/agent-references";
 import { preparedReferences } from "./references";
 import { ownerOf } from "@workbench/stores/use-creative-project-store";
 import { agentRun, useAgentRuns, type AgentRun, type ProposalDecision } from "@workbench/stores/use-agent-runs";
@@ -290,7 +290,45 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
     const target = binding.interaction?.mode === "goal" && binding.interaction.goal && !compactContext && !binding.interaction.editingGoal
         && (followUp?.adoptGoal || session.resumeGoal) ? binding.interaction : undefined;
     if (session.resumeGoal && (!target || target.status === "complete" || !binding.nativeThreadId)) throw new LocalAgentError("当前目标不可继续");
-    const controlId = target ? crypto.randomUUID() : undefined;
+    const controlled = owner && !owner.delegated && (!session.source || owner === session.snapshotRun) && !compactContext ? owner : undefined;
+    const controlId = target || controlled ? crypto.randomUUID() : undefined;
+    const echoes = new Set<string>();
+    let submitting: Promise<void> | undefined;
+    function setControl(event: import("@infinite-canvas/shared/agent-runtime").AgentTurnControlEvent) {
+        const run = controlled;
+        if (!run || active.aborted) return;
+        if (event.state === "completed") return run.update({ steer: undefined });
+        const steer = async (text: string, images: string[]) => {
+            const state = useAgentRuns.getState();
+            const live = state.live[run.key];
+            const snapshot = state.snapshots[run.key]?.value;
+            if (live?.steer !== steer || live.steering || live.uncertain || active.aborted || state.statuses[run.key] !== "运行中" ||
+                live.pendingQuestions?.length || live.pendingPlan || snapshot?.retry === "retrying" || snapshot?.compaction?.status === "running") {
+                throw Error("当前轮次不可补充，请先处理当前任务或改为排队发送。");
+            }
+            const prepared = preparedReferences.get(run);
+            if (referencesIn(text).some(ref => !(ref.kind === "tool" ? prepared?.tools : prepared?.skillIds)?.includes(ref.id))) {
+                throw Error("当前内容需要新的授权，请改为排队发送。");
+            }
+            const messageId = crypto.randomUUID();
+            run.update({ steering: true });
+            submitting = (async () => {
+                const input = [{ type: "text", text: displayReferences(text) }, ...images.map(url => ({ type: "image", url }))];
+                const response = await localRequest("steer", { sessionId: session.id, groupId: binding.groupId, nativeThreadId: event.threadId,
+                    expectedTurnId: event.turnId, controlId, messageId, input }, active).then(r => r.json()).catch(() => undefined);
+                if (response?.result === "accepted" || echoes.has(messageId)) {
+                    (run.supplements ??= []).push({ id: messageId, text });
+                    run.update({});
+                    return;
+                }
+                if (response?.result === "rejected") throw Error("当前轮次无法接收补充，可以改为排队发送。");
+                run.update({ uncertain: messageId });
+                throw Error("补充指令的接收结果尚未确认，请先核对。");
+            })();
+            try { await submitting; } finally { run.update({ steering: false }); }
+        };
+        run.update({ steer });
+    }
     let goalState = target;
     async function saveGoal(status: CodexGoal["status"] | null) {
         if (!target || !owner || agentRun(owner.key) !== owner) return;
@@ -311,7 +349,7 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
     const single = target?.execution === "single";
     if (single) input.push({ type: "text", text: `仅执行一轮，当前目标：${target.goal}` });
     const run = {
-        binding, skillIds, controlId, reconcile: scenario.reconcile, resumeGoal: !single && session.resumeGoal, goalResult: single ? undefined : session.goalResult,
+        binding, skillIds, controlId, roundId: controlled?.roundId, reconcile: scenario.reconcile, resumeGoal: !single && session.resumeGoal, goalResult: single ? undefined : session.goalResult,
         adoptGoal: !single && followUp?.adoptGoal, sessionId: session.id, member: session.member,
         mode: compactContext ? "compact" : "run", instructions, input, effort: binding.effort,
     };
@@ -319,6 +357,8 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
     if (compactContext) scenario.onAgentCompacting?.(true);
     try {
         await streamAgent("run", run, async event => {
+            if (event.type === "turn-control") return setControl(event);
+            if (event.type === "steer-accepted") { echoes.add(event.messageId); return; }
             if (event.type === "binding") {
                 scenario.onNativeTurn?.(event.binding.nativeThreadId);
                 if (event.changed) toast.info("工作目录已更改，原目录中的文件已保留");
@@ -399,6 +439,8 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
         if (pending.size && !signal.aborted) throw new LocalAgentError("Codex 提问已中断，请重新发送消息");
         throw error;
     } finally {
+        controlled?.update({ steer: undefined });
+        await submitting?.catch(() => {});
         if (target && owner) owner.pauseGoal = undefined;
         controller.abort();
         if (compactContext && !signal.aborted) scenario.onAgentCompacting?.(false);

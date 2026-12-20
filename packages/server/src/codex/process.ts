@@ -8,10 +8,13 @@ import { createInterface } from "node:readline";
 import { executable, root, runtime } from "./install.js";
 import { readDiskJson, writeDiskJson } from "../storage/records.js";
 import { version } from "./packages.js";
+import type { AgentSteerRequest, AgentSteerResult } from "@infinite-canvas/shared/agent-runtime";
 import { nativeGoalStatusSchema, type NativeGoalStatus, codexQuestionSchema, proposalMode, type CodexQuestion, type CodexBinding } from "@infinite-canvas/shared/agent-runtime";
 
 export const digest = (id: string) => createHash("sha256").update(id).digest("hex");
 export type Run = {
+    roundId?: string;
+    controlTurn?(id: string, steer?: (request: AgentSteerRequest) => Promise<AgentSteerResult>): void;
     reconcile?: boolean; resumeGoal?: boolean; goalResult?: string;
     claimThread?(id: string): void;
     controlGoal?: (control: (action: "read" | "pause") => Promise<NativeGoalStatus | undefined>) => void;
@@ -85,6 +88,21 @@ enabled = false
     let id = 0, threadId = "", turnId = "", final = false;
     let awaitingPlan = preview === "plan", fallbackPlan = false;
     let inTurn = false, stopping = false, turns = 0;
+    let waiting = 0, retrying = false, compacting = false;
+    const supplements = new Map<string, Promise<AgentSteerResult>>();
+    const echoed = new Set<string>();
+    function steer(request: AgentSteerRequest) {
+        const { messageId, expectedTurnId, input } = request;
+        const existing = supplements.get(messageId);
+        if (existing) return existing;
+        if (mode !== "run" || !inTurn || stopping || final || signal.aborted || waiting || retrying || compacting ||
+            expectedTurnId !== turnId || request.nativeThreadId !== threadId) return Promise.resolve<AgentSteerResult>("rejected");
+        const receipt = rpc("turn/steer", { threadId, expectedTurnId, clientUserMessageId: messageId, input })
+            .then<AgentSteerResult, AgentSteerResult>(r => r.turnId === expectedTurnId ? "accepted" : "unconfirmed",
+                error => echoed.has(messageId) ? "accepted" : error.rpcCode != null ? "rejected" : "unconfirmed");
+        supplements.set(messageId, receipt);
+        return receipt;
+    }
     const seenTurns = new Set<string>();
     const progressForTurn = (usage?: import("@infinite-canvas/shared/agent-runtime").AgentTokenSnapshot) =>
         nativeProgress(patch => emit({ type: "snapshot", threadId, turnId, patch }), usage, run.apiKey);
@@ -154,11 +172,25 @@ enabled = false
             }
             inTurn = true;
             turnId = p.turn.id;
+            retrying = compacting = false;
+            if (mode === "run" && run.controlTurn) {
+                run.controlTurn(threadId, steer);
+                emit({ type: "turn-control", threadId, turnId, state: "started" });
+            }
             return;
         }
         if (turnId && p?.turnId && p.turnId !== turnId) return;
         if (method === "turn/completed" && (!inTurn || turnId !== p.turn.id)) return;
         if (id === undefined && p?.turnId && !inTurn && method !== "serverRequest/resolved") return;
+        if (method === "error") retrying = !!p.willRetry;
+        if (["item/started", "item/completed", "item/agentMessage/delta"].includes(method)) {
+            retrying = false;
+            if (p.item?.type === "contextCompaction") compacting = method === "item/started";
+            if (p.item?.type === "userMessage" && p.item.clientId && !echoed.has(p.item.clientId)) {
+                echoed.add(p.item.clientId);
+                emit({ type: "steer-accepted", messageId: p.item.clientId });
+            }
+        }
         if (id === undefined && turnId && inTurn && progress.receive(method, p) === false) return;
         if (method === "serverRequest/resolved") {
             inputs.get(p.requestId)?.abort();
@@ -229,6 +261,10 @@ enabled = false
         else if (method === "error" && !p.willRetry) fail(Error(p.error.message));
         else if (method === "turn/completed" && (!turnId || turnId === p.turn.id)) {
             inTurn = false;
+            if (mode === "run" && run.controlTurn) {
+                run.controlTurn(threadId);
+                emit({ type: "turn-control", threadId, turnId, state: "completed" });
+            }
             turns++;
             if (stopping) return;
             if (p.turn.status !== "completed" && !(native && goalStatus === "paused")) return fail(Error(p.turn.error?.message || "Codex 执行中断"));
@@ -237,7 +273,10 @@ enabled = false
         }
     }
     const lines = createInterface({ input: child.stdout });
-    lines.on("line", line => { void receive(line).catch(fail); });
+    lines.on("line", line => {
+        waiting++;
+        void receive(line).catch(fail).finally(() => { waiting--; });
+    });
     try {
         await rpc("initialize", { clientInfo: { name: "infinite_canvas", version }, capabilities: { experimentalApi: true } });
         send({ method: "initialized" });
@@ -344,10 +383,13 @@ enabled = false
         }
         const failure = await ended;
         if (failure) throw failure;
+        await Promise.all(supplements.values());
         // Native plan turns can end with a clarification rather than a proposed plan.
         if (awaitingPlan) emit({ type: "clarification" });
     } finally {
         final = true;
+        run.controlTurn?.(threadId);
+        for (const request of pending.values()) request.reject(Error("Codex 已结束"));
         signal.removeEventListener("abort", abort);
         lines.close();
         const exited = new Promise<void>(resolve => {

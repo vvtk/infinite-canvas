@@ -5,7 +5,7 @@ import { realpath, mkdir } from "node:fs/promises";
 import path from "node:path";
 import type { Express } from "express";
 import { z } from "zod";
-import { agentBindingSchema, codexAnswersSchema } from "@infinite-canvas/shared/agent-runtime";
+import { agentBindingSchema, agentInputSchema, steerSchema, codexAnswersSchema } from "@infinite-canvas/shared/agent-runtime";
 import { accountChannelPrefix } from "@infinite-canvas/shared/models";
 import { desktopChannels, findChannelGroup } from "../models/channels.js";
 import type { FsStorage } from "../storage/fs-storage.js";
@@ -19,10 +19,10 @@ const skillIds = z.array(z.string().regex(/^[a-f0-9]{64}$/));
 const body = z.object({
     reconcile: z.boolean().optional(), skillIds: skillIds.optional(), adoptGoal: z.boolean().optional(), resumeGoal: z.boolean().optional(),
     goalResult: z.string().optional(), goalAction: z.enum(["probe", "read", "pause", "clear"]).optional(),
-    controlId: z.string().uuid().optional(),
+    controlId: z.string().uuid().optional(), roundId: z.string().min(1).optional(),
     sessionId: z.string().min(1).optional(), binding: agentBindingSchema, member: z.string().regex(/^(canvas|session):.+/).optional(),
     mode: z.enum(["run", "archive", "check", "test", "compact", "goal"]),
-    input: z.array(z.union([z.object({type:z.literal("text"),text:z.string()}),z.object({type:z.literal("image"),url:z.string().startsWith("data:image/")})])).default([]),
+    input: agentInputSchema.default([]),
     instructions: z.string().default(""), effort: z.enum(["auto","low","medium","high","xhigh"]).optional(),
 });
 const inside = (base: string, child: string) => {
@@ -40,7 +40,7 @@ export function mountAgents(app: Express, storage: FsStorage) {
     const replies = new Map<string,(result: unknown, sessionId?: string) => boolean>();
     const running = new Map<AbortController, z.infer<typeof body>["mode"]>();
     const threads = new Map<string, { controller: AbortController; sessionId: string; groupId: string;
-        controlId?: string; control?: Parameters<NonNullable<Run["controlGoal"]>>[0] }>();
+        steer?: Parameters<NonNullable<Run["controlTurn"]>>[1]; controlId?: string; control?: Parameters<NonNullable<Run["controlGoal"]>>[0] }>();
     const activeProjects = new Map<AbortController,string>();
     const accountSignals = new WeakSet<AbortSignal>();
     const folders = storage.folders;
@@ -105,6 +105,15 @@ export function mountAgents(app: Express, storage: FsStorage) {
         const data = body.pick({ sessionId: true, binding: true }).safeParse(req.body);
         if (!data.success || !data.data.sessionId || data.data.binding.engineId !== "codex") return void res.sendStatus(400);
         res.json({ available: await ownsThread(storage.directory, data.data.binding, data.data.sessionId) });
+    });
+    app.post("/api/agent/steer", async (req, res) => {
+        const parsed = steerSchema.safeParse(req.body);
+        if (!parsed.success) return void res.status(400).json({ result: "rejected" });
+        const data = parsed.data;
+        const live = threads.get(data.nativeThreadId);
+        if (!live?.steer || live.controller.signal.aborted || data.controlId !== live.controlId ||
+            data.sessionId !== live.sessionId || data.groupId !== live.groupId) return void res.json({ result: "rejected" });
+        res.json({ result: await live.steer(data) });
     });
     app.post("/api/agent/reply", (req,res) => {
         const respond = replies.get(req.body?.id);
@@ -204,6 +213,10 @@ export function mountAgents(app: Express, storage: FsStorage) {
                     !!(await storage.read<{ cad?: unknown }>("agentRecords", input.sessionId))?.value.cad;
                 await runCodex({ ...input, cad, binding, cwd, workspace: storage.directory, baseUrl: channel.baseUrl, apiKey: secret, signal, ask,
                     emit, claimThread: claim,
+                    controlTurn: input.controlId ? (id, steer) => {
+                        const live = threads.get(id);
+                        if (live?.controller === controller) live.steer = steer;
+                    } : undefined,
                     controlGoal(control) {
                         const live = threads.get(binding.nativeThreadId!);
                         if (live?.controller === controller) live.control = control;
