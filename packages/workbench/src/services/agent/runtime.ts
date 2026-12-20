@@ -274,7 +274,6 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
         const tokens = { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, inputTokenDetails: { cacheReadTokens: usage.cachedInputTokens }, outputTokenDetails: { reasoningTokens: usage.reasoningOutputTokens } };
         emit({ type: "finish-step", proposal: !clarification && finalText.trim() ? proposalMode(binding.interaction) : undefined, usage: tokens, performance: { responseTimeMs: performance.now() - started } });
     };
-    let total: number | undefined;
     const controller = new AbortController();
     const active = AbortSignal.any([signal, controller.signal]);
     const pending = new Map<string, () => void>();
@@ -362,11 +361,9 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
                 startContent();
                 scenario.onReasoningDelta?.(event.text);
             }
-            else if (event.type === "usage" && event.total !== total) {
-                total = event.total;
-                for (const key of ["inputTokens", "outputTokens", "cachedInputTokens", "reasoningOutputTokens"] as const) {
-                    if (typeof event.usage[key] === "number") usage[key] = (usage[key] ?? 0) + event.usage[key];
-                }
+            else if (event.type === "snapshot") {
+                if (event.patch.usage) usage = event.patch.usage.currentTurn ?? {};
+                emit(event);
             } else if (event.type === "tool-call" || event.type === "tool-result") emit?.(event);
             else if (event.type === "tool" || event.type === "approval") {
                 // 保持读取连接，账号撤销或进程退出时立即取消待审批和运行中的工具。

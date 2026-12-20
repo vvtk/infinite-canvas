@@ -1,3 +1,4 @@
+import { nativeProgress } from "./progress.js";
 import { discoverSkills, selectedSkills, skillInputs } from "./skills.js";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -84,6 +85,10 @@ enabled = false
     let id = 0, threadId = "", turnId = "", final = false;
     let awaitingPlan = preview === "plan", fallbackPlan = false;
     let inTurn = false, stopping = false, turns = 0;
+    const seenTurns = new Set<string>();
+    const progressForTurn = (usage?: import("@infinite-canvas/shared/agent-runtime").AgentTokenSnapshot) =>
+        nativeProgress(patch => emit({ type: "snapshot", threadId, turnId, patch }), usage);
+    let progress = progressForTurn();
     let goalStatus: NativeGoalStatus | undefined;
     function updateGoal(status: unknown) {
         const next = status == null ? undefined : nativeGoalStatusSchema.parse(status);
@@ -141,12 +146,20 @@ enabled = false
         if (native && method === "thread/goal/updated" && p.goal.objective === goal) return updateGoal(p.goal.status);
         if (native && method === "thread/goal/cleared" && turns) return updateGoal(null);
         if (method === "turn/started") {
-            if (turns && !inTurn) emit({ type: "turn-boundary" });
+            if (seenTurns.has(p.turn.id)) return;
+            seenTurns.add(p.turn.id);
+            if (turns && !inTurn) {
+                emit({ type: "turn-boundary" });
+                progress = progressForTurn(progress.usage);
+            }
             inTurn = true;
             turnId = p.turn.id;
             return;
         }
         if (turnId && p?.turnId && p.turnId !== turnId) return;
+        if (method === "turn/completed" && (!inTurn || turnId !== p.turn.id)) return;
+        if (id === undefined && p?.turnId && !inTurn && method !== "serverRequest/resolved") return;
+        if (id === undefined && turnId && inTurn && progress.receive(method, p) === false) return;
         if (method === "serverRequest/resolved") {
             inputs.get(p.requestId)?.abort();
             return;
@@ -197,7 +210,7 @@ enabled = false
             const proposal = /^\s*<proposed_plan>([\s\S]+)<\/proposed_plan>\s*$/.exec(p.item.text)?.[1].trim();
             awaitingPlan = !proposal;
             emit({ type: "text-delta", text: proposal || p.item.text });
-        } else if (method === "item/completed" && p.item.type === "plan" && preview === "plan") {
+        } else if (method === "item/completed" && p.item.type === "plan" && preview === "plan" && p.item.text?.trim()) {
             awaitingPlan = false;
             emit({ type: "message-start", phase: "final_answer" });
             emit({ type: "text-delta", text: p.item.text });
@@ -214,7 +227,6 @@ enabled = false
             }
         } else if (!fallbackPlan && method === "item/agentMessage/delta") emit({ type: "text-delta", text: p.delta });
         else if (method === "item/reasoning/summaryTextDelta") emit({ type: "reasoning-delta", text: p.delta });
-        else if (method === "thread/tokenUsage/updated" && turnId && p.turnId === turnId) emit({ type: "usage", usage: p.tokenUsage.last, total: p.tokenUsage.total.totalTokens });
         else if (method === "error" && !p.willRetry) fail(Error(p.error.message));
         else if (method === "turn/completed" && (!turnId || turnId === p.turn.id)) {
             inTurn = false;
@@ -322,7 +334,7 @@ enabled = false
                 fallbackPlan = preview === "plan" && !collaborationMode;
                 if (fallbackPlan) input.push({ type: "text", text: "只读拟稿：正式计划必须完整包在 <proposed_plan> 和 </proposed_plan> 之间。澄清问题直接用文字提问，不加标签。" });
                 const started = await rpc("turn/start", { threadId, cwd, permissions: "canvas", input, effort, collaborationMode });
-                turnId = started.turn.id;
+                if (!seenTurns.size) turnId = started.turn.id;
             }
         }
         const failure = await ended;
