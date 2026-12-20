@@ -1,5 +1,17 @@
 const { ipcRenderer } = require('electron');
 
+function applyTheme(theme) {
+    if (!theme || !["light", "dark"].includes(theme.mode)) return;
+    const root = document.documentElement;
+    root.dataset.theme = theme.mode;
+    root.style.colorScheme = theme.mode;
+    for (const [key, value] of Object.entries({ paper: theme.background, ink: theme.foreground, muted: theme.muted, accent: theme.accent, "accent-text": theme.accentText })) {
+        if (typeof value === "string") root.style.setProperty("--" + key, value);
+    }
+}
+
+ipcRenderer.on('splash:theme', (_, theme) => applyTheme(theme));
+
 // 启动页只用隔离环境中的 DOM，不向页面提供任何 Node 或工作台接口。
 window.addEventListener('DOMContentLoaded', () => {
     const byId = id => document.getElementById(id);

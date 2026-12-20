@@ -1,6 +1,7 @@
-import { app, BrowserWindow, dialog, nativeTheme } from 'electron';
+import { app, BrowserWindow, dialog } from 'electron';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { readStartupTheme, windowBackgroundColor } from './theme.mjs';
 
 const labels = {
     service: '正在启动本地服务…', workspace: '正在加载工作区…', projects: '正在加载项目…',
@@ -9,9 +10,10 @@ const labels = {
 
 export function createSplash(updates, reveal, retry) {
     const file = join(app.getAppPath(), 'splash', 'index.html');
+    const theme = readStartupTheme();
     const splash = new BrowserWindow({
         title: '无限画布', width: 460, height: 300, center: true, frame: false, resizable: false,
-        show: false, skipTaskbar: true, backgroundColor: nativeTheme.shouldUseDarkColors ? '#1d1d1b' : '#faf9f6',
+        show: false, skipTaskbar: true, backgroundColor: windowBackgroundColor(theme),
         webPreferences: { preload: join(app.getAppPath(), 'splash', 'preload.cjs'), sandbox: true,
             contextIsolation: true, nodeIntegration: false, devTools: false },
     });
@@ -59,6 +61,7 @@ export function createSplash(updates, reveal, retry) {
     void splash.loadFile(file).then(() => {
         if (splash.isDestroyed()) return;
         shown = true;
+        contents.send('splash:theme', theme);
         refresh();
         if (!finished) splash.show();
     }, failed);

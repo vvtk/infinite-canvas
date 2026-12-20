@@ -25,6 +25,7 @@ declare global {
             autocad?: boolean;
             selectFolder(): Promise<string | undefined>;
             login(): Promise<string>;
+            syncTheme(theme: { mode: "light" | "dark"; background: string; foreground: string; muted: string; accent: string; accentText: string }): void;
             tray?: {
                 recent(entries: { kind: "canvas" | "session"; id: string; label: string }[]): void;
                 onNavigate(callback: (path: string) => void): () => void;

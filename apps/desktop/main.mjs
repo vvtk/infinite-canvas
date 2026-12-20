@@ -3,6 +3,7 @@ import { app, BrowserWindow, dialog, shell } from "electron";
 import { createWorkbenchTray } from "./workbench.mjs";
 import { createUpdates } from "./update/controller.mjs";
 import { createSplash } from "./splash/window.mjs";
+import { normalizeStartupTheme, saveStartupTheme } from "./splash/theme.mjs";
 import { connectDesktopCloud } from "./cloud.mjs";
 import { fork } from "node:child_process";
 import { createRequire } from "node:module";
@@ -95,6 +96,11 @@ async function openWorkbench(origin) {
             const modifiers = redo ? ["meta", "shift"] : [mac ? "meta" : "control"];
             for (const type of ["keyDown", "keyUp"]) contents.sendInputEvent({ type, keyCode: redo ? "Z" : value, modifiers });
         }
+    });
+    contents.ipc.on("canvas:theme", (event, value) => {
+        if (event.senderFrame !== contents.mainFrame || !local(contents.getURL())) return;
+        const theme = normalizeStartupTheme(value);
+        if (theme) saveStartupTheme(theme);
     });
     for (const event of ["will-navigate", "will-redirect"]) {
         contents.on(event, (details) => { if (details.isMainFrame && !local(details.url)) details.preventDefault(); });

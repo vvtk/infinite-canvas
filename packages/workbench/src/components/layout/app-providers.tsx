@@ -16,6 +16,11 @@ import { useThemeStore } from "@workbench/stores/use-theme-store";
 
 dayjs.locale("zh-cn");
 
+const defaultStartupThemes = {
+    light: { background: "#ffffff", foreground: "#262623", muted: "#686760", accent: "#262623", accentText: "#ffffff" },
+    dark: { background: "#1d1d1b", foreground: "#f3f2ee", muted: "#b1b0a9", accent: "#f3f2ee", accentText: "#1d1d1b" },
+} as const;
+
 const queryClient = new QueryClient({
     defaultOptions: {
         queries: {
@@ -42,6 +47,16 @@ export function AppProviders({ children }: { children: ReactNode }) {
         const root = document.documentElement;
         root.classList.toggle("dark", theme === "dark");
         root.style.colorScheme = theme;
+        const custom = appearance && !appearance.useDefaultColors ? appearance : null;
+        const palette = custom ?? defaultStartupThemes[theme];
+        window.canvasDesktop?.syncTheme({
+            mode: theme,
+            background: palette.background,
+            foreground: custom ? custom.text : defaultStartupThemes[theme].foreground,
+            muted: palette.muted,
+            accent: palette.accent,
+            accentText: custom ? custom.accentText : palette.accentText,
+        });
         if (!appearance || appearance.useDefaultColors) return;
         const variables = appearanceVariables(appearance);
         root.dataset.workbenchPalette = appearance.id;
