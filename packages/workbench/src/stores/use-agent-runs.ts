@@ -37,6 +37,7 @@ export type AgentRun = Target & {
     supplements?: import("@infinite-canvas/plugin-sdk").AgentRound["supplements"];
     pauseGoal?(): Promise<void>;
     goalOutcome?: Status;
+    saveSupplements?(): Promise<unknown>;
     recordQuestions?(record: QuestionRecord): void;
     acceptDraft?(): void;
     applyNextMode?(): void;

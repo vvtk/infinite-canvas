@@ -104,6 +104,10 @@ export function useNodeAgentThreads<Turn extends { id: string; parts?: unknown[]
                 if (running.current) throw new Error("当前会话正在运行");
                 const run = host?.start(id, controller, delegated, dispatchId);
                 round = run?.round;
+                run?.onSupplements?.(async () => {
+                    const turn = current.current?.threads.find(t => t.id === id)?.turns.at(-1);
+                    if (!turn?.round || turn.round.endedAt || running.current !== controller || !await slot.record(turn, "finish")) throw Error("补充记录保存失败");
+                });
                 run?.onQuestions?.(record => {
                     const turn = current.current?.threads.find(t => t.id === id)?.turns.at(-1);
                     if (!turn?.round || turn.round.endedAt || active.aborted || running.current !== controller) return;

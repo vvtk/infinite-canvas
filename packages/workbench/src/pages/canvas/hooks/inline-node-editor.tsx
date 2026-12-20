@@ -191,7 +191,9 @@ export function InlineNodeEditor({ node, record, visible, host, theme, activate,
                     const run = startAgentRun({ ...target(id), delegated }, node.title, controller);
                     const head = queueFor(id).state.items[0];
                     if (!delegated && head?.state === "dispatching" && dispatchId === head.id) run.selection = head.selection;
-                    return { ...run, round(roundId) { run.roundId = roundId; return run.supplements; }, onQuestions(record) { run.recordQuestions = record; }, onProposalAccepted(accept) { run.acceptDraft = accept; }, prepare: (text, model, groupId, descriptions) => prepareReferences(run, text, {
+                    return { ...run, round(roundId) { run.roundId = roundId; return run.supplements; },
+                        onSupplements(save) { run.saveSupplements = save; },
+                        onQuestions(record) { run.recordQuestions = record; }, onProposalAccepted(accept) { run.acceptDraft = accept; }, prepare: (text, model, groupId, descriptions) => prepareReferences(run, text, {
                         canvasId: projectId, model, groupId, node: { canvasId: projectId, descriptions, labels: {} },
                     }) };
                 },

@@ -131,6 +131,12 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
         items = items.map((item) => item.id === id ? { ...item, ...patch } : item);
         run.update({ liveItems: items });
     };
+    run.saveSupplements = async () => {
+        if (!submitted?.round) return;
+        updateItem(submitted.id, { round: { ...submitted.round, roundId: run.roundId, supplements: run.supplements } });
+        history.updateThread(threadId, { items });
+        await history.flush(projectId);
+    };
     // Delegated Codex turns also report to the originating canvas run, not the selected thread.
     run.recordQuestions = questions => {
         if (signal.aborted) return;

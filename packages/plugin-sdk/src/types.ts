@@ -375,6 +375,7 @@ export type CanvasInlinePanel = {
         snapshot?(threadId: string): AgentRuntimeSnapshot | undefined;
         start(threadId: string, controller: AbortController, delegated: boolean, dispatchId?: string): {
             round?(id: string): import("./agent-progress").AgentRound["supplements"];
+            onSupplements?(save: () => Promise<void>): void;
             onQuestions?(record: (value: import("@infinite-canvas/shared/agent-runtime").QuestionRecord) => void): void;
             onProposalAccepted?(accept: () => void): void;
             prepare?(text: string, model: string, groupId: string | undefined, descriptions: Record<string, string>): Promise<boolean>;

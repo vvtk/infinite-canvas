@@ -138,6 +138,11 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
             commit(latest, false);
         };
         const run = startAgentRun({ threadId: sessionId }, thread.title);
+        run.saveSupplements = async () => {
+            latest = { ...latest, items: latest.items.map(item => item.id === entry.id && item.round
+                ? { ...item, round: { ...item.round, roundId: run.roundId, supplements: run.supplements } } : item) };
+            await commit(latest, true);
+        };
         run.roundId = entry.role === "user" ? entry.id : current?.items.findLast(item => item.role === "user")?.id;
         const { controller } = run;
         let failed = false;
