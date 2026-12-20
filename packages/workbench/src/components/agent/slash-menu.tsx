@@ -1,5 +1,4 @@
-import { CodexConfirmation, positionComposerPopup } from "./codex-confirmation";
-import { useAgentRuns } from "@workbench/stores/use-agent-runs";
+import { positionComposerPopup } from "./codex-confirmation";
 import { localSkills, publicSkills, type SkillChoice } from "@workbench/services/agent/skills";
 import { useCloudSession } from "@workbench/services/cloud/runtime";
 import { displayReferences, referenceText, referencesIn } from "@infinite-canvas/shared/agent-references";
@@ -29,7 +28,6 @@ export type SlashItem = {
 };
 type TextDraft = { value: string; change(text: string): void };
 export type SlashOptions = {
-    sessionKey?: string;
     textarea?: TextDraft;
     scope?: ReferenceScope;
     items: (parent: string) => SlashItem[];
@@ -336,6 +334,5 @@ export function useSlashMenu(options?: SlashOptions) {
         if (draft) draft.change(editText(draft.value, target.value, target.selectionStart));
         if (!(event.nativeEvent as InputEvent).isComposing) reset(match(target));
     };
-    const pending = useAgentRuns(state => options?.sessionKey ? state.live[options.sessionKey]?.pendingPlan : undefined);
-    return { handlers, menu: pending ? <><CodexConfirmation key={options?.sessionKey} pending={pending} theme={theme} />{menu}</> : menu, onTextChange };
+    return { handlers, menu, onTextChange };
 }

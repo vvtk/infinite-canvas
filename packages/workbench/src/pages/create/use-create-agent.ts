@@ -290,7 +290,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
                             ...latest,
                             contextTokens: event.usage.inputTokens !== undefined && event.usage.outputTokens !== undefined ? event.usage.inputTokens + event.usage.outputTokens : latest.contextTokens,
                         };
-                        update(latest.items.map((item) => item.id === assistantId && item.role === "assistant" ? { ...item, status: "done", usage } : item));
+                        update(latest.items.map((item) => item.id === assistantId && item.role === "assistant" ? { ...item, phase: event.proposal ?? item.phase, status: "done", usage } : item));
                         commit(latest, true);
                     }
                 },

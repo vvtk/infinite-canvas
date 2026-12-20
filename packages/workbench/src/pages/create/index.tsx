@@ -2,9 +2,10 @@ import { useCadConnections } from "@workbench/services/create/autocad";
 import { getAgentUsage } from "@infinite-canvas/plugin-sdk";
 import { nativeModelLabel } from "@workbench/services/agent/runtime";
 import { useMissingSession, transcript } from "@workbench/components/agent/use-native-session";
+import { CodexConfirmation } from "@workbench/components/agent/codex-confirmation";
 import { AgentApprovals } from "@workbench/components/agent/agent-approvals";
 import { bindingFor, nativeModelsFor, sessionModel, setEngineOptions, useAgentEngine } from "@workbench/stores/use-agent-engine";
-import { createKey, isAgentVisible, useVisibleAgent, startAgentRun, agentRun } from "@workbench/stores/use-agent-runs";
+import { createKey, useAgentRuns, isAgentVisible, useVisibleAgent, startAgentRun, agentRun } from "@workbench/stores/use-agent-runs";
 import { assignProject, ownerOf, useCreativeProjects, useProjectRuns } from "@workbench/stores/use-creative-project-store";
 import { generationDefaults, useSystemChannelStore } from "@workbench/features/llmroam/system-channel";
 import { subscribeCreateSessionsChanged } from "@workbench/lib/create-sessions-events";
@@ -125,6 +126,7 @@ export default function CreatePage() {
     const sessions = useMemo(() => mergeSessions(createSessions(logs), agent.threads.map(agentSession)), [logs, agent.threads]);
     const entries = useMemo(() => sessionLogs(logs, activeSessionId), [logs, activeSessionId]);
     const agentRunning = Boolean(agent.running);
+    const proposal = useAgentRuns(s => agentMode ? s.live[createKey(activeSessionId)]?.pendingPlan : undefined);
     useVisibleAgent(agentMode ? createKey(activeSessionId) : undefined);
     const engineState = useAgentEngine();
     const engineBinding = bindingFor(agentThread);
@@ -186,11 +188,11 @@ export default function CreatePage() {
         for (const log of logs) generation.resume(log);
     }, [loaded, projectsReady]);
 
-    useEffect(() => { followFeed.current = true; }, [activeSessionId]);
+    useEffect(() => { followFeed.current = true; }, [activeSessionId, proposal]);
     useEffect(() => {
         if (!agentThread) feed.current?.scrollTo({ top: feed.current.scrollHeight, behavior: "smooth" });
         else if (feed.current && followFeed.current) feed.current.scrollTop = feed.current.scrollHeight;
-    }, [activeSessionId, entries.length, agentThread?.updatedAt]);
+    }, [activeSessionId, entries.length, agentThread?.updatedAt, proposal]);
 
     useEffect(() => {
         let controller = new AbortController();
@@ -665,7 +667,7 @@ export default function CreatePage() {
 
     return (
         <main className="flex h-full min-w-0 overflow-hidden bg-background text-foreground">
-            <section className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] [background-size:16px_16px] dark:bg-[radial-gradient(rgba(245,245,244,.16)_1px,transparent_1px)]">
+            <section data-agent-conversation className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] [background-size:16px_16px] dark:bg-[radial-gradient(rgba(245,245,244,.16)_1px,transparent_1px)]">
                 {blank ? <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center-safe overflow-y-auto px-3 py-12 sm:px-6">
                     <Button type="button" variant="ghost" size="sm" className="absolute right-4 top-4 lg:hidden" onClick={() => setHistoryOpen(true)}><History data-icon="inline-start" />创作记录</Button>
                     <h2 className="text-balance text-center text-3xl font-semibold tracking-tight sm:text-[38px]">{greeting()}，今天想要创作什么？</h2>
@@ -679,7 +681,7 @@ export default function CreatePage() {
                     </div>
                     <div className="mt-8 w-full max-w-[1000px]"><CreateComposer {...composerProps} inline /></div>
                 </div> : <>
-                    <div ref={feed} onScroll={({ currentTarget: el }) => { followFeed.current = Math.ceil(el.scrollTop + el.clientHeight) >= el.scrollHeight; }} className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-6 pb-96 sm:pb-80 pt-8 lg:px-10 lg:pt-10">
+                    <div ref={feed} onScroll={({ currentTarget: el }) => { followFeed.current = Math.ceil(el.scrollTop + el.clientHeight) >= el.scrollHeight; }} className={`thin-scrollbar min-h-0 flex-1 overflow-y-auto px-6 pt-8 lg:px-10 lg:pt-10 ${proposal ? "pb-4" : "pb-96 sm:pb-80"}`}>
                         <div className="mx-auto w-full max-w-[1000px]">
                             <div className="mb-10 flex items-center justify-between gap-4">
                                 {agentThread?.cad?.origin && <Button variant="ghost" size="sm" onClick={() => navigate(`/canvas/${encodeURIComponent(agentThread.cad!.origin!.canvasId)}`)}><ArrowLeft />返回画布</Button>}
@@ -701,7 +703,9 @@ export default function CreatePage() {
                             )}
                         </div>
                     </div>
-                    {composer}
+                    {proposal ? <div className="mx-auto w-full max-w-[1048px] shrink-0 px-3 pb-3 sm:px-6 sm:pb-5">
+                        <CodexConfirmation key={activeSessionId} pending={proposal} />
+                    </div> : composer}
                 </>}
             </section>
             <GenerationWorkspaceSheet title="创作记录" open={historyOpen} onOpenChange={setHistoryOpen} height="min(736px, 100dvh)">

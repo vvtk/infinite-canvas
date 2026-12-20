@@ -21,14 +21,14 @@ export type AgentSessionBinding = z.infer<typeof agentBindingSchema>;
 export type CodexBinding = Extract<AgentSessionBinding, { engineId: "codex" }>;
 export type AgentEngineId = AgentSessionBinding["engineId"];
 export type AgentApproval = { id: string; title: string; detail: string; directory: string };
-export type AgentMessagePhase = "commentary" | "final_answer";
+export type AgentMessagePhase = "commentary" | "final_answer" | "plan" | "goal";
 export type AgentEvent =
     | { type: "text-delta" | "reasoning-delta"; text: string; phase?: AgentMessagePhase }
     | { type: "tool-call"; toolCallId: string; toolName: string; input: unknown }
     | { type: "tool-result"; toolCallId: string; toolName: string; output: unknown }
     | { type: "tool-error"; toolCallId: string; toolName: string; error: unknown }
     | { type: "start-step" }
-    | { type: "finish-step"; usage: { inputTokens?: number; outputTokens?: number; inputTokenDetails: { cacheReadTokens?: number }; outputTokenDetails: { reasoningTokens?: number } }; performance: { outputTokensPerSecond?: number; timeToFirstOutputMs?: number; responseTimeMs: number } }
+    | { type: "finish-step"; proposal?: "plan" | "goal"; usage: { inputTokens?: number; outputTokens?: number; inputTokenDetails: { cacheReadTokens?: number }; outputTokenDetails: { reasoningTokens?: number } }; performance: { outputTokensPerSecond?: number; timeToFirstOutputMs?: number; responseTimeMs: number } }
     | { type: "approval"; approval: AgentApproval }
     | { type: "completed" | "interrupted" }
     | { type: "error"; message: string };

@@ -20,7 +20,7 @@ export function agentRows<T extends Item>(items: T[], busy: boolean, keep: (item
         const process: T[] = [], visible: T[] = [];
         for (const entry of body) {
             const answer = entry === last && entry.role === "assistant";
-            if (answer || keep(entry) || entry.role !== "assistant" && entry.role !== "tool") visible.push(entry);
+            if (answer || entry.phase === "plan" || entry.phase === "goal" || keep(entry) || entry.role !== "assistant" && entry.role !== "tool") visible.push(entry);
             else if (entry.role === "tool" || entry.text?.trim()) process.push(entry);
         }
         if (process.length) {

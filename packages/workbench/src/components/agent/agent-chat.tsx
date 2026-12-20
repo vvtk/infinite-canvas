@@ -4,6 +4,8 @@ import { useCodexMode } from "./use-codex-mode";
 import { useSlashMenu } from "./slash-menu";
 import { agentCommands, modelControls } from "./slash-commands";
 import { ArtifactContext, ArtifactList } from "@workbench/components/agent/agent-files";
+import { CodexConfirmation } from "./codex-confirmation";
+import { CodexProposal } from "./codex-proposal";
 import { AgentMarkdown } from "@workbench/components/agent/agent-markdown";
 import type { ReasoningEffort } from "@infinite-canvas/shared/model-execution";
 import { proposalMode, type CodexBinding } from "@infinite-canvas/shared/agent-runtime";
@@ -76,7 +78,7 @@ export function AgentChat() {
     const saving = Boolean(localRun && !live);
     // 替换停止按钮，避免按下时的回复结束后，松开鼠标或空格却激活下一轮。
     const actionKey = useMemo(() => localRun ? crypto.randomUUID() : "send", [localRun]);
-    const thinking = busy && !saving && !items?.some((item) => item.status === "running" && (item.role === "tool" || item.text));
+    const thinking = busy && !live?.pendingPlan && !saving && !items?.some((item) => item.status === "running" && (item.role === "tool" || item.text));
     const usage = useMemo(() => getAgentUsage(items?.flatMap((item) => item.usage ? [item.usage] : []) ?? []), [items]);
     const outputTokensPerSecond = items?.findLast((item) => item.usage)?.outputTokensPerSecond;
     const engineState = useAgentEngine();
@@ -149,7 +151,7 @@ export function AgentChat() {
             else if (!thread) setDraftBinding({ ...codex, interaction });
         },
     });
-    const slash = useSlashMenu({ theme, sessionKey: panelOpen ? key : undefined, textarea: { value: prompt, change: value => { editedPrompt.current = value; setPrompt(value); } }, scope: { canvasId: projectId, groupId: codex?.groupId, model }, items: () => agentCommands({
+    const slash = useSlashMenu({ theme, textarea: { value: prompt, change: value => { editedPrompt.current = value; setPrompt(value); } }, scope: { canvasId: projectId, groupId: codex?.groupId, model }, items: () => agentCommands({
         ...modelControls(config, codex?.model ?? model, !!settingsDisabled,
             codex ? model => updateCodex({ model }) : thread?.items.length ? undefined : model => updateConfig("textModel", model),
             codex ? { models: nativeModelsFor(engineState, codex), effort: codex.effort as ReasoningEffort, update: effort => updateCodex({ effort }) } : undefined),
@@ -184,6 +186,8 @@ export function AgentChat() {
             </Message>
         ) : item.role === "error" || item.role === "notice" ? (
             <p key={item.id} role="status" className="text-sm leading-6" style={{ color: theme.node.muted }}>{item.text}</p>
+        ) : item.phase === "plan" || item.phase === "goal" ? (
+            <CodexProposal key={item.id} mode={item.phase} text={item.text} theme={theme} />
         ) : item.text ? (
             <Message key={item.id} from="assistant" className="max-w-full">
                 <AgentMarkdown text={item.text} running={item.status === "running"} />
@@ -218,7 +222,7 @@ export function AgentChat() {
                 <AgentUsageBar theme={theme} usage={usage} outputTokensPerSecond={outputTokensPerSecond} contextTokens={thread?.contextTokens} contextWindow={contextWindow} />
                 {imageError || adding ? <p role="status" className="mb-2 text-xs" style={{ color: theme.node.muted }}>{adding ? "正在添加图片…" : imageError}</p> : null}
                 <AgentApprovals session={key} />
-                {missingSession ? <div className="space-y-2 text-xs">本机无法恢复原生会话，历史记录可查看。
+                {panelOpen && live?.pendingPlan ? <CodexConfirmation key={key} pending={live.pendingPlan} theme={theme} /> : missingSession ? <div className="space-y-2 text-xs">本机无法恢复原生会话，历史记录可查看。
                     <Button variant="outline" size="sm" onClick={() => {
                         transferred.current = transcript(thread?.items ?? []);
                         useAgentChatStore.getState().createThread(projectId);

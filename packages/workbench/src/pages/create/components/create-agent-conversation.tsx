@@ -2,6 +2,8 @@ import { CadFileCard } from "./cad-files";
 import { displayReferences } from "@infinite-canvas/shared/agent-references";
 import { toolLabels } from "@workbench/lib/agent/tool-labels";
 import { ArtifactContext, ArtifactList } from "@workbench/components/agent/agent-files";
+import { createKey, useAgentRuns } from "@workbench/stores/use-agent-runs";
+import { CodexProposal } from "@workbench/components/agent/codex-proposal";
 import { AgentMarkdown } from "@workbench/components/agent/agent-markdown";
 import { useMemo, type ReactNode } from "react";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
@@ -54,7 +56,8 @@ export function CreateAgentConversation({ thread, logs, actions, running, agentM
     const usage = getAgentUsage(thread.items.slice(Math.max(0, lastUser)).flatMap((item) => item.role === "assistant" && item.usage ? [item.usage] : []));
     const activeTool = thread.items.findLast((item) => item.role === "tool" && item.status === "running");
     const streaming = thread.items.findLast((item) => item.role === "assistant" && item.status === "running");
-    const showStatus = Boolean(compacting) || (running && !activeTool && !(streaming?.role === "assistant" && streaming.text));
+    const confirming = useAgentRuns(s => !!s.live[createKey(thread.id)]?.pendingPlan);
+    const showStatus = Boolean(compacting) || (running && !confirming && !activeTool && !(streaming?.role === "assistant" && streaming.text));
     // 只在 Agent 真正给出回复、并且本轮没有等待确认或仍在执行的工具时展示本轮汇总。
     const roundItems = thread.items.slice(Math.max(0, lastUser));
     const pending = roundItems.some((item) => item.role === "tool" && (item.status === "running" || item.status === "waiting" || item.status === "generating"));
@@ -75,7 +78,7 @@ export function CreateAgentConversation({ thread, logs, actions, running, agentM
                     </div>
                 ))}
             </ArtifactContext.Provider>
-            {thread.cad && <CadFileCard key={thread.id} thread={thread} running={running} />}
+            {thread.cad && !confirming && <CadFileCard key={thread.id} thread={thread} running={running} />}
             {onRestore && agentMode && !running && !pending && request?.role === "user" && request.round?.outcome === "failed" && displayReferences(request.text) !== request.text &&
                 <Button type="button" variant="ghost" size="xs" className="self-start" onClick={() => onRestore(request)}>恢复草稿重试</Button>}
             {waiting && !running ? <p role="status" className="text-sm text-muted-foreground">等待你在生成卡片中确认后继续…</p> : null}
@@ -136,7 +139,8 @@ function AgentItem({ item, logs, config, actions, referencePicker, onConfirmGene
     if (!item.text && !item.references?.length) return null;
     return (
         <Message from="assistant" className="max-w-full">
-            {item.text ? <AgentMarkdown text={item.text} running={item.status === "running"} /> : null}
+            {item.phase === "plan" || item.phase === "goal" ? <CodexProposal mode={item.phase} text={item.text} />
+                : item.text ? <AgentMarkdown text={item.text} running={item.status === "running"} /> : null}
             {item.references?.length ? <div className={cn("grid w-full gap-3", item.references.length > 1 ? "max-w-2xl sm:grid-cols-2" : "max-w-lg")}>
                 {item.references.map(ref => <figure key={ref.id} className="min-w-0 overflow-hidden rounded-xl border bg-background" title={ref.name}>
                     <button type="button" aria-label={`预览 ${ref.name}`} onClick={() => actions.onPreviewReference(ref, item.references)}

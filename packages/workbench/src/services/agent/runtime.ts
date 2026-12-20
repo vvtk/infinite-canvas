@@ -251,7 +251,7 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
         active.throwIfAborted();
         const tokens = { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, inputTokenDetails: { cacheReadTokens: usage.cachedInputTokens }, outputTokenDetails: { reasoningTokens: usage.reasoningOutputTokens } };
         if (compactContext) scenario.onNativeCompacted?.();
-        else emit?.({ type: "finish-step", usage: tokens, performance: { responseTimeMs: performance.now() - started } });
+        else emit({ type: "finish-step", proposal: !clarification && finalText.trim() ? proposalMode(binding.interaction) : undefined, usage: tokens, performance: { responseTimeMs: performance.now() - started } });
         return { text, finalText, messages: [], clarification };
     } catch (error) {
         if (controller.signal.aborted) throw controller.signal.reason;

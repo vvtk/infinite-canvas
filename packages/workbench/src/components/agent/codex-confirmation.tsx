@@ -26,7 +26,7 @@ export function positionComposerPopup(box: HTMLElement, anchor: HTMLElement, con
     style.bottom = up ? `${window.innerHeight - r.top + 10 - overlap}px` : "auto";
 }
 
-export function CodexConfirmation({ pending, theme }: { pending: PlanApprovalState; theme?: CanvasTheme }) {
+export function CodexConfirmation({ pending, theme, floating = false }: { pending: PlanApprovalState; theme?: CanvasTheme; floating?: boolean }) {
     const ref = useRef<HTMLDivElement>(null);
     const [feedback, setFeedback] = useState("");
     const plan = pending.mode === "plan";
@@ -35,15 +35,17 @@ export function CodexConfirmation({ pending, theme }: { pending: PlanApprovalSta
     const muted = theme?.node.muted ?? "var(--muted-foreground)";
     const borderColor = theme?.node.stroke ?? "color-mix(in srgb, currentColor 9%, transparent)";
     const decide = (decision: ProposalDecision) => {
-        const parent = ref.current?.parentElement;
+        const parent = ref.current?.closest("[data-agent-conversation]") ?? ref.current?.parentElement;
         pending.decide(decision);
-        parent?.querySelector<HTMLElement>('textarea, [role="textbox"]')?.focus({ preventScroll: true });
+        requestAnimationFrame(() => {
+            if (document.activeElement === document.body) parent?.querySelector<HTMLElement>('textarea, [role="textbox"]')?.focus({ preventScroll: true });
+        });
     };
     useLayoutEffect(() => {
         const box = ref.current!;
         const parent = box.parentElement!;
         const anchor = parent.closest<HTMLElement>("[data-agent-composer]") ?? parent.querySelector<HTMLElement>("[data-agent-composer]") ?? parent;
-        let frame: number;
+        let frame = 0;
         const position = () => {
             // Inactive node editors stay mounted in inert dialogs for background tasks.
             if (anchor.closest('[inert], [aria-hidden="true"]') || !anchor.getClientRects().length) {
@@ -55,27 +57,28 @@ export function CodexConfirmation({ pending, theme }: { pending: PlanApprovalSta
             frame = requestAnimationFrame(position);
         };
         const escape = (event: KeyboardEvent) => {
-            if (event.key !== "Escape" || isImeComposing(event) || !box.matches(":popover-open")) return;
+            if (event.key !== "Escape" || isImeComposing(event) || box.closest('[inert], [aria-hidden="true"]')) return;
+            if (floating && !box.matches(":popover-open")) return;
             const active = document.activeElement;
-            if (active !== document.body && !parent.contains(active) && !anchor.contains(active)) return;
+            if (active !== document.body && !parent.contains(active) && !anchor.contains(active) && (floating || !active?.closest("[data-codex-proposal]"))) return;
             event.preventDefault();
             event.stopImmediatePropagation();
             decide({ action: "close" });
         };
-        position();
+        if (floating) position();
         window.addEventListener("keydown", escape, true);
         return () => { cancelAnimationFrame(frame); window.removeEventListener("keydown", escape, true); };
-    }, [pending]);
+    }, [pending, floating]);
     const revise = () => { if (feedback.trim()) decide({ action: "revise", text: feedback.trim() }); };
-    return <div ref={ref} popover="manual" role="dialog" aria-label={title} data-canvas-shortcuts-ignore data-canvas-no-zoom
-        className="pointer-events-auto fixed inset-auto z-[1499] m-0 overflow-y-auto overscroll-contain border-0 bg-transparent p-0 text-[15px] font-normal leading-5 text-popover-foreground"
+    return <div ref={ref} popover={floating ? "manual" : undefined} role="dialog" aria-label={title} data-canvas-shortcuts-ignore data-canvas-no-zoom
+        className={`pointer-events-auto m-0 overflow-y-auto overscroll-contain border-0 bg-transparent p-0 text-[15px] font-normal leading-5 text-popover-foreground ${floating ? "fixed inset-auto z-[1499]" : "thin-scrollbar max-h-[50dvh]"}`}
         style={{ color: theme?.node.text }} onKeyDown={e => e.stopPropagation()} onPointerDown={e => e.stopPropagation()}
         onWheel={e => e.stopPropagation()} onClick={e => e.stopPropagation()} onPaste={e => e.stopPropagation()}>
-        <div tabIndex={0} aria-label={plan ? "计划草案" : "目标草案"}
+        {floating && <div tabIndex={0} aria-label={plan ? "计划草案" : "目标草案"}
             className="thin-scrollbar mb-3 max-h-40 overflow-y-auto overscroll-contain rounded-xl border bg-popover px-5 py-3 leading-6 whitespace-pre-wrap wrap-anywhere"
             style={{ borderColor, background: theme?.node.panel }}>
             <MessageResponse className="agent-streamdown whitespace-normal" skipHtml controls={false} disallowedElements={["img", "a"]} unwrapDisallowed>{pending.text}</MessageResponse>
-        </div>
+        </div>}
         <div className="rounded-[24px] border bg-popover p-2.5" style={{ borderColor, background: theme?.node.panel }}>
             <div className="mb-4 flex items-center justify-between pl-2.5 pt-2 text-[17px] font-medium">
                 {title}

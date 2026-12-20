@@ -196,7 +196,7 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
                 } else if (event.type === "finish-step") {
                     contextTokens = event.usage.inputTokens !== undefined && event.usage.outputTokens !== undefined ? event.usage.inputTokens + event.usage.outputTokens : undefined;
                     updateItem(assistantId, {
-                        status: "done",
+                        status: "done", ...(event.proposal && { phase: event.proposal }),
                         outputTokensPerSecond: event.usage.outputTokens !== undefined && event.performance.timeToFirstOutputMs !== undefined && event.performance.responseTimeMs > event.performance.timeToFirstOutputMs
                             ? event.performance.outputTokensPerSecond : undefined,
                         usage: {

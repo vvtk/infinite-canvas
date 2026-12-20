@@ -1,4 +1,5 @@
-import { runKey } from "@workbench/stores/use-agent-runs";
+import { CodexConfirmation } from "@workbench/components/agent/codex-confirmation";
+import { runKey, useAgentRuns } from "@workbench/stores/use-agent-runs";
 import { agentCommands } from "@workbench/components/agent/slash-commands";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
@@ -37,9 +38,13 @@ export function CanvasAgentPromptInput({ commands, value, references, onChange, 
     }, [candidates, signal, value]);
     const node = commands?.node;
     const sessionKey = node?.threadId && node.nodeId ? runKey({ projectId: node.canvasId, nodeId: node.nodeId, threadId: node.threadId }) : undefined;
-    return <CanvasPromptChipInput slash={{ theme, sessionKey, scope: commands?.node && { canvasId: commands.node.canvasId, node: commands.node, groupId: commands.groupId, model: commands.textModel }, items: () => agentCommands(commands ?? {}) }} value={value} references={displayed} onChange={onChange} onSubmit={onSend} readOnly={readOnly}
-        ariaLabel="聊天内容" placeholder="输入提示词，按 @ 引用已连接的素材或组"
-        className={compact
-            ? "block h-20 w-full box-border thin-scrollbar overscroll-contain rounded-xl border border-transparent px-3 py-2 text-sm leading-5 focus-within:border-[var(--agent-input-border)]"
-            : "agent-chat-input min-h-20 w-full rounded-xl px-3 py-2 text-sm leading-5"} />;
+    const pending = useAgentRuns(state => sessionKey ? state.live[sessionKey]?.pendingPlan : undefined);
+    return <>
+        {pending && <CodexConfirmation floating key={sessionKey} pending={pending} theme={theme} />}
+        <CanvasPromptChipInput slash={{ theme, scope: commands?.node && { canvasId: commands.node.canvasId, node: commands.node, groupId: commands.groupId, model: commands.textModel }, items: () => agentCommands(commands ?? {}) }} value={value} references={displayed} onChange={onChange} onSubmit={onSend} readOnly={readOnly}
+            ariaLabel="聊天内容" placeholder="输入提示词，按 @ 引用已连接的素材或组"
+            className={compact
+                ? "block h-20 w-full box-border thin-scrollbar overscroll-contain rounded-xl border border-transparent px-3 py-2 text-sm leading-5 focus-within:border-[var(--agent-input-border)]"
+                : "agent-chat-input min-h-20 w-full rounded-xl px-3 py-2 text-sm leading-5"} />
+    </>;
 }
