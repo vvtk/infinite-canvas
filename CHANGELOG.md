@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-+ [新增] Codex 对话支持互斥的 `/plan` 计划和 `/goal` 目标模式，可在执行前确认、修改或跳过草案。
++ [新增] Codex 对话支持互斥的 `/plan` 计划和 `/goal` 目标模式，创作与画布助手可在聊天中全屏查看草案，待确认时以确认区替代输入框。
 + [新增] 桌面版创作页新增 CAD 模式，可选择 DWG/DXF 工作副本或新建空白图纸，复用系统 Agent 与 Codex 操作本机 AutoCAD，并在保存后提供打开、定位和另存 DWG。
 + [新增] 新增 AutoCAD 画布节点 `autocad:drawing`，与创作页 CAD 对话共用会话和状态；Windows 使用 multiCAD-mcp，macOS 使用 autocad-mac-mcp，原 CADCraft 节点保持独立。
 + [修复] Windows 桌面版通过 MCP 自动启动 AutoCAD 时，许可代理可正常找到本机服务，避免编辑中因许可检出超时被迫退出。
