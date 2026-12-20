@@ -74,10 +74,7 @@ export function agentCommands(c: AgentCommandControls & { recent?: RecentConvers
         children: (["auto", "low", "medium", "high", "xhigh"] as const).filter(value => !c.gemini || value !== "xhigh").map(value => ({
             id: value, label: generationLevelLabels[value], checked: value === c.effort, icon: Brain, run: () => c.setEffort?.(value),
         })) });
-    if (c.usage) items.push({ id: "status", label: "状态", detail: "查看当前对话和上下文用量", icon: CircleGauge, run: () => {
-        const count = (n?: number) => n?.toLocaleString() ?? "暂无";
-        toast(c.model || "当前对话", { description: `输入 ${count(c.usage?.inputTokens)} · 输出 ${count(c.usage?.outputTokens)} · 上下文 ${count(c.contextTokens)}${c.contextWindow ? ` / ${count(c.contextWindow)}` : ""}` });
-    } });
+    if (c.openStatus) items.push({ id: "status", label: "状态", detail: "查看当前会话配置与运行信息", icon: CircleGauge, run: c.openStatus });
     if (c.compact) items.push({ id: "compact", label: "压缩上下文", detail: "压缩当前对话记录", icon: Minimize2, run: c.compact });
     items.push({ id: "settings", label: "Agent 设置", detail: "打开 Agent 配置", icon: Settings2, run: () => settings("agent") });
     return items;

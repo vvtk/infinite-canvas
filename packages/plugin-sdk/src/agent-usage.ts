@@ -1,3 +1,6 @@
+import type { AgentRuntimeSnapshot, AgentTokenSnapshot, CodexSessionMode } from "@infinite-canvas/shared/agent-runtime";
+import type { AgentModelSettings } from "@infinite-canvas/shared/model-execution";
+
 /**
  * 单次模型请求返回的 Token 用量；未提供的字段保持未知。
  */
@@ -38,4 +41,42 @@ export function systemCounts(usage: AgentTokenUsage) {
     const { inputTokens, outputTokens, cacheReadTokens, reasoningTokens } = usage;
     return { inputTokens, outputTokens, cachedInputTokens: cacheReadTokens, reasoningOutputTokens: reasoningTokens,
         totalTokens: inputTokens !== undefined && outputTokens !== undefined ? inputTokens + outputTokens : undefined };
+}
+
+/** The history accumulator is only authoritative for system Agent sessions. */
+export function agentDisplaySnapshot(saved: AgentRuntimeSnapshot | undefined, options: {
+    native: boolean; model?: string; effort?: string; settings?: AgentModelSettings;
+    goal?: CodexSessionMode; status?: string; running?: boolean;
+    usage?: AgentTokenUsage; current?: AgentTokenUsage; contextTokens?: number; speed?: number;
+}): AgentRuntimeSnapshot {
+    const { native, model, effort, status, running } = options;
+    const engine = native ? "codex" : "system";
+    const last = saved?.config.engine === engine ? saved : undefined;
+    const settings = native ? undefined : options.settings;
+    const active = running && last;
+    const window = native ? (active || last?.config.model === model ? last?.usage.contextWindow : undefined)
+        : active ? active.config.configuredContextWindow : settings?.contextWindow;
+    const goal = native && options.goal?.mode === "goal" && options.goal.goal ? options.goal : undefined;
+    const usage: AgentTokenSnapshot = native ? { source: "codex-native", ...last?.usage, contextWindow: window } : {
+        source: "system-agent", contextTokens: last ? last.usage.contextTokens : options.contextTokens, contextWindow: window,
+        sessionTotal: options.usage && systemCounts(options.usage), currentTurn: last?.usage.currentTurn ?? (!running && options.current ? systemCounts(options.current) : undefined),
+        outputTokensPerSecond: last ? last.usage.outputTokensPerSecond : options.speed,
+    };
+    const result: AgentRuntimeSnapshot = {
+        ...last, usage, lastUpdatedAt: last?.lastUpdatedAt ?? 0,
+        config: active ? active.config : { engine, model, reasoningEffort: native ? effort : settings?.reasoningEffort,
+            configuredContextWindow: settings?.contextWindow, autoCompact: settings?.autoCompact, webSearch: settings?.webSearch,
+            contextWindowSource: window ? native ? "codex-native" : "system-agent-settings" : "unavailable" },
+        goal: goal?.status === "active" && !running ? { ...goal, status: "interrupted" } : goal,
+        status: status === "失败" && last?.status ? last.status : status ?? "未运行",
+    };
+    if (status === "运行中") result.status = agentActivity(result) ?? status;
+    return result;
+}
+
+export function agentActivity(snapshot?: AgentRuntimeSnapshot) {
+    if (!snapshot || ["等待回答", "等待审批", "待确认", "排队中"].includes(snapshot.status ?? "")) return;
+    if (snapshot.retry === "retrying") return "Codex 正在重试";
+    if (snapshot.compaction?.status === "running") return "正在压缩上下文";
+    if (snapshot.search?.status === "running") return "正在搜索网页";
 }
