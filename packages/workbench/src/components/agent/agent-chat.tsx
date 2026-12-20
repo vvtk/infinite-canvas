@@ -20,7 +20,7 @@ import { useMatch } from "react-router-dom";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { nanoid } from "nanoid";
-import { AgentComposer, AgentEmptyChat, AgentPrompt, AgentSend, AgentUsageBar, agentComposerModel, agentComposerToolbar } from "@infinite-canvas/plugin-sdk/ui/agent-panel";
+import { AgentComposer, AgentEmptyChat, AgentPrompt, AgentSend, AgentUsageBar, useAgentStatus, AgentNativeProgress, agentComposerModel, agentComposerToolbar } from "@infinite-canvas/plugin-sdk/ui/agent-panel";
 import { ModelPickerControl } from "@infinite-canvas/plugin-sdk/ui/model-picker";
 import { Upload } from "lucide-react";
 import { Conversation, ConversationContent, ConversationScrollButton } from "@workbench/components/ai-elements/conversation";
@@ -31,9 +31,10 @@ import { agentRows } from "@workbench/lib/agent/agent-rows";
 
 import { ModelPicker } from "@workbench/components/model-picker";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
-import { getAgentUsage } from "@infinite-canvas/plugin-sdk";
+import { useChatSnapshot } from "./use-chat-snapshot";
+import { agentActivity } from "@infinite-canvas/plugin-sdk";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
-import { modelOptionLabel, findGroupModel, useConfigStore } from "@workbench/stores/use-config-store";
+import { modelOptionLabel, useConfigStore } from "@workbench/stores/use-config-store";
 import { useAgentStore } from "@workbench/stores/use-agent-store";
 import { holdChatDraft, useAgentChatStore, type AgentChatItem, type ChatSubmission } from "@workbench/stores/use-agent-chat-store";
 import { cadTool, sketchupTool, delegationCard } from "@workbench/lib/agent/professional-agents";
@@ -83,8 +84,6 @@ export function AgentChat() {
     const actionKey = useMemo(() => localRun ? crypto.randomUUID() : "send", [localRun]);
     const questions = panelOpen ? live?.pendingQuestions?.[0] : undefined;
     const thinking = busy && !live?.pendingPlan && !saving && !items?.some((item) => item.status === "running" && (item.role === "tool" || item.text));
-    const usage = useMemo(() => getAgentUsage(items?.flatMap((item) => item.usage ? [item.usage] : []) ?? []), [items]);
-    const outputTokensPerSecond = items?.findLast((item) => item.usage)?.outputTokensPerSecond;
     const engineState = useAgentEngine();
     const [draftBinding, setDraftBinding] = useState<CodexBinding>();
     const engineBinding = bindingFor(thread);
@@ -99,7 +98,9 @@ export function AgentChat() {
         else setDraftBinding(binding);
     };
     const model = thread?.items.length ? sessionModel(engineBinding, config.textModel) : config.textModel;
-    const contextWindow = codex ? undefined : findGroupModel(config, model)?.model?.agentSettings?.contextWindow;
+    const snapshot = useChatSnapshot(key, config, model, codex, items, thread?.contextTokens);
+    const { statusDialog, openStatus } = useAgentStatus(key, snapshot, theme);
+    const activity = agentActivity(snapshot);
 
     useLayoutEffect(() => {
         pending.current = undefined;
@@ -164,7 +165,7 @@ export function AgentChat() {
         ...modelControls(config, codex?.model ?? model, !!settingsDisabled,
             codex ? model => updateCodex({ model }) : thread?.items.length ? undefined : model => updateConfig("textModel", model),
             codex ? { models: nativeModelsFor(engineState, codex), effort: codex.effort as ReasoningEffort, update: effort => updateCodex({ effort }) } : undefined),
-        codexMode, usage, contextTokens: thread?.contextTokens, contextWindow,
+        codexMode, openStatus,
         history: () => useAgentStore.getState().setAgentState({ activeTab: "history" }),
         mcp: () => useAgentStore.getState().setAgentState({ activeTab: "mcp" }),
         create: ready && !storageError && !adding ? () => {
@@ -207,6 +208,7 @@ export function AgentChat() {
 
     return (
         <>
+            {statusDialog}
             {!items?.length ? (
                 <AgentEmptyChat title="描述你想在画布上完成的事情" prompts={starterPrompts} theme={theme} disabled={threadLocked} onSelect={setPrompt} />
             ) : <Conversation className="min-h-0 flex-1">
@@ -225,13 +227,14 @@ export function AgentChat() {
                     </ArtifactContext.Provider>
                     {!busy && codex && lastRound && !lastRound.endedAt &&
                         <p role="status" className="text-sm text-muted-foreground">上次任务已中断，请重新发送消息。</p>}
-                    {questions ? <QuestionWaiting source={questions.source} stop={() => void stopAgentRun(localRun)} /> : thinking ? <div role="status" aria-live="polite"><Shimmer className="text-sm">{compacting ? "正在压缩上下文…" : "正在思考…"}</Shimmer></div> : null}
+                    <AgentNativeProgress snapshot={snapshot} />
+                    {questions ? <QuestionWaiting source={questions.source} stop={() => void stopAgentRun(localRun)} /> : (activity || thinking) && !live?.pendingPlan && snapshot.status !== "等待审批" ? <div role="status" aria-live="polite"><Shimmer className="text-sm">{activity ?? (compacting ? "正在压缩上下文…" : "正在思考…")}</Shimmer></div> : null}
                 </ConversationContent>
                 <ConversationScrollButton aria-label="回到最新消息" />
             </Conversation>}
             <div className="shrink-0 px-3 pb-3">
                 {saveError || storageError ? <p role="alert" className="mb-2 text-xs" style={{ color: theme.node.muted }}>{saveError || "聊天记录暂时无法读取或保存，请检查存储后重试。"}{storageError && <Button type="button" variant="ghost" size="xs" onClick={() => void useAgentChatStore.getState().flush().catch((error) => console.error("[agent] retry chat storage", error))}>重试聊天记录</Button>}</p> : null}
-                {!questions && <><AgentUsageBar theme={theme} usage={usage} outputTokensPerSecond={outputTokensPerSecond} contextTokens={thread?.contextTokens} contextWindow={contextWindow} />
+                {!questions && <><AgentUsageBar theme={theme} snapshot={snapshot} onOpen={openStatus} />
                 {imageError || adding ? <p role="status" className="mb-2 text-xs" style={{ color: theme.node.muted }}>{adding ? "正在添加图片…" : imageError}</p> : null}
                 </>}
                 <AgentApprovals session={key} />
@@ -248,7 +251,7 @@ export function AgentChat() {
                         <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(event) => { void addImages(Array.from(event.target.files!)); event.target.value = ""; }} />
                         <Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label="添加参考图" title="添加参考图，也可粘贴或拖入" disabled={busy || threadLocked || adding || !ready || storageError} onClick={() => fileRef.current?.click()}><Upload className="size-4" /></Button>
                         <AgentChatSettings theme={theme} model={codex?.model ?? model} busy={!!settingsDisabled} compact={compact}
-                            native={codex && { effort: codex.effort, change: effort => updateCodex({ effort }) }} />
+                            native={codex && { snapshot, effort: codex.effort, change: effort => updateCodex({ effort }) }} />
                         <div className="min-w-0 flex-1">
                             {codex ? <ModelPickerControl className={modelTrigger} value={codex.model} options={nativeModelsFor(engineState, codex)} label={name => name}
                                 disabled={settingsDisabled} triggerTitle={codex.model || undefined} onChange={model => updateCodex({ model })} unavailableLabel={`${codex.model}（当前不可用）`} />

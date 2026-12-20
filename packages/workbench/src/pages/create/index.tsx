@@ -1,5 +1,5 @@
 import { useCadConnections } from "@workbench/services/create/autocad";
-import { getAgentUsage } from "@infinite-canvas/plugin-sdk";
+import { useChatSnapshot } from "@workbench/components/agent/use-chat-snapshot";
 import { nativeModelLabel } from "@workbench/services/agent/runtime";
 import { useMissingSession, transcript } from "@workbench/components/agent/use-native-session";
 import { CodexConfirmation } from "@workbench/components/agent/codex-confirmation";
@@ -35,7 +35,7 @@ import { storage } from "@workbench/services/storage/runtime";
 import { readImageBlob } from "@workbench/services/image-storage";
 import { readMediaBlob } from "@workbench/services/file-storage";
 import { saveGeneratedAsset } from "@workbench/stores/use-asset-store";
-import { getTextAgentSettings, useConfigStore, useEffectiveConfig, type AiConfig } from "@workbench/stores/use-config-store";
+import { useConfigStore, useEffectiveConfig, type AiConfig } from "@workbench/stores/use-config-store";
 import { nanoid } from "nanoid";
 import type { CodexSessionMode } from "@infinite-canvas/shared/agent-runtime";
 import { useCodexMode } from "@workbench/components/agent/use-codex-mode";
@@ -145,7 +145,9 @@ export default function CreatePage() {
     const missingSession = useMissingSession(activeSessionId, engineBinding, agentRunning);
     const engineLabel = nativeModelLabel(engineBinding);
     const agentModel = sessionModel(engineBinding, effectiveConfig.textModel);
-    const contextWindow = engineLabel ? undefined : getTextAgentSettings(effectiveConfig, agentModel)?.contextWindow;
+    const snapshot = useChatSnapshot(createKey(activeSessionId), effectiveConfig, agentModel,
+        engineBinding.engineId === "codex" ? { ...engineBinding, model: nativeModel ?? engineBinding.model } : undefined,
+        agentThread?.items, agentThread?.contextTokens);
     const running = useProjectRuns(s => Boolean(s[`session:${activeSessionId}`])) || agentRunning
         || Boolean(agentThread?.items.some(item => item.role === "tool" && item.status === "generating"));
 
@@ -610,8 +612,7 @@ export default function CreatePage() {
             create: blocked ? undefined : () => createSession(true),
             recent: { threads: agent.ready ? agent.threads : undefined, failed: agent.historyError, activeId: activeSessionId, choose: openSession },
             compact: agentThread && !blocked && !running && !missingSession ? () => void agent.compact(agentThread) : undefined,
-            usage: agentThread && getAgentUsage(agentThread.items.flatMap(item => item.role === "assistant" && item.usage ? [item.usage] : [])),
-            contextTokens: agentThread?.contextTokens, contextWindow,
+            snapshot,
         },
         engineLabel,
         nativeModel,
@@ -710,7 +711,7 @@ export default function CreatePage() {
                                 <CreateAgentConversation onRestore={prompt || references.length || missingSession ? undefined : item => {
                                     setPrompt(item.text);
                                     setReferences(item.references ?? []);
-                                }} thread={agentThread} logs={entries} actions={actions} running={agentRunning} agentMode={agentMode} compacting={agent.compacting} contextWindow={contextWindow} config={generationConfig} onChangeCard={changeGenerationCard} onConfirmGeneration={confirmAgentGeneration} onRejectGeneration={rejectAgentGeneration} />
+                                }} thread={agentThread} logs={entries} actions={actions} running={agentRunning} agentMode={agentMode} compacting={agent.compacting} snapshot={snapshot} config={generationConfig} onChangeCard={changeGenerationCard} onConfirmGeneration={confirmAgentGeneration} onRejectGeneration={rejectAgentGeneration} />
                             ) : (
                                 <div className="flex flex-col gap-10">
                                     {entries.map((log) => <CreateEntry key={log.id} log={log} actions={actions} />)}

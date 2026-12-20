@@ -5,6 +5,8 @@ import { cadPrompts, useCadConnections } from "@workbench/services/create/autoca
 import { displayReferences } from "@infinite-canvas/shared/agent-references";
 import { useGoalMenu } from "@workbench/components/agent/use-goal-menu";
 import { agentCommands, modelControls, type RecentConversations } from "@workbench/components/agent/slash-commands";
+import { agentDisplaySnapshot } from "@infinite-canvas/plugin-sdk";
+import { useAgentStatus } from "@infinite-canvas/plugin-sdk/ui/agent-panel";
 import type { AgentCommandControls } from "@infinite-canvas/plugin-sdk";
 import { AudioLines, Bot, PencilRuler, ImageIcon, Video, BookOpen, FolderPlus, LoaderCircle, Plus, Send, SlidersHorizontal, Square, X } from "lucide-react";
 import { useRef, type ReactNode } from "react";
@@ -25,7 +27,7 @@ import { VideoSettingsPanel, videoResolutionLabel, videoSecondsLabel, videoSizeL
 import { audioFormatLabel, audioSpeedLabel, audioVoiceLabel } from "@workbench/lib/audio-generation";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
-import { modelOptionLabel, type AiConfig } from "@workbench/stores/use-config-store";
+import { getTextAgentSettings, modelOptionLabel, type AiConfig } from "@workbench/stores/use-config-store";
 import type { ReferenceImage } from "@workbench/types/image";
 import type { CreateMode } from "@workbench/services/create/logs";
 import { useVideoSettings } from "@workbench/hooks/use-video-settings";
@@ -73,6 +75,11 @@ export function CreateComposer({ commands, engineLabel, nativeModel, nativeModel
     const { config: videoConfig, settings } = useVideoSettings({ ...config, model: config.videoModel || config.model });
     const agentMode = type === "agent" || type === "cad";
     const { codexMode, goalLine } = useGoalMenu(createKey(sessionId ?? ""), agentMode ? commands.codexMode : undefined);
+    const systemModel = boundModel || config.textModel;
+    const snapshot = commands.snapshot ?? agentDisplaySnapshot(undefined, { native: !!engineLabel,
+        model: engineLabel ? nativeModel : modelOptionLabel(config, systemModel), effort: agentReasoningEffort,
+        settings: engineLabel ? undefined : getTextAgentSettings(config, systemModel) });
+    const { openStatus, statusDialog } = useAgentStatus(createKey(sessionId ?? ""), agentMode ? snapshot : undefined);
     const cadReady = useCadConnections(s => !!sessionId && s[sessionId]);
     const maxImages = type === "video" ? settings.maxImages : undefined;
     const disabled = (type === "cad" && !cadReady) || !prompt || running || blocked || (maxImages !== undefined && references.length > maxImages);
@@ -141,10 +148,10 @@ export function CreateComposer({ commands, engineLabel, nativeModel, nativeModel
                     </TooltipProvider>
                 </div>
                 <CreationPromptEditor
-                    goalLine={goalLine}
+                    goalLine={<>{goalLine}{statusDialog}</>}
                     expandedHeader={drawing}
                     slash={agentMode ? { scope: { cad: type === "cad", projectId, groupId: commands.groupId, model: boundModel || config.textModel }, items: parent => agentCommands({
-                        ...commands, codexMode,
+                        ...commands, codexMode, openStatus,
                         ...modelControls(config, engineLabel ? nativeModel || "" : boundModel || config.textModel, running || !!blocked,
                             engineLabel ? onNativeModelChange : boundModel ? undefined : model => updateConfig("textModel", model),
                             engineLabel ? { models: nativeModels, effort: agentReasoningEffort, update: onAgentReasoningChange } : undefined),
@@ -181,7 +188,7 @@ export function CreateComposer({ commands, engineLabel, nativeModel, nativeModel
                     />}
                     {agentMode ? <AgentChatSettings model={engineLabel ? nativeModel ?? "" : boundModel || config.textModel} theme={theme}
                         busy={running || !!blocked} compact={commands.compact} native={engineLabel ? {
-                            effort: agentReasoningEffort, change: onAgentReasoningChange, snapshot: commands.snapshot,
+                            effort: agentReasoningEffort, change: onAgentReasoningChange, snapshot,
                         } : undefined} /> : <Popover>
                         <PopoverTrigger asChild>
                             <Button type="button" variant="outline" aria-label="生成参数" className="h-8 shrink-0 rounded-full px-2.5 font-normal sm:px-3">

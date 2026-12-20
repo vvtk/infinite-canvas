@@ -9,7 +9,7 @@ import { AgentMarkdown } from "@workbench/components/agent/agent-markdown";
 import { useMemo, type ReactNode } from "react";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { ReferenceThumbnail } from "./reference-thumbnail";
-import { Download, ImagePlus, ArrowDownLeft, ArrowUpRight, Brain, Database, Gauge, CheckCircle2, Circle, CircleDot, Sparkles } from "lucide-react";
+import { Download, ImagePlus, ArrowDownLeft, ArrowUpRight, Brain, Database, Sparkles } from "lucide-react";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import type { CreateLog } from "@workbench/services/create/logs";
 import type { CreateAgentItem, CreateAgentThread } from "@workbench/services/create/agent-logs";
@@ -17,7 +17,10 @@ import type { AiConfig } from "@workbench/stores/use-config-store";
 import { CreateAgentGenerationCard, type GenerationCardPatch } from "./create-agent-generation-card";
 import { readPlanSteps } from "@workbench/lib/agent/plan";
 import { collectCreateAgentImages, type CreateAgentImage } from "../create-agent-images";
-import { getAgentUsage } from "@infinite-canvas/plugin-sdk";
+import { agentActivity, type AgentRuntimeSnapshot } from "@infinite-canvas/plugin-sdk";
+import { AgentNativeProgress, AgentPlanSteps, AgentUsageBar, useAgentStatus } from "@infinite-canvas/plugin-sdk/ui/agent-panel";
+import { useThemeStore } from "@workbench/stores/use-theme-store";
+import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { CreateEntry, type CreateEntryActions } from "./create-entry";
 import { ImageThumbnail } from "@workbench/components/image-thumbnail";
 import { Shimmer } from "@workbench/components/ai-elements/shimmer";
@@ -29,7 +32,7 @@ import { Tool, ToolContent, ToolHeader } from "@workbench/components/ai-elements
 
 const numberFormat = new Intl.NumberFormat("zh-CN");
 
-export function CreateAgentConversation({ thread, logs, actions, running, agentMode, compacting, contextWindow, config, onRestore, onChangeCard, onConfirmGeneration, onRejectGeneration }: {
+export function CreateAgentConversation({ thread, logs, actions, running, agentMode, compacting, snapshot, config, onRestore, onChangeCard, onConfirmGeneration, onRejectGeneration }: {
     onRestore?: (item: Extract<CreateAgentItem, { role: "user" }>) => void;
     thread: CreateAgentThread;
     logs: CreateLog[];
@@ -37,7 +40,7 @@ export function CreateAgentConversation({ thread, logs, actions, running, agentM
     running: boolean;
     agentMode: boolean;
     compacting?: boolean;
-    contextWindow?: number;
+    snapshot: AgentRuntimeSnapshot;
     config: AiConfig;
     onConfirmGeneration: (item: Extract<CreateAgentItem, { role: "tool" }>, overrides: Partial<AiConfig>) => Promise<void>;
     onRejectGeneration: (item: Extract<CreateAgentItem, { role: "tool" }>) => void;
@@ -54,12 +57,15 @@ export function CreateAgentConversation({ thread, logs, actions, running, agentM
     ].sort((left, right) => left.time - right.time || left.order - right.order);
     const lastUser = thread.items.findLastIndex((item) => item.role === "user");
     const request = thread.items[lastUser];
-    const usage = getAgentUsage(thread.items.slice(Math.max(0, lastUser)).flatMap((item) => item.role === "assistant" && item.usage ? [item.usage] : []));
+    const activity = agentActivity(snapshot);
+    const theme = canvasThemes[useThemeStore(state => state.theme)];
+    const { openStatus, statusDialog } = useAgentStatus(thread.id, snapshot);
     const activeTool = thread.items.findLast((item) => item.role === "tool" && item.status === "running");
     const streaming = thread.items.findLast((item) => item.role === "assistant" && item.status === "running");
     const questions = useAgentRuns(s => agentMode ? s.live[createKey(thread.id)]?.pendingQuestions?.[0] : undefined);
     const confirming = useAgentRuns(s => !!s.live[createKey(thread.id)]?.pendingPlan);
-    const showStatus = Boolean(compacting) || (running && !confirming && !activeTool && !(streaming?.role === "assistant" && streaming.text));
+    const showStatus = running && !confirming && snapshot.status !== "等待审批" && !snapshot.draft &&
+        (activity || compacting || (!activeTool && !(streaming?.role === "assistant" && streaming.text)));
     // 只在 Agent 真正给出回复、并且本轮没有等待确认或仍在执行的工具时展示本轮汇总。
     const roundItems = thread.items.slice(Math.max(0, lastUser));
     const pending = roundItems.some((item) => item.role === "tool" && (item.status === "running" || item.status === "waiting" || item.status === "generating"));
@@ -87,8 +93,10 @@ export function CreateAgentConversation({ thread, logs, actions, running, agentM
             {!running && thread.binding?.engineId === "codex" && lastRound && !lastRound.endedAt &&
                 <p role="status" className="text-sm text-muted-foreground">上次任务已中断，请重新发送消息。</p>}
             {waiting && !running ? <p role="status" className="text-sm text-muted-foreground">等待你在生成卡片中确认后继续…</p> : null}
-            {questions ? <QuestionWaiting source={questions.source} stop={() => agentRun(createKey(thread.id))?.controller.abort()} /> : showStatus ? <AgentStatus label={compacting ? "正在压缩上下文…" : "正在思考…"} /> : null}
-            {answered ? <UsageSummary usage={usage} contextTokens={thread.contextTokens} contextWindow={contextWindow} /> : null}
+            {agentMode && <AgentNativeProgress snapshot={snapshot} />}
+            {questions ? <QuestionWaiting source={questions.source} stop={() => agentRun(createKey(thread.id))?.controller.abort()} /> : showStatus ? <AgentStatus label={activity ?? (compacting ? "正在压缩上下文…" : "正在思考…")} /> : null}
+            {statusDialog}
+            {(answered || agentMode && running && !questions && !confirming) && <AgentUsageBar theme={theme} snapshot={snapshot} onOpen={openStatus} />}
         </div>
     );
 }
@@ -251,16 +259,7 @@ function PlanItem({ item }: { item: Extract<CreateAgentItem, { role: "tool" }> }
         <Tool defaultOpen className="mb-0">
             <ToolHeader type="tool-update_plan" state={toolStates[item.status]} title={`任务规划 ${done}/${steps.length}`} />
             <ToolContent>
-                <ol className="space-y-2">
-                    {steps.map((step, index) => <li key={`${index}-${step.title}`} className="flex items-start gap-2 text-sm leading-6">
-                        {step.status === "completed"
-                            ? <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                            : step.status === "in_progress"
-                                ? <CircleDot className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                                : <Circle className="mt-0.5 size-4 shrink-0 text-muted-foreground/50" aria-hidden="true" />}
-                        <span className={cn("min-w-0 break-words", step.status === "completed" ? "text-muted-foreground line-through" : step.status === "in_progress" ? "font-medium" : "")}>{step.title}</span>
-                    </li>)}
-                </ol>
+                <AgentPlanSteps plan={{ steps, source: "business" }} />
             </ToolContent>
         </Tool>
     );
@@ -286,16 +285,4 @@ function UsageStatsRow({ stats, className, children }: { stats: UsageStats; clas
 
 function UsageLine({ usage }: { usage: NonNullable<Extract<CreateAgentItem, { role: "assistant" }>["usage"]> }) {
     return <UsageStatsRow className="mt-1.5 px-1" stats={{ ...usage, cacheRate: usage.cacheReadTokens !== undefined && usage.inputTokens ? usage.cacheReadTokens / usage.inputTokens * 100 : undefined }} />;
-}
-
-function UsageSummary({ usage, contextTokens, contextWindow }: { usage: ReturnType<typeof getAgentUsage>; contextTokens?: number; contextWindow?: number }) {
-    return (
-        <UsageStatsRow className="border-t pt-3" stats={{ ...usage, cacheRate: usage.cacheHitRate }}>
-            {contextTokens === undefined ? null : (
-                <span title={contextWindow ? `上下文上限 ${numberFormat.format(contextWindow)} Token，达到 80% 自动压缩` : "未设置模型上下文上限"} aria-label="上下文" className="inline-flex items-center gap-1">
-                    <Gauge className="size-3" aria-hidden="true" />{contextWindow ? `${(contextTokens / contextWindow * 100).toFixed(1)}%` : numberFormat.format(contextTokens)}
-                </span>
-            )}
-        </UsageStatsRow>
-    );
 }
