@@ -22,7 +22,6 @@ type AgentScenario = Omit<RunPluginArgs, "config" | "script" | "onAgentEvent" | 
     onAgentEvent?(event: AgentEvent): void;
     onNativeCompacted?(): void;
     onNativeTurn?(threadId?: string): void;
-    onNativeSummary?(text: string): void;
     reconcile?: boolean;
     stopAfterTool?(output: unknown): boolean;
 };
@@ -367,10 +366,7 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
                 if (phase !== "commentary") finalText += event.text;
                 scenario.onDelta?.(text);
                 emit({ type: "text-delta", text: event.text, phase });
-            } else if (event.type === "reasoning-delta") {
-                scenario.onNativeSummary?.(event.text);
-            }
-            else if (event.type === "snapshot") {
+            } else if (event.type === "snapshot") {
                 if (event.patch.usage) {
                     usage = event.patch.usage.currentTurn ?? {};
                     outputTokensPerSecond = event.patch.usage.outputTokensPerSecond;
@@ -518,7 +514,6 @@ function observeRun(run: AgentRun, binding: AgentSessionBinding, original: Agent
                 compaction: original.compactContext ? snapshot.compaction : undefined,
                 usage: { ...snapshot.usage, currentTurn: undefined, outputTokensPerSecond: undefined } });
         },
-        onNativeSummary(text) { publish({ summary: (snapshot.summary ?? "") + text }); },
         onAgentEvent(event) {
             if (event.type === "snapshot") {
                 if (!native || event.threadId !== nativeThreadId) return;

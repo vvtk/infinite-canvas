@@ -17,6 +17,13 @@ export function nativeProgress(send: (patch: AgentSnapshotEvent["patch"]) => voi
     let searchId: string | undefined, compactId: string | undefined, draftId: string | undefined;
     let searchStart: number | undefined, compactStart: number | undefined;
     let draft = "", lastPlan = "", retrying = false, compacted = false;
+    // Only the public summary is displayable. Never forward reasoning.content or textDelta.
+    const summaries = new Map<string, string[]>();
+    function updateSummary(id: string, parts: string[]) {
+        if (summaries.get(id)?.join("\n") === parts.join("\n")) return;
+        summaries.set(id, parts);
+        send({ summary: [...summaries.values()].flat().filter(Boolean).join("\n\n") });
+    }
     let measuredDuringCompaction = false;
     let firstOutput: number | undefined, lastOutput: number | undefined;
     function finishCompaction(completedAt: number) {
@@ -63,6 +70,11 @@ export function nativeProgress(send: (patch: AgentSnapshotEvent["patch"]) => voi
                     usage = next;
                     send({ usage });
                 }
+            } else if (method === "item/reasoning/summaryTextDelta" && !closed.has(p.itemId)) {
+                const parts = [...(summaries.get(p.itemId) ?? [])];
+                const index = p.summaryIndex ?? 0;
+                parts[index] = (parts[index] ?? "") + p.delta;
+                updateSummary(p.itemId, parts);
             } else if (method === "turn/plan/updated" && Array.isArray(p.plan)) {
                 const steps = p.plan.map(({ step, status }: { step: string; status: string }) => ({ title: step,
                     status: status === "inProgress" ? "in_progress" : status === "completed" ? "completed" : "pending" }));
@@ -86,7 +98,9 @@ export function nativeProgress(send: (patch: AgentSnapshotEvent["patch"]) => voi
                 const error = typeof item.error === "string" ? item.error : item.error?.message;
                 const message = status === "failed" && typeof error === "string" ? secret ? error.replaceAll(secret, "***") : error : undefined;
                 const activity = { source: "codex-native", status, message, completedAt: running ? undefined : now } as const;
-                if (item.type === "plan" && !running) {
+                if (item.type === "reasoning" && !running && Array.isArray(item.summary) && item.summary.length) {
+                    updateSummary(item.id, item.summary);
+                } else if (item.type === "plan" && !running) {
                     if (draftId && draftId !== item.id) return false;
                     draftId = undefined;
                     send({ draft: "" });

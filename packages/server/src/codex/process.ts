@@ -226,7 +226,6 @@ enabled = false
                 emit({ type: "tool-result", ...call, output: { ok: item.status === "completed", status: item.status, exitCode: item.exitCode } });
             }
         } else if (!fallbackPlan && method === "item/agentMessage/delta") emit({ type: "text-delta", text: p.delta });
-        else if (method === "item/reasoning/summaryTextDelta") emit({ type: "reasoning-delta", text: p.delta });
         else if (method === "error" && !p.willRetry) fail(Error(p.error.message));
         else if (method === "turn/completed" && (!turnId || turnId === p.turn.id)) {
             inTurn = false;

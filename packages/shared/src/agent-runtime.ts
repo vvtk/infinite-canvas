@@ -85,7 +85,7 @@ export type AgentSnapshotEvent = {
     type: "snapshot";
     threadId: string;
     turnId: string;
-    patch: Partial<Pick<AgentRuntimeSnapshot, "usage" | "plan" | "draft" | "search" | "compaction" | "retry">>;
+    patch: Partial<Pick<AgentRuntimeSnapshot, "usage" | "plan" | "draft" | "summary" | "search" | "compaction" | "retry">>;
 };
 export type AgentEvent =
     | AgentSnapshotEvent
