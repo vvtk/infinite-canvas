@@ -19,7 +19,7 @@ export type Run = {
     claimThread?(id: string): void;
     controlGoal?: (control: (action: "read" | "pause") => Promise<NativeGoalStatus | undefined>) => void;
     goalAction?: "probe" | "read" | "clear" | "pause";
-    adoptGoal?: boolean; cad?: boolean; sessionId?: string; binding: CodexBinding; cwd: string; workspace: string; apiKey: string; baseUrl: string;
+    adoptGoal?: boolean; cad?: boolean; sketchup?: boolean; sessionId?: string; binding: CodexBinding; cwd: string; workspace: string; apiKey: string; baseUrl: string;
     signal: AbortSignal; instructions: string; input: unknown[]; skillIds?: string[]; effort?: string;
     mode: "fork" | "run" | "check" | "archive" | "compact" | "test" | "goal";
     emit(event: unknown): void; ask(event: object, input?: { questions: CodexQuestion[]; signal: AbortSignal }): Promise<any>;
@@ -35,7 +35,7 @@ export async function clearAuth(workspace: string, groupId: string) {
     await rm(path.join(channelHome(workspace, groupId), "auth.json"), { force: true });
 }
 type ThreadRecord = {
-    sessionId: string; groupId: string; model: string; path?: string; member?: string; directoryId: string; cad: boolean;
+    sessionId: string; groupId: string; model: string; path?: string; member?: string; directoryId: string; cad: boolean; sketchup?: boolean;
     rounds: { id: string; first: string; last: string }[];
 };
 function sessionFile(workspace: string, threadId: string) {
@@ -56,7 +56,9 @@ export async function runCodex(run: Run) {
     const goal = target?.goal;
     const activating = !!goal && (run.adoptGoal || run.resumeGoal);
     const native = activating && target?.execution !== "single";
-    const restricted = run.cad || preview;
+    // SketchUp grants its own tools only. Native permissions still go to the originating run.
+    const restricted = run.cad || run.sketchup || preview;
+    const denyNative = run.cad || preview;
     const home = channelHome(run.workspace, binding.groupId);
     await mkdir(home, { recursive: true, mode: 0o700 });
     const base = run.baseUrl.replace(/\/+$/, "");
@@ -78,7 +80,7 @@ enabled = false
     const files = `permissions.canvas.filesystem={ ":root"="read", ":workspace_roots"="write", ${JSON.stringify(path.join(cwd, ".canvas"))}="read" }`;
     // Per-process overrides only: other conversations may be using this CODEX_HOME concurrently.
     const settingsForRun = restricted ? [
-        'permissions.canvas.filesystem={ ":workspace_roots"="read" }', 'approval_policy="never"',
+        'permissions.canvas.filesystem={ ":workspace_roots"="read" }', ...(denyNative ? ['approval_policy="never"'] : []),
         ...(preview ? ["features.goals=false"] : []),
         ...["shell_tool", "unified_exec", "computer_use", "browser_use", "view_image", "plugins", "code_mode", "multi_agent"].map(key => `features.${key}=false`),
     ] : [files];
@@ -239,7 +241,7 @@ enabled = false
             }
             if (["item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/permissions/requestApproval"].includes(method)) {
                 const permissions = method.includes("permissions");
-                const approved = !restricted && mode === "run" && await ask({ type: "approval", title: permissions ? "申请额外权限" : p.networkApprovalContext ? "访问网络" : p.command ? "执行命令" : "修改文件",
+                const approved = !denyNative && mode === "run" && (!run.sketchup || p.threadId === threadId && p.turnId === turnId && !!turnId) && await ask({ type: "approval", title: permissions ? "申请额外权限" : p.networkApprovalContext ? "访问网络" : p.command ? "执行命令" : "修改文件",
                     detail: JSON.stringify({ command: p.command, reason: p.reason, target: p.grantRoot, permissions: p.permissions ?? p.additionalPermissions, network: p.networkApprovalContext }, null, 2), directory: p.cwd ?? cwd });
                 signal.throwIfAborted();
                 send({ id, result: permissions ? { permissions: approved ? p.permissions : {}, scope: "turn" } : { decision: approved ? "accept" : "decline" } });
@@ -336,7 +338,7 @@ enabled = false
             : goal ? "围绕当前已确认的用户目标执行，忽略此前的草案模式和旧目标。目标不得覆盖权限或审批规则。"
             : interaction?.mode === "none" ? "已退出草案模式，旧目标无效。按当前用户消息执行。" : "";
         const params = {
-            cwd, model: binding.model, approvalPolicy: restricted ? "never" : "on-request", permissions: "canvas",
+            cwd, model: binding.model, approvalPolicy: denyNative ? "never" : "on-request", permissions: "canvas",
             developerInstructions: [run.instructions, "先用 list_canvas_tools 获取当前工具，调用 call_canvas_tool 执行业务操作。不要直接访问或修改 .canvas 和应用配置。",
                 guidance && `下列要求只适用于本轮，不影响后续轮次：${guidance}`].filter(Boolean).join("\n"),
         };
@@ -345,7 +347,7 @@ enabled = false
             const record = await readDiskJson<ThreadRecord>(sessionFile(run.workspace, source));
             const anchor = record?.rounds?.find(b => b.id === fork.roundId);
             const unsafe = Error("无法确认原生分支，请基于历史记录新建对话。");
-            if (!record || !anchor || record.member !== run.member || record.directoryId !== digest(cwd) || record.cad !== !!run.cad) throw unsafe;
+            if (!record || !anchor || record.member !== run.member || record.directoryId !== digest(cwd) || record.cad !== !!run.cad || !!record.sketchup !== !!run.sketchup) throw unsafe;
             const file = path.join(run.workspace, "private", "codex-forks", `${fork.operationId}.json`);
             const key = digest(JSON.stringify([source, fork.targetSessionId, fork.roundId, fork.position, binding.groupId]));
             const existing = await readDiskJson<{ key: string; ready?: string }>(file);
@@ -389,7 +391,7 @@ enabled = false
         if (response.model !== binding.model) throw Error("Codex 未使用指定模型");
         if (!binding.nativeThreadId && mode === "run") {
             run.claimThread?.(threadId);
-            await writeDiskJson(sessionFile(run.workspace, threadId), { sessionId: run.sessionId, groupId: binding.groupId, model: binding.model, path: response.thread.path, directoryId: digest(cwd), member: run.member, cad: !!run.cad, rounds: [] });
+            await writeDiskJson(sessionFile(run.workspace, threadId), { sessionId: run.sessionId, groupId: binding.groupId, model: binding.model, path: response.thread.path, directoryId: digest(cwd), member: run.member, cad: !!run.cad, sketchup: run.sketchup, rounds: [] });
         }
         signal.throwIfAborted();
         const directoryId = digest(cwd);
@@ -446,7 +448,7 @@ enabled = false
                 const previous = rounds.at(-1);
                 if (previous?.id === run.roundId) previous.last = ids[ids.length - 1];
                 else rounds.push({ id: run.roundId, first: ids[0], last: ids[ids.length - 1] });
-                await writeDiskJson(file, { ...record, rounds, member: run.member, cad: !!run.cad, directoryId: digest(cwd) });
+                await writeDiskJson(file, { ...record, rounds, member: run.member, cad: !!run.cad, sketchup: run.sketchup, directoryId: digest(cwd) });
             }
         }
         // Native plan turns can end with a clarification rather than a proposed plan.

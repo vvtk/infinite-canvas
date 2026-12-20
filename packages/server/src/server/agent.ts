@@ -235,8 +235,7 @@ export function mountAgents(app: Express, storage: FsStorage) {
                 });
                 const creation = input.sessionId && member === `session:${input.sessionId}`
                     ? (await storage.read<{ cad?: unknown; sketchup?: unknown }>("agentRecords", input.sessionId))?.value : undefined;
-                const cad = !!(creation?.cad || creation?.sketchup);
-                await runCodex({ ...input, cad, binding, cwd, workspace: storage.directory, baseUrl: channel.baseUrl, apiKey: secret, signal, ask,
+                await runCodex({ ...input, cad: !!creation?.cad, sketchup: !!creation?.sketchup, binding, cwd, workspace: storage.directory, baseUrl: channel.baseUrl, apiKey: secret, signal, ask,
                     emit, claimThread: claim,
                     controlTurn: input.controlId && input.sessionId && !delegatedSession(input.sessionId) ? (id, steer) => {
                         const live = threads.get(id);
