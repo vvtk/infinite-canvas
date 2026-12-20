@@ -153,8 +153,8 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
                     referenceInput(files);
                 }}>
                 {(agent.attachments.length > 0 || agent.textReferences.length > 0) && <div className="mb-2 flex max-h-24 flex-wrap items-center gap-2 overflow-y-auto p-1">
-                    {agent.attachments.map(attachment => <AttachmentCard key={attachment.id} attachment={attachment} {...attachmentAccess} disabled={busy} onRemove={() => agent.removeAttachment(attachment)} />)}
-                    {agent.textReferences.map(reference => <TextReferenceCard key={reference.id} reference={reference} disabled={busy} onRemove={() => agent.removeReferenceNode(reference.id)} />)}
+                    {agent.attachments.map(attachment => <AttachmentCard key={attachment.id} attachment={attachment} {...attachmentAccess} disabled={busy && !queue} onRemove={() => agent.removeAttachment(attachment)} />)}
+                    {agent.textReferences.map(reference => <TextReferenceCard key={reference.id} reference={reference} disabled={busy && !queue} onRemove={() => agent.removeReferenceNode(reference.id)} />)}
                 </div>}
                 <QueueBar queue={agent.queue} theme={theme}/>
                 <NodeAgentPrompt commands={nodeAgentCommands(agent, () => setTab("history"))} Input={PromptInput} references={agent.promptReferences} signal={agent.signal} readOnly={busy && !queue || agent.history.saving || agent.missingSession} value={agent.prompt} onChange={agent.setPrompt} onSend={() => { if (queue) return queue.submit();

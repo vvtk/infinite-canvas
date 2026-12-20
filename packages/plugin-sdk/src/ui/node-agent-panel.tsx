@@ -268,8 +268,8 @@ export function NodeAgentPanel({ ctx, inline, agent, attachments, remove, fileTy
         <div className="mb-2">
             <div data-canvas-panel-heading className="mb-1.5 pr-6 text-[11px] font-medium" style={{ color: theme.node.muted }}>参考内容{attachments.length + agent.textReferences.length ? ` · ${attachments.length + agent.textReferences.length}` : ""}</div>
             <div className="thin-scrollbar -mx-1 flex h-14 gap-2 overflow-x-auto overflow-y-hidden px-1">
-                {attachments.map((attachment, index) => <AttachmentCard key={`${attachment.id}:${index}`} attachment={attachment} images={agent.images} media={agent.media} readAttachmentFile={agent.readAttachmentFile} signal={agent.signal} disabled={running} onRemove={() => remove(attachment)} />)}
-                {agent.textReferences.map(reference => <TextReferenceCard key={reference.id} reference={reference} disabled={running} onRemove={() => agent.removeReferenceNode(reference.id)} />)}
+                {attachments.map((attachment, index) => <AttachmentCard key={`${attachment.id}:${index}`} attachment={attachment} images={agent.images} media={agent.media} readAttachmentFile={agent.readAttachmentFile} signal={agent.signal} disabled={running && !agent.queue} onRemove={() => remove(attachment)} />)}
+                {agent.textReferences.map(reference => <TextReferenceCard key={reference.id} reference={reference} disabled={running && !agent.queue} onRemove={() => agent.removeReferenceNode(reference.id)} />)}
                 <Button type="button" variant="ghost" className="size-12 shrink-0 rounded-xl border bg-transparent p-0" style={{ borderColor: theme.toolbar.border, color: theme.node.muted }}
                     aria-label={agent.uploading ? "上传中" : "添加附件"} title={agent.uploading ? "上传中" : "添加附件"} disabled={disabled} onClick={() => picker.current?.click()}>
                     {agent.uploading ? <LoaderCircle className="size-4 animate-spin" /> : <Plus className="size-4" />}
