@@ -931,6 +931,21 @@ importers:
         specifier: ^5
         version: 5.9.3
 
+  plugins/sketchup:
+    devDependencies:
+      '@infinite-canvas/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+      '@types/react':
+        specifier: 19.1.12
+        version: 19.1.12
+      lucide-react:
+        specifier: ^1.16.0
+        version: 1.86.0(@types/react@19.1.12)(react@19.2.5)
+      react:
+        specifier: 19.2.5
+        version: 19.2.5
+
   plugins/sketchup-viewer:
     devDependencies:
       '@infinite-canvas/plugin-sdk':

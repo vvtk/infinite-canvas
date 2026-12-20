@@ -8,7 +8,7 @@
     "dev": "pnpm --filter @basketikun/infinite-canvas dev",
     "dev:docs": "pnpm --dir apps/docs dev",
     "plugins:sync": "node scripts/sync-plugin-source.mjs",
-    "build:node-plugins": "pnpm --filter './plugins/{multi-format-renderer,panorama,sketchup-viewer,video-edit,cadcraft,autocad}' run build",
+    "build:node-plugins": "pnpm --filter './plugins/{multi-format-renderer,panorama,sketchup-viewer,video-edit,cadcraft,autocad,sketchup}' run build",
     "build:cli": "pnpm --filter @basketikun/infinite-canvas build",
     "test": "pnpm -r --if-present test",
     "lint:plugins": "eslint \"plugins/*/src/**/*.{ts,tsx}\"",

@@ -1,3 +1,4 @@
+import type { SketchupState } from "@infinite-canvas/shared/sketchup";
 import { codexInteractionSchema } from "@infinite-canvas/shared/agent-runtime";
 import type { CadState } from "@infinite-canvas/shared/autocad";
 import type { CapabilityCallContext } from "./runtime/contracts";
@@ -141,6 +142,19 @@ export const autoCadDrawing = defineCapability<AutoCadCapability>({
     methods: {
         watch: { input: z.object({ nodeId: id, update: callback }).strict(), output: callback },
         open: { input: z.object({ nodeId: id, blank: z.boolean().optional() }).strict(), output: z.void() },
+    },
+});
+
+export type { SketchupState };
+export type SketchupCapability = {
+    watch(input: { nodeId: string; update(state: SketchupState): void }, context: CapabilityCallContext): () => void;
+    open(input: { nodeId: string; blank?: boolean; activate?: boolean }, context: CapabilityCallContext): Promise<void>;
+};
+export const sketchupModel = defineCapability<SketchupCapability>({
+    id: "builtin:sketchup-model", scope: "workspace",
+    methods: {
+        watch: { input: z.object({ nodeId: id, update: callback }).strict(), output: callback },
+        open: { input: z.object({ nodeId: id, blank: z.boolean().optional(), activate: z.boolean().optional() }).strict(), output: z.void() },
     },
 });
 

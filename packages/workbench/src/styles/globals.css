@@ -14,6 +14,7 @@
 @source "../../../plugin-sdk/src/ui";
 @source "../../../../plugins/cadcraft/src";
 @source "../../../../plugins/autocad/src";
+@source "../../../../plugins/sketchup/src";
 
 @custom-variant dark (&:is(.dark *));
 

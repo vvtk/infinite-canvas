@@ -1249,6 +1249,14 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest, runtime }:
     const openedAgent = useRef("");
     const { key: locationKey } = useLocation();
     useEffect(() => {
+        const nodeId = params.get("modelNode");
+        if (!view || !nodeId || session.tutorial || openedAgent.current === locationKey) return;
+        if (!session.getSnapshot().nodes.some(n => n.id === nodeId && n.type === "sketchup:model")) return;
+        openedAgent.current = locationKey;
+        setSelectedNodeIds(new Set([nodeId]));
+        focusNode(nodeId);
+    }, [view, params, locationKey, session, setSelectedNodeIds, focusNode]);
+    useEffect(() => {
         const nodeId = params.get("agentNode"), thread = params.get("agentThread");
         if (!view || !nodeId || !thread || session.tutorial || openedAgent.current === locationKey) return;
         const node = session.getSnapshot().nodes.find(n => n.id === nodeId);
