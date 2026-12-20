@@ -1,4 +1,5 @@
-import { readFileSync, writeFile } from "node:fs";
+import { readFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { app } from "electron";
 
