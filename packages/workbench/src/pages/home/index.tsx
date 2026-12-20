@@ -96,7 +96,7 @@ export default function HomePage() {
 
     const startCreate = async () => {
         const text = prompt.trim();
-        if (!text || preparing || type === "cad") return;
+        if (!text || preparing || type === "cad" || type === "sketchup") return;
         setPreparing(true);
         try {
             for (const item of references) await readReference(item, pageAbort());
@@ -174,8 +174,8 @@ export default function HomePage() {
                     type={type}
                     onTypeChange={setType}
                     onCadOpen={id => {
-                        stageCreateDraft({ type: "cad", prompt: editedPrompt.current, references, creativeProjectId, nativeModel });
-                        navigate(`/create?session=${encodeURIComponent(id)}`);
+                        stageCreateDraft({ type, prompt: editedPrompt.current, references, creativeProjectId, nativeModel });
+                        navigate(`/create?session=${encodeURIComponent(id)}${creativeProjectId ? `&project=${encodeURIComponent(creativeProjectId)}` : ""}`);
                     }}
                     prompt={prompt}
                     onPromptChange={text => { editedPrompt.current = text; setPrompt(text); }}

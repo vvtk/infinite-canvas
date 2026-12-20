@@ -1,3 +1,4 @@
+import { sketchupPrompt, startSketchupRound } from "./sketchup-tools";
 import { roundSelection, visibleMessages } from "@workbench/services/agent/branch";
 import { proposalMode, type CodexSessionMode } from "@infinite-canvas/shared/agent-runtime";
 import { toast } from "sonner";
@@ -120,7 +121,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
         const choice = options.queued?.selection;
         const sessionBinding = choice?.engine === "system" ? { engineId: "system" as const, textModel: choice.textModel } : bindingFor(current);
         const thread: CreateAgentThread = {
-            origin: current?.origin, cad: current?.cad, cadSaved: current?.cadSaved,
+            origin: current?.origin, sketchup: current?.sketchup, sketchupSaved: current?.sketchupSaved, cad: current?.cad, cadSaved: current?.cadSaved,
             id: sessionId, binding: sessionBinding.engineId === "codex" ? {
                 ...sessionBinding, model: options.model ?? sessionBinding.model, effort: choice?.engine === "codex" ? choice.effort : sessionBinding.effort,
                 interaction: choice?.engine === "codex" ? { mode: choice.mode === "plan" || choice.mode === "goal" ? choice.mode : "none" } : current ? sessionBinding.interaction : options.interaction,
@@ -147,7 +148,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
         const { controller } = run;
         let failed = false;
         const { signal } = controller;
-        if (entry.role === "user" && !await prepareReferences(run, text, { ...referenceScope(sessionBinding), cad: !!current?.cad })) {
+        if (entry.role === "user" && !await prepareReferences(run, text, { ...referenceScope(sessionBinding), sketchup: !!current?.sketchup, cad: !!current?.cad })) {
             run.finish("已停止");
             return;
         }
@@ -156,7 +157,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
         const waitingIds: string[] = [];
         const toolItemIds = new Map<string, string>();
         let assistantId = "";
-        let cad: Awaited<ReturnType<typeof startCadRound>> | undefined;
+        let nativeRound: Awaited<ReturnType<typeof startCadRound>> | undefined;
 
         try {
             await Promise.all([commit(thread, true), callScriptsReady, channelWrites.flush()]);
@@ -216,9 +217,15 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
                 attachments.set(reference.id, attachment);
                 return true;
             }, [...attachments.keys()], sessionId, project.current, delivery.get);
-            if (thread.cad) cad = await startCadRound(run, thread.cad, bytes => {
+            if (thread.cad) nativeRound = await startCadRound(run, thread.cad, bytes => {
                 latest = { ...latest, cadSaved: bytes ? { bytes, at: Date.now() } : undefined };
                 commit(latest, true);
+            });
+            if (thread.sketchup) nativeRound = await startSketchupRound(run, thread.sketchup, bytes => {
+                latest = { ...latest, sketchupSaved: bytes ? { bytes, at: Date.now() } : undefined };
+                commit(latest, true);
+            }, png => {
+                attachments.set("sketchup-viewport", { name: "SketchUp 当前视口", part: { type: "file", mediaType: "image/png", data: Uint8Array.from(atob(png), c => c.charCodeAt(0)) } });
             });
             const result = await runAgent({
                 resumeGoal: options.resumeGoal, goalResult: options.goalResult,
@@ -227,8 +234,8 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
             }, {
                 capability: "text",
                 config: requestConfig,
-                tools: cad ? {
-                    ...project.tools, ...cad.tools,
+                tools: nativeRound ? {
+                    ...project.tools, ...nativeRound.tools,
                     ...Object.fromEntries(Object.entries(creation.tools).filter(([name]) => cadSupportTools.includes(name))),
                 } : { ...project.tools, ...creation.tools, ...delivery.tools },
                 // Chat Completions 工具响应会转换为文字。图片放在当轮用户消息里，原件不写入消息历史。
@@ -244,9 +251,9 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
                         ])] : text,
                     });
                 },
-                stopAfterTool: cad ? value => Boolean((value as { stop?: boolean })?.stop) : isGenerationConfirmation,
-                stopWhen: ({ steps }) => steps.at(-1)?.toolResults.some(({ output }) => cad ? Boolean((output as { stop?: boolean })?.stop) : isGenerationConfirmation(output)) ?? false,
-                messages: [{ role: "system", content: (cad ? [cadPrompt, project.prompt] : [createAgentSystemPrompt, deliveryInstruction, project.current && projectImagePrompt, generationSystemPrompt(agentConfig, model, "text"), project.prompt]).filter(Boolean).join("\n\n") }, ...messages],
+                stopAfterTool: nativeRound ? value => Boolean((value as { stop?: boolean })?.stop) : isGenerationConfirmation,
+                stopWhen: ({ steps }) => steps.at(-1)?.toolResults.some(({ output }) => nativeRound ? Boolean((output as { stop?: boolean })?.stop) : isGenerationConfirmation(output)) ?? false,
+                messages: [{ role: "system", content: (nativeRound ? [thread.sketchup ? sketchupPrompt : cadPrompt, project.prompt] : [createAgentSystemPrompt, deliveryInstruction, project.current && projectImagePrompt, generationSystemPrompt(agentConfig, model, "text"), project.prompt]).filter(Boolean).join("\n\n") }, ...messages],
                 contextTokens: latest.contextTokens,
                 signal,
                 onAgentCompacting: (compacting) => run.update({ compacting }),
@@ -328,7 +335,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
             });
             if (typeof result === "string" || !result.messages) throw new Error("TEXT_TOOLS_UNSUPPORTED");
             signal.throwIfAborted();
-            await cad?.finish();
+            await nativeRound?.finish();
             const lastUser = latest.items.findLastIndex((item) => item.role === "user");
             const responded = latest.items.slice(lastUser + 1).some((item) => item.role === "tool" || item.role === "assistant" && (item.text.trim() || item.references?.length));
             if (!responded) {
@@ -340,7 +347,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
             failed = true;
             const aborted = signal.aborted;
             const modelError = toModelError(error);
-            const message = aborted && thread.cad ? "已停止。已发送的操作可能已执行，请在 AutoCAD 核实副本。" : aborted ? "已停止本次 Agent 运行，已完成的生成保留在记录中。"
+            const message = aborted && thread.sketchup ? "已停止。请在 SketchUp 核实已发送的操作，不会自动重试。" : aborted && thread.cad ? "已停止。已发送的操作可能已执行，请在 AutoCAD 核实副本。" : aborted ? "已停止本次 Agent 运行，已完成的生成保留在记录中。"
                 : error instanceof Error && error.message === "TEXT_TOOLS_UNSUPPORTED" ? "当前调用方式不支持工具调用，请在渠道设置中选择支持工具调用的文本模型或调用方式。"
                     : error instanceof Error && error.message === "TEXT_CONFIG_MISSING" ? "请先在渠道设置中选择可用的文本模型。"
                         : error instanceof Error && error.message === "CHAT_COMPACTION_FAILED" ? "上下文压缩没有完成，本次运行已停止。可稍后重试，或新建对话继续。"
@@ -350,7 +357,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
             latest = { ...latest, items: [...nextItems, { id: nanoid(), role: "error", text: message, createdAt: Date.now() }] };
             commit(latest, true);
         } finally {
-            cad?.close();
+            nativeRound?.close();
             const waiting = latest.items.slice(items.length).some(item => item.role === "tool" && item.status === "waiting");
             if (waitingIds.length && !failed && !signal.aborted && latest.binding?.engineId === "codex" && latest.binding.interaction?.mode === "goal") {
                 latest = { ...latest, binding: { ...latest.binding, interaction: { ...latest.binding.interaction, status: "waiting", waitingIds } } };
@@ -402,7 +409,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
                 save: async next => { latest = { ...latest, binding: next }; await commit(latest, true); },
             }, {
                 capability: "text", signal, config: request, tools: {}, compactContext: true,
-                messages: [{ role: "system", content: thread.cad ? cadPrompt : createAgentSystemPrompt }, ...thread.messages],
+                messages: [{ role: "system", content: thread.sketchup ? sketchupPrompt : thread.cad ? cadPrompt : createAgentSystemPrompt }, ...thread.messages],
                 onAgentCompacting: compacting => run.update({ compacting }),
                 onAgentContextCompacted: (messages, usage) => finish("已压缩较早的对话，保留最近两轮原文。", persistentMessages(messages.slice(1)), usageOf(usage)),
                 onNativeCompacted: () => finish("Codex 已压缩上下文。完整聊天记录仍可查看。"),

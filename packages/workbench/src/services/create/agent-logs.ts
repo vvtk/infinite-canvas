@@ -1,3 +1,4 @@
+import type { SketchupModel } from "@infinite-canvas/shared/sketchup";
 import { create } from "zustand";
 import type { CadDrawing } from "@infinite-canvas/shared/autocad";
 import { displayReferences } from "@infinite-canvas/shared/agent-references";
@@ -18,6 +19,8 @@ export type CreateAgentItem = { artifacts?: import("@infinite-canvas/shared/agen
 export const useThreads = create<{ threads: CreateAgentThread[] }>(() => ({ threads: [] }));
 export type CreateAgentThread = {
     origin?: import("@infinite-canvas/shared/agent-runtime").AgentBranchOrigin;
+    sketchup?: SketchupModel;
+    sketchupSaved?: { bytes: number; at: number };
     cad?: CadDrawing;
     cadSaved?: { bytes: number; at: number };
     binding?: import("@infinite-canvas/shared/agent-runtime").AgentSessionBinding;

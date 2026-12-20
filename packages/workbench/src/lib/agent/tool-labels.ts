@@ -1,6 +1,11 @@
 import { cadTool, sketchupTool } from "./professional-agents";
 
 export const toolLabels: Record<string, string> = {
+    sketchup_get_model_info: "查看模型", sketchup_list_components: "列出组件", sketchup_find_components: "查找组件",
+    sketchup_get_component_info: "查看组件", sketchup_get_selection: "查看选择", sketchup_list_layers: "查看标签", sketchup_create_layer: "创建标签",
+    sketchup_create_component: "创建组件", sketchup_transform_component: "调整组件", sketchup_delete_component: "删除组件", sketchup_set_material: "应用材质",
+    sketchup_boolean_operation: "布尔运算", sketchup_chamfer_edges: "倒角", sketchup_fillet_edges: "倒圆角", sketchup_create_mortise_tenon: "创建榫卯",
+    sketchup_eval_ruby: "执行 SketchUp Ruby", sketchup_save: "保存 SKP 工作副本", sketchup_get_viewport_screenshot: "查看模型视口",
     autocad_inspect: "查看图纸", autocad_draw: "绘制图元", autocad_edit: "编辑图元", autocad_layer: "设置图层",
     autocad_native: "执行 AutoCAD 命令", autocad_zoom: "调整视图", autocad_save: "保存 DWG 工作副本",
     canvas_get_state: "读取画布",

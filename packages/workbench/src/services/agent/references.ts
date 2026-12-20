@@ -10,7 +10,7 @@ import { projectTools } from "@workbench/lib/agent/project-tools";
 import { resolveSkills } from "./skills";
 import { artifactTools } from "./artifacts";
 
-export type ReferenceScope = Pick<AgentCommandControls, "groupId" | "node" | "model"> & { canvasId?: string; projectId?: string; cad?: boolean };
+export type ReferenceScope = Pick<AgentCommandControls, "groupId" | "node" | "model"> & { canvasId?: string; projectId?: string; cad?: boolean; sketchup?: boolean };
 export async function availableTools(scope: ReferenceScope, signal: AbortSignal, text = "/") {
     const { canvasId, node, model, groupId, projectId } = scope;
     const project = useCreativeProjects.getState().projects.find(item => item.id === projectId);
@@ -20,10 +20,11 @@ export async function availableTools(scope: ReferenceScope, signal: AbortSignal,
         : canvasId ? await (await import("@workbench/lib/agent/canvas-tools")).createCanvasTools(canvasId, signal)
         : (await import("@workbench/pages/create/create-agent-tools")).createCreateAgentTools([], async () => false, [], "", project && (() => project)).tools;
     const entries: Record<string, { description?: string }> = { ...scenario, ...tools, ...delivery.tools };
-    if (scope.cad) {
+    if (scope.cad || scope.sketchup) {
         const { descriptions, cadSupportTools } = await import("@workbench/pages/create/cad-tools");
         for (const name of Object.keys(entries)) if (!Object.hasOwn(tools, name) && !cadSupportTools.includes(name)) delete entries[name];
-        for (const [op, description] of Object.entries(descriptions)) entries[`autocad_${op}`] = { description };
+        const ops = scope.sketchup ? (await import("@workbench/pages/create/sketchup-tools")).sketchupDescriptions : descriptions;
+        for (const [op, description] of Object.entries(ops)) entries[`${scope.sketchup ? "sketchup" : "autocad"}_${op}`] = { description };
     }
     if (groupId === undefined && model && getTextAgentSettings(useConfigStore.getState().config, model)?.webSearch) {
         entries.web_search = { description: "搜索公开网页以查证时效性信息或获取外部资料。" };

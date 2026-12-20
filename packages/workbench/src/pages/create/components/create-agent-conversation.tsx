@@ -1,4 +1,4 @@
-import { CadFileCard } from "./cad-files";
+import { NativeFileCard } from "./cad-files";
 import { displayReferences } from "@infinite-canvas/shared/agent-references";
 import { toolLabels } from "@workbench/lib/agent/tool-labels";
 import { ArtifactContext, ArtifactList } from "@workbench/components/agent/agent-files";
@@ -93,7 +93,7 @@ export function CreateAgentConversation({ insert, history, thread, logs, actions
                     </div>
                 ))}
             </ArtifactContext.Provider>
-            {thread.cad && !questions && !confirming && <CadFileCard key={thread.id} thread={thread} running={running} />}
+            {(thread.cad || thread.sketchupSaved) && !questions && !confirming && <NativeFileCard key={thread.id} thread={thread} running={running} />}
             {onRestore && agentMode && !running && !pending && request?.role === "user" && request.round?.outcome === "failed" && displayReferences(request.text) !== request.text &&
                 <Button type="button" variant="ghost" size="xs" className="self-start" onClick={() => onRestore(request)}>恢复草稿重试</Button>}
             {!running && thread.binding?.engineId === "codex" && lastRound && !lastRound.endedAt &&

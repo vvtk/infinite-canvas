@@ -1,3 +1,4 @@
+import { useSketchupConnections } from "@workbench/services/create/sketchup";
 import { getSessionSignal } from "@workbench/features/llmroam/session-context";
 import { useMessageQueue, queueChoice, checkImages, verifyQueue } from "@workbench/components/agent/use-message-queue";
 import { QueueBlocked, messageQueue } from "@workbench/stores/use-agent-queue";
@@ -77,7 +78,8 @@ export default function CreatePage() {
     const [activeSessionId, setActiveSessionId] = useState<string>(() => createSessionId());
     const [type, setType] = useState<CreateMode>("agent");
     const navigate = useNavigate();
-    const agentMode = type === "agent" || type === "cad";
+    const nativeFile = type === "cad" || type === "sketchup";
+    const agentMode = type === "agent" || nativeFile;
     const [prompt, setPrompt] = useState("");
     const [loaded, setLoaded] = useState(false);
     const [searchParams, setSearchParams] = useSearchParams();
@@ -174,7 +176,7 @@ export default function CreatePage() {
 
     const applySessionMode = useCallback((id: string) => {
         const thread = agent.threads.find(item => item.id === id);
-        if (thread) setType(thread.cad ? "cad" : "agent");
+        if (thread) setType(thread.sketchup ? "sketchup" : thread.cad ? "cad" : "agent");
         else {
             const target = sessionLogs(logs, id)[0];
             if (target) setType(target.kind);
@@ -271,7 +273,7 @@ export default function CreatePage() {
         if (sessionParam || promptParam || runParam) return;
         const id = createSessionId();
         setActiveSessionId(id);
-        setType(requestedType === "cad" && window.canvasDesktop?.autocad ? "cad" : requestedType === "video" ? "video" : "agent");
+        setType(requestedType === "sketchup" && window.canvasDesktop?.sketchup ? "sketchup" : requestedType === "cad" && window.canvasDesktop?.autocad ? "cad" : requestedType === "video" ? "video" : "agent");
         setSearchParams({ session: id, ...(draftProject ? { project: draftProject } : {}) }, { replace: true });
         // 创作页没有指定对话时始终从空白对话开始，不自动打开最近记录。
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -435,7 +437,7 @@ export default function CreatePage() {
     const queueSend = agentMode && (agentRunning || !!queue.items.length || !!agentThread?.items.some(i => i.role === "tool" && ["waiting", "generating"].includes(i.status)));
     const generate = async () => {
         if (queueSend) return queue.submit();
-        if (!prompt || running || blocked || submitting.current || Boolean(agentThread?.cad) !== (type === "cad")) return;
+        if (!prompt || running || blocked || submitting.current || Boolean(agentThread?.cad) !== (type === "cad") || Boolean(agentThread?.sketchup) !== (type === "sketchup")) return;
         if (blank && creativeProjectId && !savedProject) {
             submitting.current = true;
             setBinding(true);
@@ -451,6 +453,7 @@ export default function CreatePage() {
                 setBinding(false);
             }
         }
+        if (type === "sketchup" && (!agentThread?.sketchup || useSketchupConnections.getState()[activeSessionId] !== "已连接")) return;
         if (type === "cad" && (!agentThread?.cad || !useCadConnections.getState()[activeSessionId])) return;
         if (agentMode) {
             touched.current = true;
@@ -604,7 +607,7 @@ export default function CreatePage() {
         setSearchParams({ session: id }, { replace: true });
     };
 
-    const history = branchActions(agentThread?.items ?? [], !missingSession && engineBinding.engineId === "codex" && !!engineBinding.nativeThreadId, (user, items, position, native) => {
+    const history = branchActions(agentThread?.sketchup ? [] : agentThread?.items ?? [], !missingSession && engineBinding.engineId === "codex" && !!engineBinding.nativeThreadId, (user, items, position, native) => {
         if (!agentThread || user.role !== "user") return;
         void createBranch({ key: createKey(agentThread.id), sessionId: agentThread.id, title: agentThread.title, binding: engineBinding,
             roundId: user.id, position, native, cad: !!agentThread.cad, session: id => id,
@@ -726,7 +729,7 @@ export default function CreatePage() {
             setBinding(true);
             void agent.setModel(activeSessionId, model).catch(() => toast.error("模型选择未保存，请重试。")).finally(() => setBinding(false));
         },
-        boundModel: agentThread && (!agentThread.cad || agentThread.items.some(item => item.role === "user")) ? agentModel : undefined,
+        boundModel: agentThread && (!agentThread.cad && !agentThread.sketchup || agentThread.items.some(item => item.role === "user")) ? agentModel : undefined,
         projectId: creativeProjectId,
         sessionId: blank && !savedProject ? undefined : activeSessionId,
         onProjectChange: chooseProject,
@@ -734,12 +737,12 @@ export default function CreatePage() {
         type,
         onCadOpen: (id: string) => {
             if (currentSession.current !== activeSessionId) return;
-            setType("cad");
+            setType(type);
             setActiveSessionId(id);
             setSearchParams({ session: id }, { replace: true });
         },
         onTypeChange: (next: CreateMode) => {
-            if (!blank && (type === "cad" || next === "cad")) createSession(true);
+            if (!blank && (nativeFile || next === "cad" || next === "sketchup")) createSession(true);
             setType(next);
         },
         prompt,
@@ -768,9 +771,9 @@ export default function CreatePage() {
         openConfigDialog,
         onStop: agentRunning ? agent.stop : undefined,
     };
-    const composer = agentThread?.cad && !window.canvasDesktop?.autocad ? <p className="p-4 text-center text-sm text-muted-foreground">请使用 Windows 或 macOS 桌面版继续 CAD 对话</p> : missingSession && agentMode ? <div className="space-x-2 p-3 text-sm">本机无法恢复原生会话，历史记录可查看。
+    const composer = agentThread?.sketchup && !window.canvasDesktop?.sketchup ? <p className="p-4 text-center text-sm text-muted-foreground">请使用 Windows 或 macOS 桌面版继续 SketchUp 对话</p> : agentThread?.cad && !window.canvasDesktop?.autocad ? <p className="p-4 text-center text-sm text-muted-foreground">请使用 Windows 或 macOS 桌面版继续 CAD 对话</p> : missingSession && agentMode ? <div className="space-x-2 p-3 text-sm">本机无法恢复原生会话，历史记录可查看。
         <Button variant="outline" onClick={history.record}>基于此记录新建对话</Button>
-    </div> : <>{type !== "cad" && <AgentApprovals session={createKey(activeSessionId)} />}<CreateComposer key={activeSessionId} {...composerProps} /></>;
+    </div> : <>{!nativeFile && <AgentApprovals session={createKey(activeSessionId)} />}<CreateComposer key={activeSessionId} {...composerProps} /></>;
 
     return (
         <main className="flex h-full min-w-0 overflow-hidden bg-background text-foreground">
@@ -779,7 +782,7 @@ export default function CreatePage() {
                     <Button type="button" variant="ghost" size="sm" className="absolute right-4 top-4 lg:hidden" onClick={() => setHistoryOpen(true)}><History data-icon="inline-start" />创作记录</Button>
                     <h2 className="text-balance text-center text-3xl font-semibold tracking-tight sm:text-[38px]">{greeting()}，今天想要创作什么？</h2>
                     <div className="mt-6 flex w-full max-w-[900px] flex-wrap items-center justify-center gap-2">
-                        {type !== "cad" && PRESET_PROMPTS.map((preset) => (
+                        {!nativeFile && PRESET_PROMPTS.map((preset) => (
                             <button key={preset} type="button" title="点击填入输入框" aria-label={`填入提示词：${preset}`} onClick={() => setPrompt(preset)}
                                 className="rounded-full border border-border/70 bg-card px-4 py-2 text-sm text-muted-foreground shadow-sm transition-colors hover:border-foreground/20 hover:text-foreground">
                                 {preset}

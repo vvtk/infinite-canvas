@@ -3,7 +3,7 @@ import type { RunPluginArgs } from "./model-plugin";
 
 // 检索结果只供当前工具循环使用，不写进会话或压缩摘要。
 export function temporaryTool(name: string) {
-    return name.startsWith("project_memory_") || name === "view_project_image" || name === "project_assets_search" || name === "project_history_search" || name === "assets_list";
+    return name === "sketchup_get_viewport_screenshot" || name.startsWith("project_memory_") || name === "view_project_image" || name === "project_assets_search" || name === "project_history_search" || name === "assets_list";
 }
 // 即使素材工具拒绝了图片编码，也不能再把原始参数写进时间线或模型历史。
 export function persistentToolInput(name: string, input: unknown) {
