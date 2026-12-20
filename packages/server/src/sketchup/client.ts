@@ -1,0 +1,60 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { SketchupError, type runtime } from "./install.js";
+
+const failures: Record<string, string> = {
+    authentication: "SketchUp 扩展认证或版本不匹配，请检查扩展并重启 SketchUp。",
+    connection: "SketchUp 扩展连接中断，请检查扩展、端口和软件状态。",
+    switched: "活动模型或实例已改变，请检查工作副本后重新连接。",
+    busy: "SketchUp 有未保存的修改或正忙，请先在软件中处理。",
+    save: "无法确认 SKP 已保存，请检查模型和写入权限。",
+    version: "当前 SketchUp 版本不支持此操作。",
+    operation: "SketchUp 未确认操作完成，请核实模型。",
+};
+export class SketchupClient {
+    private client?: Client;
+    async connect(launch: Awaited<ReturnType<typeof runtime>>["launch"], pid: number, signal: AbortSignal) {
+        await this.close();
+        const client = this.client = new Client({ name: "infinite-canvas-sketchup", version: "1" });
+        client.onclose = () => { if (client === this.client) this.client = undefined; };
+        const env: Record<string, string> = {};
+        for (const key of ["ProgramData", "ALLUSERSPROFILE", "APPDATA", "LOCALAPPDATA", "SystemRoot", "TEMP", "TMP"]) {
+            if (process.env[key]) env[key] = process.env[key]!;
+        }
+        try {
+            await client.connect(new StdioClientTransport({ ...launch, env, stderr: "ignore" }), { signal, timeout: 120_000 });
+            const tools = await client.listTools({}, { signal, timeout: 120_000 });
+            if (!tools.tools.some(t => t.name === "canvas_sketchup")) throw new SketchupError(failures.authentication);
+            const ready = await this.call("ready", "", { pid }, signal);
+            if (ready.pid !== pid || ready.version !== "0.5.0") throw new SketchupError(failures.authentication);
+            return ready;
+        } catch (error) {
+            await this.close();
+            if (error instanceof SketchupError) throw error;
+            throw new SketchupError("SketchUp 未就绪，请检查启动窗口，确认已启用「无限画布 SketchUp」扩展并重启软件。");
+        }
+    }
+    async call(op: string, target: string, data: unknown, signal: AbortSignal) {
+        const client = this.client;
+        if (!client) throw new SketchupError("SketchUp 已断开，请重新连接");
+        const timeout = op === "ready" ? 120_000 : ["open", "new", "save"].includes(op) ? 300_000 : 60_000;
+        try {
+            signal.throwIfAborted();
+            const result = await client.callTool({ name: "canvas_sketchup", arguments: { op, target, data } }, undefined, { signal, timeout });
+            const first = Array.isArray(result.content) && result.content[0];
+            if (result.isError || first?.type !== "text") throw new SketchupError(failures.operation);
+            const reply = JSON.parse(first.text);
+            if (reply?.ok !== true) throw new SketchupError(failures[reply?.error] ?? failures.operation);
+            return reply.value;
+        } catch (error) {
+            await this.close();
+            if (error instanceof SketchupError) throw error;
+            throw new SketchupError(op === "ready" ? "SketchUp 启动超时，请启用无限画布扩展、处理弹窗并重启软件。" : "SketchUp 操作超时或中断，请核实模型，不会自动重试。");
+        }
+    }
+    async close() {
+        const client = this.client;
+        this.client = undefined;
+        await client?.close().catch(() => {});
+    }
+}
