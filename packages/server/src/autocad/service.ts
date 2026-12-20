@@ -150,11 +150,17 @@ export function mountAutoCad(app: Express, storage: FsStorage) {
                 };
                 await validate();
                 const operation = join(storage.directory, "private", "autocad", `branch-${destination}.json`);
-                const existing = await readDiskJson<{ source: string; drawing: CadDrawing }>(operation);
+                const existing = await readDiskJson<{ source: string; drawing: CadDrawing; digest?: string }>(operation);
                 if (existing) {
-                    if (existing.source !== drawing) throw unavailable();
-                    await checkDwg(join(cwd, "AutoCAD", existing.drawing.id, existing.drawing.name));
-                    return void res.json({ drawing: existing.drawing });
+                    const copy = existing.drawing;
+                    const record = await readDiskJson<Binding>(mapping(copy.id));
+                    const file = join(cwd, "AutoCAD", copy.id, copy.name);
+                    if (!existing.digest || existing.source !== drawing || copy.id === drawing || record?.session !== destination ||
+                        record.id !== copy.id || record.name !== copy.name || record.project !== project || record.origin || record.relative !== relative(cwd, file)) throw unavailable();
+                    const bytes = await checkDwg(file);
+                    if (await fingerprint(file) !== existing.digest || await fingerprint(target) !== existing.digest) throw unavailable();
+                    await validate();
+                    return void res.json({ drawing: copy, bytes });
                 }
                 const before = await verified(target);
                 await checkDwg(target);
@@ -163,6 +169,7 @@ export function mountAutoCad(app: Express, storage: FsStorage) {
                 const copy = { id: newId, name: `分支-${newId}.dwg` };
                 const directory = join(cwd, "AutoCAD", newId);
                 const file = join(directory, copy.name);
+                await writeDiskJson(operation, { source: drawing, drawing: copy, state: "pending" });
                 await mkdir(directory);
                 if (relative(directory, await realpath(directory))) throw unavailable();
                 await copyFile(target, file, constants.COPYFILE_EXCL);
@@ -172,7 +179,7 @@ export function mountAutoCad(app: Express, storage: FsStorage) {
                 if (after.ino !== before.ino || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs) throw unavailable();
                 await validate();
                 await writeDiskJson(mapping(newId), { ...copy, session: destination, project, relative: relative(cwd, file) });
-                await writeDiskJson(operation, { source: drawing, drawing: copy });
+                await writeDiskJson(operation, { source: drawing, drawing: copy, digest });
                 return void res.json({ drawing: copy, bytes });
             }
             if (action === "reveal") {
