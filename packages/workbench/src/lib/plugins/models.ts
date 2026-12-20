@@ -237,6 +237,7 @@ export const workspaceModelMethods: ModelsCapability = {
         // 只有手动发起的首轮可带入草稿；续聊和委派分别使用已保存的绑定和主会话的绑定。
         const draft = !saved && !nodeRun?.delegated && !conversation?.delegated ? conversation?.codexDraft : undefined;
         let binding = !saved && initial.engineId === "codex" ? { ...initial, interaction: undefined, nativeThreadId: undefined, directoryId: undefined } : initial;
+        if ((nodeRun?.delegated || conversation?.delegated) && binding.engineId === "codex") binding = { ...binding, interaction: undefined };
         if (draft || (session && binding.engineId === "codex")) binding = selectCodex(binding, draft);
         const model = sessionModel(binding, selectedModel);
         const config = generationDefaults(base, model, "text");

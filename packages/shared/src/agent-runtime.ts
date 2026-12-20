@@ -9,6 +9,7 @@ export const codexInteractionSchema = z.discriminatedUnion("mode", [
     z.object({ mode: z.literal("plan") }),
     z.object({
         mode: z.literal("goal"), goal: z.string().trim().min(1).optional(), editingGoal: z.literal(true).optional(),
+        waitingIds: z.array(z.string()).optional(),
         execution: z.enum(["native", "single"]).optional(),
         status: z.union([nativeGoalStatusSchema, z.enum(["interrupted", "waiting", "pending"])]).optional(),
     }),

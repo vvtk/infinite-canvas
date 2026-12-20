@@ -11,7 +11,7 @@ import type { CreateSession } from "@workbench/services/create/logs";
 export type CreateAgentItem = { artifacts?: import("@infinite-canvas/shared/agent-artifact").AgentArtifact[]; round?: AgentRound; phase?: import("@infinite-canvas/shared/agent-runtime").AgentMessagePhase } & (
     | { id: string; role: "user"; text: string; createdAt: number; references?: ReferenceImage[] }
     | { id: string; role: "assistant"; text: string; references?: ReferenceImage[]; reasoning?: string; status: "running" | "done" | "failed"; usage?: AgentTokenUsage; createdAt: number }
-    | { id: string; role: "tool"; toolName: string; input: unknown; output?: string; status: "running" | "waiting" | "generating" | "done" | "failed" | "rejected"; createdAt: number; logId?: string; references?: ReferenceImage[] }
+    | { id: string; role: "tool"; goalCard?: boolean; resultNote?: string; toolName: string; input: unknown; output?: string; status: "running" | "waiting" | "generating" | "done" | "failed" | "rejected"; createdAt: number; logId?: string; references?: ReferenceImage[] }
     | { id: string; role: "notice"; questions?: import("@infinite-canvas/shared/agent-runtime").QuestionRecord; text: string; usage?: AgentTokenUsage; createdAt: number }
     | { id: string; role: "error"; text: string; createdAt: number });
 
@@ -43,7 +43,7 @@ export async function readAgentThreads(signal?: AbortSignal) {
         // 刷新后仍在进行的会话无法恢复，保留已完成内容并标记中断的步骤。
         threads.push({
             ...thread,
-            items: thread.items.map((item) => item.role === "assistant" && item.status === "running" ? { ...item, status: "failed" as const } : item.role === "tool" && (item.status === "running" || item.status === "generating") ? { ...item, status: (item.logId ? "done" : "failed") as "done" | "failed" } : item),
+            items: thread.items.map((item) => item.role === "assistant" && item.status === "running" ? { ...item, status: "failed" as const } : item.role === "tool" && (item.status === "running" || item.status === "generating") ? { ...item, resultNote: item.goalCard ? "上次生成已中断，结果未知，请先核对记录，不要重复生成。" : undefined, status: (item.logId ? "done" : "failed") as "done" | "failed" } : item),
         });
     });
     signal?.throwIfAborted();

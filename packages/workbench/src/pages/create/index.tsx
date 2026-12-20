@@ -43,7 +43,7 @@ import { takeCreateDraft } from "@workbench/services/create/draft";
 import type { ReferenceImage } from "@workbench/types/image";
 import { greeting } from "@workbench/lib/greeting";
 import { createSessionId, createSessions, mergeSessions, sessionIdOf, sessionLogs, type AudioLog, type CreateKind, type CreateLog, type CreateMode, type ImageLog, type VideoLog } from "@workbench/services/create/logs";
-import { agentSession, type CreateAgentItem } from "@workbench/services/create/agent-logs";
+import { useThreads, agentSession, type CreateAgentItem } from "@workbench/services/create/agent-logs";
 import type { ReasoningEffort } from "@infinite-canvas/shared/model-execution";
 import { useCreateAgent } from "./use-create-agent";
 import { generationImageId, generationImageNumber, referenceSource } from "./create-agent-images";
@@ -283,6 +283,8 @@ export default function CreatePage() {
         agent.patchItem(agentThread.id, itemId, (item) => item.role === "tool" && item.status === "waiting" ? { ...item, ...patch } : item);
     };
 
+    const waitingCard = (id: string) => useThreads.getState().threads.find(thread => thread.id === agentThread?.id)?.items
+        .some(item => item.id === id && item.role === "tool" && item.status === "waiting");
     const confirmAgentGeneration = async (item: Extract<CreateAgentItem, { role: "tool" }>, overrides: Partial<AiConfig>) => {
         if (!agentThread || agentRunning || item.status !== "waiting") return;
         const input = item.input && typeof item.input === "object" && "prompt" in item.input ? (item.input as { prompt?: unknown }).prompt : "";
@@ -291,16 +293,23 @@ export default function CreatePage() {
         const kind = item.toolName === "generate_video" ? "video" : item.toolName === "generate_audio" ? "audio" : "image";
         touched.current = true;
         const patch = (updater: (current: Extract<CreateAgentItem, { role: "tool" }>) => Extract<CreateAgentItem, { role: "tool" }>) => agent.patchItem(agentThread.id, item.id, (current) => current.role === "tool" ? updater(current) : current);
-        if (agentRun(createKey(agentThread.id))) return;
+        if (agentRun(createKey(agentThread.id)) || !waitingCard(item.id)) return;
         const run = startAgentRun({ threadId: agentThread.id }, agentThread.title);
         const signal = run.controller.signal;
-        patch((current) => ({ ...current, status: "generating" }));
+        if (item.goalCard && engineBinding.engineId === "codex" && engineBinding.interaction?.mode === "goal") {
+            const goal = engineBinding.interaction;
+            if (goal.waitingIds?.includes(item.id)) run.pauseGoal = async () => {
+                run.goalOutcome = "目标已暂停";
+                await agent.setInteraction(agentThread.id, { ...goal, status: "paused" });
+            };
+        }
         let logId: string | undefined;
         const options = {
             prompt: text, sessionId: agentThread.id, signal, references: kind === "audio" ? [] : item.references ?? [], overrides,
             onLog: (log: CreateLog) => { logId = log.id; patch((current) => ({ ...current, logId: log.id })); },
         };
         try {
+            await patch(current => ({ ...current, status: "generating" }));
             const missing = await Promise.all(options.references.map(async (reference) => {
                 if (!reference.storageKey) return null;
                 try { await readReference(reference, signal); return null; }
@@ -333,7 +342,6 @@ export default function CreatePage() {
                 : kind === "video" ? videoLog?.error : audioLog?.error;
             const failed = kind === "image" ? imageLog?.status === "failed" || (Boolean(failureMessage) && !imageLog?.images.length) : videoLog?.status === "failed" || audioLog?.status === "failed";
             // 先把卡片状态落盘，再启动续跑；续跑会以当前会话为快照，晚到的状态更新会被旧快照覆盖。
-            await patch((current) => ({ ...current, status: signal.aborted ? "failed" : "done" }));
             if (!signal.aborted && (completed || failed)) {
                 const results = kind === "image" && imageLog ? imageLog.images.map((image, index) => ({
                     id: generationImageId(imageLog.id, image.id), number: generationImageNumber(imageLog, image.id, index),
@@ -342,25 +350,29 @@ export default function CreatePage() {
                 const note = completed
                     ? `用户已确认并完成了这次${label}生成，结果已写入创作记录。${resultNote}请继续执行规划中的后续步骤；需要继续生成时直接创建新的待确认卡片。`
                     : `用户确认了这次${label}生成，但生成失败了${failureMessage ? `：${failureMessage}` : ""}。请向用户说明原因并给出可执行的下一步（调整参数、更换模型或重试）；需要重试时重新创建待确认卡片，不要声称已经生成。`;
+                await patch(current => ({ ...current, status: completed ? "done" : "failed", resultNote: item.goalCard ? note : undefined }));
+                signal.throwIfAborted();
                 const logs = stored ? [...entries.filter((entry) => entry.id !== logId), { ...stored, kind } as CreateLog] : entries;
                 run.finish(agentThread.items.some(other => other.id !== item.id && other.role === "tool" && other.status === "waiting") ? "待确认" : "运行中");
-                void agent.continueGeneration(agentThread.id, note, { references: [], logs });
-            }
+                void agent.continueGeneration(agentThread.id, item.id, note, { references: [], logs });
+            } else await patch(current => ({ ...current, status: "failed", resultNote: "生成已中断或未取得结果，不要声称成功。" }));
         } catch (error) {
             console.error("[create-agent] confirm generation", error);
-            patch((current) => ({ ...current, status: logId ? "done" : "failed" }));
+            await patch(current => ({ ...current, status: "failed", resultNote: "生成或记录保存失败，请核对结果，不要重复生成。" }))?.catch(() => toast.error("生成状态未保存"));
         } finally {
             run.finish("失败");
         }
     };
 
-    const rejectAgentGeneration = (item: Extract<CreateAgentItem, { role: "tool" }>) => {
+    const rejectAgentGeneration = async (item: Extract<CreateAgentItem, { role: "tool" }>) => {
         if (!agentThread) return;
         const patch = (updater: (current: Extract<CreateAgentItem, { role: "tool" }>) => Extract<CreateAgentItem, { role: "tool" }>) => agent.patchItem(agentThread.id, item.id, (current) => current.role === "tool" ? updater(current) : current);
-        const note = "用户拒绝了这个生成卡片，没有生成任何内容。请根据用户意图调整提示词、参数或方式；需要时可以重新创建待确认卡片，或先询问用户。";
+        if (agentRun(createKey(agentThread.id)) || !waitingCard(item.id)) return;
+        const note = item.goalCard ? "用户已拒绝这次生成，未生成任何内容。不要再次创建相同的付费任务。" : "用户拒绝了这个生成卡片，没有生成任何内容。请根据用户意图调整提示词、参数或方式；需要时可以重新创建待确认卡片，或先询问用户。";
         // 先写入拒绝状态，避免续跑用旧快照把卡片覆盖回待确认。
-        patch((current) => ({ ...current, status: "rejected" }));
-        void agent.continueGeneration(agentThread.id, note, { references: [], logs: entries });
+        try { await patch(current => ({ ...current, status: "rejected", resultNote: item.goalCard ? note : undefined })); }
+        catch { toast.error("拒绝状态未保存，未继续执行。"); return; }
+        void agent.continueGeneration(agentThread.id, item.id, note, { references: [], logs: entries });
     };
 
     // 发送成功后输入框整体清空；本次生成使用清空前的参考图。

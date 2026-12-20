@@ -287,7 +287,7 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
     let goalState = target;
     async function saveGoal(status: CodexGoal["status"] | null) {
         if (!target || !owner || agentRun(owner.key) !== owner) return;
-        goalState = status ? { ...target, status } : undefined;
+        goalState = status ? { ...target, waitingIds: undefined, status } : undefined;
         owner.update({ goal: goalState });
         owner.goalOutcome = status && status !== "complete" && status !== "active" ? goalLabels[status] : undefined;
         await session.save({ ...binding, interaction: goalState ?? { mode: "none" } });

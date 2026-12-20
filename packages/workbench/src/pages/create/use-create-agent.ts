@@ -99,6 +99,15 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
         const text = prompt.trim();
         if (!text || agentRun(createKey(sessionId))) return;
         const current = useThreads.getState().threads.find((item) => item.id === sessionId);
+        const interaction = current?.binding?.engineId === "codex" ? current.binding.interaction : undefined;
+        if (options.resumeGoal && interaction?.mode === "goal" && interaction.waitingIds?.length) {
+            const notes = interaction.waitingIds.map(id => {
+                const card = current?.items.find(item => item.id === id);
+                return card?.role === "tool" ? card.resultNote : undefined;
+            });
+            if (notes.some(note => !note)) { toast.info("请先处理目标中的生成卡片。"); return; }
+            options = { ...options, goalResult: notes.join("\n") };
+        }
         const entry: CreateAgentItem = options.visible === false
             ? { id: nanoid(), role: "notice", text: options.notice || "继续执行后续步骤。", createdAt: Date.now() }
             : { id: nanoid(), role: "user", text, createdAt: Date.now(), references: options.references };
@@ -135,6 +144,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
         }
         if (thread.binding?.engineId === "codex" && proposalMode(thread.binding.interaction) === "goal") run.acceptDraft = options.accepted;
         else options.accepted?.();
+        const waitingIds: string[] = [];
         const toolItemIds = new Map<string, string>();
         let assistantId = "";
         let cad: Awaited<ReturnType<typeof startCadRound>> | undefined;
@@ -275,12 +285,14 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
                         const output = event.output;
                         const failed = output && typeof output === "object" && "ok" in output && output.ok === false;
                         const waiting = isGenerationConfirmation(output);
+                        const goalCard = waiting && !!run.pauseGoal;
+                        if (goalCard) waitingIds.push(id);
                         const references = waiting ? output.referenceIds?.flatMap((referenceId) => {
                             const reference = creation.references.get(referenceId);
                             return reference ? [reference] : [];
                         }) : undefined;
                         update(latest.items.map((item) => item.id === id && item.role === "tool"
-                            ? { ...item, status: failed ? "failed" : waiting ? "waiting" : "done", references, output: safeOutput(output) }
+                            ? { ...item, goalCard, status: failed ? "failed" : waiting ? "waiting" : "done", references, output: safeOutput(output) }
                             : item));
                         commit(latest, true);
                     } else if (event.type === "tool-error") {
@@ -329,6 +341,10 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
         } finally {
             cad?.close();
             const waiting = latest.items.slice(items.length).some(item => item.role === "tool" && item.status === "waiting");
+            if (waitingIds.length && !failed && !signal.aborted && latest.binding?.engineId === "codex" && latest.binding.interaction?.mode === "goal") {
+                latest = { ...latest, binding: { ...latest.binding, interaction: { ...latest.binding.interaction, status: "waiting", waitingIds } } };
+                run.goalOutcome = "待确认";
+            }
             const round = { startedAt: entry.createdAt, endedAt: Date.now(),
                 outcome: signal.aborted ? "stopped" : failed ? "failed" : waiting || run.goalOutcome ? "paused" : "done" } as const;
             latest = { ...latest, items: latest.items.map(item => item.id === entry.id ? { ...item, round } : item) };
@@ -338,10 +354,19 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
     }, [commit, config, openConfigDialog]);
 
     // 用户确认生成后带着结果继续同一轮对话，让 Agent 接着执行规划里的下一步。
-    const continueGeneration = useCallback((sessionId: string, note: string, options: SendOptions) => {
+    const continueGeneration = useCallback((sessionId: string, itemId: string, note: string, options: SendOptions) => {
         const current = useThreads.getState().threads.find((thread) => thread.id === sessionId);
-        if (!current || agentRun(createKey(sessionId)) || current.items.some((item) => item.role === "tool" && (item.status === "waiting" || item.status === "generating"))) return;
-        return send(sessionId, note, { ...options, visible: false, notice: "已确认生成，继续执行后续步骤。" });
+        if (!current || agentRun(createKey(sessionId))) return;
+        const card = current.items.find(item => item.id === itemId);
+        if (card?.role !== "tool") return;
+        if (card.goalCard) {
+            const goal = current.binding?.engineId === "codex" ? current.binding.interaction : undefined;
+            if (goal?.mode !== "goal" || goal.status !== "waiting" || goal.editingGoal || !goal.waitingIds?.includes(itemId)) return;
+            if (goal.waitingIds.some(id => current.items.some(item => item.id === id && item.role === "tool" && !item.resultNote))) return;
+            return send(sessionId, note, { ...options, visible: false, resumeGoal: true, notice: "已收到生成结果，继续目标。" });
+        }
+        if (current.items.some(item => item.role === "tool" && (item.status === "waiting" || item.status === "generating"))) return;
+        return send(sessionId, note, { ...options, visible: false, notice: "已处理生成卡片，继续执行后续步骤。" });
     }, [send]);
 
     const compact = async (thread: CreateAgentThread) => {
