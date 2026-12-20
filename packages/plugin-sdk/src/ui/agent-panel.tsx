@@ -189,7 +189,7 @@ export function AgentNativeProgress({ snapshot }: { snapshot?: AgentRuntimeSnaps
 }
 
 export function AgentStatusDetails({ snapshot }: { snapshot: AgentRuntimeSnapshot }) {
-    const { config, usage, plan, search, compaction, goal, summary, retry } = snapshot;
+    const { config, usage, plan, search, compaction, goal, summary, retry, conversation } = snapshot;
     const native = config.engine === "codex";
     const row = (label: string, value?: ReactNode) => value != null && value !== "" && <div className="flex items-baseline justify-between gap-4 py-0.5">
         <dt className="shrink-0 opacity-70">{label}</dt><dd className="min-w-0 text-right [overflow-wrap:anywhere]">{value}</dd>
@@ -207,6 +207,13 @@ export function AgentStatusDetails({ snapshot }: { snapshot: AgentRuntimeSnapsho
         </dl>
         <dl><dt className="mb-1 font-medium">运行</dt>
             {row("当前状态", snapshot.status)}{row("当前目标", goal?.status && goalLabels[goal.status])}
+            {conversation && <>
+                {native && row("立即补充", conversation.steer ? "可用" : "暂不可用")}
+                {row("待发送消息", `${conversation.count} 条`)}
+                {row("队列状态", conversation.count ? conversation.paused ? "已暂停" : "自动发送" : "空闲")}
+                {row("对话来源", conversation.origin?.sourceTitle)}
+                {conversation.origin && row("分支方式", conversation.origin.kind === "native" ? "Codex 原生分支" : "基于历史记录")}
+            </>}
             {row("当前上下文", usage.contextTokens !== undefined ? `${number(usage.contextTokens)}${usage.contextWindow ? ` / ${number(usage.contextWindow)} (${contextPercent(usage.contextTokens, usage.contextWindow)})` : ""}` : undefined)}
             {row("输出速度", usage.outputTokensPerSecond !== undefined ? `${usage.outputTokensPerSecond.toFixed(1)} Token/秒` : undefined)}
             {row("上下文压缩", compaction && stateLabels[compaction.status])}{row("压缩错误", compaction?.message)}

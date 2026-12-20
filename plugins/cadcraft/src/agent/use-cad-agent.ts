@@ -2,7 +2,7 @@ import { toolDescriptions } from "./tool-descriptions";
 import { useNodeAgentSession } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
 import { useNodeConversation, useNodeAgentThreads } from "@infinite-canvas/plugin-sdk/ui/node-agent-threads";
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { type NodeDispatch, createNodeAgentProgress, agentCanvasAttachmentAccept, attachmentImageReferences, removeAgentReference, buildAgentPromptSources, formatAgentTextReferences, formatAttachmentContext, resolveAgentPrompt, getAgentReferenceNodes, agentDisplaySnapshot, getAgentUsage, historicalFileAttachments, savedAttachments, upstreamAttachments, type AgentAttachment, type AgentTextReference, type CanvasInlinePanel, type NodeAgentRun, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult } from "@infinite-canvas/plugin-sdk";
+import { withConversation, type NodeDispatch, createNodeAgentProgress, agentCanvasAttachmentAccept, attachmentImageReferences, removeAgentReference, buildAgentPromptSources, formatAgentTextReferences, formatAttachmentContext, resolveAgentPrompt, getAgentReferenceNodes, agentDisplaySnapshot, getAgentUsage, historicalFileAttachments, savedAttachments, upstreamAttachments, type AgentAttachment, type AgentTextReference, type CanvasInlinePanel, type NodeAgentRun, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult } from "@infinite-canvas/plugin-sdk";
 import { network as networkCapability } from "@infinite-canvas/plugin-sdk/builtin";
 import { errorText } from "../editor/protocol";
 import { savedCad } from "../nodes/drawing";
@@ -335,7 +335,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             }
         },
         turns,
-        history, status, liveTurn, attachments, textReferences, snapshot: agentSnapshot, uploading, referenceError, taskProgress, invalidateTask,
+        history, status, liveTurn, attachments, textReferences, snapshot: agentSnapshot && withConversation(agentSnapshot, conversation.queue, history.active?.origin), uploading, referenceError, taskProgress, invalidateTask,
         images: ctx.images, media: ctx.media, readAttachmentFile: ctx.plugin.files.read, signal, removeReferenceNode,
         async removeChat(id: string) {
             if (!await history.remove(id)) return;

@@ -2,7 +2,7 @@ import { toolDescriptions } from "./tool-descriptions";
 import { useNodeAgentSession } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
 import { useNodeConversation, useNodeAgentThreads } from "@infinite-canvas/plugin-sdk/ui/node-agent-threads";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { type NodeDispatch, createNodeAgentProgress, agentCanvasAttachmentAccept, attachmentDraftKey, removeAgentReference, attachmentImageReferences, attachmentMimeType, buildAgentPromptSources, decodeDxfText, formatAgentTextReferences, formatAttachmentContext, getAgentReferenceNodes, agentDisplaySnapshot, getAgentUsage, markAgentAttachments, resolveAgentPrompt, retainAgentAttachmentVisibility,
+import { withConversation, type NodeDispatch, createNodeAgentProgress, agentCanvasAttachmentAccept, attachmentDraftKey, removeAgentReference, attachmentImageReferences, attachmentMimeType, buildAgentPromptSources, decodeDxfText, formatAgentTextReferences, formatAttachmentContext, getAgentReferenceNodes, agentDisplaySnapshot, getAgentUsage, markAgentAttachments, resolveAgentPrompt, retainAgentAttachmentVisibility,
     historicalFileAttachments, isFileAttachment, resolveAttachment, savedAttachments, upstreamAttachments,
     type AgentAttachment, type AgentAttachmentVisibility, type AgentTextReference, type CanvasInlinePanel, type CodexSelection, type NodeAgentRun, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult, type TextAgentToolResult } from "@infinite-canvas/plugin-sdk";
 import { z } from "zod";
@@ -517,7 +517,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
             catch (error) { if (!signal.aborted) setSettingsError(`模型设置未保存：${errorText(error)}`); }
             finally { if (!signal.aborted) setSettingsSaving(false); }
         },
-        prompt, setPrompt(value: string) { setPrompt(value); setReferenceError(""); }, promptReferences: [...promptSources.values()], textReferences, turns, history, status, liveTurn, references, snapshot: agentSnapshot,
+        prompt, setPrompt(value: string) { setPrompt(value); setReferenceError(""); }, promptReferences: [...promptSources.values()], textReferences, turns, history, status, liveTurn, references, snapshot: agentSnapshot && withConversation(agentSnapshot, conversation.queue, history.active?.origin),
         uploading, referenceError, signal, images: ctx.images, media: ctx.media, readAttachmentFile: ctx.plugin.files.read, removeReferenceNode,
         async selectChat(id: string | null, keepDraft = false) {
             if (uploading || !await history.select(id)) return false;

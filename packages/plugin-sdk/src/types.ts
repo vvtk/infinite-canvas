@@ -322,6 +322,8 @@ export type ImageMaskEditParams = {
 
 export type CanvasNodeContentProps = { ctx: CanvasNodeContext };
 export type AgentCommandControls = {
+    queue?: AgentQueueControls;
+    fork?(): void;
     snapshot?: AgentRuntimeSnapshot;
     openStatus?(): void;
     codexMode?: {

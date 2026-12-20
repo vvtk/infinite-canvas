@@ -81,3 +81,8 @@ export function agentActivity(snapshot?: AgentRuntimeSnapshot) {
     if (snapshot.compaction?.status === "running") return "正在压缩上下文";
     if (snapshot.search?.status === "running") return "正在搜索网页";
 }
+
+export function withConversation(snapshot: AgentRuntimeSnapshot, queue?: import("./types").AgentQueueControls, origin?: import("@infinite-canvas/shared/agent-runtime").AgentBranchOrigin): AgentRuntimeSnapshot {
+    if (!queue) return snapshot;
+    return { ...snapshot, conversation: { count: queue.items.length, paused: queue.paused || !!queue.editing, steer: !!queue.steer, origin } };
+}

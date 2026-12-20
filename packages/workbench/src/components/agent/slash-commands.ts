@@ -1,4 +1,4 @@
-import { Brain, CircleGauge, Cpu, Folder, History, Minimize2, ListChecks, Target, Plug, Plus, Settings2 } from "lucide-react";
+import { GitFork, ListOrdered, Brain, CircleGauge, Cpu, Folder, History, Minimize2, ListChecks, Target, Plug, Plus, Settings2 } from "lucide-react";
 import { toast } from "sonner";
 import type { AgentCommandControls } from "@infinite-canvas/plugin-sdk";
 import type { ReasoningEffort } from "@infinite-canvas/shared/model-execution";
@@ -74,6 +74,9 @@ export function agentCommands(c: AgentCommandControls & { recent?: RecentConvers
         children: (["auto", "low", "medium", "high", "xhigh"] as const).filter(value => !c.gemini || value !== "xhigh").map(value => ({
             id: value, label: generationLevelLabels[value], checked: value === c.effort, icon: Brain, run: () => c.setEffort?.(value),
         })) });
+    if (c.queue) items.push({ id: "queue", label: "消息队列", detail: "查看当前会话的待发送消息", icon: ListOrdered,
+        run: () => { if (c.queue?.items.length) c.queue.expand(true); else toast.info("当前没有待发送消息。"); } });
+    if (c.fork) items.push({ id: "fork", label: "新建分支", detail: "从最近完成的回合创建 Codex 原生分支", icon: GitFork, run: c.fork });
     if (c.openStatus) items.push({ id: "status", label: "状态", detail: "查看当前会话配置与运行信息", icon: CircleGauge, run: c.openStatus });
     if (c.compact) items.push({ id: "compact", label: "压缩上下文", detail: "压缩当前对话记录", icon: Minimize2, run: c.compact });
     items.push({ id: "settings", label: "Agent 设置", detail: "打开 Agent 配置", icon: Settings2, run: () => settings("agent") });

@@ -134,6 +134,7 @@ export function NodeAgentPrompt({ Input, ...props }: CanvasAgentPromptInputProps
 type ModelSettings = Parameters<typeof AgentModelSettingsPopover>[0];
 type ComposerAgent = {
     queue?: import("../types").AgentQueueControls;
+    conversation?: { last?: import("./agent-queue").HistoryActions };
     artifactScope: { canvasId: string; nodeId: string; threadId: string };
     toolDescriptions: Record<string, string>;
     toolLabels: Record<string, string>;
@@ -189,7 +190,7 @@ export function nodeAgentCommands(agent: ComposerAgent, history?: () => void): C
             : agent.settings ? reasoningEffort => agent.updateSettings({ reasoningEffort }) : undefined,
         compact: enabled && agent.canCompact ? agent.compact : undefined,
         create: enabled && !agent.uploading ? () => void agent.selectChat(null, true) : undefined, history,
-        snapshot: agent.snapshot,
+        snapshot: agent.snapshot, queue: agent.queue, fork: agent.conversation?.last?.fork,
     };
 }
 

@@ -36,6 +36,7 @@ import { agentRows } from "@workbench/lib/agent/agent-rows";
 
 import { ModelPicker } from "@workbench/components/model-picker";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
+import { withConversation } from "@infinite-canvas/plugin-sdk";
 import { useChatSnapshot } from "./use-chat-snapshot";
 import { agentActivity } from "@infinite-canvas/plugin-sdk";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
@@ -107,7 +108,7 @@ export function AgentChat() {
     };
     const model = thread?.items.length ? sessionModel(engineBinding, config.textModel) : config.textModel;
     const snapshot = useChatSnapshot(key, config, model, codex, items, thread?.contextTokens);
-    const { statusDialog, openStatus } = useAgentStatus(key, snapshot, theme);
+
     const activity = agentActivity(snapshot);
 
     useLayoutEffect(() => {
@@ -135,6 +136,7 @@ export function AgentChat() {
             restore(draft) { setPrompt(draft.text); restoreImages(draft.images as typeof images); },
             clear() { if (batch && !batch.signal.aborted) { batch.received(); setPrompt(value => value === prompt ? "" : value); } },
         });
+    const { statusDialog, openStatus } = useAgentStatus(key, withConversation(snapshot, queue, thread?.origin), theme);
     const queueSend = busy || !!queue.items.length;
     const send = () => {
         if (queueSend) return queue.submit();
@@ -206,7 +208,7 @@ export function AgentChat() {
         ...modelControls(config, codex?.model ?? model, !!settingsDisabled,
             codex ? model => updateCodex({ model }) : thread?.items.length ? undefined : model => updateConfig("textModel", model),
             codex ? { models: nativeModelsFor(engineState, codex), effort: codex.effort as ReasoningEffort, update: effort => updateCodex({ effort }) } : undefined),
-        codexMode, openStatus,
+        codexMode, openStatus, queue, fork: history.fork,
         history: () => useAgentStore.getState().setAgentState({ activeTab: "history" }),
         mcp: () => useAgentStore.getState().setAgentState({ activeTab: "mcp" }),
         create: ready && !storageError && !adding ? () => {

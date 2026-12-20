@@ -1,6 +1,7 @@
 import { useMessageQueue, queueChoice, checkImages, verifyQueue } from "@workbench/components/agent/use-message-queue";
 import { messageQueue } from "@workbench/stores/use-agent-queue";
 import { forkDrawing, useCadConnections } from "@workbench/services/create/autocad";
+import { withConversation } from "@infinite-canvas/plugin-sdk";
 import { useChatSnapshot } from "@workbench/components/agent/use-chat-snapshot";
 import { nativeModelLabel } from "@workbench/services/agent/runtime";
 import { useMissingSession } from "@workbench/components/agent/use-native-session";
@@ -149,7 +150,7 @@ export default function CreatePage() {
     const missingSession = useMissingSession(activeSessionId, engineBinding, agentRunning);
     const engineLabel = nativeModelLabel(engineBinding);
     const agentModel = sessionModel(engineBinding, effectiveConfig.textModel);
-    const snapshot = useChatSnapshot(createKey(activeSessionId), effectiveConfig, agentModel,
+    const baseSnapshot = useChatSnapshot(createKey(activeSessionId), effectiveConfig, agentModel,
         engineBinding.engineId === "codex" ? { ...engineBinding, model: nativeModel ?? engineBinding.model } : undefined,
         agentThread?.items, agentThread?.contextTokens);
     const running = useProjectRuns(s => Boolean(s[`session:${activeSessionId}`])) || agentRunning
@@ -412,6 +413,7 @@ export default function CreatePage() {
             setReferences(value => value === references ? [] : value);
         },
     });
+    const snapshot = withConversation(baseSnapshot, queue, agentThread?.origin);
     const queueSend = agentMode && (agentRunning || !!queue.items.length || !!agentThread?.items.some(i => i.role === "tool" && ["waiting", "generating"].includes(i.status)));
     const generate = async () => {
         if (queueSend) return queue.submit();
@@ -669,7 +671,7 @@ export default function CreatePage() {
     const composerProps = {
         queue: queueSend ? queue : undefined,
         commands: {
-            codexMode,
+            codexMode, queue, fork: history.fork,
             groupId: engineBinding.engineId === "codex" ? engineBinding.groupId : undefined,
             create: blocked ? undefined : () => createSession(true),
             recent: { threads: agent.ready ? agent.threads : undefined, failed: agent.historyError, activeId: activeSessionId, choose: openSession },
