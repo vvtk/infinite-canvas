@@ -259,7 +259,7 @@ export const workspaceModelMethods: ModelsCapability = {
         const native = engines[binding.engineId].capabilities.nativeSession;
         const call = native ? undefined : resolveModelRequestConfig(config, model);
         if (call && choice?.engine === "system") call.agentSettings = choice.settings;
-        if (call) call.reasoningEffort = input.reasoningEffort ?? call.agentSettings?.reasoningEffort ?? config.reasoningEffort;
+        if (call) call.reasoningEffort = (choice?.engine === "system" ? choice.settings?.reasoningEffort : input.reasoningEffort) ?? call.agentSettings?.reasoningEffort ?? config.reasoningEffort;
         const images = await Promise.all((input.references ?? []).map(async ({ storageKey, url }) => {
             const blob = await readImageBlob(storageKey, url, { signal });
             return { type: "file" as const, mediaType: blob.type || "image/png", data: new Uint8Array(await blob.arrayBuffer()) };

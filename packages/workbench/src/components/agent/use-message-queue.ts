@@ -34,6 +34,20 @@ export function useMessageQueue(key: string, target: AgentQueueTarget, selection
     const state = useAgentQueues(s => s[key]) ?? queue.state;
     const live = useAgentRuns(s => s.live[key]);
     const status = useAgentRuns(s => s.statuses[key]);
+    const running = useAgentRuns(s => !!s.runs[key]);
+    const editing = state.items.find(m => m.id === state.editing);
+    const selected = (editing ? state.editChoice ?? editing.selection : state.choice) ?? selection;
+    const next: AgentQueueControls["next"] = running || state.items.length ? {
+        model: selected.engine === "system" ? selected.textModel : selected.model,
+        effort: selected.engine === "system" ? selected.settings?.reasoningEffort : selected.effort as import("@infinite-canvas/shared/model-execution").ReasoningEffort,
+        models: selected.engine === "codex" ? nativeModelsFor(useAgentEngine.getState(), { ...selected, engineId: "codex" }) : undefined,
+        mode: selected.engine === "codex" ? selected.mode : undefined,
+        choose(change) {
+            if (selected.engine === "codex") queue.choose({ ...selected, ...change });
+            else if (change.model) queue.choose(queueChoice({ engineId: "system" }, change.model));
+            else if (change.effort) queue.choose({ ...selected, settings: { ...selected.settings, reasoningEffort: change.effort } });
+        },
+    } : undefined;
     const previous = useRef<{ key: string; draft: Queued["draft"] } | undefined>(undefined);
     const busy = useRef(false);
     useEffect(() => {
@@ -61,11 +75,11 @@ export function useMessageQueue(key: string, target: AgentQueueTarget, selection
                 if (!live?.steer) throw Error("当前轮次已结束，请改为排队发送。");
                 await live.steer(draft.text, await Promise.all(images.map(i => imageToDataUrl(i))));
             } else if (state.editing) {
-                await queue.replace(state.editing, draft, state.items.find(m => m.id === state.editing)?.state === "needsAttention" ? selection : undefined);
+                await queue.replace(state.editing, draft, selected);
                 cancel();
                 return;
             } else {
-                await queue.add(target, selection, draft, sender);
+                await queue.add(target, selected, draft, sender);
                 const run = agentRun(key);
                 if (run && live?.nextMode) { run.applyNextMode = undefined; run.update({ nextMode: undefined }); }
             }
@@ -73,8 +87,8 @@ export function useMessageQueue(key: string, target: AgentQueueTarget, selection
         } catch (e) { report(e); } finally { busy.current = false; }
     }
     const controls: AgentQueueControls = {
-        ...state, expand: queue.expand, submit: () => void submit(),
-        steer: live?.steer && status === "运行中" && !live.steering && !live.uncertain && !live.nextMode && !live.pendingPlan && !live.pendingQuestions?.length ? () => void submit(true) : undefined,
+        ...state, next, expand: queue.expand, submit: () => void submit(),
+        steer: live?.steer && status === "运行中" && !live.steering && !live.uncertain && !live.nextMode && next?.mode === "chat" && !live.pendingPlan && !live.pendingQuestions?.length ? () => void submit(true) : undefined,
         toggle() { try { state.paused ? queue.resume(sender) : queue.pause(); } catch (e) { report(e); } },
         edit(id) {
             if (!id) return cancel();

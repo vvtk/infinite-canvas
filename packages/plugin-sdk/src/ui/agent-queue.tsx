@@ -32,7 +32,7 @@ export function QueueBar({ queue: q, theme }: { queue?: AgentQueueControls; them
         {q.expanded && <ol className="max-h-[25vh] overflow-auto overscroll-contain thin-scrollbar" onWheel={e => e.stopPropagation()}>
             {q.items.map((item, i) => <li key={item.id} className="flex items-center gap-1 py-1">
                 <div className="flex-1 min-w-0"><p className="truncate" title={displayReferences(item.draft.text)}>{i + 1}. {item.id === q.editing && "正在编辑 · "}{displayReferences(item.draft.text) || "附件"}</p>
-                    <p className="truncate opacity-80">{item.selection.engine === "codex" ? item.selection.model : item.selection.textModel}{item.state === "dispatching" && " · 正在提交"}</p>
+                    <p className="truncate opacity-80">{item.selection.engine === "codex" ? item.selection.model : item.selection.textModel}{item.selection.engine === "codex" && (item.selection.mode === "plan" ? " · 计划" : item.selection.mode === "goal" ? " · 目标" : "")}{item.state === "dispatching" && " · 正在提交"}</p>
                     {item.error && <p role="alert">{item.error}</p>}
                 </div>
                 {!q.editing && item.state !== "dispatching" && <>
@@ -48,7 +48,7 @@ export function QueueSend({ queue: q }: { queue?: AgentQueueControls }) {
     const [container, setContainer] = useState<HTMLDialogElement | null>(null);
     if (!q) return null;
     return <div className="flex shrink-0 items-center">
-        <Button type="button" size="xs" variant="ghost" onClick={q.submit}>{q.editing ? "保存修改" : "排队"}</Button>
+        <Button type="button" size="xs" variant="ghost" title={q.next && [q.next.model, q.next.effort].filter(Boolean).join(" · ")} onClick={q.submit}>{q.editing ? "保存修改" : q.next?.mode === "plan" ? "排队计划" : q.next?.mode === "goal" ? "排队目标" : "排队"}</Button>
         {q.steer && !q.editing && <DropdownMenu.Root>
             <DropdownMenu.Trigger asChild><Button ref={button => { if (button) setContainer(button.closest("dialog")); }} type="button" size="icon-sm" variant="ghost" aria-label="发送方式"><ChevronDown/></Button></DropdownMenu.Trigger>
             <DropdownMenu.Portal container={container}><DropdownMenu.Content side="top" align="end" className="z-[1200] rounded-lg border bg-popover p-1 text-popover-foreground shadow-md" onKeyDown={e => e.stopPropagation()}>

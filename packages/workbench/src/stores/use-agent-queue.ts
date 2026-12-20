@@ -7,7 +7,7 @@ import { storage } from "@workbench/services/storage/runtime";
 export type Queued = AgentQueuedMessage<{ text: string; [field: string]: unknown }>;
 export class QueueBlocked extends Error {}
 export type QueueSender = (message: Queued, saved: () => Promise<void>) => Promise<void>;
-type Queue = { items: Queued[]; paused: boolean; expanded?: boolean; editing?: string; reason?: string };
+type Queue = { choice?: AgentQueueSelection; editChoice?: AgentQueueSelection; items: Queued[]; paused: boolean; expanded?: boolean; editing?: string; reason?: string };
 export const useAgentQueues = create<Record<string, Queue | undefined>>(() => ({}));
 export const branching = new Set<string>();
 const queues = new Map<string, ReturnType<typeof createQueue>>();
@@ -126,6 +126,7 @@ function createQueue(key: string) {
             const now = Date.now();
             const item: Queued = structuredClone({ id: crypto.randomUUID(), createdAt: now, updatedAt: now, target, selection, draft, state: "queued" });
             await change(items => [...items, item]);
+            if (state.choice === selection) patch({ choice: undefined });
             sender = send;
             void drain();
         },
@@ -137,10 +138,11 @@ function createQueue(key: string) {
             patch({ paused: false, reason: undefined });
             void drain();
         },
+        choose(value: AgentQueueSelection) { patch(state.editing ? { editChoice: value } : { choice: value }); },
         expand(expanded: boolean) { patch({ expanded }); },
         edit(editing?: string) {
             if (editing && !state.items.some(m => m.id === editing && ["queued", "needsAttention"].includes(m.state))) return;
-            patch({ editing, expanded: true });
+            patch({ editing, editChoice: undefined, expanded: true });
             if (!editing) void drain();
         },
         async replace(id: string, draft?: Queued["draft"], selection?: AgentQueueSelection) {

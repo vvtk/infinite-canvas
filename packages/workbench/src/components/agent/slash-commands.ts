@@ -33,6 +33,12 @@ export type RecentConversations = {
 
 export function agentCommands(c: AgentCommandControls & { recent?: RecentConversations; project?: { id?: string; choose(id: string): void }; mcp?: () => void }, parent?: string) {
     const items: SlashItem[] = [];
+    const next = c.queue?.next;
+    if (next) {
+        const config = useConfigStore.getState().config;
+        const choices = modelControls(config, next.model, false, model => next.choose({ model }), next.models ? { models: next.models } : undefined);
+        c = { ...c, ...choices, effort: next.effort, setEffort: effort => next.choose({ effort }) };
+    }
     const settings = (agentTab: "agent" | "mcp") => useConfigStore.getState().openConfigDialog(false, { tab: "builtin:external-agent", agentTab });
     if (c.create) items.push({ id: "new", label: "新建对话", detail: "开始一个新的对话", icon: Plus, run: c.create });
     const recent = c.recent;
@@ -53,24 +59,24 @@ export function agentCommands(c: AgentCommandControls & { recent?: RecentConvers
     if (control) {
         const current = control.interaction;
         const hasGoal = current?.mode === "goal" && current.goal;
-        if (!hasGoal) items.push({ id: "plan", label: "计划", detail: "让 Codex 先制定执行计划", icon: ListChecks, checked: current?.mode === "plan", forward: true,
-                run: () => control.choose({ mode: "plan" }) });
+        if (!hasGoal) items.push({ id: "plan", label: "计划", detail: "让 Codex 先制定执行计划", icon: ListChecks, checked: (next?.mode ?? current?.mode) === "plan", forward: true,
+                run: () => next ? next.choose({ mode: next.mode === "plan" ? "chat" : "plan" }) : control.choose({ mode: "plan" }) });
         items.push(
-            { id: "goal", label: "目标", detail: hasGoal ? "查看和管理当前目标" : "设置当前 Codex 目标", icon: Target, checked: current?.mode === "goal", forward: true,
-                run: () => hasGoal ? control.openGoal?.() : control.choose({ mode: "goal", editingGoal: true }) },
+            { id: "goal", label: "目标", detail: hasGoal ? "查看和管理当前目标" : "设置当前 Codex 目标", icon: Target, checked: !!hasGoal || (next?.mode ?? current?.mode) === "goal", forward: true,
+                run: () => hasGoal ? control.openGoal?.() : next ? next.choose({ mode: next.mode === "goal" ? "chat" : "goal" }) : control.choose({ mode: "goal", editingGoal: true }) },
         );
     }
     items.push({ id: "mcp", label: "MCP", detail: "查看外部 MCP 连接", icon: Plug, children: [
         { id: "connection", label: "外部 MCP 连接", icon: Plug, run: c.mcp ?? (() => settings("mcp")) },
     ] });
-    if (c.models?.length) items.push({ id: "model", label: "模型", detail: c.model, icon: Cpu,
+    if (c.models?.length) items.push({ id: "model", label: next ? "排队消息模型" : "模型", detail: c.model, icon: Cpu,
         children: c.models.map(m => ({ id: m.value, label: m.label, checked: m.checked, run: m.choose, icon: Cpu })) });
     if (c.project) {
         const projects = useCreativeProjects.getState().projects.filter(p => !p.archived);
         items.push({ id: "project", label: "项目", detail: projects.find(p => p.id === c.project?.id)?.name || "选择创作项目", icon: Folder,
             children: [...projects, { id: "", name: "不在项目中工作" }].map(p => ({ id: p.id, label: p.name, icon: Folder, checked: p.id === (c.project?.id || ""), run: () => c.project?.choose(p.id) })) });
     }
-    if (c.setEffort) items.push({ id: "reasoning", label: "思考强度", detail: generationLevelLabels[c.effort ?? "auto"], icon: Brain,
+    if (c.setEffort) items.push({ id: "reasoning", label: next ? "排队消息思考强度" : "思考强度", detail: generationLevelLabels[c.effort ?? "auto"], icon: Brain,
         children: (["auto", "low", "medium", "high", "xhigh"] as const).filter(value => !c.gemini || value !== "xhigh").map(value => ({
             id: value, label: generationLevelLabels[value], checked: value === c.effort, icon: Brain, run: () => c.setEffort?.(value),
         })) });

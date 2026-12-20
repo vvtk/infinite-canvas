@@ -862,6 +862,8 @@ export type CanvasPlugin = PluginDeclarations & {
 
 
 export type AgentQueueControls = {
+    next?: { model: string; effort?: ReasoningEffort; models?: string[]; mode?: "chat" | "plan" | "goal";
+        choose(change: { model?: string; effort?: ReasoningEffort; mode?: "chat" | "plan" | "goal" }): void };
     items: import("@infinite-canvas/shared/agent-runtime").AgentQueuedMessage[];
     expanded?: boolean; paused: boolean; reason?: string; editing?: string;
     expand(value: boolean): void; toggle(): void; remove(id: string): void;
