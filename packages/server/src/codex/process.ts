@@ -82,7 +82,8 @@ enabled = false
     });
     child.stderr.resume();
     let id = 0, threadId = "", turnId = "", final = false;
-    let awaitingPlan = false, inTurn = false, stopping = false, turns = 0;
+    let awaitingPlan = preview === "plan", fallbackPlan = false;
+    let inTurn = false, stopping = false, turns = 0;
     let goalStatus: NativeGoalStatus | undefined;
     function updateGoal(status: unknown) {
         const next = status == null ? undefined : nativeGoalStatusSchema.parse(status);
@@ -191,6 +192,11 @@ enabled = false
                 return;
             }
             send({ id, error: { code: -32601, message: "此客户端不支持该操作" } });
+        } else if (fallbackPlan && method === "item/completed" && p.item.type === "agentMessage") {
+            // A fallback turn can answer with a clarification. Only a complete envelope is a proposal.
+            const proposal = /^\s*<proposed_plan>([\s\S]+)<\/proposed_plan>\s*$/.exec(p.item.text)?.[1].trim();
+            awaitingPlan = !proposal;
+            emit({ type: "text-delta", text: proposal || p.item.text });
         } else if (method === "item/completed" && p.item.type === "plan" && preview === "plan") {
             awaitingPlan = false;
             emit({ type: "message-start", phase: "final_answer" });
@@ -206,7 +212,7 @@ enabled = false
             } else {
                 emit({ type: "tool-result", ...call, output: { ok: item.status === "completed", status: item.status, exitCode: item.exitCode } });
             }
-        } else if (method === "item/agentMessage/delta") emit({ type: "text-delta", text: p.delta });
+        } else if (!fallbackPlan && method === "item/agentMessage/delta") emit({ type: "text-delta", text: p.delta });
         else if (method === "item/reasoning/summaryTextDelta") emit({ type: "reasoning-delta", text: p.delta });
         else if (method === "thread/tokenUsage/updated" && turnId && p.turnId === turnId) emit({ type: "usage", usage: p.tokenUsage.last, total: p.tokenUsage.total.totalTokens });
         else if (method === "error" && !p.willRetry) fail(Error(p.error.message));
@@ -313,7 +319,8 @@ enabled = false
                 const modes = interaction ? await rpc("collaborationMode/list", {}).catch(unsupported) : undefined;
                 const collaborationMode = modes?.data?.some((item: { mode: string }) => item.mode === preset)
                     ? { mode: preset, settings: { model: binding.model, reasoning_effort: effort, developer_instructions: null } } : undefined;
-                awaitingPlan = collaborationMode?.mode === "plan";
+                fallbackPlan = preview === "plan" && !collaborationMode;
+                if (fallbackPlan) input.push({ type: "text", text: "只读拟稿：正式计划必须完整包在 <proposed_plan> 和 </proposed_plan> 之间。澄清问题直接用文字提问，不加标签。" });
                 const started = await rpc("turn/start", { threadId, cwd, permissions: "canvas", input, effort, collaborationMode });
                 turnId = started.turn.id;
             }

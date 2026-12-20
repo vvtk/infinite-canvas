@@ -178,12 +178,14 @@ function requestProposal(owner: AgentRun, binding: CodexBinding, mode: "plan" | 
         if (useAgentRuns.getState().live[owner.key]?.nextMode) return resolve({ action: "skip" });
         const cancel = () => { owner.update({ pendingPlan: undefined }); reject(signal.reason); };
         signal.addEventListener("abort", cancel, { once: true });
-        owner.update({ pendingPlan: { mode, text, single, model: binding.model, effort: binding.effort, decide(decision) {
+        const pending = { mode, text, single, model: binding.model, effort: binding.effort, decide(decision: ProposalDecision) {
+            if (signal.aborted || useAgentRuns.getState().live[owner.key]?.pendingPlan !== pending) return;
             signal.removeEventListener("abort", cancel);
             owner.update({ pendingPlan: undefined });
             owner.status("运行中");
             resolve(decision);
-        } } });
+        } };
+        owner.update({ pendingPlan: pending });
         owner.status("待确认");
     });
 }
