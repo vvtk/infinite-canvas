@@ -16,7 +16,7 @@ import type { AgentPart, AgentRound, AgentTokenUsage } from "@infinite-canvas/pl
 
 export type AgentChatImage = { storageKey: string; name: string; width: number; height: number; bytes: number; mimeType: string };
 export type AgentChatItem = { questions?: import("@infinite-canvas/shared/agent-runtime").QuestionRecord; artifacts?: import("@infinite-canvas/shared/agent-artifact").AgentArtifact[]; round?: AgentRound; phase?: AgentMessagePhase; childParts?: AgentPart[]; id: string; role: "user" | "assistant" | "tool" | "error" | "notice"; text: string; images?: AgentChatImage[]; toolName?: string; toolInput?: unknown; toolOutput?: unknown; status?: "running" | "done" | "failed"; usage?: AgentTokenUsage; outputTokensPerSecond?: number };
-export type AgentThread = { binding?: AgentSessionBinding; id: string; projectId: string; title: string; updatedAt: string; items: AgentChatItem[]; messages: ModelMessage[]; contextMessages?: ModelMessage[]; contextTokens?: number };
+export type AgentThread = { origin?: ArchiveThread["origin"]; binding?: AgentSessionBinding; id: string; projectId: string; title: string; updatedAt: string; items: AgentChatItem[]; messages: ModelMessage[]; contextMessages?: ModelMessage[]; contextTokens?: number };
 type ChatStore = {
     threads: AgentThread[];
     activeThreadIds: Record<string, string>;
@@ -66,8 +66,8 @@ export async function confirmChatSubmission(submission: ChatSubmission, signal: 
             const source = before?.thread as AgentThread | undefined;
             const thread: AgentThread = {
                 ...source, id: threadId, projectId, updatedAt: nextRecordUpdatedAt(source?.updatedAt),
-                binding: submission.codexBinding ?? (source?.binding?.engineId === "system" && !source.items.length ? bindingFor({}) : bindingFor(source)),
-                title: source?.messages.length ? source.title : displayReferences(item.text || item.images![0].name).slice(0, 40),
+                binding: submission.codexBinding ?? (source?.binding?.engineId === "system" && !source.origin && !source.items.length ? bindingFor({}) : bindingFor(source)),
+                title: source?.origin || source?.messages.length ? source.title : displayReferences(item.text || item.images![0].name).slice(0, 40),
                 items: [...(source?.items ?? []), item], messages: [...(source?.messages ?? []), message],
                 contextMessages: [...(source?.contextMessages ?? source?.messages ?? []), message],
             };
@@ -158,6 +158,11 @@ function writeThread(write: ChatWrite, manualDeletion = false) {
         release();
     });
     return promise;
+}
+
+export async function saveCanvasBranch(thread: AgentThread) {
+    await writeThread({ id: thread.id, projectId: thread.projectId, thread });
+    receiveThread(thread.id, thread);
 }
 
 function saveThread(thread: AgentThread) {

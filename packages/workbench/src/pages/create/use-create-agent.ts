@@ -119,7 +119,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
         const choice = options.queued?.selection;
         const sessionBinding = choice?.engine === "system" ? { engineId: "system" as const, textModel: choice.textModel } : bindingFor(current);
         const thread: CreateAgentThread = {
-            cad: current?.cad, cadSaved: current?.cadSaved,
+            origin: current?.origin, cad: current?.cad, cadSaved: current?.cadSaved,
             id: sessionId, binding: sessionBinding.engineId === "codex" ? {
                 ...sessionBinding, model: options.model ?? sessionBinding.model, effort: choice?.engine === "codex" ? choice.effort : sessionBinding.effort,
                 interaction: choice?.engine === "codex" ? { mode: choice.mode === "plan" || choice.mode === "goal" ? choice.mode : "none" } : current ? sessionBinding.interaction : options.interaction,
@@ -216,7 +216,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
             });
             const result = await runAgent({
                 resumeGoal: options.resumeGoal, goalResult: options.goalResult,
-                binding, id: sessionId, approvalId: run.key, referenceRun: run, member: `session:${sessionId}`,
+                binding, recordContext: current?.origin?.kind === "record" ? JSON.stringify(current.messages) : undefined, id: sessionId, approvalId: run.key, referenceRun: run, member: `session:${sessionId}`,
                 save: async binding => { latest = { ...latest, binding }; await commit(latest, true); },
             }, {
                 capability: "text",

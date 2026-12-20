@@ -17,6 +17,7 @@ export type CreateAgentItem = { artifacts?: import("@infinite-canvas/shared/agen
 
 export const useThreads = create<{ threads: CreateAgentThread[] }>(() => ({ threads: [] }));
 export type CreateAgentThread = {
+    origin?: import("@infinite-canvas/shared/agent-runtime").AgentBranchOrigin;
     cad?: CadDrawing;
     cadSaved?: { bytes: number; at: number };
     binding?: import("@infinite-canvas/shared/agent-runtime").AgentSessionBinding;

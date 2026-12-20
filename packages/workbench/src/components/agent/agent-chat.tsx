@@ -1,5 +1,6 @@
 import { Supplements } from "@infinite-canvas/plugin-sdk/ui/agent-process";
-import { QueueBar, QueueSend } from "@infinite-canvas/plugin-sdk/ui/agent-queue";
+import { branchActions, createBranch, visibleMessages } from "@workbench/services/agent/branch";
+import { BranchSource, HistoryMenu, QueueBar, QueueSend } from "@infinite-canvas/plugin-sdk/ui/agent-queue";
 import { ownerOf } from "@workbench/stores/use-creative-project-store";
 import { useMessageQueue, queueChoice, checkImages, verifyQueue } from "./use-message-queue";
 import { displayReferences } from "@infinite-canvas/shared/agent-references";
@@ -15,7 +16,7 @@ import { CodexProposal } from "./codex-proposal";
 import { AgentMarkdown } from "@workbench/components/agent/agent-markdown";
 import type { ReasoningEffort } from "@infinite-canvas/shared/model-execution";
 import { proposalMode, type CodexBinding } from "@infinite-canvas/shared/agent-runtime";
-import { useMissingSession, transcript } from "@workbench/components/agent/use-native-session";
+import { useMissingSession } from "@workbench/components/agent/use-native-session";
 import { AgentApprovals } from "@workbench/components/agent/agent-approvals";
 import { bindingFor, nativeModelsFor, sessionModel, useAgentEngine } from "@workbench/stores/use-agent-engine";
 import { stopAgentRun, agentRun, chatKey, useAgentRuns, useVisibleAgent } from "@workbench/stores/use-agent-runs";
@@ -40,7 +41,7 @@ import { agentActivity } from "@infinite-canvas/plugin-sdk";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import { modelOptionLabel, useConfigStore } from "@workbench/stores/use-config-store";
 import { useAgentStore } from "@workbench/stores/use-agent-store";
-import { holdChatDraft, useAgentChatStore, type AgentChatItem, type ChatSubmission } from "@workbench/stores/use-agent-chat-store";
+import { holdChatDraft, saveCanvasBranch, useAgentChatStore, type AgentChatItem, type ChatSubmission } from "@workbench/stores/use-agent-chat-store";
 import { cadTool, sketchupTool, delegationCard } from "@workbench/lib/agent/professional-agents";
 import { createChatSubmission, sendAgentMessage } from "@workbench/services/api/agent-chat";
 import { AgentChatSettings } from "./agent-chat-settings";
@@ -74,6 +75,9 @@ export function AgentChat() {
     const [prompt, setPrompt] = useState("");
     const editedPrompt = useRef("");
     const transferred = useRef<{ text: string; images: typeof images } | undefined>(undefined);
+    const drafts = useRef(new Map<string, { text: string; images: typeof images }>());
+    const latest = useRef({ text: prompt, images });
+    latest.current = { text: prompt, images };
     const pending = useRef<ChatSubmission | undefined>(undefined);
     const [notice, setNotice] = useState<{ threadId?: string; text: string }>();
     const saveError = notice?.threadId === draftThread ? notice?.text : undefined;
@@ -110,6 +114,8 @@ export function AgentChat() {
         pending.current = undefined;
         setNotice((current) => current?.threadId === draftThread ? current : undefined);
         setDraftBinding(undefined);
+        transferred.current ??= drafts.current.get(key);
+        drafts.current.delete(key);
         setPrompt(transferred.current?.text ?? "");
         if (transferred.current) restoreImages(transferred.current.images);
         transferred.current = undefined;
@@ -180,6 +186,21 @@ export function AgentChat() {
         },
     });
     const { codexMode, goalLine } = useGoalMenu(key, missingSession ? undefined : mode, theme);
+    const history = branchActions(thread?.items ?? [], !missingSession && !!nativeBinding?.nativeThreadId, (user, items, position, native) => {
+        if (!thread || threadLocked || storageError) return;
+        void createBranch({ key, sessionId: thread.id, title: thread.title, binding: engineBinding, canvasId: projectId,
+            roundId: user.id, position, native, session: id => id,
+            valid: () => useAgentChatStore.getState().threads.includes(thread) && !useAgentChatStore.getState().deletions.has(thread.id),
+            async save(id, binding, origin) {
+                await saveCanvasBranch({ id, projectId, title: `${thread.title} · 分支`, updatedAt: new Date().toISOString(), binding, origin, items, messages: visibleMessages(items) });
+                const store = useAgentChatStore.getState();
+                if (store.activeThreadIds[projectId] !== thread.id || batch?.signal.aborted) return;
+                drafts.current.set(key, latest.current);
+                transferred.current = position === "before" ? { text: user.text, images: user.images ?? [] } : { text: "", images: [] };
+                store.selectThread(projectId, id);
+            },
+        });
+    });
     const compact = !settingsDisabled && threadId && items?.some(i => i.role === "user") ? () => void sendAgentMessage(projectId, "", { compact: true }) : undefined;
     const slash = useSlashMenu({ theme, textarea: { value: prompt, change: value => { editedPrompt.current = value; setPrompt(value); } }, scope: { canvasId: projectId, groupId: codex?.groupId, model }, items: () => agentCommands({
         ...modelControls(config, codex?.model ?? model, !!settingsDisabled,
@@ -230,12 +251,13 @@ export function AgentChat() {
     return (
         <>
             {statusDialog}
+            <BranchSource origin={thread?.origin} open={thread?.origin && useAgentChatStore.getState().threads.some(t => t.id === thread.origin?.sourceSessionId && t.projectId === projectId) ? () => useAgentChatStore.getState().selectThread(projectId, thread.origin!.sourceSessionId) : undefined}/>
             {!items?.length ? (
                 <AgentEmptyChat title="描述你想在画布上完成的事情" prompts={starterPrompts} theme={theme} disabled={threadLocked} onSelect={setPrompt} />
             ) : <Conversation className="min-h-0 flex-1">
                 <ConversationContent className="gap-5 px-5 py-5">
                     <ArtifactContext.Provider value={{ canvasId: projectId, threadId }}>
-                    {agentRows(items, busy).map(({ item, artifacts, process }) => artifacts ? <ArtifactList key={`files:${item.id}`} files={artifacts} scope={{ canvasId: projectId, threadId }} /> : !process ? renderItem(item) : (
+                    {agentRows(items, busy).map(({ item, artifacts, process }) => artifacts ? <ArtifactList key={`files:${item.id}`} files={artifacts} scope={{ canvasId: projectId, threadId }} /> : !process ? <div className="group/history relative min-w-0" key={item.id}>{renderItem(item)}<HistoryMenu actions={!busy ? history.actions.get(item.id) : undefined}/></div> : (
                         <div key={`process:${item.id}`} className="min-w-0 space-y-3">
                             <AgentProcess round={process.round} running={process.running}>{process.items.map(renderItem)}</AgentProcess>
                             {process.items.map(entry => {
@@ -260,10 +282,7 @@ export function AgentChat() {
                 </>}
                 <AgentApprovals session={key} />
                 {questions ? <CodexQuestions pending={questions} theme={theme} /> : panelOpen && live?.pendingPlan ? <CodexConfirmation key={key} pending={live.pendingPlan} theme={theme} /> : missingSession ? <div className="space-y-2 text-xs">本机无法恢复原生会话，历史记录可查看。
-                    <Button variant="outline" size="sm" onClick={() => {
-                        transferred.current = { text: transcript(thread?.items ?? []), images: [] };
-                        useAgentChatStore.getState().createThread(projectId);
-                    }}>基于此记录新建对话</Button></div> : <AgentComposer theme={theme} onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.stopPropagation(); } }} onDrop={(event) => { if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); void addImages(Array.from(event.dataTransfer.files)); } }} onPaste={(event) => { const files = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith("image/")); if (files.length) { event.preventDefault(); event.stopPropagation(); void addImages(files); } }}>
+                    <Button variant="outline" size="sm" onClick={history.record}>基于此记录新建对话</Button></div> : <AgentComposer theme={theme} onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.stopPropagation(); } }} onDrop={(event) => { if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); void addImages(Array.from(event.dataTransfer.files)); } }} onPaste={(event) => { const files = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith("image/")); if (files.length) { event.preventDefault(); event.stopPropagation(); void addImages(files); } }}>
                     <QueueBar queue={queue} theme={theme}/>
                     {goalLine}
                     {images.length ? <AgentChatImages key={`${projectId}:${threadId}`} images={images} activePreview={activeImagePreview} onRemove={removeImage} removeDisabled={saving} /> : null}

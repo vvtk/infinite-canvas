@@ -8,6 +8,8 @@ const chatItem = z.object({ id, artifacts: z.array(agentArtifactSchema).optional
 const message = z.object({ role: z.enum(["system", "user", "assistant", "tool"]), content: z.union([z.string(), z.array(z.object({ type: id }).passthrough())]) }).passthrough();
 export const archiveThreadSchema = z.object({
     id, projectId: id, title: z.string(), updatedAt: z.string().datetime({ offset: true }).refine((value) => Number.isFinite(Date.parse(value))), items: z.array(chatItem), messages: z.array(message),
+    origin: z.object({ sourceSessionId: id, sourceTitle: z.string(), sourceRoundId: id,
+        position: z.enum(["before", "after"]), kind: z.enum(["record", "native"]) }).optional(),
     binding: agentBindingSchema.optional(),
     contextMessages: z.array(message).optional(), contextTokens: z.number().optional(),
 }).strict();

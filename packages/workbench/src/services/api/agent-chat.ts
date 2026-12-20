@@ -170,7 +170,7 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
         let tools = { ...await canvasTools(), ...project?.tools, ...delivery?.tools };
         const systemPrompt = () => `${instructions}\n${delivery ? deliveryInstruction : ""}\n${delegationInstructions(tools)}\n当前画布 ID：${projectId}\n${generationSystemPrompt(config, model, "text")}\n${project?.prompt ?? ""}`;
         const result = await runAgent({
-            resumeGoal: options.resumeGoal, binding, id: threadId, approvalId: run.key, referenceRun: run, member: `canvas:${projectId}`,
+            resumeGoal: options.resumeGoal, binding, recordContext: thread.origin?.kind === "record" ? JSON.stringify(messages.slice(0, -1)) : undefined, id: threadId, approvalId: run.key, referenceRun: run, member: `canvas:${projectId}`,
             save: async binding => { history.updateThread(threadId, { binding }); await history.flush(projectId); },
         }, {
             capability: "text",

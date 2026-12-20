@@ -8,12 +8,13 @@ export type Queued = AgentQueuedMessage<{ text: string; [field: string]: unknown
 export type QueueSender = (message: Queued, saved: () => Promise<void>) => Promise<void>;
 type Queue = { items: Queued[]; paused: boolean; expanded?: boolean; editing?: string; reason?: string };
 export const useAgentQueues = create<Record<string, Queue | undefined>>(() => ({}));
+export const branching = new Set<string>();
 const queues = new Map<string, ReturnType<typeof createQueue>>();
 let account = getSession().key;
 subscribe(() => {
     if (account === getSession().key) return;
     account = getSession().key;
-    queues.clear();
+    queues.clear(); branching.clear();
     useAgentQueues.setState({}, true);
 });
 export function messageQueue(key: string) {

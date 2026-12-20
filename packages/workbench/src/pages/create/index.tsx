@@ -3,7 +3,7 @@ import { messageQueue } from "@workbench/stores/use-agent-queue";
 import { useCadConnections } from "@workbench/services/create/autocad";
 import { useChatSnapshot } from "@workbench/components/agent/use-chat-snapshot";
 import { nativeModelLabel } from "@workbench/services/agent/runtime";
-import { useMissingSession, transcript } from "@workbench/components/agent/use-native-session";
+import { useMissingSession } from "@workbench/components/agent/use-native-session";
 import { CodexConfirmation } from "@workbench/components/agent/codex-confirmation";
 import { CodexQuestions } from "@workbench/components/agent/codex-questions";
 import { AgentApprovals } from "@workbench/components/agent/agent-approvals";
@@ -45,7 +45,9 @@ import { takeCreateDraft } from "@workbench/services/create/draft";
 import type { ReferenceImage } from "@workbench/types/image";
 import { greeting } from "@workbench/lib/greeting";
 import { createSessionId, createSessions, mergeSessions, sessionIdOf, sessionLogs, type AudioLog, type CreateKind, type CreateLog, type CreateMode, type ImageLog, type VideoLog } from "@workbench/services/create/logs";
-import { useThreads, agentSession, type CreateAgentItem } from "@workbench/services/create/agent-logs";
+import { BranchSource } from "@infinite-canvas/plugin-sdk/ui/agent-queue";
+import { branchActions, createBranch, visibleMessages } from "@workbench/services/agent/branch";
+import { useThreads, saveAgentThread, agentSession, type CreateAgentItem } from "@workbench/services/create/agent-logs";
 import type { ReasoningEffort } from "@infinite-canvas/shared/model-execution";
 import { useCreateAgent } from "./use-create-agent";
 import { generationImageId, generationImageNumber, referenceSource } from "./create-agent-images";
@@ -557,7 +559,16 @@ export default function CreatePage() {
         setSearchParams({ session: id, ...(creativeProjectId ? { project: creativeProjectId } : {}) }, { replace: true });
     };
 
+    const branchDrafts = useRef(new Map<string, { text: string; references: ReferenceImage[] }>());
+    const latestDraft = useRef({ text: prompt, references });
+    latestDraft.current = { text: prompt, references };
     const openSession = (id: string) => {
+        const draft = branchDrafts.current.get(id);
+        if (draft) {
+            branchDrafts.current.set(activeSessionId, latestDraft.current);
+            setPrompt(draft.text); setReferences(draft.references);
+            branchDrafts.current.delete(id);
+        }
         touched.current = true;
         preview?.close();
         setActiveSessionId(id);
@@ -565,6 +576,22 @@ export default function CreatePage() {
         setSearchParams({ session: id }, { replace: true });
     };
 
+    const history = branchActions(agentThread?.items ?? [], !missingSession && engineBinding.engineId === "codex" && !!engineBinding.nativeThreadId, (user, items, position, native) => {
+        if (!agentThread || user.role !== "user" || agentThread.cad) return;
+        void createBranch({ key: createKey(agentThread.id), sessionId: agentThread.id, title: agentThread.title, binding: engineBinding,
+            roundId: user.id, position, native, session: id => id,
+            valid: () => useThreads.getState().threads.includes(agentThread) && !agentThread.items.some(i => i.role === "tool" && ["waiting", "running", "generating"].includes(i.status)),
+            async save(id, binding, origin) {
+                const now = Date.now();
+                const target = { id, title: `${agentThread.title} · 分支`, createdAt: now, updatedAt: now, binding, origin, items, messages: visibleMessages(items) };
+                await saveAgentThread(target);
+                useThreads.setState(s => ({ threads: [target, ...s.threads.filter(t => t.id !== id)] }));
+                if (currentSession.current !== agentThread.id || pageAbort().aborted) return;
+                branchDrafts.current.set(id, position === "before" ? { text: user.text, references: user.references ?? [] } : { text: "", references: [] });
+                openSession(id);
+            },
+        });
+    });
     const deleteSession = async (id: string) => {
         if (useProjectRuns.getState()[`session:${id}`]) { toast.error("请先停止当前任务"); return; }
         const targets = logs.filter((log) => sessionIdOf(log) === id);
@@ -711,7 +738,7 @@ export default function CreatePage() {
         onStop: agentRunning ? agent.stop : undefined,
     };
     const composer = agentThread?.cad && !window.canvasDesktop?.autocad ? <p className="p-4 text-center text-sm text-muted-foreground">请使用 Windows 或 macOS 桌面版继续 CAD 对话</p> : missingSession && agentMode ? <div className="space-x-2 p-3 text-sm">本机无法恢复原生会话，历史记录可查看。
-        <Button variant="outline" onClick={() => { createSession(); setPrompt(transcript(agentThread?.items ?? [])); }}>基于此记录新建对话</Button>
+        <Button variant="outline" onClick={history.record}>基于此记录新建对话</Button>
     </div> : <>{type !== "cad" && <AgentApprovals session={createKey(activeSessionId)} />}<CreateComposer {...composerProps} /></>;
 
     return (
@@ -740,8 +767,9 @@ export default function CreatePage() {
                                     <Button variant="outline" size="sm" onClick={() => setHistoryOpen(true)}><History data-icon="inline-start" />创作记录</Button>
                                 </div>
                             </div>
+                            <BranchSource origin={agentThread?.origin} open={agent.threads.some(t => t.id === agentThread?.origin?.sourceSessionId) ? () => openSession(agentThread!.origin!.sourceSessionId) : undefined}/>
                             {agentThread ? (
-                                <CreateAgentConversation onRestore={prompt || references.length || missingSession ? undefined : item => {
+                                <CreateAgentConversation history={agentMode && !agentRunning && !agentThread.cad ? history.actions : undefined} onRestore={prompt || references.length || missingSession ? undefined : item => {
                                     setPrompt(item.text);
                                     setReferences(item.references ?? []);
                                 }} thread={agentThread} logs={entries} actions={actions} running={agentRunning} agentMode={agentMode} compacting={agent.compacting} snapshot={snapshot} config={generationConfig} onChangeCard={changeGenerationCard} onConfirmGeneration={confirmAgentGeneration} onRejectGeneration={rejectAgentGeneration} />

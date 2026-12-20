@@ -25,6 +25,7 @@ import { CreateEntry, type CreateEntryActions } from "./create-entry";
 import { ImageThumbnail } from "@workbench/components/image-thumbnail";
 import { Shimmer } from "@workbench/components/ai-elements/shimmer";
 import { Message, MessageContent } from "@workbench/components/ai-elements/message";
+import { HistoryMenu, type HistoryActions } from "@infinite-canvas/plugin-sdk/ui/agent-queue";
 import { Supplements, AgentAction, AgentProcess, QuestionHistory } from "@infinite-canvas/plugin-sdk/ui/agent-process";
 import { agentRows } from "@workbench/lib/agent/agent-rows";
 import { Tool, ToolContent, ToolHeader } from "@workbench/components/ai-elements/tool";
@@ -32,7 +33,8 @@ import { Tool, ToolContent, ToolHeader } from "@workbench/components/ai-elements
 
 const numberFormat = new Intl.NumberFormat("zh-CN");
 
-export function CreateAgentConversation({ thread, logs, actions, running, agentMode, compacting, snapshot, config, onRestore, onChangeCard, onConfirmGeneration, onRejectGeneration }: {
+export function CreateAgentConversation({ history, thread, logs, actions, running, agentMode, compacting, snapshot, config, onRestore, onChangeCard, onConfirmGeneration, onRejectGeneration }: {
+    history?: Map<string, HistoryActions>;
     onRestore?: (item: Extract<CreateAgentItem, { role: "user" }>) => void;
     thread: CreateAgentThread;
     logs: CreateLog[];
@@ -81,7 +83,7 @@ export function CreateAgentConversation({ thread, logs, actions, running, agentM
             {timeline.map((entry) => "log" in entry
                 ? <CreateEntry key={entry.log.id} log={entry.log} actions={actions} />
                 : entry.artifacts ? <ArtifactList key={`files:${entry.item.id}`} files={entry.artifacts} scope={{ threadId: thread.id }} />
-                : !entry.process ? <div key={entry.item.id} className="contents">{renderItem(entry.item)}
+                : !entry.process ? <div key={entry.item.id} className="group/history relative min-w-0">{renderItem(entry.item)}<HistoryMenu actions={history?.get(entry.item.id)}/>
                     <Supplements items={entry.item.round?.supplements ?? (entry.item === request ? supplements : undefined)}/>
                 </div> : (
                     <div key={`process:${entry.item.id}`} className="min-w-0 space-y-3">
