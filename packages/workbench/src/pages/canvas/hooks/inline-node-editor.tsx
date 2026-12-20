@@ -70,7 +70,7 @@ export function InlineNodeEditor({ node, record, visible, host, theme, activate,
         return () => { hide(); setShown(undefined); };
     }, [projectId, node.id]);
     const questions = useAgentRuns(state => shown ? state.live[shown]?.pendingQuestions?.[0] : undefined);
-    const snapshot = useAgentRuns(state => shown ? state.snapshots[shown] : undefined);
+    const snapshot = useAgentRuns(state => shown ? state.snapshots[shown]?.value : undefined);
     const goal = useAgentRuns(state => shown ? state.live[shown]?.goal : undefined);
     const owner = useAgentRuns(state => shown ? state.runs[shown] : undefined);
     const approvals = shown && <aside className="fixed right-4 bottom-4 z-[1200] max-h-[85dvh] w-[min(380px,90vw)] overflow-auto empty:hidden">
@@ -103,7 +103,7 @@ export function InlineNodeEditor({ node, record, visible, host, theme, activate,
                 status: id => statuses[runKey(target(id))],
                 snapshot: id => {
                     const key = runKey(target(id));
-                    if (shown !== key) return useAgentRuns.getState().snapshots[key];
+                    if (shown !== key) return useAgentRuns.getState().snapshots[key]?.value;
                     return snapshot && goal ? { ...snapshot, goal } : snapshot;
                 },
                 start: (id, controller, delegated) => {

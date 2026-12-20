@@ -310,7 +310,7 @@ export const workspaceModelMethods: ModelsCapability = {
             const result = await runAgent({
                 resumeGoal: !!conversation?.resumeGoal && !!nodeRun && !nodeRun.delegated && !conversation.delegated && !!saved,
                 binding, save, member: canvas ? `canvas:${canvas}` : undefined,
-                approvalId: parentRun?.key ?? nodeRun?.key, referenceRun: project ? nodeRun : undefined, id: session?.sessionId ?? `plugin:${pluginId}:${crypto.randomUUID()}`,
+                approvalId: parentRun?.key ?? nodeRun?.key, snapshotRun: nodeRun, referenceRun: project ? nodeRun : undefined, id: session?.sessionId ?? `plugin:${pluginId}:${crypto.randomUUID()}`,
                 source: pluginId === "cadcraft" ? "CAD Agent" : pluginId === "sketchup-viewer" ? "SketchUp Agent" : pluginId,
             }, {
                 capability: "text", config: call, messages, tools: { ...tools, ...project?.tools, ...delivery?.tools }, signal,
@@ -356,8 +356,8 @@ export const workspaceModelMethods: ModelsCapability = {
             if (!started || typeof result !== "object" || typeof result?.text !== "string" || !Array.isArray(result.messages)) {
                 throw new PluginError("PLUGIN_AGENT_TOOLS_UNSUPPORTED");
             }
-            const usage = getAgentUsage(stepUsages);
-            if (Object.values(usage).some(value => value !== undefined)) agentContext.usage = usage;
+            const usage = native ? stepUsages.at(-1) : getAgentUsage(stepUsages);
+            if (usage && Object.values(usage).some(value => value !== undefined)) agentContext.usage = usage;
             return { text: result.text, ...(result.finalText !== undefined && { finalText: result.finalText }), ...agentContext };
         } catch (error) {
             signal.throwIfAborted();

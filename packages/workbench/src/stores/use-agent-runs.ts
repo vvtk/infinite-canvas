@@ -46,7 +46,7 @@ export type PlanApprovalState = {
 };
 type LiveState = { goal?: CodexGoal; pendingQuestions?: PendingQuestionState[]; pendingPlan?: PlanApprovalState; liveItems?: AgentChatItem[]; compacting?: boolean; nextMode?: CodexSessionMode };
 type State = {
-    snapshots: Record<string, AgentRuntimeSnapshot | undefined>;
+    snapshots: Record<string, { nativeThreadId?: string; value: AgentRuntimeSnapshot } | undefined>;
     runs: Record<string, AgentRun | undefined>;
     live: Record<string, LiveState | undefined>;
     statuses: Record<string, Status | undefined>;
@@ -111,11 +111,13 @@ export function startAgentRun(target: Target, title: string, controller = new Ab
             useAgentRuns.setState(state => {
                 const runs = { ...state.runs }, live = { ...state.live };
                 delete runs[key]; delete live[key];
-                const saved = state.snapshots[key];
+                const entry = state.snapshots[key];
+                const saved = entry?.value;
                 if (!saved || !controller.signal.aborted) return { runs, live };
-                return { runs, live, snapshots: { ...state.snapshots, [key]: { ...saved, draft: undefined, retry: undefined,
+                const value = { ...saved, draft: undefined, retry: undefined,
                     search: saved.search?.status === "running" ? undefined : saved.search,
-                    compaction: saved.compaction?.status === "running" ? undefined : saved.compaction } } };
+                    compaction: saved.compaction?.status === "running" ? undefined : saved.compaction };
+                return { runs, live, snapshots: { ...state.snapshots, [key]: { ...entry, value } } };
             });
             end(); release?.(); resolve();
             if (!account.aborted && getSession() === owner) run.applyNextMode?.();

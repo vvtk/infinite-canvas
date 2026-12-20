@@ -21,14 +21,14 @@ type AgentScenario = Omit<RunPluginArgs, "config" | "script" | "onAgentEvent" | 
     config?: ModelCall; messages: ModelMessage[]; signal: AbortSignal;
     onAgentEvent?(event: AgentEvent): void;
     onNativeCompacted?(): void;
-    onNativeTurn?(): void;
+    onNativeTurn?(threadId?: string): void;
     onNativeSummary?(text: string): void;
     reconcile?: boolean;
     stopAfterTool?(output: unknown): boolean;
 };
 type Session = {
     resumeGoal?: boolean; goalResult?: string;
-    binding: AgentSessionBinding; id: string; approvalId?: string; referenceRun?: AgentRun; member?: string; source?: string;
+    binding: AgentSessionBinding; id: string; approvalId?: string; snapshotRun?: AgentRun; referenceRun?: AgentRun; member?: string; source?: string;
     save(binding: AgentSessionBinding): void | Promise<void>;
 };
 interface AgentRuntime {
@@ -327,7 +327,7 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
     try {
         await streamAgent("run", run, async event => {
             if (event.type === "binding") {
-                scenario.onNativeTurn?.();
+                scenario.onNativeTurn?.(event.binding.nativeThreadId);
                 if (event.changed) toast.info("工作目录已更改，原目录中的文件已保留");
                 await session.save(event.binding);
                 active.throwIfAborted();
@@ -474,7 +474,7 @@ export function runAgent(session: Session, scenario: AgentScenario) {
                 });
             } };
     }
-    const run = session.referenceRun ?? (!session.source && session.approvalId ? agentRun(session.approvalId) : undefined);
+    const run = session.snapshotRun ?? session.referenceRun ?? (!session.source && session.approvalId ? agentRun(session.approvalId) : undefined);
     const observer = run && observeRun(run, session.binding, scenario);
     return engines[session.binding.engineId].runtime.send(session, observer?.scenario ?? scenario).catch(error => {
         observer?.fail(error);
@@ -492,7 +492,8 @@ function observeRun(run: AgentRun, binding: AgentSessionBinding, original: Agent
     const previous = useAgentRuns.getState().snapshots[key];
     const native = binding.engineId === "codex";
     const settings = !native ? original.config?.agentSettings : undefined;
-    const prior = native && binding.nativeThreadId && previous?.config.engine === "codex" ? previous : undefined;
+    let nativeThreadId = native ? binding.nativeThreadId : undefined;
+    const prior = nativeThreadId && previous?.nativeThreadId === nativeThreadId ? previous.value : undefined;
     const sameModel = native && prior?.config.model === binding.model;
     const contextWindow = native ? sameModel ? prior?.usage.contextWindow : undefined : settings?.contextWindow;
     const steps: AgentTokenUsage[] = [];
@@ -510,12 +511,13 @@ function observeRun(run: AgentRun, binding: AgentSessionBinding, original: Agent
     function publish(patch: Partial<AgentRuntimeSnapshot>) {
         if (agentRun(key) !== run || run.controller.signal.aborted) return;
         snapshot = { ...snapshot, ...patch, lastUpdatedAt: Date.now() };
-        useAgentRuns.setState(state => ({ snapshots: { ...state.snapshots, [key]: snapshot } }));
+        useAgentRuns.setState(state => ({ snapshots: { ...state.snapshots, [key]: { nativeThreadId, value: snapshot } } }));
     }
     const scenario: AgentScenario = {
         ...original,
         reconcile: prior?.status === "连接中断，需要重新核对",
-        onNativeTurn() {
+        onNativeTurn(threadId) {
+            nativeThreadId = threadId ?? nativeThreadId;
             scenario.reconcile = false;
             publish({ retry: undefined, summary: undefined, draft: undefined, plan: undefined, search: undefined,
                 compaction: original.compactContext ? snapshot.compaction : undefined,
@@ -524,6 +526,7 @@ function observeRun(run: AgentRun, binding: AgentSessionBinding, original: Agent
         onNativeSummary(text) { publish({ summary: (snapshot.summary ?? "") + text }); },
         onAgentEvent(event) {
             if (event.type === "snapshot") {
+                if (!native || event.threadId !== nativeThreadId) return;
                 const { usage, ...patch } = event.patch;
                 if (usage) {
                     const contextWindow = usage.contextWindow ?? snapshot.usage.contextWindow;
@@ -575,8 +578,9 @@ function observeRun(run: AgentRun, binding: AgentSessionBinding, original: Agent
             }
         },
     };
-    publish({});
+    if (!scenario.reconcile) publish({});
     return { scenario, fail(error: unknown) {
+        if (scenario.reconcile && prior) snapshot = prior;
         const message = error instanceof LocalAgentError ? error.message : undefined;
         const disconnected = native && (scenario.reconcile || error instanceof TypeError || /断开|通信中断|进程已退出|连接已中断/.test(message ?? ""));
         const failure = { status: "failed", completedAt: Date.now(), message } as const;

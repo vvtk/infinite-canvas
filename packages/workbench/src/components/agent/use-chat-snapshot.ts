@@ -7,7 +7,8 @@ import { useAgentRuns } from "@workbench/stores/use-agent-runs";
 type Entry = { role: string; usage?: AgentTokenUsage; outputTokensPerSecond?: number; status?: string };
 
 export function useChatSnapshot(key: string, config: AiConfig, model: string, native?: CodexBinding, items?: Entry[], contextTokens?: number) {
-    const saved = useAgentRuns(s => s.snapshots[key]);
+    const entry = useAgentRuns(s => s.snapshots[key]);
+    const saved = entry?.nativeThreadId === native?.nativeThreadId ? entry?.value : undefined;
     const status = useAgentRuns(s => s.statuses[key]);
     const running = useAgentRuns(s => !!s.runs[key]);
     const goal = useAgentRuns(s => s.live[key]?.goal);
