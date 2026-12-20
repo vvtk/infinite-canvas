@@ -1,5 +1,5 @@
 import { Supplements } from "@infinite-canvas/plugin-sdk/ui/agent-process";
-import { branchActions, createBranch, visibleMessages } from "@workbench/services/agent/branch";
+import { branchActions, branchHistory, createBranch } from "@workbench/services/agent/branch";
 import { BranchSource, HistoryMenu, QueueBar, QueueSend, queueEscape } from "@infinite-canvas/plugin-sdk/ui/agent-queue";
 import { ownerOf } from "@workbench/stores/use-creative-project-store";
 import { useMessageQueue, queueChoice, checkImages, verifyQueue } from "./use-message-queue";
@@ -106,7 +106,7 @@ export function AgentChat() {
         if (thread) useAgentChatStore.getState().updateThread(thread.id, { binding });
         else setDraftBinding(binding);
     };
-    const model = thread?.items.length ? sessionModel(engineBinding, config.textModel) : config.textModel;
+    const model = thread?.items.length || thread?.origin ? sessionModel(engineBinding, config.textModel) : config.textModel;
     const snapshot = useChatSnapshot(key, config, model, codex, items, thread?.contextTokens);
 
     const activity = agentActivity(snapshot);
@@ -195,7 +195,7 @@ export function AgentChat() {
             roundId: user.id, position, native, session: id => id,
             valid: () => useAgentChatStore.getState().threads.includes(thread) && !useAgentChatStore.getState().deletions.has(thread.id),
             async save(id, binding, origin) {
-                await saveCanvasBranch({ id, projectId, title: `${thread.title} · 分支`, updatedAt: new Date().toISOString(), binding, origin, items, messages: visibleMessages(items) });
+                await saveCanvasBranch({ id, projectId, title: `${thread.title} · 分支`, updatedAt: new Date().toISOString(), origin, ...branchHistory(items, thread.messages, binding, position === "before" ? user.round : undefined) });
                 const store = useAgentChatStore.getState();
                 if (store.activeThreadIds[projectId] !== thread.id || batch?.signal.aborted) return;
                 drafts.current.set(key, latest.current);

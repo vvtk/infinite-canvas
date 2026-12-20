@@ -1,4 +1,4 @@
-import { visibleMessages } from "@workbench/services/agent/branch";
+import { roundSelection, visibleMessages } from "@workbench/services/agent/branch";
 import { proposalMode, type CodexSessionMode } from "@infinite-canvas/shared/agent-runtime";
 import { toast } from "sonner";
 import { prepareReferences, referenceScope } from "@workbench/services/agent/references";
@@ -351,7 +351,8 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
                 latest = { ...latest, binding: { ...latest.binding, interaction: { ...latest.binding.interaction, status: "waiting", waitingIds } } };
                 run.goalOutcome = "待确认";
             }
-            const round = { roundId: run.roundId, lastItemId: latest.items.at(-1)?.id, supplements: run.supplements, startedAt: entry.createdAt, endedAt: Date.now(),
+            const round = { selection: roundSelection(thread.binding!, sessionModel(sessionBinding, config.textModel)),
+                messageEnd: sessionBinding.engineId === "system" ? latest.messages.length : undefined, roundId: run.roundId, lastItemId: latest.items.at(-1)?.id, supplements: run.supplements, startedAt: entry.createdAt, endedAt: Date.now(),
                 outcome: signal.aborted ? "stopped" : failed ? "failed" : waiting || run.goalOutcome ? "paused" : "done" } as const;
             latest = { ...latest, items: latest.items.map(item => item.id === entry.id ? { ...item, round } : item) };
             try { await commit(latest, true); } catch { failed = true; }

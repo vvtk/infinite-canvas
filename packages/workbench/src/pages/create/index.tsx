@@ -48,7 +48,7 @@ import type { ReferenceImage } from "@workbench/types/image";
 import { greeting } from "@workbench/lib/greeting";
 import { createSessionId, createSessions, mergeSessions, sessionIdOf, sessionLogs, type AudioLog, type CreateKind, type CreateLog, type CreateMode, type ImageLog, type VideoLog } from "@workbench/services/create/logs";
 import { BranchSource } from "@infinite-canvas/plugin-sdk/ui/agent-queue";
-import { branchActions, createBranch, visibleMessages } from "@workbench/services/agent/branch";
+import { branchActions, branchHistory, createBranch } from "@workbench/services/agent/branch";
 import { useThreads, saveAgentThread, agentSession, type CreateAgentItem } from "@workbench/services/create/agent-logs";
 import type { ReasoningEffort } from "@infinite-canvas/shared/model-execution";
 import { useCreateAgent } from "./use-create-agent";
@@ -599,7 +599,7 @@ export default function CreatePage() {
             async save(id, binding, origin) {
                 const now = Date.now();
                 const cad = agentThread.cad && await forkDrawing(agentThread.id, agentThread.cad.id, id, pageAbort());
-                const target = { id, cad, title: `${agentThread.title} · 分支`, createdAt: now, updatedAt: now, binding, origin, items, messages: visibleMessages(items) };
+                const target = { id, cad, title: `${agentThread.title} · 分支`, createdAt: now, updatedAt: now, origin, ...branchHistory(items, agentThread.messages, binding, position === "before" ? user.round : undefined) };
                 await saveAgentThread(target);
                 useThreads.setState(s => ({ threads: [target, ...s.threads.filter(t => t.id !== id)] }));
                 if (currentSession.current !== agentThread.id || pageAbort().aborted) return;

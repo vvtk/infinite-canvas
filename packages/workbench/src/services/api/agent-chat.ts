@@ -1,4 +1,4 @@
-import { visibleMessages } from "@workbench/services/agent/branch";
+import { roundSelection, visibleMessages } from "@workbench/services/agent/branch";
 import { displayReferences } from "@infinite-canvas/shared/agent-references";
 import { prepareReferences, referenceScope } from "@workbench/services/agent/references";
 import { artifactTools, deliveryInstruction } from "@workbench/services/agent/artifacts";
@@ -149,8 +149,10 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
         const id = toolItemIds.get(callId);
         if (id && !signal.aborted && items.some(item => item.id === id && item.status === "running")) updateItem(id, { childParts });
     } });
+    let selection: ReturnType<typeof roundSelection>;
     const endRound = (outcome: "done" | "failed" | "stopped" | "paused") => {
-        if (submitted?.round) updateItem(submitted.id, { round: { ...submitted.round, roundId: run.roundId, lastItemId: items.at(-1)?.id, supplements: run.supplements, endedAt: Date.now(), outcome } });
+        if (submitted?.round) updateItem(submitted.id, { round: { ...submitted.round, selection,
+            messageEnd: selection?.engine === "system" ? messages.length : undefined, roundId: run.roundId, lastItemId: items.at(-1)?.id, supplements: run.supplements, endedAt: Date.now(), outcome } });
     };
     try {
         await channelWrites.flush();
@@ -159,6 +161,7 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
         const choice = options.queued?.selection;
         const binding = choice?.engine === "system" ? { engineId: "system" as const, textModel: choice.textModel } : bindingFor(thread);
         const model = sessionModel(binding, base.textModel);
+        selection = roundSelection(binding, model);
         const config = generationDefaults(base, model, "text");
         const requestConfig = engines[binding.engineId].capabilities.nativeSession ? undefined : resolveModelRequestConfig(config, model);
         if (requestConfig && choice?.engine === "system") requestConfig.agentSettings = choice.settings;

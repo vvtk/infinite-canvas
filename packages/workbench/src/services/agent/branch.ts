@@ -1,3 +1,5 @@
+import { pruneMessages, type ModelMessage } from "ai";
+import { proposalMode } from "@infinite-canvas/shared/agent-runtime";
 import type { AgentBranchOrigin, AgentSessionBinding } from "@infinite-canvas/shared/agent-runtime";
 import { displayReferences } from "@infinite-canvas/shared/agent-references";
 import type { AgentRound } from "@infinite-canvas/plugin-sdk";
@@ -36,6 +38,39 @@ export function visibleMessages(items: Item[]) {
     });
 }
 
+
+export function roundSelection(binding: AgentSessionBinding, textModel: string): AgentRound["selection"] {
+    return binding.engineId === "system" ? { engine: "system", model: textModel }
+        : { engine: "codex", model: binding.model, effort: binding.effort, mode: proposalMode(binding.interaction) };
+}
+
+// 只恢复该回合的选择，不复制旧线程、目标或权限。
+export function branchHistory<T extends Item>(items: T[], messages: ModelMessage[], binding: AgentSessionBinding, edit?: AgentRound) {
+    const choice = edit?.selection;
+    if (binding.engineId === "codex" && choice?.engine === "codex") {
+        binding = { ...binding, model: choice.model, effort: choice.effort, interaction: choice.mode && { mode: choice.mode } };
+    } else if (binding.engineId === "system" && choice?.engine === "system") {
+        binding = { ...binding, textModel: choice.model };
+    }
+    const last = items.findLast(item => item.round)?.round;
+    const end = last?.messageEnd;
+    // 创作会话压缩后 messages 的前缀已被替换。禁止用旧位置截取新的摘要。
+    if (binding.engineId === "system" && last?.outcome === "done" && end && end <= messages.length && messages[0]?.role === "user") {
+        const prefix = pruneMessages({ messages: messages.slice(0, end), reasoning: "all" });
+        const calls = new Set<string>();
+        const paired = prefix.every(message => {
+            if (message.role === "system") return false;
+            if (typeof message.content === "string") return true;
+            return message.content.every(part => {
+                if (part.type === "tool-call") calls.add(part.toolCallId);
+                if (part.type === "tool-result") return calls.delete(part.toolCallId);
+                return part.type !== "tool-approval-request" && part.type !== "tool-approval-response";
+            });
+        });
+        if (paired && !calls.size && prefix.length === end) return { binding, items, messages: prefix };
+    }
+    return { binding, items: items.map(item => item.round?.messageEnd ? { ...item, round: { ...item.round, messageEnd: undefined } } : item), messages: visibleMessages(items) };
+}
 
 export async function createBranch(options: {
     key: string; sessionId: string; title: string; binding: AgentSessionBinding; roundId: string;
