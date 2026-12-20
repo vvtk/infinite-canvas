@@ -10,13 +10,20 @@ function counts(raw: AgentTokenCounts | undefined, previous?: AgentTokenCounts) 
 }
 
 // A turn owns its item IDs. Only cumulative usage and the context window survive a boundary.
-export function nativeProgress(send: (patch: AgentSnapshotEvent["patch"]) => void, previous?: AgentTokenSnapshot) {
+export function nativeProgress(send: (patch: AgentSnapshotEvent["patch"]) => void, previous?: AgentTokenSnapshot, secret?: string) {
     let usage: AgentTokenSnapshot = { source: "codex-native", sessionTotal: previous?.sessionTotal, contextWindow: previous?.contextWindow };
     const closed = new Set<string>();
     const started = new Set<string>();
     let searchId: string | undefined, compactId: string | undefined, draftId: string | undefined;
     let searchStart: number | undefined, compactStart: number | undefined;
     let draft = "", lastPlan = "", retrying = false, compacted = false;
+    let measuredDuringCompaction = false;
+    function finishCompaction(completedAt: number) {
+        compacted = true;
+        // Do not report pre-compaction occupancy while waiting for the CLI's next measurement.
+        if (!measuredDuringCompaction) usage = { ...usage, contextTokens: undefined };
+        send({ usage, compaction: { source: "codex-native", status: "completed", startedAt: compactStart, completedAt } });
+    }
     return {
         get usage() { return usage; },
         receive(method: string, p: any) {
@@ -34,10 +41,15 @@ export function nativeProgress(send: (patch: AgentSnapshotEvent["patch"]) => voi
             if (method === "thread/tokenUsage/updated" && p.tokenUsage) {
                 const { last, total, modelContextWindow } = p.tokenUsage;
                 const currentTurn = counts(last, usage.currentTurn);
-                const next = { ...usage, currentTurn, sessionTotal: counts(total, usage.sessionTotal), contextTokens: currentTurn?.totalTokens,
+                const measured = Number.isSafeInteger(last?.totalTokens) && last.totalTokens >= 0;
+                if (measured && compactId && !compacted) measuredDuringCompaction = true;
+                const next = { ...usage, currentTurn, sessionTotal: counts(total, usage.sessionTotal),
+                    contextTokens: measured ? last.totalTokens : usage.contextTokens,
                     contextWindow: Number.isSafeInteger(modelContextWindow) && modelContextWindow > 0 ? modelContextWindow : usage.contextWindow };
-                if (JSON.stringify(usage) !== JSON.stringify(next)) send({ usage: next });
-                usage = next;
+                if (JSON.stringify(usage) !== JSON.stringify(next)) {
+                    usage = next;
+                    send({ usage });
+                }
             } else if (method === "turn/plan/updated" && Array.isArray(p.plan)) {
                 const steps = p.plan.map(({ step, status }: { step: string; status: string }) => ({ title: step,
                     status: status === "inProgress" ? "in_progress" : status === "completed" ? "completed" : "pending" }));
@@ -50,8 +62,7 @@ export function nativeProgress(send: (patch: AgentSnapshotEvent["patch"]) => voi
                 draft += p.delta;
                 send({ draft });
             } else if (method === "thread/compacted") {
-                if (!compacted) send({ compaction: { source: "codex-native", status: "completed", startedAt: compactStart, completedAt: Date.now() } });
-                compacted = true;
+                if (!compacted) finishCompaction(Date.now());
             } else if (method === "item/started" || method === "item/completed") {
                 const item = p.item;
                 const running = method === "item/started";
@@ -59,17 +70,21 @@ export function nativeProgress(send: (patch: AgentSnapshotEvent["patch"]) => voi
                 (running ? started : closed).add(item.id);
                 const now = Date.now();
                 const status = running ? "running" : item.status === "failed" || item.error ? "failed" : "completed";
-                const activity = { source: "codex-native", status, completedAt: running ? undefined : now } as const;
+                const error = typeof item.error === "string" ? item.error : item.error?.message;
+                const message = status === "failed" && typeof error === "string" ? secret ? error.replaceAll(secret, "***") : error : undefined;
+                const activity = { source: "codex-native", status, message, completedAt: running ? undefined : now } as const;
                 if (item.type === "plan" && !running) {
                     if (draftId && draftId !== item.id) return false;
+                    draftId = undefined;
                     send({ draft: "" });
                 } else if (item.type === "contextCompaction") {
                     if (!running && (compacted || compactId && compactId !== item.id)) return;
-                    if (running) { compactId = item.id; compactStart = now; }
+                    if (running) { compactId = item.id; compactStart = now; measuredDuringCompaction = false; }
+                    if (status === "completed") return finishCompaction(now);
                     compacted = !running;
                     send({ compaction: { ...activity, startedAt: compactStart } });
                 } else if (item.type === "webSearch") {
-                    if (!running && searchId && item.id !== searchId && started.has(item.id)) return;
+                    if (!running && searchId && item.id !== searchId && (!closed.has(searchId) || started.has(item.id))) return;
                     if (running || searchId !== item.id) searchStart = running ? now : undefined;
                     searchId = item.id;
                     const action = item.action;

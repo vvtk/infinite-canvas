@@ -517,7 +517,8 @@ function observeRun(run: AgentRun, binding: AgentSessionBinding, original: Agent
         reconcile: prior?.status === "连接中断，需要重新核对",
         onNativeTurn() {
             scenario.reconcile = false;
-            publish({ retry: undefined, summary: undefined, draft: undefined, plan: undefined, search: undefined, compaction: undefined,
+            publish({ retry: undefined, summary: undefined, draft: undefined, plan: undefined, search: undefined,
+                compaction: original.compactContext ? snapshot.compaction : undefined,
                 usage: { ...snapshot.usage, currentTurn: undefined, outputTokensPerSecond: undefined } });
         },
         onNativeSummary(text) { publish({ summary: (snapshot.summary ?? "") + text }); },
@@ -526,10 +527,13 @@ function observeRun(run: AgentRun, binding: AgentSessionBinding, original: Agent
                 const { usage, ...patch } = event.patch;
                 if (usage) {
                     const contextWindow = usage.contextWindow ?? snapshot.usage.contextWindow;
-                    publish({ config: { ...snapshot.config, contextWindowSource: contextWindow ? "codex-native" : "unavailable" },
+                    publish({ ...patch, config: { ...snapshot.config, contextWindowSource: contextWindow ? "codex-native" : "unavailable" },
                         usage: { ...usage, contextWindow, sessionTotal: usage.sessionTotal ?? snapshot.usage.sessionTotal,
-                            contextTokens: usage.contextTokens ?? snapshot.usage.contextTokens } });
-                } else publish(patch);
+                            contextTokens: patch.compaction?.status === "completed" ? usage.contextTokens : usage.contextTokens ?? snapshot.usage.contextTokens } });
+                } else {
+                    if (patch.plan && snapshot.plan?.source === "business" && JSON.stringify(patch.plan.steps) === JSON.stringify(snapshot.plan.steps)) return;
+                    publish(patch);
+                }
                 return;
             }
             if (event.type === "tool-call" && event.toolName === "update_plan") {
@@ -565,8 +569,10 @@ function observeRun(run: AgentRun, binding: AgentSessionBinding, original: Agent
         },
         onNativeCompacted() {
             original.onNativeCompacted?.();
-            publish({ compaction: { ...snapshot.compaction, source: "codex-native", status: "completed", completedAt: Date.now() },
-                usage: { ...snapshot.usage, contextTokens: snapshot.usage.currentTurn?.totalTokens } });
+            if (snapshot.compaction?.status === "running") {
+                publish({ compaction: { ...snapshot.compaction, status: "completed", completedAt: Date.now() },
+                    usage: { ...snapshot.usage, contextTokens: snapshot.usage.currentTurn?.totalTokens } });
+            }
         },
     };
     publish({});

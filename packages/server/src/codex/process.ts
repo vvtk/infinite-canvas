@@ -87,7 +87,7 @@ enabled = false
     let inTurn = false, stopping = false, turns = 0;
     const seenTurns = new Set<string>();
     const progressForTurn = (usage?: import("@infinite-canvas/shared/agent-runtime").AgentTokenSnapshot) =>
-        nativeProgress(patch => emit({ type: "snapshot", threadId, turnId, patch }), usage);
+        nativeProgress(patch => emit({ type: "snapshot", threadId, turnId, patch }), usage, run.apiKey);
     let progress = progressForTurn();
     let goalStatus: NativeGoalStatus | undefined;
     function updateGoal(status: unknown) {
