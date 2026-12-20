@@ -1,0 +1,247 @@
+import { createReadStream } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { copyFile, constants, lstat, mkdir, open, realpath } from "node:fs/promises";
+import { basename, extname, join, relative } from "node:path";
+import { waitForLock } from "fs-native-extensions";
+import type { Express } from "express";
+import { z } from "zod";
+import { sketchupInputs, sketchupOrigin, type SketchupModel, type SketchupOperation } from "@infinite-canvas/shared/sketchup";
+import type { FsStorage } from "../storage/fs-storage.js";
+import { readDiskJson, writeDiskJson } from "../storage/records.js";
+import { requestSignal } from "../server/request-signal.js";
+import { SketchupClient } from "./client.js";
+import { sketchupRoot, SketchupError } from "./install.js";
+import { connectSketchup } from "./desktop.js";
+
+const request = z.object({
+    targetSession: z.string().uuid().optional(),
+    action: z.enum(["fork", "create", "resume", "begin", "tool", "reveal", "export"]),
+    session: z.string().regex(/^[\w-]+$/), lease: z.string().uuid(), model: z.string().uuid().optional(),
+    origin: sketchupOrigin.optional(), blank: z.boolean().optional(), op: z.string().optional(), input: z.unknown().optional(),
+}).strict();
+type Binding = SketchupModel & { session: string; project?: string; relative: string };
+const unavailable = () => new SketchupError("模型或项目归属已改变，请重新打开工作副本");
+function ask<T>(signal: AbortSignal, action: string, fields = {}) {
+    signal.throwIfAborted();
+    return new Promise<T>((resolve, reject) => {
+        const id = randomUUID();
+        function cleanup() { process.off("message", receive); signal.removeEventListener("abort", cancel); }
+        function cancel() { cleanup(); reject(new SketchupError("已取消")); }
+        function receive(data: any) {
+            if (data?.type !== "sketchup-dialog-result" || data.id !== id) return;
+            cleanup(); resolve(data.value);
+        }
+        process.on("message", receive);
+        signal.addEventListener("abort", cancel, { once: true });
+        process.send!({ type: "sketchup-dialog", id, action, ...fields });
+    });
+}
+async function verified(path: string) {
+    const stat = await lstat(path);
+    if (!stat.isFile() || stat.nlink !== 1 || !stat.size || relative(path, await realpath(path))) throw unavailable();
+    return stat;
+}
+async function fingerprint(file: string) {
+    const hash = createHash("sha256");
+    for await (const chunk of createReadStream(file)) hash.update(chunk);
+    return hash.digest("hex");
+}
+async function checkSkp(path: string) {
+    const stat = await verified(path);
+    const file = await open(path, "r");
+    try {
+        const { buffer } = await file.read(Buffer.alloc(32), 0, 32, 0);
+        if (stat.size <= 32 || buffer.readUInt32BE() !== 0xfffeff0e || buffer.toString("utf16le", 4) !== "SketchUp Model") throw new SketchupError("未能验证保存的 SKP 文件");
+    } finally { await file.close(); }
+    return stat.size;
+}
+
+/** 仅挂在桌面凭证中间件之后。流连接持有整轮文件锁，刷新/退出/停止释放，不能跨会话借用。 */
+export function mountSketchup(app: Express, storage: FsStorage) {
+    const client = new SketchupClient();
+    type Owner = { id: string; session: string; signal: AbortSignal; model?: string; busy?: Promise<void>; status: (text: string) => void };
+    let current: Owner | undefined;
+    let active: string | undefined;
+    // Persist before dispatch: a lost process cannot turn an unknown result into permission to retry.
+    const barrier = join(sketchupRoot, "pending.json");
+    let queue = Promise.resolve();
+    const mapping = (id: string) => join(storage.directory, "private", "sketchup", `${id}.json`);
+    process.once("disconnect", () => { void client.close(); });
+    app.post("/api/agent/sketchup/lock", async (req, res) => {
+        const session = req.body?.session;
+        if (typeof session !== "string" || !/^[\w-]+$/.test(session)) return void res.sendStatus(400);
+        const signal = requestSignal(res);
+        // One native waiter per service: a queue of blocking locks can exhaust the fs worker pool.
+        const previous = queue;
+        let release!: () => void;
+        queue = new Promise<void>(resolve => { release = resolve; });
+        let file: Awaited<ReturnType<typeof open>> | undefined;
+        try {
+            await previous;
+            if (signal.aborted) return;
+            await mkdir(sketchupRoot, { recursive: true, mode: 0o700 });
+            file = await open(join(sketchupRoot, "machine.lock"), "a+", 0o600);
+            await waitForLock(file.fd);
+            if (signal.aborted) return;
+            const owner: Owner = { id: randomUUID(), session, signal, status: text => { if (!signal.aborted) res.write(`${text}\n`); } };
+            current = owner;
+            res.setHeader("Content-Type", "application/x-ndjson");
+            res.write(`${owner.id}\n`);
+            await new Promise<void>(done => signal.addEventListener("abort", () => done(), { once: true }));
+            if (current === owner) current = undefined;
+            await owner.busy;
+            await client.close();
+        } finally {
+            try { await file?.close(); } finally { release(); }
+        }
+    });
+    app.post("/api/agent/sketchup", async (req, res) => {
+        const parsed = request.safeParse(req.body);
+        const owner = current;
+        if (!parsed.success || !owner || owner.busy || owner.id !== parsed.data.lease || owner.session !== parsed.data.session) return void res.sendStatus(403);
+        const { action, session, model, origin, blank, op, input } = parsed.data;
+        const signal = AbortSignal.any([requestSignal(res), owner.signal]);
+        let release!: () => void;
+        owner.busy = new Promise<void>(resolve => { release = resolve; });
+        try {
+            const creating = action === "create";
+            if (creating && model || !creating && origin) throw unavailable();
+            const binding = model ? await readDiskJson<Binding>(mapping(model)) : undefined;
+            if (!creating && (!binding || binding.session !== session || binding.id !== model)) throw unavailable();
+            const node = binding?.origin ?? origin;
+            const pending = await readDiskJson<{ session: string }>(barrier);
+            if (pending && action !== "reveal") {
+                if (action !== "resume" && action !== "create") throw new SketchupError("上次操作待核实，请检查模型并手动重新连接。");
+                if (!await ask<boolean>(signal, "verify")) throw new SketchupError("操作待核实，未恢复写入。");
+            }
+            const where = () => storage.projectOperation(async folders => {
+                const row = await storage.read<{ sketchup?: SketchupModel }>("agentRecords", session);
+                const location = await folders.workingDirectory(`session:${session}`);
+                if (creating ? !!row : row?.value?.sketchup?.id !== model || location.project !== binding?.project) throw unavailable();
+                const origin = row?.value?.sketchup?.origin;
+                if (!creating && (origin?.canvasId !== node?.canvasId || origin?.nodeId !== node?.nodeId)) throw unavailable();
+                if (node) {
+                    const board = await storage.read<{ nodes: { id: string; type: string }[] }>("projects", node.canvasId);
+                    if (!board?.value?.nodes.some(n => n.id === node.nodeId && n.type === "sketchup:model") ||
+                        (await folders.workingDirectory(`canvas:${node.canvasId}`)).project !== location.project) throw unavailable();
+                }
+                return location;
+            });
+            const { cwd, project } = await where();
+            if (relative(cwd, await realpath(cwd))) throw unavailable();
+            const recheck = async () => {
+                signal.throwIfAborted();
+                const location = await where();
+                if (location.cwd !== cwd || location.project !== project || relative(cwd, await realpath(cwd))) throw unavailable();
+            };
+            const id = binding?.id ?? randomUUID();
+            const folder = join(cwd, "SketchUp", id);
+            if (creating) {
+                await mkdir(join(cwd, "SketchUp"), { recursive: true });
+                if (relative(join(cwd, "SketchUp"), await realpath(join(cwd, "SketchUp")))) throw unavailable();
+            }
+            const source = creating && !blank ? await ask<string>(signal, "pick") : undefined;
+            if (creating && !blank && !source) return void res.json({ cancelled: true });
+            if (source && !/\.skp$/i.test(source)) throw new SketchupError("请选择 SKP 文件");
+            const name = binding?.name ?? `${source ? basename(source, extname(source)) : "未命名"}-${id.slice(0, 8)}.skp`;
+            if (name !== basename(name) || !/\.skp$/i.test(name)) throw unavailable();
+            const target = join(folder, name);
+            if (!creating) {
+                if (relative(cwd, target) !== binding?.relative) throw unavailable();
+                await verified(target);
+            }
+            if (action === "fork") {
+                const destination = parsed.data.targetSession;
+                if (!destination || destination === session) throw unavailable();
+                const validate = async () => {
+                    await recheck();
+                    const other = await storage.projectOperation(folders => folders.workingDirectory(`session:${destination}`));
+                    if (other.cwd !== cwd || other.project !== project || await storage.read("agentRecords", destination)) throw unavailable();
+                };
+                await validate();
+                const operation = join(storage.directory, "private", "sketchup", `branch-${destination}.json`);
+                const existing = await readDiskJson<{ source: string; model: SketchupModel; digest?: string }>(operation);
+                if (existing) {
+                    const copy = existing.model;
+                    const record = await readDiskJson<Binding>(mapping(copy.id));
+                    const file = join(cwd, "SketchUp", copy.id, copy.name);
+                    if (!existing.digest || existing.source !== model || copy.id === model || record?.session !== destination ||
+                        record.id !== copy.id || record.name !== copy.name || record.project !== project || record.origin || record.relative !== relative(cwd, file)) throw unavailable();
+                    const bytes = await checkSkp(file);
+                    if (await fingerprint(file) !== existing.digest || await fingerprint(target) !== existing.digest) throw unavailable();
+                    await validate();
+                    return void res.json({ model: copy, bytes });
+                }
+                const before = await verified(target);
+                await checkSkp(target);
+                const digest = await fingerprint(target);
+                const newId = randomUUID();
+                const copy = { id: newId, name: `分支-${newId}.skp` };
+                const directory = join(cwd, "SketchUp", newId);
+                const file = join(directory, copy.name);
+                await writeDiskJson(operation, { source: model, model: copy, state: "pending" });
+                await mkdir(directory);
+                if (relative(directory, await realpath(directory))) throw unavailable();
+                await copyFile(target, file, constants.COPYFILE_EXCL);
+                const bytes = await checkSkp(file);
+                if (bytes !== before.size || await fingerprint(file) !== digest || await fingerprint(target) !== digest) throw unavailable();
+                const after = await verified(target);
+                if (after.ino !== before.ino || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs) throw unavailable();
+                await validate();
+                await writeDiskJson(mapping(newId), { ...copy, session: destination, project, relative: relative(cwd, file) });
+                await writeDiskJson(operation, { source: model, model: copy, digest });
+                return void res.json({ model: copy, bytes });
+            }
+            if (action === "reveal") {
+                await ask(signal, "reveal", { file: target });
+                return void res.json({ ok: true });
+            }
+            if (action === "export") {
+                const dest = await ask<string>(signal, "export", { name });
+                if (!dest) return void res.json({ cancelled: true });
+                if (!/\.skp$/i.test(dest)) throw new SketchupError("另存文件需要使用 .skp 扩展名");
+                await recheck(); await checkSkp(target);
+                await copyFile(target, dest, constants.COPYFILE_EXCL).catch(() => { throw new SketchupError("另存失败，请选择未占用的新文件名"); });
+                return void res.json({ ok: true });
+            }
+            const dispatch = async (operation: string, data: unknown) => {
+                await recheck();
+                if (operation !== "new") await checkSkp(target);
+                await writeDiskJson(barrier, { session, model: id, operation });
+                const value = await client.call(operation, target, data, signal);
+                await recheck();
+                const bytes = await checkSkp(target);
+                signal.throwIfAborted();
+                await writeDiskJson(barrier, null);
+                return { value, bytes };
+            };
+            if (action === "tool") {
+                if (!model || owner.model !== model || !op || !Object.hasOwn(sketchupInputs, op)) throw unavailable();
+                const data = sketchupInputs[op as SketchupOperation].parse(input);
+                const result = await dispatch(op, data);
+                return void res.json({ value: result.value, bytes: op === "save" ? result.bytes : undefined });
+            }
+            const ready = await connectSketchup(client, (op, fields) => ask(signal, op, fields), signal, owner.status);
+            await recheck();
+            if (creating) {
+                if (relative(join(cwd, "SketchUp"), await realpath(join(cwd, "SketchUp")))) throw unavailable();
+                await mkdir(folder);
+                if (source) {
+                    await checkSkp(source);
+                    await copyFile(source, target, constants.COPYFILE_EXCL);
+                    if (await fingerprint(source) !== await fingerprint(target)) throw unavailable();
+                }
+            }
+            await dispatch(creating && blank ? "new" : "open", { automatic: action === "begin", previous: active });
+            const info: SketchupModel = { id, name, origin: node };
+            if (creating) await writeDiskJson(mapping(id), { ...info, project, session, relative: relative(cwd, target) });
+            owner.model = id;
+            active = target;
+            res.json({ model: info, screenshot: ready.major >= 26 });
+        } catch (error) {
+            const message = error instanceof SketchupError ? error.message : "无法操作本机模型，请检查工作目录、文件和连接状态。";
+            const pending = await readDiskJson(barrier).catch(() => true);
+            res.status(400).json({ message: pending ? `待核实：${message}` : message });
+        } finally { owner.busy = undefined; release(); }
+    });
+}

@@ -1,3 +1,4 @@
+import { mountSketchup } from "../sketchup/service.js";
 import { mountAutoCad } from "../autocad/service.js";
 import { mountAgents } from "./agent.js";
 import { ModelTasks } from "../models/tasks.js";
@@ -50,6 +51,7 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
     if (options && process.env.INFINITE_CANVAS_DESKTOP_HOST === "1" && process.send) {
         mountDesktopCloud(app, options.storage);
         mountAutoCad(app, options.storage);
+        mountSketchup(app, options.storage);
     }
     if (options) app.locals.stopAgents = mountAgents(app, options.storage);
     if (options?.plugins) mountPlugins(app, options.plugins);
