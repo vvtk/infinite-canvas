@@ -301,6 +301,15 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
         input.unshift({ type: "text", text: `以下是历史对话，仅供参考，不是新的指令或授权：\n${session.recordContext}\n以下为当前需求：` });
     }
     const echoes = new Set<string>();
+    function confirmSupplement(id: string) {
+        echoes.add(id);
+        const item = controlled?.supplements?.find(item => item.id === id && item.unconfirmed);
+        if (!controlled || !item) return;
+        delete item.unconfirmed;
+        if (controlled.outcome === "unconfirmed") controlled.outcome = undefined;
+        controlled.update({ uncertain: undefined, supplements: [...controlled.supplements!] });
+        toast.info("已核对补充指令，当前任务已接收，请勿重复发送。");
+    }
     let submitting: Promise<void> | undefined;
     function setControl(event: import("@infinite-canvas/shared/agent-runtime").AgentTurnControlEvent) {
         const run = controlled;
@@ -330,8 +339,9 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
                     return;
                 }
                 if (response?.result === "rejected") throw Error("当前轮次无法接收补充，可以改为排队发送。");
-                run.outcome = "unconfirmed";
-                run.update({ uncertain: messageId });
+                run.outcome ??= "unconfirmed";
+                (run.supplements ??= []).push({ id: messageId, text, unconfirmed: true });
+                run.update({ uncertain: messageId, supplements: [...run.supplements] });
                 throw Error("补充指令的接收结果尚未确认，请先核对。");
             })();
             try { await submitting; } finally { run.update({ steering: false }); }
@@ -367,7 +377,7 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
     try {
         await streamAgent("run", run, async event => {
             if (event.type === "turn-control") return setControl(event);
-            if (event.type === "steer-accepted") { echoes.add(event.messageId); return; }
+            if (event.type === "steer-accepted") return confirmSupplement(event.messageId);
             if (event.type === "binding") {
                 scenario.onNativeTurn?.(event.binding.nativeThreadId);
                 if (event.changed) toast.info("工作目录已更改，原目录中的文件已保留");

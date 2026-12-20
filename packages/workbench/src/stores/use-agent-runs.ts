@@ -34,7 +34,7 @@ export type AgentRun = Target & {
     selection?: import("@infinite-canvas/shared/agent-runtime").AgentQueueSelection;
     outcome?: AgentDispatchOutcome;
     roundId?: string;
-    supplements?: { id: string; text: string }[];
+    supplements?: import("@infinite-canvas/plugin-sdk").AgentRound["supplements"];
     pauseGoal?(): Promise<void>;
     goalOutcome?: Status;
     recordQuestions?(record: QuestionRecord): void;

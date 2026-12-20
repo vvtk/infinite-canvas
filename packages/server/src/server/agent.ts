@@ -30,6 +30,13 @@ const inside = (base: string, child: string) => {
     const relative = path.relative(base,child);
     return !relative || (!relative.startsWith("..") && !path.isAbsolute(relative));
 };
+function delegatedSession(id: string) {
+    if (!id.startsWith("plugin:")) return id.startsWith("delegate:");
+    try {
+        const [,, thread] = JSON.parse(id.slice(id.indexOf("[")));
+        return typeof thread !== "string" || thread.startsWith("delegate:");
+    } catch { return true; }
+}
 function validTarget(member: string, source: string, target: string) {
     if (source === target || source.startsWith("delegate:")) return false;
     if (member.startsWith("session:")) return member === `session:${source}` && z.string().uuid().safeParse(target).success;
@@ -122,7 +129,7 @@ export function mountAgents(app: Express, storage: FsStorage) {
         if (!parsed.success) return void res.status(400).json({ result: "rejected" });
         const data = parsed.data;
         const live = threads.get(data.nativeThreadId);
-        if (!live?.steer || live.controller.signal.aborted || data.controlId !== live.controlId ||
+        if (delegatedSession(data.sessionId) || !live?.steer || live.controller.signal.aborted || data.controlId !== live.controlId ||
             data.sessionId !== live.sessionId || data.groupId !== live.groupId) return void res.json({ result: "rejected" });
         res.json({ result: await live.steer(data) });
     });
@@ -230,7 +237,7 @@ export function mountAgents(app: Express, storage: FsStorage) {
                     !!(await storage.read<{ cad?: unknown }>("agentRecords", input.sessionId))?.value?.cad;
                 await runCodex({ ...input, cad, binding, cwd, workspace: storage.directory, baseUrl: channel.baseUrl, apiKey: secret, signal, ask,
                     emit, claimThread: claim,
-                    controlTurn: input.controlId ? (id, steer) => {
+                    controlTurn: input.controlId && input.sessionId && !delegatedSession(input.sessionId) ? (id, steer) => {
                         const live = threads.get(id);
                         if (live?.controller === controller) live.steer = steer;
                     } : undefined,

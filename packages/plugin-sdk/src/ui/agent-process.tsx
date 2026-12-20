@@ -125,6 +125,6 @@ export function useAgentFeed(visible: boolean, threadId?: string) {
 
 export function Supplements({ items }: { items: AgentRound["supplements"] }) {
     return items?.map(item => <p key={item.id} className="my-2 whitespace-pre-wrap break-words text-sm">
-        <span className="text-xs text-muted-foreground">已补充到当前任务 · </span>{item.text || "图片"}
+        <span className="text-xs text-muted-foreground">{item.unconfirmed ? "补充结果待核对" : "已补充到当前任务"} · </span>{item.text || "图片"}
     </p>);
 }

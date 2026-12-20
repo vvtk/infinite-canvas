@@ -163,7 +163,11 @@ enabled = false
             if (error) request?.reject(Object.assign(Error(error.message), { rpcCode: error.code })); else request?.resolve(result);
             return;
         }
-        if (mode === "fork" && method === "turn/started") throw Error("分支意外启动，已中止");
+        if (mode === "fork" && method === "turn/started") {
+            seenTurns.add(p.turn.id);
+            child.kill();
+            throw Error("分支意外启动，已中止");
+        }
         if (signal.aborted || (p?.threadId && p.threadId !== threadId)) return;
         if (method === "thread/status/changed" && p.status.type === "systemError") return fail(Error("Codex 线程运行异常"));
         if (native && method === "thread/goal/updated" && p.goal.objective === goal) return updateGoal(p.goal.status);
@@ -191,7 +195,7 @@ enabled = false
         if (["item/started", "item/completed", "item/agentMessage/delta"].includes(method)) {
             retrying = false;
             if (p.item?.type === "contextCompaction") compacting = method === "item/started";
-            if (p.item?.type === "userMessage" && p.item.clientId && !echoed.has(p.item.clientId)) {
+            if (p.item?.type === "userMessage" && p.item.clientId && supplements.has(p.item.clientId) && !echoed.has(p.item.clientId)) {
                 echoed.add(p.item.clientId);
                 emit({ type: "steer-accepted", messageId: p.item.clientId });
             }
@@ -374,6 +378,7 @@ enabled = false
             await writeDiskJson(sessionFile(run.workspace, threadId), { ...record, sessionId: fork.targetSessionId, path: branch.path,
                 member: run.member?.startsWith("session:") ? `session:${fork.targetSessionId}` : run.member,
                 rounds: record.rounds.filter(r => inherited.includes(r.first) && inherited.includes(r.last)) });
+            if (seenTurns.size || signal.aborted) throw unsafe;
             await writeDiskJson(file, { key, ready: threadId });
             return deliver(threadId);
         }
@@ -423,7 +428,9 @@ enabled = false
                     ? { mode: preset, settings: { model: binding.model, reasoning_effort: effort, developer_instructions: null } } : undefined;
                 fallbackPlan = preview === "plan" && !collaborationMode;
                 if (fallbackPlan) input.push({ type: "text", text: "只读拟稿：正式计划必须完整包在 <proposed_plan> 和 </proposed_plan> 之间。澄清问题直接用文字提问，不加标签。" });
-                const started = await rpc("turn/start", { threadId, cwd, permissions: "canvas", input, effort, collaborationMode });
+                const prior = run.roundId && binding.nativeThreadId ? await readDiskJson<ThreadRecord>(sessionFile(run.workspace, threadId)) : undefined;
+                const clientUserMessageId = prior?.rounds?.some(r => r.id === run.roundId) ? undefined : run.roundId;
+                const started = await rpc("turn/start", { threadId, cwd, clientUserMessageId, permissions: "canvas", input, effort, collaborationMode });
                 if (!seenTurns.size) turnId = started.turn.id;
             }
         }

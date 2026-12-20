@@ -32,7 +32,7 @@ export function visibleMessages(items: Item[]) {
         if ((item.role === "user" || item.role === "assistant") && item.text && item.phase !== "commentary" && item.status !== "failed") {
             result.push({ role: item.role, content: displayReferences(item.text) });
         }
-        for (const extra of item.round?.supplements ?? []) if (extra.text) result.push({ role: "user", content: displayReferences(extra.text) });
+        for (const extra of item.round?.supplements ?? []) if (!extra.unconfirmed && extra.text) result.push({ role: "user", content: displayReferences(extra.text) });
         return result;
     });
 }
