@@ -52,6 +52,7 @@ export type PlanApprovalState = {
 type LiveState = {
     steer?(text: string, images: string[]): Promise<void>;
     steering?: boolean;
+    supplements?: AgentRun["supplements"];
     uncertain?: string;
  goal?: CodexGoal; pendingQuestions?: PendingQuestionState[]; pendingPlan?: PlanApprovalState; liveItems?: AgentChatItem[]; compacting?: boolean; nextMode?: CodexSessionMode };
 type State = {

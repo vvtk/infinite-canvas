@@ -322,7 +322,7 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
                     expectedTurnId: event.turnId, controlId, messageId, input }, active).then(r => r.json()).catch(() => undefined);
                 if (response?.result === "accepted" || echoes.has(messageId)) {
                     (run.supplements ??= []).push({ id: messageId, text });
-                    run.update({});
+                    run.update({ supplements: [...run.supplements] });
                     return;
                 }
                 if (response?.result === "rejected") throw Error("当前轮次无法接收补充，可以改为排队发送。");

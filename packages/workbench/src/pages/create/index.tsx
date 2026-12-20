@@ -1,3 +1,4 @@
+import { useMessageQueue, queueChoice, checkImages, verifyQueue } from "@workbench/components/agent/use-message-queue";
 import { messageQueue } from "@workbench/stores/use-agent-queue";
 import { useCadConnections } from "@workbench/services/create/autocad";
 import { useChatSnapshot } from "@workbench/components/agent/use-chat-snapshot";
@@ -387,7 +388,31 @@ export default function CreatePage() {
         setReferences([]);
     };
 
+    const nextMode = useAgentRuns(s => s.live[createKey(activeSessionId)]?.nextMode);
+    const queue = useMessageQueue(createKey(activeSessionId), {
+        surface: "create", sessionId: activeSessionId, projectId: savedProject?.id, drawingId: agentThread?.cad?.id,
+    }, queueChoice(engineBinding, agentModel, nextMode?.mode === "none" ? undefined : nextMode?.mode), async (queued, saved) => {
+        const id = queued.target.sessionId;
+        const current = useThreads.getState().threads.find(t => t.id === id);
+        if (activeSessionId !== id || !current || current.items.some(i => i.id === queued.id || i.role === "tool" && ["waiting", "generating"].includes(i.status))) throw Error("请先核对原任务及生成卡片。");
+        if (current.cad && !useCadConnections.getState()[id]) throw Error("请先重新连接原工作副本。");
+        const refs = queued.draft.references as ReferenceImage[];
+        await checkImages(refs);
+        verifyQueue(queued, bindingFor(current), current.cad?.id);
+        await agent.send(id, queued.draft.text, { references: refs, logs: entries, queued, saved,
+            model: queued.selection.engine === "codex" ? queued.selection.model : undefined });
+    }, {
+        draft: { text: prompt, references: references.map(({ id, name, type, storageKey }) => ({ id, name, type, storageKey })) }, disabled: blocked || !prompt.trim() || !!questions || !!proposal,
+        restore(draft) { if (currentSession.current === activeSessionId) { setPrompt(draft.text); setReferences(draft.references as ReferenceImage[]); } },
+        clear() {
+            if (currentSession.current !== activeSessionId) return;
+            setPrompt(value => value === prompt ? "" : value);
+            setReferences(value => value === references ? [] : value);
+        },
+    });
+    const queueSend = agentMode && (agentRunning || !!queue.items.length || !!agentThread?.items.some(i => i.role === "tool" && ["waiting", "generating"].includes(i.status)));
     const generate = async () => {
+        if (queueSend) return queue.submit();
         if (!prompt || running || blocked || submitting.current || Boolean(agentThread?.cad) !== (type === "cad")) return;
         if (blank && creativeProjectId && !savedProject) {
             submitting.current = true;
@@ -544,6 +569,10 @@ export default function CreatePage() {
         if (useProjectRuns.getState()[`session:${id}`]) { toast.error("请先停止当前任务"); return; }
         const targets = logs.filter((log) => sessionIdOf(log) === id);
         try {
+            const pending = messageQueue(createKey(id));
+            await pending.load();
+            if (pending.state.items.length && !window.confirm("删除会话将同时删除未发送消息，确定继续？")) return;
+            await pending.clear();
             for (const kind of ["image", "video", "audio"] as const) {
                 const ids = targets.filter((log) => log.kind === kind).map((log) => log.id);
                 if (ids.length) await new GenerationRecordDeletion(kind, ids).remove(pageAbort());
@@ -609,6 +638,7 @@ export default function CreatePage() {
 
     const session = sessions.find((item) => item.id === activeSessionId);
     const composerProps = {
+        queue: queueSend ? queue : undefined,
         commands: {
             codexMode,
             groupId: engineBinding.engineId === "codex" ? engineBinding.groupId : undefined,

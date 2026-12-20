@@ -1,3 +1,7 @@
+import { Supplements } from "@infinite-canvas/plugin-sdk/ui/agent-process";
+import { QueueBar, QueueSend } from "@infinite-canvas/plugin-sdk/ui/agent-queue";
+import { ownerOf } from "@workbench/stores/use-creative-project-store";
+import { useMessageQueue, queueChoice, checkImages, verifyQueue } from "./use-message-queue";
 import { displayReferences } from "@infinite-canvas/shared/agent-references";
 import { toolLabels } from "@workbench/lib/agent/tool-labels";
 import { useGoalMenu } from "./use-goal-menu";
@@ -111,7 +115,23 @@ export function AgentChat() {
         transferred.current = undefined;
     }, [projectId, draftThread]);
 
+    const batch = capture();
+    const queue = useMessageQueue(key, { surface: "canvas", sessionId: draftThread, canvasId: projectId, projectId: ownerOf(`canvas:${projectId}`)?.id },
+        queueChoice(engineBinding, model, live?.nextMode?.mode === "none" ? undefined : live?.nextMode?.mode), async (queued, saved) => {
+            const source = useAgentChatStore.getState().threads.find(t => t.projectId === projectId && t.id === draftThread);
+            if (!source || queued.target.sessionId !== draftThread || queued.target.canvasId !== projectId) throw Error("原画布对话不可用。");
+            const images = queued.draft.images as typeof source.items[number]["images"];
+            await checkImages(images ?? []);
+            verifyQueue(queued, bindingFor(source));
+            await sendAgentMessage(projectId, queued.draft.text, { images, queued, saved });
+        }, {
+            draft: { text: prompt, images }, disabled: threadLocked || adding || saving || !ready,
+            restore(draft) { setPrompt(draft.text); restoreImages(draft.images as typeof images); },
+            clear() { if (batch && !batch.signal.aborted) { batch.received(); setPrompt(value => value === prompt ? "" : value); } },
+        });
+    const queueSend = busy || !!queue.items.length;
     const send = () => {
+        if (queueSend) return queue.submit();
         const history = useAgentChatStore.getState();
         if ((!prompt && !images.length) || busy || adding || !ready || agentRun(key) || history.receiving.has(threadId) || history.deletions.has(threadId) || history.activeThreadIds[projectId] !== threadId) return;
         const batch = capture();
@@ -192,6 +212,7 @@ export function AgentChat() {
             <Message key={item.id} from="user" className="max-w-[85%]">
                 {item.images?.length ? <AgentChatImages key={`${projectId}:${threadId}`} images={item.images} activePreview={activeImagePreview} /> : null}
                 {item.text ? <MessageContent className="whitespace-pre-wrap break-words leading-7">{displayReferences(item.text)}</MessageContent> : null}
+                <Supplements items={item.round?.supplements ?? (localRun?.roundId === item.id ? localRun.supplements : undefined)}/>
                 {item.round?.outcome === "failed" && displayReferences(item.text) !== item.text && !busy && !hasDraft && !missingSession &&
                     <Button type="button" size="xs" variant="ghost" onClick={() => { restoreImages(item.images ?? []); setPrompt(item.text); }}>恢复草稿重试</Button>}
             </Message>
@@ -240,16 +261,17 @@ export function AgentChat() {
                 <AgentApprovals session={key} />
                 {questions ? <CodexQuestions pending={questions} theme={theme} /> : panelOpen && live?.pendingPlan ? <CodexConfirmation key={key} pending={live.pendingPlan} theme={theme} /> : missingSession ? <div className="space-y-2 text-xs">本机无法恢复原生会话，历史记录可查看。
                     <Button variant="outline" size="sm" onClick={() => {
-                        transferred.current = transcript(thread?.items ?? []);
+                        transferred.current = { text: transcript(thread?.items ?? []), images: [] };
                         useAgentChatStore.getState().createThread(projectId);
                     }}>基于此记录新建对话</Button></div> : <AgentComposer theme={theme} onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.stopPropagation(); } }} onDrop={(event) => { if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); void addImages(Array.from(event.dataTransfer.files)); } }} onPaste={(event) => { const files = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith("image/")); if (files.length) { event.preventDefault(); event.stopPropagation(); void addImages(files); } }}>
+                    <QueueBar queue={queue} theme={theme}/>
                     {goalLine}
                     {images.length ? <AgentChatImages key={`${projectId}:${threadId}`} images={images} activePreview={activeImagePreview} onRemove={removeImage} removeDisabled={saving} /> : null}
                     {slash.menu}
                     <AgentPrompt {...slash.handlers} readOnly={threadLocked || saving} value={displayReferences(prompt)} onChange={slash.onTextChange} onSend={send} />
                     <div key={draftThread} className={`${agentComposerToolbar} -mx-1`}>
                         <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(event) => { void addImages(Array.from(event.target.files!)); event.target.value = ""; }} />
-                        <Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label="添加参考图" title="添加参考图，也可粘贴或拖入" disabled={busy || threadLocked || adding || !ready || storageError} onClick={() => fileRef.current?.click()}><Upload className="size-4" /></Button>
+                        <Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label="添加参考图" title="添加参考图，也可粘贴或拖入" disabled={saving || threadLocked || adding || !ready || storageError} onClick={() => fileRef.current?.click()}><Upload className="size-4" /></Button>
                         <AgentChatSettings theme={theme} model={codex?.model ?? model} busy={!!settingsDisabled} compact={compact}
                             native={codex && { snapshot, effort: codex.effort, change: effort => updateCodex({ effort }) }} />
                         <div className="min-w-0 flex-1">
@@ -258,10 +280,11 @@ export function AgentChat() {
                             : thread?.items.length && model ? <span className="block truncate text-xs" title="新建对话可更换模型">{modelOptionLabel(config, model)}</span>
                             : <ModelPicker config={config} capability="text" value={config.textModel} onChange={(model) => updateConfig("textModel", model)} className={modelTrigger} />}
                         </div>
-                        <AgentSend key={actionKey} running={Boolean(localRun)} label={saving ? "取消发送" : localRun ? "停止回复" : saveError && pending.current ? "重试发送" : "发送消息"} disabled={!localRun && (busy || (!prompt && !images.length) || adding || !ready || threadLocked)} onClick={localRun ? () => {
+                        {queueSend && hasDraft && <QueueSend queue={queue}/>}
+                        {(!queueSend || busy) && <AgentSend key={actionKey} running={Boolean(localRun)} label={saving ? "取消发送" : localRun ? "停止回复" : saveError && pending.current ? "重试发送" : "发送消息"} disabled={!localRun && (busy || (!prompt && !images.length) || adding || !ready || threadLocked)} onClick={localRun ? () => {
                             const history = useAgentChatStore.getState();
                             if (agentRun(key) === localRun && history.activeThreadIds[projectId] === threadId && useAgentStore.getState().canvasContext?.snapshot.projectId === projectId) void stopAgentRun(localRun);
-                        } : send} />
+                        } : send} />}
                     </div>
                 </AgentComposer>}
             </div>

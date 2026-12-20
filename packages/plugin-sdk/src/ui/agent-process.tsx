@@ -122,3 +122,9 @@ export function useAgentFeed(visible: boolean, threadId?: string) {
         if (el) follow.current = Math.ceil(el.scrollTop + el.clientHeight) >= el.scrollHeight;
     } };
 }
+
+export function Supplements({ items }: { items: AgentRound["supplements"] }) {
+    return items?.map(item => <p key={item.id} className="my-2 whitespace-pre-wrap break-words text-sm">
+        <span className="text-xs text-muted-foreground">已补充到当前任务 · </span>{item.text || "图片"}
+    </p>);
+}

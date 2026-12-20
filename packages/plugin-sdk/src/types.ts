@@ -854,3 +854,10 @@ export type CanvasPlugin = PluginDeclarations & {
     setup?: (ctx: PluginContext) => void | (() => void | Promise<void>) | Promise<void | (() => void | Promise<void>)>;
 };
 
+
+export type AgentQueueControls = {
+    items: import("@infinite-canvas/shared/agent-runtime").AgentQueuedMessage[];
+    expanded?: boolean; paused: boolean; reason?: string; editing?: string;
+    expand(value: boolean): void; toggle(): void; remove(id: string): void;
+    edit(id?: string): void; submit(): void; steer?(): void;
+};

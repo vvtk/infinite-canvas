@@ -25,7 +25,7 @@ import { CreateEntry, type CreateEntryActions } from "./create-entry";
 import { ImageThumbnail } from "@workbench/components/image-thumbnail";
 import { Shimmer } from "@workbench/components/ai-elements/shimmer";
 import { Message, MessageContent } from "@workbench/components/ai-elements/message";
-import { AgentAction, AgentProcess, QuestionHistory } from "@infinite-canvas/plugin-sdk/ui/agent-process";
+import { Supplements, AgentAction, AgentProcess, QuestionHistory } from "@infinite-canvas/plugin-sdk/ui/agent-process";
 import { agentRows } from "@workbench/lib/agent/agent-rows";
 import { Tool, ToolContent, ToolHeader } from "@workbench/components/ai-elements/tool";
 
@@ -63,6 +63,7 @@ export function CreateAgentConversation({ thread, logs, actions, running, agentM
     const activeTool = thread.items.findLast((item) => item.role === "tool" && item.status === "running");
     const streaming = thread.items.findLast((item) => item.role === "assistant" && item.status === "running");
     const questions = useAgentRuns(s => agentMode ? s.live[createKey(thread.id)]?.pendingQuestions?.[0] : undefined);
+    const supplements = useAgentRuns(s => s.live[createKey(thread.id)]?.supplements);
     const confirming = useAgentRuns(s => !!s.live[createKey(thread.id)]?.pendingPlan);
     const showStatus = running && !confirming && snapshot.status !== "等待审批" && !snapshot.draft &&
         (activity || compacting || (!activeTool && !(streaming?.role === "assistant" && streaming.text)));
@@ -80,7 +81,9 @@ export function CreateAgentConversation({ thread, logs, actions, running, agentM
             {timeline.map((entry) => "log" in entry
                 ? <CreateEntry key={entry.log.id} log={entry.log} actions={actions} />
                 : entry.artifacts ? <ArtifactList key={`files:${entry.item.id}`} files={entry.artifacts} scope={{ threadId: thread.id }} />
-                : !entry.process ? renderItem(entry.item) : (
+                : !entry.process ? <div key={entry.item.id} className="contents">{renderItem(entry.item)}
+                    <Supplements items={entry.item.round?.supplements ?? (entry.item === request ? supplements : undefined)}/>
+                </div> : (
                     <div key={`process:${entry.item.id}`} className="min-w-0 space-y-3">
                         <AgentProcess round={entry.process.round} running={entry.process.running}>{entry.process.items.map(renderItem)}</AgentProcess>
                         {entry.process.receipt?.role === "tool" && <p className="text-sm">{toolLabels[entry.process.receipt.toolName] ?? "操作"}{entry.process.receipt.status === "done" ? "已完成" : "未完成"}</p>}

@@ -37,7 +37,9 @@ const createTypes = [["agent", "Agent 模式", Bot], ["cad", "CAD 模式", Penci
 
 type UpdateAiConfig = <K extends Exclude<keyof AiConfig, "channels">>(key: K, value: AiConfig[K]) => unknown;
 
-export function CreateComposer({ commands, engineLabel, nativeModel, nativeModels, onNativeModelChange, agentReasoningEffort, onAgentReasoningChange, boundModel, projectId, sessionId, onProjectChange, onCadOpen, blocked, type, onTypeChange, prompt, onPromptChange, references, running, config, updateConfig, onGenerate, onAddFiles, onRemoveReference, onPreviewReference, onOpenPrompts, onOpenAssets, openConfigDialog, onStop, inline = false }: {
+import { QueueBar, QueueSend } from "@infinite-canvas/plugin-sdk/ui/agent-queue";
+export function CreateComposer({ queue, commands, engineLabel, nativeModel, nativeModels, onNativeModelChange, agentReasoningEffort, onAgentReasoningChange, boundModel, projectId, sessionId, onProjectChange, onCadOpen, blocked, type, onTypeChange, prompt, onPromptChange, references, running, config, updateConfig, onGenerate, onAddFiles, onRemoveReference, onPreviewReference, onOpenPrompts, onOpenAssets, openConfigDialog, onStop, inline = false }: {
+    queue?: import("@infinite-canvas/plugin-sdk").AgentQueueControls;
     commands: AgentCommandControls & { recent: RecentConversations };
     engineLabel?: string;
     nativeModel?: string;
@@ -82,7 +84,7 @@ export function CreateComposer({ commands, engineLabel, nativeModel, nativeModel
     const { openStatus, statusDialog } = useAgentStatus(createKey(sessionId ?? ""), agentMode ? snapshot : undefined);
     const cadReady = useCadConnections(s => !!sessionId && s[sessionId]);
     const maxImages = type === "video" ? settings.maxImages : undefined;
-    const disabled = (type === "cad" && !cadReady) || !prompt || running || blocked || (maxImages !== undefined && references.length > maxImages);
+    const disabled = (type === "cad" && !cadReady) || !prompt || (running && !queue) || blocked || (maxImages !== undefined && references.length > maxImages);
     const summary = agentMode ? "" : type === "image"
         ? `${imageSizeLabel(config.size).replace(/^(\d+)k/i, "$1K")} · ${Math.max(1, Math.min(10, Number(config.count) || 1))} 张`
         : type === "video"
@@ -100,6 +102,7 @@ export function CreateComposer({ commands, engineLabel, nativeModel, nativeModel
             <div data-agent-composer className={cn("pointer-events-auto mx-auto max-w-[1000px] rounded-[24px] border bg-card px-3 pb-3 pt-3 sm:px-4 shadow-[0_16px_50px_rgba(0,0,0,0.09)]", type === "cad" && running && "max-h-[85dvh] overflow-y-auto")}>
                 {drawing && sessionId && <AgentApprovals session={createKey(sessionId)} />}
                 {drawing}
+                <QueueBar queue={queue} />
                 <div
                     className="flex min-h-[84px] items-center gap-3 overflow-x-auto px-1 py-2"
                     onDragOver={(event) => event.preventDefault()}
@@ -149,7 +152,7 @@ export function CreateComposer({ commands, engineLabel, nativeModel, nativeModel
                 </div>
                 <CreationPromptEditor
                     goalLine={<>{goalLine}{statusDialog}</>}
-                    expandedHeader={drawing}
+                    expandedHeader={<>{drawing}<QueueBar queue={queue}/>{queue && prompt && <QueueSend queue={queue}/>}</>}
                     slash={agentMode ? { scope: { cad: type === "cad", projectId, groupId: commands.groupId, model: boundModel || config.textModel }, items: parent => agentCommands({
                         ...commands, codexMode, openStatus,
                         ...modelControls(config, engineLabel ? nativeModel || "" : boundModel || config.textModel, running || !!blocked,
@@ -209,10 +212,11 @@ export function CreateComposer({ commands, engineLabel, nativeModel, nativeModel
                         <ComposerTool label="提示词库" icon={<BookOpen className="size-4" />} onClick={onOpenPrompts} />
                         <ComposerTool label="我的资产" icon={<FolderPlus className="size-4" />} onClick={onOpenAssets} />
                     </TooltipProvider>
-                    <Button type="button" size="icon" className="ml-auto shrink-0 rounded-full" disabled={running ? !onStop : disabled} aria-busy={running} onClick={running && onStop ? onStop : onGenerate}>
+                    {queue && prompt && <QueueSend queue={queue} />}
+                    {(!queue || running) && <Button type="button" size="icon" className="ml-auto shrink-0 rounded-full" disabled={running ? !onStop : disabled} aria-busy={running} onClick={running && onStop ? onStop : onGenerate}>
                         {running && onStop ? <Square className="size-4 fill-current" /> : running ? <LoaderCircle className="animate-spin" /> : <Send />}
                         <span className="sr-only">{running && onStop ? "停止" : "生成"}</span>
-                    </Button>
+                    </Button>}
                 </div>
             </div>
             <input

@@ -1,5 +1,6 @@
 import { displayReferences } from "@infinite-canvas/shared/agent-references";
 import type { AgentMessagePhase, AgentSessionBinding, CodexBinding } from "@infinite-canvas/shared/agent-runtime";
+import { messageQueue } from "./use-agent-queue";
 import { bindingFor } from "./use-agent-engine";
 import { agentRun, canvasRuns, chatKey } from "./use-agent-runs";
 import { create } from "zustand";
@@ -220,7 +221,7 @@ export const useAgentChatStore = create<ChatStore>((set, get) => ({
     selectThread: (projectId, threadId) => {
         if (!get().deletions.has(threadId)) set((state) => ({ activeThreadIds: { ...state.activeThreadIds, [projectId]: threadId } }));
     },
-    deleteThread: (threadId) => {
+    deleteThread: async (threadId) => {
         const state = get();
         if (!state.ready || state.storageError) return Promise.reject(new StorageError("STORAGE_UNAVAILABLE"));
         if (state.receiving.has(threadId) || canvasRuns().some(run => !run.nodeId && run.threadId === threadId)) return Promise.reject(new PluginError("PLUGIN_CHAT_BUSY"));
@@ -228,6 +229,11 @@ export const useAgentChatStore = create<ChatStore>((set, get) => ({
         if (active?.write.thread === null) return active.promise;
         const thread = state.threads.find((item) => item.id === threadId);
         if (!thread) return Promise.resolve();
+        const queue = messageQueue(chatKey(thread.projectId, threadId));
+        await queue.load();
+        if (queue.state.items.length && !window.confirm("删除会话将同时删除未发送消息，确定继续？")) return;
+        if (agentRun(chatKey(thread.projectId, threadId))) throw new PluginError("PLUGIN_CHAT_BUSY");
+        await queue.clear();
         const previous = dirty.get(threadId);
         const write = previous?.thread === null ? previous : { id: threadId, projectId: thread.projectId, thread: null, deletedAt: nextRecordUpdatedAt(thread.updatedAt) };
         dirty.set(threadId, write);

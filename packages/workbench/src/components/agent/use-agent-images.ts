@@ -1,4 +1,3 @@
-import { agentRun, chatKey } from "@workbench/stores/use-agent-runs";
 import { useLayoutEffect, useMemo, useState } from "react";
 import { imageBlobDimensions, saveImageBlob } from "@workbench/services/image-storage";
 import { holdChatDraft, useAgentChatStore, type AgentChatImage } from "@workbench/stores/use-agent-chat-store";
@@ -30,7 +29,7 @@ export function useAgentImages(projectId: string, threadId?: string, draftThread
     async function addImages(files: File[]) {
         const draft = view.draft, inputs = files.filter((file) => file.type.startsWith("image/"));
         const history = useAgentChatStore.getState();
-        if (!draft || !inputs.length || draft.adding || draftThread && agentRun(chatKey(projectId, draftThread)) || threadId && (history.receiving.has(threadId) || history.deletions.has(threadId))) return;
+        if (!draft || !inputs.length || draft.adding || threadId && (history.receiving.has(threadId) || history.deletions.has(threadId))) return;
         const release = threadId && holdChatDraft(threadId), signal = draft.controller.signal;
         draft.adding = true;
         setAdding(true); setError("");
@@ -54,7 +53,7 @@ export function useAgentImages(projectId: string, threadId?: string, draftThread
 
     function restoreImages(images: AgentChatImage[]) {
         const draft = view.draft;
-        if (!draft || draft.adding || draft.images.length) return;
+        if (!draft || draft.adding) return;
         draft.images = [...images];
         setImages(draft.images);
     }
