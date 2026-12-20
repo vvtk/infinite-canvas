@@ -100,7 +100,10 @@ export default function Editor({ ctx, onClose, inline }: CanvasNodePanelProps) {
     const message = nodeRun ? nodeProgress(status ?? "", nodeRun.liveTurn?.parts, step) : queue.loading ? loading : idle;
     useNodeAgentStatus(ctx, message || "", Boolean(nodeActivity), !nodeActivity && Boolean(taskError || nodeTask?.retrySave), nodeActivity);
     const stop = () => { queue.stop(); agent.stop(); };
-    const panelAgent = { ...agent, status: agentStatus, stop };
+    const panelAgent = { ...agent, status: agentStatus, stop,
+        resumeGoal: inline && !agentStatus && !agent.history.saving && agent.history.canSend && !agent.uploading && !taskProgress?.retrySave
+            ? () => queue.submit(agent.goalDraft(), inline.activate) : undefined,
+    };
     const active = !inline || inline.active;
     const submitInline = () => {
         const draft = agent.snapshotDraft();
@@ -370,7 +373,7 @@ export default function Editor({ ctx, onClose, inline }: CanvasNodePanelProps) {
     const activity = busy || agentStatus;
     const disabled = !ready || !!activity;
     return <>
-        {inline?.target && <NodeAgentPanel ctx={ctx} inline={inline} agent={agent} attachments={agent.attachments} remove={agent.removeAttachment}
+        {inline?.target && <NodeAgentPanel ctx={ctx} inline={inline} agent={panelAgent} attachments={agent.attachments} remove={agent.removeAttachment}
             fileTypes={agent.fileTypes} running={Boolean(agentStatus)} canContinue={Boolean(agent.taskProgress)}
             canSend={Boolean(agent.selectedModel || taskProgress?.retrySave) && !busy && !confirm && agent.history.canSend && !agent.history.saving}
             retrySave={taskProgress?.retrySave ? submitInline : undefined} send={submitInline} stop={stop} />}

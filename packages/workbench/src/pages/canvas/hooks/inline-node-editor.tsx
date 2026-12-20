@@ -5,7 +5,7 @@ import { useAgentEngine } from "@workbench/stores/use-agent-engine";
 import { useConfigStore } from "@workbench/stores/use-config-store";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { retainCanvas } from "@workbench/lib/canvas/live-sessions";
-import { stopAgentRun, runKey, showAgent, startAgentRun, useAgentRuns } from "@workbench/stores/use-agent-runs";
+import { agentRun, stopAgentRun, runKey, showAgent, startAgentRun, useAgentRuns } from "@workbench/stores/use-agent-runs";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { CanvasPluginHost, CanvasTheme } from "@infinite-canvas/plugin-sdk";
@@ -97,6 +97,7 @@ export function InlineNodeEditor({ node, record, visible, host, theme, activate,
                     waiting: <QuestionWaiting stop={() => void stopAgentRun(owner)} />,
                     card: <CodexQuestions pending={questions} theme={theme} />,
                 } : undefined,
+                stop: id => void stopAgentRun(agentRun(runKey(target(id)))),
                 status: id => statuses[runKey(target(id))],
                 start: (id, controller, delegated) => {
                     const run = startAgentRun({ ...target(id), delegated }, node.title, controller);

@@ -106,7 +106,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         }
     }
 
-    async function start(text: string, delegated: boolean, caller: AbortSignal, resume = false, draft = snapshotDraft(""), threadId = history.selected, report?: Parameters<NodeAgentRun>[3]) {
+    async function start(text: string, delegated: boolean, caller: AbortSignal, resume = false, draft = snapshotDraft(""), threadId = history.selected, report?: Parameters<NodeAgentRun>[3], resumeGoal = false) {
         const slot = history.forThread(threadId);
         const { running, setStatus, setLiveTurn, setCompactNotice, record, task, setTaskProgress, invalidateTask } = slot;
         const thread = history.threads.find(t => t.id === threadId);
@@ -143,7 +143,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             if (!delegated && run.prepare && !await run.prepare(text, draft.selectedModel, session?.codex?.groupId, toolDescriptions)) throw new Error("本轮引用未确认");
             if (!await record(entry, "submit", undefined, delegated)) throw new Error("CAD 消息尚未保存");
             accepted = true;
-            if (!delegated) run.consumeDraft(selection?.interaction, () => {
+            if (!delegated && !resumeGoal) run.consumeDraft(selection?.interaction, () => {
                 if (!currentTask?.state.pendingSave && !currentTask?.state.finalized) setPrompt(value => value === prompt ? "" : value);
                 const sentIds = new Set(draft.attachments.map(item => item.id));
                 setUploads(list => list.filter(item => !sentIds.has(item.id)));
@@ -173,7 +173,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
                 runAgent: async input => {
                     if (!ctx.models.runTextAgent) throw new Error("请更新画布以使用 CAD Agent 工具调用。");
                     const webSearch = ctx.models.getTextAgentSettings?.({ model: draft.selectedModel })?.webSearch;
-                    const projectConversation = { messageId: entry.id, nodeId, threadId, delegated, userText: delegated ? "" : text, codexDraft: draft.codexDraft };
+                    const projectConversation = { resumeGoal, messageId: entry.id, nodeId, threadId, delegated, userText: delegated ? "" : text, codexDraft: draft.codexDraft };
                     const system = delegated ? `${input.system}\n这是画布主 Agent 委派的执行任务。直接使用节点上游附件，按任务实际绘图、校核并保存。户型描图以可识别尺寸定标为毫米，分层绘制墙体、门窗和阳台，核查重复线、断线与轮廓闭合。缺定标依据时向主 Agent 列出缺项，禁止猜测。只报告已验证的项目和剩余问题。` : input.system;
                     const reply = await ctx.models.runTextAgent(traceCadTools({ ...input, system, projectConversation }, active, progress.onTool, webSearch));
                     entry.artifacts = reply.artifacts;
@@ -325,10 +325,12 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             setCompactNotice("");
             return true;
         },
+        goalDraft: () => ({ text: "继续当前目标。", attachments: [], textReferences: [], selectedModel, codexDraft: undefined,
+            resume: !!task.current?.state.plan, resumeGoal: true }),
         snapshotDraft, delegate,
-        sendDraft: (draft: NonNullable<ReturnType<typeof snapshotDraft>>, caller: AbortSignal, threadId?: string) => start(draft.text, false, caller, draft.resume, draft, threadId),
+        sendDraft: (draft: NonNullable<ReturnType<typeof snapshotDraft>> & { resumeGoal?: boolean }, caller: AbortSignal, threadId?: string) => start(draft.text, false, caller, draft.resume, draft, threadId, undefined, draft.resumeGoal),
         isRunning: history.anyRunning,
-        stop: () => running.current?.abort(new Error("用户停止了 CAD 任务")),
+        stop: () => options.inline?.agentRuns?.stop ? options.inline.agentRuns.stop(history.selected) : running.current?.abort(new Error("用户停止了 CAD 任务")),
         continueTask() {
             if (running.current || (!task.current?.state.plan && !task.current?.state.pendingSave) || uploading || !ready || !history.canSend || !history.canWrite() || !options.canStart() || signal.aborted) return;
             const draft = snapshotDraft();

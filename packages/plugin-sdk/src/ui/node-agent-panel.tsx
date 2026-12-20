@@ -147,6 +147,7 @@ type ComposerAgent = {
     model: string;
     selectedModel: string;
     agentSession: ReturnType<typeof useNodeAgentSession>;
+    resumeGoal?(): void;
     missingSession?: boolean;
     fromRecord?(): void;
     models: ReturnType<CanvasNodeContext["models"]["listModels"]>;
@@ -173,7 +174,11 @@ export function nodeAgentCommands(agent: ComposerAgent, history?: () => void): C
     const options = selection ? session?.codex?.models.map(value => ({ value, label: value })) : agent.models.map(option => ({ value: option.value, label: modelOptionDisplay(option).name }));
     return {
         node: { canvasId: agent.artifactScope.canvasId, nodeId: agent.artifactScope.nodeId, threadId: agent.artifactScope.threadId, descriptions: agent.toolDescriptions, labels: agent.toolLabels },
-        codexMode: selection && enabled ? { interaction: selection.interaction, choose: interaction => void updateCodex({ interaction }) } : undefined,
+        codexMode: selection && enabled ? {
+            interaction: selection.interaction, choose: interaction => void updateCodex({ interaction }),
+            resumeGoal: unavailable ? undefined : agent.resumeGoal,
+            endGoal: () => updateCodex({ interaction: { mode: "none" } }),
+        } : undefined,
         groupId: session?.codex?.groupId, textModel: agent.selectedModel,
         model: options?.find(m => m.value === agent.selectedModel)?.label ?? agent.selectedModel,
         models: enabled && (selection || !session?.model) ? options?.map(m => ({ ...m, checked: m.value === agent.selectedModel,

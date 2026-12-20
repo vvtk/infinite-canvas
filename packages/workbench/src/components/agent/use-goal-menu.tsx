@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import type { AgentCommandControls, CanvasTheme } from "@infinite-canvas/plugin-sdk";
 import { Popover, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
@@ -7,6 +7,7 @@ import { goalLabels } from "@workbench/services/agent/runtime";
 import { agentRun, stopAgentRun, useAgentRuns } from "@workbench/stores/use-agent-runs";
 
 export function useGoalMenu(key: string, control?: AgentCommandControls["codexMode"], theme?: CanvasTheme) {
+    const trigger = useRef<HTMLButtonElement>(null);
     const run = useAgentRuns(s => s.runs[key]);
     const live = useAgentRuns(s => s.live[key]?.goal);
     const [menu, setMenu] = useState<{ key: string; confirm?: boolean }>();
@@ -30,9 +31,9 @@ export function useGoalMenu(key: string, control?: AgentCommandControls["codexMo
         finally { setEnding(false); }
     };
     const goalLine = <Popover open={menu?.key === key} onOpenChange={open => setMenu(open ? { key } : undefined)}>
-        <PopoverTrigger asChild><button type="button" className="block max-w-full truncate px-1 py-1 text-xs text-muted-foreground hover:underline"
+        <PopoverTrigger asChild><button ref={trigger} type="button" className="block max-w-full truncate px-1 py-1 text-xs text-muted-foreground hover:underline"
             style={{ color: theme?.node.muted }} title={goal.goal}>{label} · 查看目标</button></PopoverTrigger>
-        <PopoverContent side="top" align="start" className="max-h-[var(--radix-popover-content-available-height)] max-w-[calc(100vw-24px)] overflow-y-auto p-2 text-sm"
+        <PopoverContent container={trigger.current?.closest<HTMLElement>("dialog[open]")} side="top" align="start" className="max-h-[var(--radix-popover-content-available-height)] max-w-[calc(100vw-24px)] overflow-y-auto p-2 text-sm"
             style={{ color: theme?.node.text, background: theme?.node.panel, borderColor: theme?.node.stroke }}
             onKeyDown={e => e.stopPropagation()} onPointerDown={e => e.stopPropagation()}>
             <p className="px-2 py-1 text-xs text-muted-foreground">{label}{goal.execution === "single" && " · 单轮执行"}</p>

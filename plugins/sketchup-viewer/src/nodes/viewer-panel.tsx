@@ -102,9 +102,12 @@ export default function ViewerPanel({ ctx, onClose, inline }: CanvasNodePanelPro
     const message = nodeRun ? nodeProgress(status ?? "", nodeRun.liveTurn?.parts, step) : queue.loading ? loading : idle;
     useNodeAgentStatus(ctx, message || "", Boolean(nodeActivity), !nodeActivity && Boolean(taskError || nodeTask?.retrySave), nodeActivity);
     const stop = () => { queue.stop(); agent.stop(); };
-    const panelAgent = { ...agent, status: agentStatus, stop };
+    const panelAgent = { ...agent, status: agentStatus, stop,
+        resumeGoal: inline && !agentStatus && !agent.history.saving && agent.history.canSend && !agent.uploading && !agent.task?.retrySave
+            ? () => queue.submit(agent.goalDraft(), inline.activate) : undefined,
+    };
     return <>
-        {inline?.target && <NodeAgentPanel ctx={ctx} inline={inline} agent={agent} attachments={agent.references} remove={agent.removeReference}
+        {inline?.target && <NodeAgentPanel ctx={ctx} inline={inline} agent={panelAgent} attachments={agent.references} remove={agent.removeReference}
             fileTypes={agent.fileTypes} running={Boolean(agentStatus)} canContinue={continuing}
             canSend={!busy && (agent.task?.retrySave ? viewerReady : Boolean(agent.selectedModel) && agent.history.canSend && !agent.history.saving)}
             retrySave={agent.task?.retrySave ? () => void agent.retrySave() : undefined}

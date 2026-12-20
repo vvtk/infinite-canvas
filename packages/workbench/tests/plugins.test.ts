@@ -735,7 +735,7 @@ test("插件 Agent 的 Codex 草稿、续聊和委派按会话隔离，禁止越
     const handle = getPluginNodeContext("text", canvas).canvas.models;
     const target = { nodeId: "node", threadId: "chat" };
     const first = { model: "one-plus", effort: "high" } as const;
-    const next = { model: "one", effort: "xhigh" } as const;
+    const next = { model: "one", effort: "xhigh", interaction: { mode: "goal", execution: "native", status: "paused", goal: "继续校核图纸" } } as const;
     const runtime = engines.codex.runtime;
     const sent: unknown[] = [];
     t.mock.method(runtime, "canResume", async () => true);
@@ -757,7 +757,7 @@ test("插件 Agent 的 Codex 草稿、续聊和委派按会话隔离，禁止越
         prompt: "绘制", projectConversation: { ...target, threadId, userText: "绘制", delegated, codexDraft: { ...first, model } },
         tools: { read: { description: "读取", inputSchema: z.object({}), execute: async () => ({ ok: true as const, result: "ok" }) } },
     });
-    assert.deepEqual((await handle.getAgentSession({ nodeId: target.nodeId })).codex, { models: ["one", "one-plus"], effort: "auto" });
+    assert.deepEqual((await handle.getAgentSession({ nodeId: target.nodeId })).codex, { interaction: undefined, groupId: "one", models: ["one", "one-plus"], effort: "auto" });
     await assert.rejects(send("invalid", false, "two"), { code: "PLUGIN_CODEX_MODEL_UNAVAILABLE" });
     await send(target.threadId);
     assert.deepEqual(progress, [
@@ -775,6 +775,8 @@ test("插件 Agent 的 Codex 草稿、续聊和委派按会话隔离，禁止越
     await send(target.threadId);
     assert.deepEqual(sent, [["one", "one-plus", "high", undefined, undefined], ["one", "one", "auto", undefined, undefined], ["one", "one", "xhigh", "native", "dir"]]);
     assert.equal((await handle.getAgentSession(target)).codex?.effort, "xhigh");
+    assert.deepEqual((await handle.getAgentSession(target)).codex?.interaction, next.interaction);
+    assert.equal((await handle.getAgentSession({ ...target, threadId: "delegate" })).codex?.interaction, undefined);
     assert.equal((await handle.getAgentSession({ ...target, threadId: "delegate" })).codex?.effort, "auto");
     assert.equal(useAgentEngine.getState().settings.effort, "auto");
     const write = t.mock.method(storage.pluginData("builtin"), "setItem", async () => { throw Error("存储失败"); });

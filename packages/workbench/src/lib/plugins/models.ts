@@ -10,7 +10,7 @@ import { DEFAULT_PLUGIN_REGISTRY, PluginError, pluginJsonSchema } from "@infinit
 import { generationDefaults, generationSystemPrompt } from "@workbench/features/llmroam/system-channel";
 import { bindingFor, nativeModelsFor, sessionModel, useAgentEngine } from "@workbench/stores/use-agent-engine";
 import { useAgentChatStore } from "@workbench/stores/use-agent-chat-store";
-import { archiveAgent, canResumeAgent, engines, nativeModelLabel, runAgent } from "@workbench/services/agent/runtime";
+import { controlGoal, archiveAgent, canResumeAgent, engines, nativeModelLabel, runAgent } from "@workbench/services/agent/runtime";
 import { storage } from "@workbench/services/storage/runtime";
 import { agentBindingSchema, type AgentSessionBinding } from "@infinite-canvas/shared/agent-runtime";
 import { temporaryTool } from "@workbench/services/api/agent-context";
@@ -199,7 +199,13 @@ export const workspaceModelMethods: ModelsCapability = {
         context.signal.throwIfAborted();
         if (agentRun(runKey({ projectId: context.scope.projectId, nodeId, threadId }))) throw new PluginError("PLUGIN_CHAT_BUSY");
         if (!saved) throw new PluginError("PLUGIN_CODEX_MODEL_UNAVAILABLE");
-        await session.bindings.setItem(session.key, selectCodex(agentBindingSchema.parse(saved), selection));
+        const binding = agentBindingSchema.parse(saved);
+        const next = selectCodex(binding, selection);
+        if (binding.engineId === "codex" && binding.interaction?.mode === "goal" && binding.interaction.execution === "native" && selection.interaction?.mode === "none") {
+            const result = await controlGoal(binding, session.sessionId, "clear", undefined, context.signal);
+            if (result.status !== null) throw new PluginError("PLUGIN_CHAT_BUSY");
+        }
+        await session.bindings.setItem(session.key, next);
     },
     async archiveAgentSession({ nodeId, threadId }, context) {
         const session = pluginSession(context, nodeId, threadId);
@@ -302,6 +308,7 @@ export const workspaceModelMethods: ModelsCapability = {
             if (project?.prompt) messages[0] = { role: "system", content: `${messages[0].content}\n${project.prompt}` };
             let started = false;
             const result = await runAgent({
+                resumeGoal: !!conversation?.resumeGoal && !!nodeRun && !nodeRun.delegated && !conversation.delegated && !!saved,
                 binding, save, member: canvas ? `canvas:${canvas}` : undefined,
                 approvalId: parentRun?.key ?? nodeRun?.key, referenceRun: project ? nodeRun : undefined, id: session?.sessionId ?? `plugin:${pluginId}:${crypto.randomUUID()}`,
                 source: pluginId === "cadcraft" ? "CAD Agent" : pluginId === "sketchup-viewer" ? "SketchUp Agent" : pluginId,

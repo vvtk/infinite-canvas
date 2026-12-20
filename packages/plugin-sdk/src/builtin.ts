@@ -292,7 +292,7 @@ export const models = defineCapability<ModelsCapability>({
                 compactContext: z.boolean().optional(),
                 projectConversation: z.object({
                     messageId: id.optional(), delegated: z.boolean().optional(), nodeId: z.string().min(1), threadId: z.string().min(1), userText: z.string(),
-                    codexDraft: codexSelection.optional(),
+                    codexDraft: codexSelection.optional(), resumeGoal: z.boolean().optional(),
                 }).optional(),
                 onProgress: z.custom<NonNullable<RunTextAgentInput["onProgress"]>>(value => typeof value === "function").optional(),
                 onWebSearch: z.custom<NonNullable<RunTextAgentInput["onWebSearch"]>>(value => typeof value === "function").optional(),

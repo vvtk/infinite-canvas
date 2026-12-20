@@ -269,7 +269,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         }
     }
 
-    async function start(text: string, caller: AbortSignal, draftReferences: AgentAttachment[], runModel: string, textReferences: AgentTextReference[], retry = false, delegated = false, threadId = history.selected, codexDraft?: CodexSelection, report?: Parameters<NodeAgentRun>[3]) {
+    async function start(text: string, caller: AbortSignal, draftReferences: AgentAttachment[], runModel: string, textReferences: AgentTextReference[], retry = false, delegated = false, threadId = history.selected, codexDraft?: CodexSelection, report?: Parameters<NodeAgentRun>[3], resumeGoal = false) {
         const slot = history.forThread(threadId);
         const { running, setStatus, setLiveTurn, setCompactNotice, record } = slot;
         const thread = history.threads.find(t => t.id === threadId);
@@ -303,7 +303,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
             if (!delegated && run.prepare && !await run.prepare(text, runModel, session?.codex?.groupId, toolDescriptions)) throw new Error("本轮引用未确认");
             if (!await record(entry, "submit", undefined, delegated)) throw new Error("SketchUp Agent 消息尚未保存");
             accepted = true;
-            if (!retry && !delegated) run.consumeDraft(selection?.interaction, () => {
+            if (!retry && !delegated && !resumeGoal) run.consumeDraft(selection?.interaction, () => {
                 setPrompt(value => value === prompt ? "" : value);
                 const sentUploads = new Set(draftReferences.filter(item => item.source === "upload").map(item => item.id));
                 setUploads(list => list.filter(item => !sentUploads.has(item.id)));
@@ -338,7 +338,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
                 onProgress: progress.onProgress,
             };
             const webSearch = ctx.models.getTextAgentSettings?.({ model: runModel })?.webSearch;
-            const projectConversation = { messageId: entry.id, nodeId: ctx.node.id, threadId, delegated, userText: delegated ? "" : text, codexDraft };
+            const projectConversation = { resumeGoal, messageId: entry.id, nodeId: ctx.node.id, threadId, delegated, userText: delegated ? "" : text, codexDraft };
             const reply = await ctx.models.runTextAgent(traceSketchupTools({ ...input, projectConversation }, active, progress.onTool, webSearch));
             active.throwIfAborted();
             const state = task.snapshot();
@@ -446,8 +446,8 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         return file ? { status: "saved", summary, artifacts, fileName: file.name } : { status: "failed", summary: "未找到已保存的 GLB 原件。" };
     };
 
-    function sendDraft(draft: NonNullable<ReturnType<typeof snapshotDraft>>, caller: AbortSignal, threadId?: string) {
-        return start(draft.text, caller, draft.attachments, draft.selectedModel, draft.textReferences, false, false, threadId, draft.codexDraft);
+    function sendDraft(draft: NonNullable<ReturnType<typeof snapshotDraft>> & { resumeGoal?: boolean }, caller: AbortSignal, threadId?: string) {
+        return start(draft.text, caller, draft.attachments, draft.selectedModel, draft.textReferences, false, false, threadId, draft.codexDraft, undefined, draft.resumeGoal);
     }
 
     function removeReferenceNode(sourceNodeId: string) {
@@ -503,10 +503,11 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
             setCompactNotice("");
             return true;
         },
+        goalDraft: () => ({ text: "继续当前目标。", attachments: [], textReferences: [], selectedModel, codexDraft: undefined, resumeGoal: true }),
         snapshotDraft,
         sendDraft,
         isRunning: history.anyRunning,
-        stop: () => running.current?.abort(new Error("用户停止了 SketchUp Agent 任务")),
+        stop: () => options.inline?.agentRuns?.stop ? options.inline.agentRuns.stop(history.selected) : running.current?.abort(new Error("用户停止了 SketchUp Agent 任务")),
         submit() {
             if (!prompt.trim() || running.current) return;
             const draft = snapshotDraft();
