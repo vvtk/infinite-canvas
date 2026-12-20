@@ -33,8 +33,9 @@ import { Tool, ToolContent, ToolHeader } from "@workbench/components/ai-elements
 
 const numberFormat = new Intl.NumberFormat("zh-CN");
 
-export function CreateAgentConversation({ history, thread, logs, actions, running, agentMode, compacting, snapshot, config, onRestore, onChangeCard, onConfirmGeneration, onRejectGeneration }: {
+export function CreateAgentConversation({ insert, history, thread, logs, actions, running, agentMode, compacting, snapshot, config, onRestore, onChangeCard, onConfirmGeneration, onRejectGeneration }: {
     history?: Map<string, HistoryActions>;
+    insert?(text: string): void;
     onRestore?: (item: Extract<CreateAgentItem, { role: "user" }>) => void;
     thread: CreateAgentThread;
     logs: CreateLog[];
@@ -84,7 +85,7 @@ export function CreateAgentConversation({ history, thread, logs, actions, runnin
                 ? <CreateEntry key={entry.log.id} log={entry.log} actions={actions} />
                 : entry.artifacts ? <ArtifactList key={`files:${entry.item.id}`} files={entry.artifacts} scope={{ threadId: thread.id }} />
                 : !entry.process ? <div key={entry.item.id} className="group/history relative min-w-0">{renderItem(entry.item)}<HistoryMenu actions={history?.get(entry.item.id)}/>
-                    <Supplements items={entry.item.round?.supplements ?? (entry.item === request ? supplements : undefined)}/>
+                    <Supplements insert={insert} items={entry.item.round?.supplements ?? (entry.item === request ? supplements : undefined)}/>
                 </div> : (
                     <div key={`process:${entry.item.id}`} className="min-w-0 space-y-3">
                         <AgentProcess round={entry.process.round} running={entry.process.running}>{entry.process.items.map(renderItem)}</AgentProcess>

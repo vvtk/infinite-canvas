@@ -108,7 +108,8 @@ export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClos
                         <HistoryMenu actions={agent.conversation.actions.get(turn.id)}/>
                         {attachments.length ? <div className="ml-auto flex max-w-[85%] flex-wrap justify-end gap-2">{attachments.map(attachment => <AttachmentCard key={attachment.id} attachment={attachment} images={agent.images} media={agent.media} readAttachmentFile={agent.readAttachmentFile} signal={agent.signal} />)}</div> : null}
                         <p className="ml-auto w-fit max-w-[85%] rounded-lg bg-secondary px-4 py-3 whitespace-pre-wrap wrap-anywhere leading-7 text-foreground">{displayReferences(turn.prompt)}</p>
-                        <Supplements items={turn.round?.supplements}/>
+                        <Supplements items={turn.round?.supplements ?? (turn === agent.turns.at(-1) ? queue?.supplements : undefined)}
+                            insert={text => agent.setPrompt(agent.prompt ? `${agent.prompt}\n${text}` : text)}/>
                         <NodeAgentTurn scope={agent.artifactScope} artifacts={turn.artifacts} round={turn.round} parts={parts} labels={toolLabels}
                             running={turn.id === agent.liveTurn?.id && !turn.round?.endedAt} summary={turn.result?.summary} />
                         {turn.error && !turn.retryable && !agent.task?.retrySave && displayReferences(turn.prompt) !== turn.prompt && !agent.prompt && !agent.references.some(item => item.source === "upload") &&

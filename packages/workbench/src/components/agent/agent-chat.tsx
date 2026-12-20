@@ -236,7 +236,7 @@ export function AgentChat() {
             <Message key={item.id} from="user" className="max-w-[85%]">
                 {item.images?.length ? <AgentChatImages key={`${projectId}:${threadId}`} images={item.images} activePreview={activeImagePreview} /> : null}
                 {item.text ? <MessageContent className="whitespace-pre-wrap break-words leading-7">{displayReferences(item.text)}</MessageContent> : null}
-                <Supplements items={item.round?.supplements ?? (localRun?.roundId === item.id ? localRun.supplements : undefined)}/>
+                <Supplements insert={text => setPrompt(value => value ? `${value}\n${text}` : text)} items={item.round?.supplements ?? (localRun?.roundId === item.id ? live?.supplements : undefined)}/>
                 {item.round?.outcome === "failed" && displayReferences(item.text) !== item.text && !busy && !hasDraft && !missingSession &&
                     <Button type="button" size="xs" variant="ghost" onClick={() => { restoreImages(item.images ?? []); setPrompt(item.text); }}>恢复草稿重试</Button>}
             </Message>

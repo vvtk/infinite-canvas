@@ -87,7 +87,7 @@ export function useMessageQueue(key: string, target: AgentQueueTarget, selection
         } catch (e) { report(e); } finally { busy.current = false; }
     }
     const controls: AgentQueueControls = {
-        ...state, next, expand: queue.expand, submit: () => void submit(),
+        ...state, next, supplements: live?.supplements, expand: queue.expand, submit: () => void submit(),
         steer: live?.steer && status === "运行中" && !live.steering && !live.uncertain && !live.nextMode && next?.mode === "chat" && !live.pendingPlan && !live.pendingQuestions?.length ? () => void submit(true) : undefined,
         toggle() { try { state.paused ? queue.resume(sender) : queue.pause(); } catch (e) { report(e); } },
         edit(id) {

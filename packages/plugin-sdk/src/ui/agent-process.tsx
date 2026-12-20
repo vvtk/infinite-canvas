@@ -1,7 +1,8 @@
 import type { AgentArtifact, ArtifactScope } from "@infinite-canvas/shared/agent-artifact";
 import { Suspense, type ComponentType, useEffect, useRef, useState, type ReactNode } from "react";
 import type { QuestionRecord } from "@infinite-canvas/shared/agent-runtime";
-import { Check, CircleHelp, ChevronDown, CircleAlert, CircleStop, LoaderCircle } from "lucide-react";
+import { displayReferences } from "@infinite-canvas/shared/agent-references";
+import { Check, Copy, ClipboardPaste, CircleHelp, ChevronDown, CircleAlert, CircleStop, LoaderCircle } from "lucide-react";
 import { elapsedTime, nativeLabels, type AgentOperation, type AgentPart, type AgentRound } from "../agent-progress";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./collapsible";
 
@@ -123,8 +124,12 @@ export function useAgentFeed(visible: boolean, threadId?: string) {
     } };
 }
 
-export function Supplements({ items }: { items: AgentRound["supplements"] }) {
-    return items?.map(item => <p key={item.id} className="my-2 whitespace-pre-wrap break-words text-sm">
-        <span className="text-xs text-muted-foreground">{item.unconfirmed ? "补充结果待核对" : "已补充到当前任务"} · </span>{item.text || "图片"}
+export function Supplements({ items, insert }: { items: AgentRound["supplements"]; insert?(text: string): void }) {
+    return items?.map(item => <p key={item.id} className="group/extra my-2 whitespace-pre-wrap break-words text-sm">
+        <span className="text-xs text-muted-foreground">{item.unconfirmed ? "补充结果待核对" : "已补充到当前任务"} · </span>{displayReferences(item.text) || "图片"}
+        {item.text && <span className="ml-1 inline-flex gap-1 align-middle opacity-0 group-hover/extra:opacity-100 group-focus-within/extra:opacity-100">
+            <button type="button" className="p-1" title="复制补充内容" aria-label="复制补充内容" onClick={() => void navigator.clipboard.writeText(displayReferences(item.text))}><Copy size={14}/></button>
+            {insert && <button type="button" className="p-1" title="复制到输入框" aria-label="复制到输入框" onClick={() => insert(displayReferences(item.text))}><ClipboardPaste size={14}/></button>}
+        </span>}
     </p>);
 }

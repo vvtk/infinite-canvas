@@ -786,7 +786,7 @@ export default function CreatePage() {
                             </div>
                             <BranchSource origin={agentThread?.origin} open={agent.threads.some(t => t.id === agentThread?.origin?.sourceSessionId) ? () => openSession(agentThread!.origin!.sourceSessionId) : undefined}/>
                             {agentThread ? (
-                                <CreateAgentConversation history={agentMode && !agentRunning ? history.actions : undefined} onRestore={prompt || references.length || missingSession ? undefined : item => {
+                                <CreateAgentConversation insert={agentMode ? text => setPrompt(value => value ? `${value}\n${text}` : text) : undefined} history={agentMode && !agentRunning ? history.actions : undefined} onRestore={prompt || references.length || missingSession ? undefined : item => {
                                     setPrompt(item.text);
                                     setReferences(item.references ?? []);
                                 }} thread={agentThread} logs={entries} actions={actions} running={agentRunning} agentMode={agentMode} compacting={agent.compacting} snapshot={snapshot} config={generationConfig} onChangeCard={changeGenerationCard} onConfirmGeneration={confirmAgentGeneration} onRejectGeneration={rejectAgentGeneration} />

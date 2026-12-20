@@ -862,6 +862,7 @@ export type CanvasPlugin = PluginDeclarations & {
 
 
 export type AgentQueueControls = {
+    supplements?: import("./agent-progress").AgentRound["supplements"];
     next?: { model: string; effort?: ReasoningEffort; models?: string[]; mode?: "chat" | "plan" | "goal";
         choose(change: { model?: string; effort?: ReasoningEffort; mode?: "chat" | "plan" | "goal" }): void };
     items: import("@infinite-canvas/shared/agent-runtime").AgentQueuedMessage[];

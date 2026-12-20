@@ -100,7 +100,8 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
                             {attachments.map((attachment, index) => <AttachmentCard key={`${attachment.id}:${index}`} attachment={attachment} {...attachmentAccess} />)}
                         </div> : null}
                         <p className="ml-auto w-fit max-w-[85%] rounded-lg bg-secondary px-4 py-3 whitespace-pre-wrap wrap-anywhere leading-7 text-foreground">{turn.delegated && <span className="mb-1 block text-xs text-muted-foreground">画布 Agent 委派</span>}{displayReferences(turn.prompt)}</p>
-                        <Supplements items={turn.round?.supplements}/>
+                        <Supplements items={turn.round?.supplements ?? (turn === agent.turns.at(-1) ? queue?.supplements : undefined)}
+                            insert={text => agent.setPrompt(agent.prompt ? `${agent.prompt}\n${text}` : text)}/>
                         <NodeAgentTurn scope={agent.artifactScope} artifacts={turn.artifacts} round={turn.round} parts={parts ?? turn.tools?.map(call => ({ kind: "tool" as const, call }))} labels={toolLabels}
                             running={turn.id === agent.liveTurn?.id && !turn.round?.endedAt} summary={turn.result?.summary} />
                         {turn.error && !turn.delegated && !canDeliver && displayReferences(turn.prompt) !== turn.prompt && !agent.prompt && !agent.attachments.some(item => item.source === "upload") &&
