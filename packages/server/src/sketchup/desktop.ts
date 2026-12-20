@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { access, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
@@ -16,11 +17,17 @@ type Installation = { file: string; year: string; pid?: number };
 type Dialog = <T>(action: string, fields?: Record<string, string>) => Promise<T>;
 const exists = (file: string) => access(file).then(() => true, () => false);
 
-async function detect(selected: string | undefined, signal: AbortSignal): Promise<Installation | undefined> {
+const ambiguous = () => new SketchupError("检测到多个 SketchUp 实例，无法确认目标。请只保留需要连接的实例后重试。");
+
+async function detect(selected: string | undefined, signal: AbortSignal, preferredPid?: number): Promise<Installation | undefined> {
     if (windows) {
         const script = `
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $running = @(Get-Process -Name SketchUp -ErrorAction SilentlyContinue | Where-Object Path)
+if ($running.Count -gt 1) {
+    $running = @($running | Where-Object Id -eq ([int]$env:IC_SKETCHUP_PID))
+    if ($running.Count -ne 1) { Write-Output 'ambiguous'; exit }
+}
 $paths = @($running.Path) + @($env:IC_SKETCHUP_PATH)
 $paths += @(Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'SketchUp*' -and $_.InstallLocation } | ForEach-Object { Join-Path $_.InstallLocation SketchUp.exe })
 $paths += @(Get-Item "$env:ProgramFiles\\SketchUp\\SketchUp *\\SketchUp.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | ForEach-Object FullName)
@@ -33,17 +40,20 @@ foreach($path in $paths) {
     break
 }`;
         const powershell = join(process.env.SystemRoot!, "System32/WindowsPowerShell/v1.0/powershell.exe");
-        const { stdout } = await run(powershell, ["-NoProfile", "-NonInteractive", "-Command", script], { signal, windowsHide: true, env: { ...process.env, IC_SKETCHUP_PATH: selected ?? "" } });
+        const { stdout } = await run(powershell, ["-NoProfile", "-NonInteractive", "-Command", script], { signal, windowsHide: true, env: { ...process.env, IC_SKETCHUP_PATH: selected ?? "", IC_SKETCHUP_PID: String(preferredPid ?? 0) } });
+        if (stdout.trim() === "ambiguous") throw ambiguous();
         return stdout.trim() ? JSON.parse(stdout) : undefined;
     }
     const { stdout } = await run("/bin/ps", ["-ax", "-o", "pid=,comm="], { signal });
-    const match = stdout.match(/^\s*(\d+) (.+\/SketchUp\.app)\/Contents\/MacOS\/SketchUp$/im);
+    const running = [...stdout.matchAll(/^\s*(\d+) (.+\/SketchUp\.app)\/Contents\/MacOS\/SketchUp$/gim)];
+    const match = running.length > 1 ? running.find(m => Number(m[1]) === preferredPid) : running[0];
+    if (running.length && !match) throw ambiguous();
     const apps = (await readdir("/Applications")).filter(n => /^SketchUp \d{4}$/.test(n)).sort().reverse();
     for (const file of [match?.[2], selected, ...apps.map(n => join("/Applications", n, "SketchUp.app"))]) {
         if (!file || basename(file) !== "SketchUp.app" || !await exists(join(file, "Contents/MacOS/SketchUp"))) continue;
         const info = await run("/usr/libexec/PlistBuddy", ["-c", "Print :CFBundleShortVersionString", join(file, "Contents/Info.plist")], { signal });
         const year = String(2000 + parseInt(info.stdout, 10) % 100);
-        return { file, year, pid: match ? Number(match[1]) : undefined };
+        return { file, year, pid: match?.[2] === file ? Number(match[1]) : undefined };
     }
 }
 
@@ -74,9 +84,9 @@ export async function installExtension(plugins: string, source: string, assets: 
     await writeFile(loader, await readFile(join(assets, "ic_sketchup.rb")));
 }
 
-export async function connectSketchup(client: SketchupClient, ask: Dialog, signal: AbortSignal, status: (text: string) => void) {
+export async function connectSketchup(client: SketchupClient, ask: Dialog, signal: AbortSignal, status: (text: string) => void, preferredPid?: number) {
     const saved = await readDiskJson<Installation>(preferred);
-    let app = await detect(saved?.file, signal);
+    let app = await detect(saved?.file, signal, preferredPid);
     if (!app) {
         const file = await ask<string>("missing");
         if (file) app = await detect(file, signal);
@@ -94,7 +104,7 @@ export async function connectSketchup(client: SketchupClient, ask: Dialog, signa
     }
     const { source, assets, launch } = await runtime(confirm, signal);
     const previous = await readDiskJson<{ source: string; guard: string }>(installed);
-    const guard = await readFile(join(assets, "guard.rb"), "utf8");
+    const guard = createHash("sha256").update(await readFile(join(assets, "guard.rb"))).update(await readFile(join(assets, "ic_sketchup.rb"))).digest("hex");
     if (previous?.source !== source || previous.guard !== guard || !await exists(join(plugins, "ic_sketchup.rb")) || !await exists(join(plugins, "ic_sketchup/main.rb"))) {
         if (!await confirm()) throw new SketchupError("已取消安装 SketchUp 扩展");
         signal.throwIfAborted();
@@ -109,7 +119,8 @@ export async function connectSketchup(client: SketchupClient, ask: Dialog, signa
         status("启动中");
         startup.throwIfAborted();
         if (windows) {
-            const child = spawn(file, [], { detached: true, stdio: "ignore" });
+            const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(INFINITE_CANVAS_|ELECTRON_|NODE_OPTIONS$|NODE_CHANNEL_|CODEX_)/i.test(key)));
+            const child = spawn(file, [], { detached: true, stdio: "ignore", env });
             await once(child, "spawn", { signal: startup });
             child.unref();
             pid = child.pid;

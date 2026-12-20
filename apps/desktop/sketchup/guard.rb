@@ -12,15 +12,17 @@ module InfiniteCanvasSketchup
       op, target, data = params.values_at('op', 'target', 'data')
       model = Sketchup.active_model
       if op == 'ready'
-        return { ok: true, value: { pid: Process.pid, version: '0.5.0', major: Sketchup.version.to_i } }
+        return { error: 'busy' } unless model || Sketchup.platform == :platform_osx
+        return { ok: true, value: { pid: Process.pid, instance: INSTANCE, version: Core::Compat::SERVER_VERSION, major: Sketchup.version.to_i } }
       end
       if op == 'open' || op == 'new'
+        if data['automatic']
+          previous = data['previous']
+          return { error: 'switched' } unless previous && previous['instance'] == INSTANCE &&
+            @bound_model.equal?(model) && same_model?(model, previous['path'])
+        end
         unless same_model?(model, target)
           return { error: 'busy' } if model && model.modified?
-          previous = data['previous']
-          if data['automatic'] && model && !model.path.empty? && !(previous && same_model?(model, previous))
-            return { error: 'switched' }
-          end
           if op == 'new'
             return { error: 'save' } if File.exist?(target)
             Sketchup.file_new
@@ -60,11 +62,13 @@ module InfiniteCanvasSketchup
   end
 
   Handlers::Dispatch.singleton_class.prepend(Guard)
-  root = File.join(Dir.home, '.infinite-canvas', 'sketchup')
+  INSTANCE = SecureRandom.uuid.freeze
+  root = File.join(ENV['USERPROFILE'] || Dir.home, '.infinite-canvas', 'sketchup')
   config = Core::Config
   config.load_from_defaults!
   config.host = '127.0.0.1'
   config.port = 0
+  config.eval_enabled = true
   config.log_to_file = false
   config.load_token!(File.join(root, 'auth_token'))
   server = Core::Server.new

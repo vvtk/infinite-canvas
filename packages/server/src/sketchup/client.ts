@@ -26,7 +26,7 @@ export class SketchupClient {
             const tools = await client.listTools({}, { signal, timeout: 120_000 });
             if (!tools.tools.some(t => t.name === "canvas_sketchup")) throw new SketchupError(failures.authentication);
             const ready = await this.call("ready", "", { pid }, signal);
-            if (ready.pid !== pid || ready.version !== "0.5.0") throw new SketchupError(failures.authentication);
+            if (ready.pid !== pid || typeof ready.instance !== "string" || !ready.instance || ready.version !== "0.5.0") throw new SketchupError(failures.authentication);
             return ready;
         } catch (error) {
             await this.close();

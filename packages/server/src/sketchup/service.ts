@@ -61,7 +61,7 @@ export function mountSketchup(app: Express, storage: FsStorage) {
     const client = new SketchupClient();
     type Owner = { id: string; session: string; signal: AbortSignal; model?: string; busy?: Promise<void>; status: (text: string) => void };
     let current: Owner | undefined;
-    let active: string | undefined;
+    let active: { path: string; instance: string; pid: number } | undefined;
     // Persist before dispatch: a lost process cannot turn an unknown result into permission to retry.
     const barrier = join(sketchupRoot, "pending.json");
     let queue = Promise.resolve();
@@ -109,10 +109,10 @@ export function mountSketchup(app: Express, storage: FsStorage) {
             const binding = model ? await readDiskJson<Binding>(mapping(model)) : undefined;
             if (!creating && (!binding || binding.session !== session || binding.id !== model)) throw unavailable();
             const node = binding?.origin ?? origin;
-            const pending = await readDiskJson<{ session: string }>(barrier);
+            const pending = await readDiskJson<{ session: string; name: string }>(barrier);
             if (pending && action !== "reveal") {
                 if (action !== "resume" && action !== "create") throw new SketchupError("上次操作待核实，请检查模型并手动重新连接。");
-                if (!await ask<boolean>(signal, "verify")) throw new SketchupError("操作待核实，未恢复写入。");
+                if (!await ask<boolean>(signal, "verify", { name: pending.name, session: pending.session })) throw new SketchupError("操作待核实，未恢复写入。");
             }
             const where = () => storage.projectOperation(async folders => {
                 const row = await storage.read<{ sketchup?: SketchupModel }>("agentRecords", session);
@@ -207,7 +207,7 @@ export function mountSketchup(app: Express, storage: FsStorage) {
             const dispatch = async (operation: string, data: unknown) => {
                 await recheck();
                 if (operation !== "new") await checkSkp(target);
-                await writeDiskJson(barrier, { session, model: id, operation });
+                await writeDiskJson(barrier, { session, model: id, name, operation });
                 const value = await client.call(operation, target, data, signal);
                 await recheck();
                 const bytes = await checkSkp(target);
@@ -221,7 +221,7 @@ export function mountSketchup(app: Express, storage: FsStorage) {
                 const result = await dispatch(op, data);
                 return void res.json({ value: result.value, bytes: op === "save" ? result.bytes : undefined });
             }
-            const ready = await connectSketchup(client, (op, fields) => ask(signal, op, fields), signal, owner.status);
+            const ready = await connectSketchup(client, (op, fields) => ask(signal, op, { ...fields, session }), signal, owner.status, active?.pid);
             await recheck();
             if (creating) {
                 if (relative(join(cwd, "SketchUp"), await realpath(join(cwd, "SketchUp")))) throw unavailable();
@@ -236,7 +236,7 @@ export function mountSketchup(app: Express, storage: FsStorage) {
             const info: SketchupModel = { id, name, origin: node };
             if (creating) await writeDiskJson(mapping(id), { ...info, project, session, relative: relative(cwd, target) });
             owner.model = id;
-            active = target;
+            active = { path: target, pid: ready.pid, instance: ready.instance };
             res.json({ model: info, screenshot: ready.major >= 26 });
         } catch (error) {
             const message = error instanceof SketchupError ? error.message : "无法操作本机模型，请检查工作目录、文件和连接状态。";
