@@ -103,7 +103,7 @@ export function mountAgents(app: Express, storage: FsStorage) {
         res.json({ available: await ownsThread(storage.directory, data.data.binding, data.data.sessionId) });
     });
     app.post("/api/agent/reply", (req,res) => {
-        const respond = replies.get(req.body.id);
+        const respond = replies.get(req.body?.id);
         if (!respond) return void res.sendStatus(409);
         if (!respond(req.body.result, req.body.sessionId)) return void res.sendStatus(400);
         res.sendStatus(204);
@@ -157,6 +157,8 @@ export function mountAgents(app: Express, storage: FsStorage) {
                     const expired = () => { cleanup(); emit({ type: "questions-expired", id }); resolve(undefined); };
                     own.add(id);
                     replies.set(id, (result, sessionId) => {
+                        // A question payload must never be interpreted as a truthy approval or a tool receipt.
+                        if (!prompt && (sessionId !== undefined || ("type" in event && event.type === "approval" && typeof result !== "boolean"))) return false;
                         if (prompt) {
                             const parsed = codexAnswersSchema.safeParse(result);
                             if (sessionId !== input.sessionId || !parsed.success) return false;
