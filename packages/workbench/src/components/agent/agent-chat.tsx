@@ -13,7 +13,7 @@ import { proposalMode, type CodexBinding } from "@infinite-canvas/shared/agent-r
 import { useMissingSession, transcript } from "@workbench/components/agent/use-native-session";
 import { AgentApprovals } from "@workbench/components/agent/agent-approvals";
 import { bindingFor, nativeModelsFor, sessionModel, useAgentEngine } from "@workbench/stores/use-agent-engine";
-import { agentRun, chatKey, useAgentRuns, useVisibleAgent } from "@workbench/stores/use-agent-runs";
+import { stopAgentRun, agentRun, chatKey, useAgentRuns, useVisibleAgent } from "@workbench/stores/use-agent-runs";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useMatch } from "react-router-dom";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
@@ -219,7 +219,7 @@ export function AgentChat() {
                     </ArtifactContext.Provider>
                     {!busy && codex && lastRound && !lastRound.endedAt &&
                         <p role="status" className="text-sm text-muted-foreground">上次任务已中断，请重新发送消息。</p>}
-                    {questions ? <QuestionWaiting source={questions.source} stop={() => localRun?.controller.abort()} /> : thinking ? <div role="status" aria-live="polite"><Shimmer className="text-sm">{compacting ? "正在压缩上下文…" : "正在思考…"}</Shimmer></div> : null}
+                    {questions ? <QuestionWaiting source={questions.source} stop={() => void stopAgentRun(localRun)} /> : thinking ? <div role="status" aria-live="polite"><Shimmer className="text-sm">{compacting ? "正在压缩上下文…" : "正在思考…"}</Shimmer></div> : null}
                 </ConversationContent>
                 <ConversationScrollButton aria-label="回到最新消息" />
             </Conversation>}
@@ -249,7 +249,7 @@ export function AgentChat() {
                         </div>
                         <AgentSend key={actionKey} running={Boolean(localRun)} label={saving ? "取消发送" : localRun ? "停止回复" : saveError && pending.current ? "重试发送" : "发送消息"} disabled={!localRun && (busy || (!prompt && !images.length) || adding || !ready || threadLocked)} onClick={localRun ? () => {
                             const history = useAgentChatStore.getState();
-                            if (agentRun(key) === localRun && history.activeThreadIds[projectId] === threadId && useAgentStore.getState().canvasContext?.snapshot.projectId === projectId) localRun.controller.abort();
+                            if (agentRun(key) === localRun && history.activeThreadIds[projectId] === threadId && useAgentStore.getState().canvasContext?.snapshot.projectId === projectId) void stopAgentRun(localRun);
                         } : send} />
                     </div>
                 </AgentComposer>}

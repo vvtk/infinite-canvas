@@ -84,6 +84,7 @@ export function CodexConfirmation({ pending, theme, floating = false }: { pendin
                 {title}
                 <button type="button" aria-label="关闭" className="grid size-8 place-items-center rounded-full hover:bg-current/5" style={{ color: muted }} onClick={() => decide({ action: "close" })}><X size={16} /></button>
             </div>
+            {pending.single && <p className="mb-3 px-2.5 text-sm" style={{ color: muted }}>当前 Codex 环境仅支持按目标执行一轮，完成后需要手动继续。</p>}
             <button type="button" className="flex min-h-10 w-full items-center gap-2.5 rounded-2xl px-2.5 text-left" style={{ background: theme?.toolbar.activeBg ?? "color-mix(in srgb, currentColor 5%, transparent)" }} onClick={() => decide({ action: "accept" })}>
                 <Square className="size-6 shrink-0 scale-125 fill-current/20 opacity-15" strokeWidth={0.8} />
                 {plan ? "是，实施此计划" : "是，采用此目标"}<ArrowRight className="ml-auto size-5 shrink-0" style={{ color: muted }} />

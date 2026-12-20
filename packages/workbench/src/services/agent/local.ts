@@ -17,7 +17,7 @@ export async function localRequest(action: string, body?: unknown, signal?: Abor
     return response;
 }
 
-export async function streamAgent(action: "run" | "install", body: unknown, receive: (event: any) => Promise<void> | void, signal?: AbortSignal) {
+export async function streamAgent(action: "run" | "install" | "goal", body: unknown, receive: (event: any) => Promise<void> | void, signal?: AbortSignal) {
     const controller = new AbortController();
     const active = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
     try {

@@ -26,7 +26,7 @@ import { createCanvasTools } from "@workbench/lib/agent/canvas-tools";
 
 const instructions = "你是无限画布助手。先用 canvas_get_state 读取精简概览，需要完整内容时用 canvas_get_nodes 按 ID 查询；选中内容用 selectedOnly，批量修改用 canvas_apply_ops。写操作只返回本次变化，无需每次再读取全图。用 canvas_list_models 查询模型，不猜模型名；普通图像、视频、音频和文本生成用 canvas_create_generation_flow，autoRun=true 提交生成，false 只创建流程。只操作当前项目，尊重节点原始内容与图片比例。需要分组时用 canvas_apply_ops 的 group_nodes 创建真实组，不要用文本标题代替；成员用 set_group_members 调整，ungroup_nodes 解散。移动组会带动成员，删除组会保留成员。用户上传的参考图可以直接查看；将原图或「我的素材」放入画布时用 canvas_insert_media（参考图传 storageKey，素材传 assetId），不要重画、编造图片地址或编码。本地或委派交付的图片用 artifact_list 查询，调用 assets_add（kind=image，artifactId 传交付的 id）后调用 canvas_insert_media，assetId 传返回的素材 id，artifactId 传原交付 id，SketchUp 图片按回执 sourceNodeId 确认连线，失败时不要用占位图继续生成。需要早先的参考图时用 canvas_list_references；要判断图片内容或生成结果时用 canvas_view_image；插入后返回的节点 ID 可以用于生成流程的 referenceNodeIds。生成任务提交后使用 generation_get_status 查询结果，不要把已提交说成已完成。工具失败或操作中断后先确认画布实际状态，不重复提交付费生成。不要向用户暴露密钥、内部错误或工具的原始响应。使用中文回答。";
 
-type AgentMessageOptions = { images?: AgentChatImage[]; compact?: boolean; submission?: ChatSubmission; signal?: AbortSignal; onSaved?: (state: "current" | "advanced" | "previous") => void; onSaveError?: (error: unknown) => void };
+type AgentMessageOptions = { resumeGoal?: boolean; images?: AgentChatImage[]; compact?: boolean; submission?: ChatSubmission; signal?: AbortSignal; onSaved?: (state: "current" | "advanced" | "previous") => void; onSaveError?: (error: unknown) => void };
 
 export function createChatSubmission(projectId: string, prompt: string, images?: AgentChatImage[], reservedThread?: string, previous?: ChatSubmission): ChatSubmission {
     const selected = useAgentChatStore.getState().activeThreadIds[projectId];
@@ -51,9 +51,9 @@ export async function sendAgentMessage(projectId: string, prompt: string, option
     const context = agent.canvasContext;
     const history = useAgentChatStore.getState();
     const selected = history.activeThreadIds[projectId];
-    if ((!prompt && !options.images?.length && !options.compact) || history.receiving.has(selected) || history.deletions.has(selected) || !useCanvasStore.getState().openProject(projectId)) return;
+    if ((!prompt && !options.images?.length && !options.compact && !options.resumeGoal) || history.receiving.has(selected) || history.deletions.has(selected) || !useCanvasStore.getState().openProject(projectId)) return;
     if (!context || context.snapshot.projectId !== projectId || context.signal.aborted || options.signal?.aborted) return;
-    const submission = options.compact ? undefined : options.submission ?? createChatSubmission(projectId, prompt, options.images);
+    const submission = options.compact || options.resumeGoal ? undefined : options.submission ?? createChatSubmission(projectId, prompt, options.images);
     if (submission && (submission.started || submission.projectId !== projectId || submission.selected !== selected)) return;
     const threadId = submission?.threadId ?? selected;
     if (!threadId || agentRun(chatKey(projectId, threadId))) return;
@@ -106,7 +106,9 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
     let contextMessages = [...(thread.contextMessages ?? thread.messages)];
     let contextTokens = thread.contextTokens;
     const { signal } = controller;
-    const submitted = options.compact ? undefined : items.findLast(item => item.role === "user");
+    const submitted: AgentChatItem | undefined = options.compact ? undefined : options.resumeGoal
+        ? { id: nanoid(), role: "notice", text: "继续目标", round: { startedAt: Date.now() } } : items.findLast(item => item.role === "user");
+    if (submitted && options.resumeGoal) items.push(submitted);
     const toolItemIds = new Map<string, string>();
     let assistantId = "";
     let compacted = false;
@@ -154,7 +156,7 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
         let tools = { ...await canvasTools(), ...project?.tools, ...delivery?.tools };
         const systemPrompt = () => `${instructions}\n${delivery ? deliveryInstruction : ""}\n${delegationInstructions(tools)}\n当前画布 ID：${projectId}\n${generationSystemPrompt(config, model, "text")}\n${project?.prompt ?? ""}`;
         const result = await runAgent({
-            binding, id: threadId, approvalId: run.key, referenceRun: run, member: `canvas:${projectId}`,
+            resumeGoal: options.resumeGoal, binding, id: threadId, approvalId: run.key, referenceRun: run, member: `canvas:${projectId}`,
             save: async binding => { history.updateThread(threadId, { binding }); await history.flush(projectId); },
         }, {
             capability: "text",
@@ -251,7 +253,7 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
         if (!result.text && !toolItemIds.size) throw new Error("TEXT_EMPTY");
         const tool = toolItemIds.size ? items.findLast(item => item.role === "tool") : undefined;
         const outcome = (tool?.toolOutput as { result?: { status?: string } })?.result?.status;
-        endRound(tool?.status === "failed" ? "failed" : outcome === "paused" ? "paused" : "done");
+        endRound(tool?.status === "failed" ? "failed" : outcome === "paused" || run.goalOutcome ? "paused" : "done");
         history.updateThread(threadId, { items, messages: [...messages], contextMessages: [...contextMessages], contextTokens });
         return true;
     } catch (error) {

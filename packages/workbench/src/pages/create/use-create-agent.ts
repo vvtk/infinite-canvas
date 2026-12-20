@@ -9,7 +9,7 @@ import { projectContext } from "@workbench/lib/agent/project-tools";
 import { persistentMessages, persistentToolInput, temporaryTool } from "@workbench/services/api/agent-context";
 import { generationDefaults, generationSystemPrompt } from "@workbench/features/llmroam/system-channel";
 import { useCallback, useEffect, useState } from "react";
-import { isAgentVisible, agentRun, createKey, startAgentRun, useAgentRuns } from "@workbench/stores/use-agent-runs";
+import { stopAgentRun, isAgentVisible, agentRun, createKey, startAgentRun, useAgentRuns } from "@workbench/stores/use-agent-runs";
 import { cadPrompt, cadSupportTools, startCadRound } from "./cad-tools";
 import { nanoid } from "nanoid";
 import { channelWrites, getModelConfigIssue, resolveModelRequestConfig, type AiConfig } from "@workbench/stores/use-config-store";
@@ -25,7 +25,7 @@ import { createAgentSystemPrompt, createCreateAgentTools, isGenerationConfirmati
 import { collectCreateAgentImages, referenceSource } from "./create-agent-images";
 
 type SendOptions = { accepted?(): void; references: ReferenceImage[]; logs: CreateLog[]; model?: string };
-type RunOptions = SendOptions & { interaction?: CodexSessionMode; visible?: boolean; notice?: string };
+type RunOptions = SendOptions & { resumeGoal?: boolean; goalResult?: string; interaction?: CodexSessionMode; visible?: boolean; notice?: string };
 
 function usageOf(usage: { inputTokens?: number; outputTokens?: number; outputTokenDetails?: { reasoningTokens?: number }; inputTokenDetails?: { cacheReadTokens?: number } }): AgentTokenUsage {
     return {
@@ -200,6 +200,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
                 commit(latest, true);
             });
             const result = await runAgent({
+                resumeGoal: options.resumeGoal, goalResult: options.goalResult,
                 binding, id: sessionId, approvalId: run.key, referenceRun: run, member: `session:${sessionId}`,
                 save: async binding => { latest = { ...latest, binding }; await commit(latest, true); },
             }, {
@@ -329,7 +330,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
             cad?.close();
             const waiting = latest.items.slice(items.length).some(item => item.role === "tool" && item.status === "waiting");
             const round = { startedAt: entry.createdAt, endedAt: Date.now(),
-                outcome: signal.aborted ? "stopped" : failed ? "failed" : waiting ? "paused" : "done" } as const;
+                outcome: signal.aborted ? "stopped" : failed ? "failed" : waiting || run.goalOutcome ? "paused" : "done" } as const;
             latest = { ...latest, items: latest.items.map(item => item.id === entry.id ? { ...item, round } : item) };
             try { await commit(latest, true); } catch { failed = true; }
             run.finish(failed ? "失败" : waiting ? "待确认" : "已完成");
@@ -377,7 +378,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
         } finally { run.finish(completed ? "已完成" : "失败"); }
     };
 
-    const stop = useCallback(() => running?.controller.abort(), [running]);
+    const stop = useCallback(() => void stopAgentRun(running), [running]);
 
     const setInteraction = (sessionId: string, interaction: CodexSessionMode) => {
         const current = useThreads.getState().threads.find(thread => thread.id === sessionId);

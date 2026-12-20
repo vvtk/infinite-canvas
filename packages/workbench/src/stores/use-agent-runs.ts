@@ -1,5 +1,5 @@
 import type { PendingQuestionState } from "@workbench/components/agent/codex-questions";
-import type { CodexSessionMode, QuestionRecord } from "@infinite-canvas/shared/agent-runtime";
+import type { CodexGoal, CodexSessionMode, QuestionRecord } from "@infinite-canvas/shared/agent-runtime";
 import { create } from "zustand";
 import { useLayoutEffect } from "react";
 import { toast } from "sonner";
@@ -9,7 +9,7 @@ import { beginProjectRun } from "./use-creative-project-store";
 import { retainCanvas } from "@workbench/lib/canvas/live-sessions";
 
 type Target = { threadId: string; projectId?: string; nodeId?: string; delegated?: boolean };
-type Status = "运行中" | "排队中" | "等待回答" | "等待审批" | "待确认" | "已完成" | "失败" | "已停止";
+type Status = "运行中" | "排队中" | "等待回答" | "等待审批" | "待确认" | "已完成" | "失败" | "已停止" | "目标已暂停" | "目标待继续" | "目标遇到阻塞" | "当前用量受限" | "目标预算已用完" | "目标已中断";
 export const runKey = ({ projectId, nodeId, threadId }: Target) => JSON.stringify([projectId, nodeId, threadId]);
 export const createKey = (threadId: string) => runKey({ threadId });
 export const chatKey = (projectId: string, threadId: string) => runKey({ projectId, threadId });
@@ -29,6 +29,8 @@ export function useVisibleAgent(key?: string) {
     }, [key]);
 }
 export type AgentRun = Target & {
+    pauseGoal?(): Promise<void>;
+    goalOutcome?: Status;
     recordQuestions?(record: QuestionRecord): void;
     acceptDraft?(): void;
     applyNextMode?(): void;
@@ -39,10 +41,10 @@ export type AgentRun = Target & {
 };
 export type ProposalDecision = { action: "accept" | "skip" | "close" } | { action: "revise"; text: string };
 export type PlanApprovalState = {
-    mode: "plan" | "goal"; text: string; model: string; effort?: string;
+    single?: boolean; mode: "plan" | "goal"; text: string; model: string; effort?: string;
     decide(decision: ProposalDecision): void;
 };
-type LiveState = { pendingQuestions?: PendingQuestionState[]; pendingPlan?: PlanApprovalState; liveItems?: AgentChatItem[]; compacting?: boolean; nextMode?: CodexSessionMode };
+type LiveState = { goal?: CodexGoal; pendingQuestions?: PendingQuestionState[]; pendingPlan?: PlanApprovalState; liveItems?: AgentChatItem[]; compacting?: boolean; nextMode?: CodexSessionMode };
 type State = {
     runs: Record<string, AgentRun | undefined>;
     live: Record<string, LiveState | undefined>;
@@ -50,6 +52,13 @@ type State = {
 };
 export const useAgentRuns = create<State>(() => ({ runs: {}, live: {}, statuses: {} }));
 export const agentRun = (key: string) => useAgentRuns.getState().runs[key];
+export async function stopAgentRun(run?: AgentRun) {
+    if (!run || run.controller.signal.aborted) return;
+    if (!run.pauseGoal) return run.controller.abort();
+    try { await run.pauseGoal(); }
+    catch { toast.error("未确认目标暂停状态，已中断本轮，请重新核对目标。"); }
+    finally { run.controller.abort(); }
+}
 export const canvasRuns = (id?: string) => Object.values(useAgentRuns.getState().runs).filter((run): run is AgentRun => !!run?.projectId && (!id || run.projectId === id));
 
 export function startAgentRun(target: Target, title: string, controller = new AbortController()): AgentRun {
@@ -82,13 +91,14 @@ export function startAgentRun(target: Target, title: string, controller = new Ab
             }
             if (agentRun(key) !== run || useAgentRuns.getState().statuses[key] === status) return;
             useAgentRuns.setState(s => ({ statuses: { ...s.statuses, [key]: status } }));
-            if (!target.delegated && !account.aborted && !isAgentVisible(key) && ["等待回答", "等待审批", "待确认", "已完成", "失败"].includes(status)) {
+            if (!target.delegated && !account.aborted && !isAgentVisible(key) && ["等待回答", "等待审批", "待确认", "已完成", "失败", "目标待继续", "目标遇到阻塞", "当前用量受限", "目标预算已用完", "目标已中断"].includes(status)) {
                 toast(`${title} · ${status}`, { action: { label: "返回会话", onClick: () => { if (!account.aborted) openThread(url); } } });
             }
         },
         finish(status = "已完成") {
             if (agentRun(key) !== run) return;
-            run.status(controller.signal.aborted ? "已停止" : status);
+            run.status(status === "失败" && !controller.signal.aborted ? status
+                : run.goalOutcome ?? (controller.signal.aborted ? "已停止" : status));
             unsubscribe();
             account.removeEventListener("abort", stop);
             useAgentRuns.setState(state => {

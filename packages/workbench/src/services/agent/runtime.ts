@@ -5,7 +5,7 @@ import { agentRun, useAgentRuns, type AgentRun, type ProposalDecision } from "@w
 import { asSchema, type ModelMessage, type ToolSet } from "ai";
 import { create } from "zustand";
 import { toast } from "sonner";
-import { proposalMode, type CodexBinding, type CodexSessionMode } from "@infinite-canvas/shared/agent-runtime";
+import { proposalMode, type CodexGoal, type NativeGoalStatus, type CodexBinding, type CodexSessionMode } from "@infinite-canvas/shared/agent-runtime";
 import type { PendingQuestionState } from "@workbench/components/agent/codex-questions";
 import type { QuestionRecord, CodexAnswers, CodexQuestion, AgentApproval, AgentEngineId, AgentEvent, AgentMessagePhase, AgentSessionBinding } from "@infinite-canvas/shared/agent-runtime";
 import type { ModelCall } from "@infinite-canvas/shared/model-execution";
@@ -21,6 +21,7 @@ type AgentScenario = Omit<RunPluginArgs, "config" | "script" | "onAgentEvent" | 
     stopAfterTool?(output: unknown): boolean;
 };
 type Session = {
+    resumeGoal?: boolean; goalResult?: string;
     binding: AgentSessionBinding; id: string; approvalId?: string; referenceRun?: AgentRun; member?: string; source?: string;
     save(binding: AgentSessionBinding): void | Promise<void>;
 };
@@ -150,13 +151,34 @@ async function callTool(event: { name: string; args: { name: string; input: unkn
         return { success: false, contentItems: [text("工具不可用或参数错误，请检查工具列表和参数")] };
     }
 }
-function requestProposal(owner: AgentRun, binding: CodexBinding, mode: "plan" | "goal", text: string, signal: AbortSignal) {
+export const goalLabels = {
+    active: "目标执行中", paused: "目标已暂停", pending: "目标待继续", blocked: "目标遇到阻塞",
+    budgetLimited: "目标预算已用完", usageLimited: "当前用量受限", complete: "目标已完成",
+    interrupted: "目标已中断", waiting: "待确认",
+} as const;
+export async function controlGoal(binding: CodexBinding, sessionId: string, goalAction: "probe" | "read" | "pause" | "clear", controlId?: string, signal?: AbortSignal) {
+    let status: NativeGoalStatus | null | undefined;
+    let supported = false;
+    await streamAgent("goal", { mode: "goal", binding, sessionId, goalAction, controlId }, event => {
+        if (event.type === "goal-state") status = event.status;
+        if (event.type === "goal-support") supported = event.native;
+    }, signal);
+    return { status, supported };
+}
+async function supportsGoals(binding: CodexBinding, sessionId: string, signal: AbortSignal) {
+    try { return (await controlGoal(binding, sessionId, "probe", undefined, signal)).supported; }
+    catch (error) {
+        if (error instanceof LocalAgentError && error.status === 404) return false;
+        throw error;
+    }
+}
+function requestProposal(owner: AgentRun, binding: CodexBinding, mode: "plan" | "goal", text: string, signal: AbortSignal, single: boolean) {
     return new Promise<ProposalDecision>((resolve, reject) => {
         signal.throwIfAborted();
         if (useAgentRuns.getState().live[owner.key]?.nextMode) return resolve({ action: "skip" });
         const cancel = () => { owner.update({ pendingPlan: undefined }); reject(signal.reason); };
         signal.addEventListener("abort", cancel, { once: true });
-        owner.update({ pendingPlan: { mode, text, model: binding.model, effort: binding.effort, decide(decision) {
+        owner.update({ pendingPlan: { mode, text, single, model: binding.model, effort: binding.effort, decide(decision) {
             signal.removeEventListener("abort", cancel);
             owner.update({ pendingPlan: undefined });
             owner.status("运行中");
@@ -178,6 +200,13 @@ const codex: AgentRuntime = {
         const { binding } = session;
         if (binding.engineId !== "codex" || !binding.groupId || !binding.model) throw new LocalAgentError("请先完成 Codex 配置");
         const owner = session.approvalId ? agentRun(session.approvalId) : undefined;
+        if (session.resumeGoal && binding.interaction?.mode === "goal" && binding.interaction.execution === "native") {
+            const { status } = await controlGoal(binding, session.id, "read", undefined, scenario.signal);
+            if (!status || status === "complete") {
+                await session.save({ ...binding, interaction: status ? { ...binding.interaction, status } : { mode: "none" } });
+                throw new LocalAgentError(status ? "目标已完成，未重复执行" : "原生目标不存在，请重新设置目标");
+            }
+        }
         let current = binding;
         let followUp: { text: string; adoptGoal?: boolean } | undefined;
         for (;;) {
@@ -193,7 +222,8 @@ const codex: AgentRuntime = {
                 return result;
             }
             const text = result.finalText.trim();
-            const decision = await requestProposal(owner, current, preview, text, scenario.signal);
+            const single = preview === "goal" && !await supportsGoals(current, session.id, scenario.signal);
+            const decision = await requestProposal(owner, current, preview, text, scenario.signal, single);
             scenario.signal.throwIfAborted();
             if (decision.action === "revise") {
                 followUp = { text: `请根据以下意见重新整理${preview === "plan" ? "计划" : "目标"}，不要执行：\n${decision.text}` };
@@ -201,8 +231,9 @@ const codex: AgentRuntime = {
             }
             const accepted = decision.action === "accept";
             const previous = current.interaction;
-            const goal = accepted ? text : previous?.mode === "goal" ? previous.goal : undefined;
-            const interaction: CodexSessionMode = preview === "goal" && goal ? { mode: "goal", goal } : { mode: "none" };
+            const interaction: CodexSessionMode = preview !== "goal" ? { mode: "none" }
+                : accepted ? { mode: "goal", goal: text, execution: single ? "single" : "native", status: "interrupted" }
+                : previous?.mode === "goal" && previous.goal ? { ...previous, editingGoal: undefined } : { mode: "none" };
             current = { ...current, interaction };
             await session.save(current);
             if (!accepted) {
@@ -247,9 +278,36 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
     const pending = new Map<string, () => void>();
     const owner = agentRun(session.approvalId ?? session.id);
     const instructions = scenario.messages.filter(m => m.role === "system").map(m => m.content).join("\n");
-    const input = compactContext ? [] : followUp ? [{ type: "text", text: followUp.text }] : await inputs(scenario);
+    const input = compactContext ? [] : session.resumeGoal ? [{ type: "text", text: session.goalResult ?? "继续当前目标。" }] : followUp ? [{ type: "text", text: followUp.text }] : await inputs(scenario);
     const skillIds = !compactContext && !followUp && session.referenceRun ? preparedReferences.get(session.referenceRun)?.skillIds : undefined;
-    const run = { binding, skillIds, adoptGoal: followUp?.adoptGoal, sessionId: session.id, member: session.member, mode: compactContext ? "compact" : "run", instructions, input, effort: binding.effort };
+    const target = binding.interaction?.mode === "goal" && binding.interaction.goal && !compactContext && !binding.interaction.editingGoal
+        && (followUp?.adoptGoal || session.resumeGoal) ? binding.interaction : undefined;
+    if (session.resumeGoal && (!target || target.status === "complete" || !binding.nativeThreadId)) throw new LocalAgentError("当前目标不可继续");
+    const controlId = target ? crypto.randomUUID() : undefined;
+    let goalState = target;
+    async function saveGoal(status: CodexGoal["status"] | null) {
+        if (!target || !owner || agentRun(owner.key) !== owner) return;
+        goalState = status ? { ...target, status } : undefined;
+        owner.update({ goal: goalState });
+        owner.goalOutcome = status && status !== "complete" && status !== "active" ? goalLabels[status] : undefined;
+        await session.save({ ...binding, interaction: goalState ?? { mode: "none" } });
+    }
+    if (target && owner) {
+        owner.pauseGoal = async () => {
+            if (goalState?.status === "complete") return;
+            if (target.execution === "single") return saveGoal("paused");
+            const { status } = await controlGoal(binding, session.id, "pause", controlId, signal);
+            if (status !== "paused" && status !== "complete") throw new LocalAgentError("原生目标未暂停");
+            await saveGoal(status);
+        };
+    }
+    const single = target?.execution === "single";
+    if (single) input.push({ type: "text", text: `仅执行一轮，当前目标：${target.goal}` });
+    const run = {
+        binding, skillIds, controlId, resumeGoal: !single && session.resumeGoal, goalResult: single ? undefined : session.goalResult,
+        adoptGoal: !single && followUp?.adoptGoal, sessionId: session.id, member: session.member,
+        mode: compactContext ? "compact" : "run", instructions, input, effort: binding.effort,
+    };
     scenario.onAgentStepStart?.();
     if (compactContext) scenario.onAgentCompacting?.(true);
     try {
@@ -259,6 +317,9 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
                 await session.save(event.binding);
                 active.throwIfAborted();
                 if (!compactContext) emit?.({ type: "start-step" });
+                if (target?.execution === "single") await saveGoal("active");
+            } else if (event.type === "goal-state") {
+                await saveGoal(event.status);
             } else if (event.type === "turn-boundary") {
                 finishTurn();
                 usage = {};
@@ -320,14 +381,18 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
         }, active);
         active.throwIfAborted();
         if (pending.size) throw new LocalAgentError("Codex 提问已中断，请重新发送消息");
+        if (single && goalState?.status === "active") await saveGoal("pending");
+        if (target && goalState?.status === "active") throw new LocalAgentError("目标连接已中断，请手动继续");
         if (compactContext) scenario.onNativeCompacted?.();
         else finishTurn();
         return { text, finalText, messages: [], clarification };
     } catch (error) {
+        if (target && goalState?.status === "active" && !signal.aborted) await saveGoal("interrupted");
         if (controller.signal.aborted) throw controller.signal.reason;
         if (pending.size && !signal.aborted) throw new LocalAgentError("Codex 提问已中断，请重新发送消息");
         throw error;
     } finally {
+        if (target && owner) owner.pauseGoal = undefined;
         controller.abort();
         if (compactContext && !signal.aborted) scenario.onAgentCompacting?.(false);
     }
