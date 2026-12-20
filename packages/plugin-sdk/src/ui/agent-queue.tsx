@@ -52,20 +52,20 @@ export function QueueSend({ queue: q }: { queue?: AgentQueueControls }) {
     </div>;
 }
 
-export type HistoryActions = { edit?(): void; fork?(): void; record(): void; text?: string };
+export type HistoryActions = { edit?(): void; editRecord?(): void; fork?(): void; record(): void; text?: string };
 export function HistoryMenu({ actions }: { actions?: HistoryActions }) {
     if (!actions) return null;
     return <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild><Button type="button" variant="ghost" size="xs" aria-label="消息操作" className="absolute right-0 top-full z-10 opacity-0 group-hover/history:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"><ChevronDown/></Button></DropdownMenu.Trigger>
         <DropdownMenu.Portal><DropdownMenu.Content align="end" className="z-[1200] rounded-lg border bg-popover p-1 text-popover-foreground shadow-md" onKeyDown={e => e.stopPropagation()}>
             {([ ["复制消息", actions.text ? () => void navigator.clipboard.writeText(displayReferences(actions.text!)) : undefined],
-                ["编辑并新建分支", actions.edit], ["从此回合新建分支", actions.fork], ["基于此处记录新建对话", actions.record] ] as const).map(([label, run]) => run &&
+                ["编辑并新建分支", actions.edit], ["基于记录编辑并新建对话", actions.editRecord], ["从此回合新建分支", actions.fork], ["基于此处记录新建对话", actions.record] ] as const).map(([label, run]) => run &&
                 <DropdownMenu.Item key={label} onSelect={run} className="rounded-md px-3 py-2 text-sm outline-none data-[highlighted]:bg-accent">{label}</DropdownMenu.Item>)}
         </DropdownMenu.Content></DropdownMenu.Portal>
     </DropdownMenu.Root>;
 }
 export function BranchSource({ origin, open }: { origin?: import("@infinite-canvas/shared/agent-runtime").AgentBranchOrigin; open?: () => void }) {
     if (!origin) return null;
-    return <div className="flex items-center gap-2 text-xs text-muted-foreground"><span className="truncate">{origin.kind === "native" ? "分支自" : "基于历史记录创建自"}「{origin.sourceTitle}」</span>
+    return <div className="flex items-center gap-2 text-xs text-muted-foreground"><span className="truncate">{origin.kind === "native" ? "分支自" : "基于历史记录："}「{origin.sourceTitle}」</span>
         {open && <Button type="button" variant="ghost" size="xs" onClick={open}>查看原对话</Button>}</div>;
 }

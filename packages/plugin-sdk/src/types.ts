@@ -167,7 +167,7 @@ export type NodeAgentSession = {
     model?: string;
     nativeLabel?: string;
     missing?: boolean;
-    codex?: { interaction?: CodexSelection["interaction"]; groupId?: string; models: string[]; effort: ReasoningEffort };
+    codex?: { hasThread?: boolean; interaction?: CodexSelection["interaction"]; groupId?: string; models: string[]; effort: ReasoningEffort };
 };
 
 export type RunTextAgentInput = GenerateTextInput & {

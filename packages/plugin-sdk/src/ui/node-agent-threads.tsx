@@ -248,17 +248,19 @@ export function useNodeConversation<T extends { id: string; prompt: string; roun
             const start = source.turns.findIndex(t => t.id === first);
             if (start < 0) continue;
             const user = source.turns[start];
-            const available = !!input.session?.codex && !input.session.missing && !!turn.round?.roundId && turn.round.outcome === "done";
+            const available = input.session?.codex?.hasThread && !input.session.missing && !!turn.round?.roundId && !turn.round.recordOnly && turn.round.outcome === "done" && !!turn.round.endedAt;
             const branch = (position: "before" | "after", native: boolean) => host.branch!({
                 id, roundId: user.id, position, native, title: source.title || source.turns[0].prompt,
                 valid: () => history.lookup(id) === source && !history.busy(id),
                 async save(next, origin) {
                     drafts.current.set(id, latest.current.draft);
-                    await history.branch(next, origin, source.turns.slice(0, position === "before" ? start : index + 1));
+                    const turns = source.turns.slice(0, position === "before" ? start : index + 1);
+                    await history.branch(next, origin, native ? turns : turns.map(t => t.round ? { ...t, round: { ...t.round, recordOnly: true } } : t));
                     input.restore(position === "before" ? input.original(user) : { text: "", attachments: [], textReferences: [] });
                 },
             });
             last = { text: user.prompt, edit: () => void branch("before", available && start > 0),
+                editRecord: available && start > 0 ? () => void branch("before", false) : undefined,
                 record: () => void branch("after", false), fork: available ? () => void branch("after", true) : undefined };
             actions.set(first, last);
         }

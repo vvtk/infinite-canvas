@@ -1,12 +1,11 @@
 import type { AgentBranchOrigin, AgentSessionBinding } from "@infinite-canvas/shared/agent-runtime";
 import { displayReferences } from "@infinite-canvas/shared/agent-references";
 import type { AgentRound } from "@infinite-canvas/plugin-sdk";
-import { getSessionSignal } from "@workbench/features/llmroam/session-context";
+import { getSession, getSessionSignal } from "@workbench/features/llmroam/session-context";
 import { agentRun } from "@workbench/stores/use-agent-runs";
 import { branching, messageQueue } from "@workbench/stores/use-agent-queue";
 import { assignProject, ownerOf } from "@workbench/stores/use-creative-project-store";
 import { storage } from "../storage/runtime";
-import { getSession } from "@workbench/features/llmroam/session-context";
 import { streamAgent } from "./local";
 import { toast } from "sonner";
 
@@ -22,7 +21,7 @@ export function historyRounds<T extends Item>(items: T[]) {
         if (!current) continue;
         current.end = index;
         if (item.role === "assistant" && item.phase !== "commentary" && item.status !== "failed") current.reply = item;
-        if (item.round) current.native = item.round.roundId === current.user.id && item.round.outcome === "done" && !!item.round.endedAt;
+        if (item.round) current.native = !item.round.recordOnly && item.round.roundId === current.user.id && item.round.outcome === "done" && !!item.round.endedAt;
     }
     return rounds;
 }
@@ -54,6 +53,7 @@ export async function createBranch(options: {
         function check() {
             signal.throwIfAborted();
             if (agentRun(key) || !options.valid()) throw Error("当前对话有任务或记录已变化，请核对后再创建分支。");
+            if (queue.state.editing || queue.state.items.some(m => m.state === "dispatching" || m.state === "unconfirmed")) throw Error("请先完成队列编辑或核对提交结果。");
             if (queue.state.items.length && !queue.state.paused) throw Error("请先暂停消息队列，再创建分支。");
         }
         check();
@@ -96,10 +96,13 @@ export function branchActions<T extends Item>(items: T[], native: boolean, start
         const offset = previous;
         previous = end + 1;
         const available = native && round.native;
-        const edit = () => start(user, items.slice(0, offset), "before", available && offset > 0);
-        record = () => start(user, items.slice(0, end + 1), "after", false);
+        const fromRecord = (position: "before" | "after") => start(user, items.slice(0, position === "before" ? offset : end + 1)
+            .map(item => item.round ? { ...item, round: { ...item.round, recordOnly: true } } : item), position, false);
+        const editRecord = () => fromRecord("before");
+        const edit = available && offset > 0 ? () => start(user, items.slice(0, offset), "before", true) : editRecord;
+        record = () => fromRecord("after");
         fork = available ? () => start(user, items.slice(0, end + 1), "after", true) : undefined;
-        actions.set(user.id, { text: user.text, edit, record, fork });
+        actions.set(user.id, { text: user.text, edit, editRecord: edit === editRecord ? undefined : editRecord, record, fork });
         if (reply) actions.set(reply.id, { text: reply.text, record, fork });
     }
     return { actions, record, fork };

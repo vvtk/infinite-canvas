@@ -186,7 +186,7 @@ export const workspaceModelMethods: ModelsCapability = {
         const saved = session && await session.bindings.getItem<AgentSessionBinding>(session.key);
         const binding = saved ? bindingFor({ binding: agentBindingSchema.parse(saved) }) : bindingFor(threadId ? {} : undefined);
         if (binding.engineId === "system") return { model: saved ? binding.textModel : undefined };
-        const codex = { interaction: binding.interaction, groupId: binding.groupId, models: nativeModelsFor(useAgentEngine.getState(), binding), effort: (binding.effort ?? "auto") as CodexSelection["effort"] };
+        const codex = { hasThread: !!binding.nativeThreadId, interaction: binding.interaction, groupId: binding.groupId, models: nativeModelsFor(useAgentEngine.getState(), binding), effort: (binding.effort ?? "auto") as CodexSelection["effort"] };
         const result = { model: binding.model, nativeLabel: nativeModelLabel(binding), codex };
         const running = threadId && agentRun(runKey({ projectId: context.scope.projectId, nodeId, threadId }));
         if (!binding.nativeThreadId || !session || running) return result;

@@ -273,6 +273,7 @@ export default function CreatePage() {
         if (!sessionParam || !loaded || !agent.ready || sessionParam === activeSessionId) return;
         touched.current = true;
         preview?.close();
+        restoreBranchDraft(sessionParam);
         setActiveSessionId(sessionParam);
         applySessionMode(sessionParam);
         // 侧栏切换对话时只按地址中的会话加载，不重新挑选最近记录。
@@ -573,13 +574,16 @@ export default function CreatePage() {
     const branchDrafts = useRef(new Map<string, { text: string; references: ReferenceImage[] }>());
     const latestDraft = useRef({ text: prompt, references });
     latestDraft.current = { text: prompt, references };
-    const openSession = (id: string) => {
+    const restoreBranchDraft = (id: string) => {
         const draft = branchDrafts.current.get(id);
         if (draft) {
             branchDrafts.current.set(activeSessionId, latestDraft.current);
             setPrompt(draft.text); setReferences(draft.references);
             branchDrafts.current.delete(id);
         }
+    };
+    const openSession = (id: string) => {
+        restoreBranchDraft(id);
         touched.current = true;
         preview?.close();
         setActiveSessionId(id);

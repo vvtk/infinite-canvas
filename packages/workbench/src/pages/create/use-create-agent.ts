@@ -1,3 +1,4 @@
+import { visibleMessages } from "@workbench/services/agent/branch";
 import { proposalMode, type CodexSessionMode } from "@infinite-canvas/shared/agent-runtime";
 import { toast } from "sonner";
 import { prepareReferences, referenceScope } from "@workbench/services/agent/references";
@@ -216,7 +217,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
             });
             const result = await runAgent({
                 resumeGoal: options.resumeGoal, goalResult: options.goalResult,
-                binding, recordContext: current?.origin?.kind === "record" ? JSON.stringify(current.messages) : undefined, id: sessionId, approvalId: run.key, referenceRun: run, member: `session:${sessionId}`,
+                binding, recordContext: current?.origin?.kind === "record" ? JSON.stringify(visibleMessages(current.items)) : undefined, id: sessionId, approvalId: run.key, referenceRun: run, member: `session:${sessionId}`,
                 save: async binding => { latest = { ...latest, binding }; await commit(latest, true); },
             }, {
                 capability: "text",
