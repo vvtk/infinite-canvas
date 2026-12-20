@@ -56,7 +56,7 @@ export function nativeFileMethods(resolve: (context: CapabilityCallContext) => C
                 const connection = thread && connections.getState()[thread.id];
                 const state: CadState = thread ? {
                     name: thread[kind]!.name, connected: sketchup ? connection === "已连接" : !!connection,
-                    status: useAgentRuns.getState().statuses[createKey(thread.id)] ?? (typeof connection === "string" && connection !== "已连接" ? connection : undefined),
+                    status: typeof connection === "string" && connection !== "已连接" ? connection : useAgentRuns.getState().statuses[createKey(thread.id)],
                     saved: !!(sketchup ? thread.sketchupSaved : thread.cadSaved),
                 } : {};
                 const next = JSON.stringify(state);

@@ -76,6 +76,12 @@ for (const [kind, plugin, capability, type, format, title] of [
         connected(`${kind}-new`, true);
         useAgentRuns.setState({ statuses: { [createKey(`${kind}-new`)]: "等待审批" } });
         assert.deepEqual(states.at(-1), { name: `new.${format}`, connected: true, status: "等待审批", saved: true });
+        if (kind === "sketchup") {
+            connected(`${kind}-new`, false);
+            assert.equal(states.at(-1)?.status, "待核实");
+            assert.equal(states.at(-1)?.connected, false);
+            connected(`${kind}-new`, true);
+        }
         const urls: string[] = [];
         bindAgentNavigation(url => urls.push(url));
         await api.open({ nodeId: "source" });

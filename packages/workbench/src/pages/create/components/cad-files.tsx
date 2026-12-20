@@ -2,6 +2,7 @@ import { createSketchupModel, sketchupAction, useSketchupConnections } from "@wo
 import { Box, FilePlus2, FolderOpen, FolderSearch, LoaderCircle, PencilRuler, Save, Unplug } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { formatBytes } from "@workbench/lib/image-utils";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { createDrawing, drawingAction, useCadConnections } from "@workbench/services/create/autocad";
 import { useThreads, type CreateAgentThread } from "@workbench/services/create/agent-logs";
@@ -57,7 +58,7 @@ export function NativeFilePicker({ sketchup, session, project, model, disabled, 
             </> : null}
             <Button type="button" size="sm" variant={file ? "ghost" : "outline"} disabled={disabled} onClick={() => choose(false)}><FolderOpen />{file ? sketchup ? "更换模型" : "更换图纸" : sketchup ? "打开 SketchUp 文件" : "打开 CAD 文件"}</Button>
             <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={() => choose(true)}><FilePlus2 />{sketchup ? "新建空白模型" : "新建空白图纸"}</Button>
-            {!file && <span className="text-xs text-muted-foreground">支持 {sketchup ? "SKP" : "DWG、DXF"} · 仅编辑工作副本</span>}
+            {!file && <span className="text-xs text-muted-foreground">支持 {sketchup ? "SKP · 默认编辑工作副本" : "DWG、DXF · 仅编辑工作副本"}</span>}
         </>}
     </div>;
 }
@@ -77,7 +78,7 @@ export function NativeFileCard({ thread, running }: { thread: CreateAgentThread;
     }
     return <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-card p-3 text-sm">
         <Icon className="mx-1 size-5 text-muted-foreground" />
-        <div className="min-w-0 flex-1"><p className="truncate font-medium">{drawing.name}</p><p className="text-xs text-muted-foreground">{sketchup ? "SketchUp 模型" : "DWG 工作副本"}{saved && ` · 上次保存 ${new Date(saved.at).toLocaleString()} · ${saved.bytes.toLocaleString()} 字节`}</p></div>
+        <div className="min-w-0 flex-1"><p className="truncate font-medium">{drawing.name}</p><p className="text-xs text-muted-foreground">{sketchup ? "SketchUp 模型" : "DWG 工作副本"}{saved && ` · 上次保存 ${new Date(saved.at).toLocaleString()} · ${formatBytes(saved.bytes)}`}</p></div>
         {window.canvasDesktop?.[sketchup ? "sketchup" : "autocad"] && <>
             <Button size="sm" variant="ghost" disabled={running || busy} onClick={() => act("resume")}><FolderOpen />打开</Button>
             <Button size="sm" variant="ghost" disabled={running || busy} onClick={() => act("reveal")}><FolderSearch />定位文件</Button>

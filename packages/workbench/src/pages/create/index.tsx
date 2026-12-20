@@ -140,7 +140,8 @@ export default function CreatePage() {
     const generation = useCreateGeneration({ upsert, update, remove }, pageSignal, generationConfig);
     const agent = useCreateAgent({ config: generationConfig, openConfigDialog, activeSessionId });
     const agentThread = agent.threads.find((thread) => thread.id === activeSessionId);
-    const sessions = useMemo(() => mergeSessions(createSessions(logs), agent.threads.map(agentSession)), [logs, agent.threads]);
+    const agentSessions = useMemo(() => agent.threads.map(agentSession), [agent.threads]);
+    const sessions = useMemo(() => mergeSessions(createSessions(logs), agentSessions), [logs, agentSessions]);
     const entries = useMemo(() => sessionLogs(logs, activeSessionId), [logs, activeSessionId]);
     const agentRunning = Boolean(agent.running);
     const questions = useAgentRuns(s => agentMode ? s.live[createKey(activeSessionId)]?.pendingQuestions?.[0] : undefined);
@@ -707,7 +708,7 @@ export default function CreatePage() {
             codexMode, queue, fork: history.fork,
             groupId: engineBinding.engineId === "codex" ? engineBinding.groupId : undefined,
             create: blocked ? undefined : () => createSession(true),
-            recent: { threads: agent.ready ? agent.threads : undefined, failed: agent.historyError, activeId: activeSessionId, choose: openSession },
+            recent: { threads: agent.ready ? agentSessions : undefined, failed: agent.historyError, activeId: activeSessionId, choose: openSession },
             compact: agentThread && !blocked && !running && !missingSession ? () => void agent.compact(agentThread) : undefined,
             snapshot,
         },
