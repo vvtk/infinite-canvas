@@ -30,13 +30,14 @@ export function CodexQuestions({ pending, theme }: { pending: PendingQuestionSta
     const input = useRef<HTMLInputElement>(null);
     useLayoutEffect(() => {
         const box = ref.current!;
-        if (!box.closest('[inert], [aria-hidden="true"]') && box.getClientRects().length) {
+        if (!submitting && !box.closest('[inert], [aria-hidden="true"]') && box.getClientRects().length) {
             (options.length ? box : input.current)?.focus({ preventScroll: true });
         }
-    }, [id, index, options.length]);
+    }, [id, index, options.length, submitting]);
+    const list = useRef<HTMLDivElement>(null);
     useLayoutEffect(() => {
-        ref.current?.querySelector('[data-highlight]')?.scrollIntoView({ block: "nearest" });
-    }, [index, highlight]);
+        if (list.current) list.current.scrollTop = 0;
+    }, [id, index]);
     function page(next: number) {
         if (next >= 0 && next < questions.length) change({ index: next, choices });
     }
@@ -55,17 +56,19 @@ export function CodexQuestions({ pending, theme }: { pending: PendingQuestionSta
         if (isImeComposing(e) || e.ctrlKey || e.metaKey || e.altKey) return;
         const key = e.key;
         if (key === "Escape") { e.preventDefault(); if (!submitting && !e.repeat) close(); return; }
-        if (submitting) return;
+        if (submitting || e.repeat && isPlainEnterKey(e)) { e.preventDefault(); return; }
         if (e.target === input.current) {
-            if (isPlainEnterKey(e)) { e.preventDefault(); if (!e.repeat) custom(); }
+            if (isPlainEnterKey(e)) { e.preventDefault(); custom(); }
             return;
         }
         if (key === "ArrowLeft" || key === "ArrowRight") page(index + (key === "ArrowRight" ? 1 : -1));
         else if (options.length && (key === "ArrowDown" || key === "ArrowUp")) {
             ref.current?.focus({ preventScroll: true });
-            edit({ highlight: (highlight + (key === "ArrowDown" ? 1 : -1) + options.length) % options.length });
+            const next = (highlight + (key === "ArrowDown" ? 1 : -1) + options.length) % options.length;
+            edit({ highlight: next });
+            list.current?.querySelectorAll("[data-option]")[next]?.scrollIntoView({ block: "nearest" });
         } else if (/^[1-9]$/.test(key) && options[Number(key) - 1]) { if (!e.repeat) select(Number(key) - 1); }
-        else if (isPlainEnterKey(e) && options.length && e.target === ref.current) { if (!e.repeat) select(highlight); }
+        else if (isPlainEnterKey(e) && options.length && e.target === ref.current) select(highlight);
         else return;
         e.preventDefault();
     }
@@ -74,7 +77,7 @@ export function CodexQuestions({ pending, theme }: { pending: PendingQuestionSta
         className="pointer-events-auto flex max-h-[60dvh] min-h-0 w-full flex-col rounded-[24px] border bg-popover p-2.5 text-left text-base font-normal leading-6 text-popover-foreground outline-none"
         style={{ borderColor, background: theme?.node.panel, color: theme?.node.text }} onKeyDown={keyboard}
         onWheel={e => e.stopPropagation()} onPointerDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()} onPaste={e => e.stopPropagation()}>
-        <div className="thin-scrollbar min-h-0 overflow-y-auto overscroll-contain">
+        <div ref={list} className="thin-scrollbar min-h-0 overflow-y-auto overscroll-contain">
             <div className="mb-[17px] flex flex-wrap items-start justify-between gap-1 pt-2 pl-2.5 pr-1">
                 <div aria-live="polite" className="min-w-0 flex-[1_1_10rem] py-1 text-[17px] font-medium wrap-anywhere">{current.question}</div>
                 <div className="ml-auto flex items-center text-sm" style={{ color: muted }}>
@@ -86,13 +89,13 @@ export function CodexQuestions({ pending, theme }: { pending: PendingQuestionSta
                     <button type="button" className={icon} aria-label="关闭并跳过未回答的问题" disabled={submitting} onClick={close}><X size={16} /></button>
                 </div>
             </div>
-            {options.map(({ label, description }, i) => <button key={i} type="button" disabled={submitting} data-highlight={highlight === i || undefined}
-                className="mt-1 flex w-full items-start gap-2.5 rounded-2xl px-2.5 py-2 text-left" onMouseEnter={() => { if (highlight !== i) edit({ highlight: i }); }}
+            {options.map(({ label, description }, i) => <button key={i} type="button" disabled={submitting} data-option aria-pressed={choices[index].answer === label}
+                className="mt-1 flex w-full items-start gap-2.5 rounded-2xl px-2.5 py-2 text-left" onMouseMove={() => { if (highlight !== i) edit({ highlight: i }); }}
                 style={{ background: highlight === i ? theme?.toolbar.activeBg ?? "color-mix(in srgb, currentColor 5%, transparent)" : undefined }}
                 onFocus={() => { if (i !== highlight) edit({ highlight: i }); }} onClick={() => select(i)}>
                 <span className="grid size-6 shrink-0 place-items-center rounded-md border bg-current/5 text-sm" style={{ borderColor, color: muted }}>{i + 1}</span>
                 <span className="min-w-0 flex-1 wrap-anywhere">{label}{description && <span className="block text-[15px]" style={{ color: muted }}>{description}</span>}</span>
-                {highlight === i && <ArrowRight className="shrink-0 self-center" size={20} style={{ color: muted }} />}
+                <ArrowRight className="shrink-0 self-center" size={20} style={{ color: muted, visibility: highlight === i ? "visible" : "hidden" }} />
             </button>)}
         </div>
         {pending.error && <div role="alert" className="px-3 text-sm text-destructive">{pending.error}</div>}
