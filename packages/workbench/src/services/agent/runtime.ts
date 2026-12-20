@@ -7,7 +7,7 @@ import { create } from "zustand";
 import { toast } from "sonner";
 import { proposalMode, type CodexBinding, type CodexSessionMode } from "@infinite-canvas/shared/agent-runtime";
 import type { PendingQuestionState } from "@workbench/components/agent/codex-questions";
-import type { CodexAnswers, CodexQuestion, AgentApproval, AgentEngineId, AgentEvent, AgentMessagePhase, AgentSessionBinding } from "@infinite-canvas/shared/agent-runtime";
+import type { QuestionRecord, CodexAnswers, CodexQuestion, AgentApproval, AgentEngineId, AgentEvent, AgentMessagePhase, AgentSessionBinding } from "@infinite-canvas/shared/agent-runtime";
 import type { ModelCall } from "@infinite-canvas/shared/model-execution";
 import { runModelCall, type RunPluginArgs } from "../api/model-plugin";
 import type { TextAgentResult } from "../api/text-agent";
@@ -261,10 +261,12 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
             } else if (event.type === "questions-answered" || event.type === "questions-expired") {
                 const remove = pending.get(event.id);
                 if (!remove) return;
+                const answered = useAgentRuns.getState().live[owner!.key]?.pendingQuestions?.find(q => q.id === event.id);
                 pending.delete(event.id);
                 remove();
                 if (event.type === "questions-expired") { toast.info("提问已失效"); return; }
-                const record = { entries: event.entries, source: session.source };
+                const record = { source: session.source, entries: event.entries.map((entry: QuestionRecord["entries"][number], i: number) =>
+                    "hidden" in entry ? entry : { ...entry, options: answered?.questions[i].options, selected: answered?.choices[i].selected }) };
                 needsStep = true;
                 finalText = "";
                 if (owner?.recordQuestions) owner.recordQuestions(record);

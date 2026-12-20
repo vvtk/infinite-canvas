@@ -22,7 +22,7 @@ export type CodexBinding = Extract<AgentSessionBinding, { engineId: "codex" }>;
 export type AgentEngineId = AgentSessionBinding["engineId"];
 export type AgentApproval = { id: string; title: string; detail: string; directory: string };
 export type AgentMessagePhase = "commentary" | "final_answer" | "plan" | "goal";
-export type QuestionRecord = { source?: string; entries: ({ hidden: true } | { question: string; answer?: string })[] };
+export type QuestionRecord = { source?: string; entries: ({ hidden: true } | { question: string; options?: CodexQuestion["options"]; selected?: number; answer?: string })[] };
 export type AgentEvent =
     | { type: "questions-answered"; record: QuestionRecord }
     | { type: "text-delta" | "reasoning-delta"; text: string; phase?: AgentMessagePhase }

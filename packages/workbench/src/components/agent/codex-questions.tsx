@@ -4,7 +4,7 @@ import { ArrowRight, ChevronLeft, ChevronRight, CircleHelp, ListChecks, Mic, Pen
 import { useLayoutEffect, useRef, type KeyboardEvent } from "react";
 import { isImeComposing, isPlainEnterKey } from "@workbench/lib/keyboard-event";
 
-export type QuestionDraft = { index: number; choices: { answer?: string | null; text?: string; highlight?: number }[] };
+export type QuestionDraft = { index: number; choices: { answer?: string | null; text?: string; highlight?: number; selected?: number }[] };
 export type PendingQuestionState = QuestionDraft & {
     id: string; questions: CodexQuestion[]; source?: string; submitting?: boolean; error?: string;
     change(draft: QuestionDraft, submit?: boolean): void;
@@ -49,8 +49,8 @@ export function CodexQuestions({ pending, theme }: { pending: PendingQuestionSta
         change({ index: next < 0 ? index : next, choices: updated }, next < 0);
     }
     const close = () => change({ index, choices: choices.map(c => ({ ...c, answer: c.answer ?? null })) }, true);
-    const custom = () => { if (text.trim()) edit({ answer: text }); };
-    const select = (i: number) => edit({ answer: options[i].label, highlight: i });
+    const custom = () => { if (text.trim()) edit({ answer: text, selected: undefined }); };
+    const select = (i: number) => edit({ answer: options[i].label, highlight: i, selected: i });
     function keyboard(e: KeyboardEvent<HTMLDivElement>) {
         e.stopPropagation();
         if (isImeComposing(e) || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -89,7 +89,7 @@ export function CodexQuestions({ pending, theme }: { pending: PendingQuestionSta
                     <button type="button" className={icon} aria-label="关闭并跳过未回答的问题" disabled={submitting} onClick={close}><X size={16} /></button>
                 </div>
             </div>
-            {options.map(({ label, description }, i) => <button key={i} type="button" disabled={submitting} data-option aria-pressed={choices[index].answer === label}
+            {options.map(({ label, description }, i) => <button key={i} type="button" disabled={submitting} data-option aria-pressed={choices[index].selected === i}
                 className="mt-1 flex w-full items-start gap-2.5 rounded-2xl px-2.5 py-2 text-left" onMouseMove={() => { if (highlight !== i) edit({ highlight: i }); }}
                 style={{ background: highlight === i ? theme?.toolbar.activeBg ?? "color-mix(in srgb, currentColor 5%, transparent)" : undefined }}
                 onFocus={() => { if (i !== highlight) edit({ highlight: i }); }} onClick={() => select(i)}>
@@ -107,7 +107,7 @@ export function CodexQuestions({ pending, theme }: { pending: PendingQuestionSta
             </label>
             {text.trim() ? <button type="button" className={icon} aria-label="发送回答" disabled={submitting} onClick={custom}><ArrowRight size={18} /></button>
                 : <button type="button" disabled aria-label="语音输入暂不可用" className="grid size-8 place-items-center"><Mic size={18} /></button>}
-            <button type="button" disabled={submitting} className="h-9 shrink-0 rounded-full border px-2.5 hover:bg-current/5" style={{ borderColor }} onClick={() => edit({ answer: null })}>跳过</button>
+            <button type="button" disabled={submitting} className="h-9 shrink-0 rounded-full border px-2.5 hover:bg-current/5" style={{ borderColor }} onClick={() => edit({ answer: null, selected: undefined })}>跳过</button>
         </div>
     </div>;
 }

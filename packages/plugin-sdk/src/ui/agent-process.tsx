@@ -15,7 +15,11 @@ export function QuestionHistory({ record }: { record: QuestionRecord }) {
             {record.entries.map((entry, i) => "hidden" in entry
                 ? <div key={i} className="opacity-50">敏感问题，回答已隐藏</div>
                 : <div key={i} className="space-y-0.5"><div className="opacity-55">{entry.question}</div>
-                    <div className="opacity-35">{entry.answer ?? "已跳过"}</div></div>)}
+                    {entry.options?.map((option, index) => <div key={index} className={entry.selected === index ? "rounded-md bg-accent px-2 text-accent-foreground" : "px-2 opacity-65"}>
+                        {entry.selected === index && <Check className="mr-1 inline size-4" aria-label="已选择" />}{option.label}
+                        {option.description && <div className="text-sm opacity-75">{option.description}</div>}
+                    </div>)}
+                    <div>{entry.answer === undefined ? "已跳过" : `${entry.selected === undefined ? "你的回答" : "你的选择"}：${entry.answer}`}</div></div>)}
         </CollapsibleContent>
     </Collapsible>;
 }
