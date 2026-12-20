@@ -104,6 +104,14 @@ export default function CreatePage() {
     const touched = useRef(false);
     const pageSignal = useRef(new AbortController());
     const pageAbort = () => pageSignal.current.signal;
+    // 切换会话只取消尚未写回的输入附件，不中断后台任务。
+    const draftSignal = useRef(new AbortController());
+    const draftAbort = () => draftSignal.current.signal;
+    useLayoutEffect(() => {
+        const controller = new AbortController();
+        draftSignal.current = controller;
+        return () => controller.abort();
+    }, [activeSessionId]);
     const { preview, open: openPreview } = useGroupedImagePreview();
 
     const upsert = useCallback((log: CreateLog) => setLogs((items) => [log, ...items.filter((item) => item.id !== log.id)]), []);
@@ -122,7 +130,7 @@ export default function CreatePage() {
     }, [effectiveConfig, runtimeOptions, runtimeModel, systemPreferences]);
     const { settings } = useVideoSettings({ ...generationConfig, model: generationConfig.videoModel || generationConfig.model });
     const { references, setReferences, acceptReferences, addReferenceFiles, pasteReferenceImages, readReference } = useReferenceImages(type === "video" ? settings.maxImages : undefined, { registerAssets: true, creativeProjectId: savedProject?.id ?? draftProject });
-    useReferencePaste((files) => void addReferenceFiles(files, pageAbort()), () => void pasteReferenceImages(pageAbort()));
+    useReferencePaste((files) => void addReferenceFiles(files, draftAbort()), () => void pasteReferenceImages(draftAbort()));
     const updateCreateConfig = useCallback(<K extends Exclude<keyof AiConfig, "channels">>(key: K, value: AiConfig[K]) => {
         if (isRuntimeOptionKey(key)) setRuntimeOptions((current) => ({ ...current, [runtimeModel]: { ...current[runtimeModel], [key]: value } }));
         else updateConfig(key, value);
@@ -536,20 +544,21 @@ export default function CreatePage() {
     };
 
     const addReference = async (image: StoredOutputImage) => {
-        const accepted = await acceptReferences([{ id: nanoid(), name: "生成结果.png", type: image.mimeType || "image/png", dataUrl: image.dataUrl, storageKey: image.storageKey }], pageAbort(), "append");
+        const accepted = await acceptReferences([{ id: nanoid(), name: "生成结果.png", type: image.mimeType || "image/png", dataUrl: image.dataUrl, storageKey: image.storageKey }], draftAbort(), "append");
         if (accepted) toast.success("已加入参考图", workbenchMessageOptions.success);
     };
 
     const insertPickedAsset = async (payload: CanvasAssetInput) => {
+        if (activeSessionId !== currentSession.current) return;
         if (payload.kind === "text") setPrompt(payload.content);
-        else if (payload.kind === "image") await acceptReferences([{ id: nanoid(), name: payload.title, type: payload.mimeType, dataUrl: payload.url, storageKey: payload.storageKey }], pageAbort(), "append");
+        else if (payload.kind === "image") await acceptReferences([{ id: nanoid(), name: payload.title, type: payload.mimeType, dataUrl: payload.url, storageKey: payload.storageKey }], draftAbort(), "append");
         else toast.warning("创作页只能使用文本或图片资产。", workbenchMessageOptions.warning);
     };
 
     const reuse = async (log: CreateLog) => {
         setType(log.kind);
         setPrompt(log.prompt);
-        await acceptReferences(log.references, pageAbort(), "replace");
+        await acceptReferences(log.references, draftAbort(), "replace");
     };
 
     const regenerate = async (log: CreateLog) => {
@@ -566,6 +575,7 @@ export default function CreatePage() {
         touched.current = true;
         preview?.close();
         const id = createSessionId();
+        if (agentThread) branchDrafts.current.set(activeSessionId, latestDraft.current);
         setActiveSessionId(id);
         if (!keepDraft) clearComposer();
         setSearchParams({ session: id, ...(creativeProjectId ? { project: creativeProjectId } : {}) }, { replace: true });
@@ -575,12 +585,15 @@ export default function CreatePage() {
     const latestDraft = useRef({ text: prompt, references });
     latestDraft.current = { text: prompt, references };
     const restoreBranchDraft = (id: string) => {
+        const source = currentSession.current;
+        if (id === source) return;
         const draft = branchDrafts.current.get(id);
-        if (draft) {
-            branchDrafts.current.set(activeSessionId, latestDraft.current);
-            setPrompt(draft.text); setReferences(draft.references);
-            branchDrafts.current.delete(id);
-        }
+        // 首页带入的草稿没有源对话，不能在首次解析地址时清空。
+        if (!agentThread && !draft) return;
+        if (agentThread) branchDrafts.current.set(source, latestDraft.current);
+        setPrompt(draft?.text ?? "");
+        setReferences(draft?.references ?? []);
+        branchDrafts.current.delete(id);
     };
     const openSession = (id: string) => {
         restoreBranchDraft(id);
@@ -602,8 +615,8 @@ export default function CreatePage() {
                 const target = { id, cad, title: `${agentThread.title} · 分支`, createdAt: now, updatedAt: now, origin, ...branchHistory(items, agentThread.messages, binding, position === "before" ? user.round : undefined) };
                 await saveAgentThread(target);
                 useThreads.setState(s => ({ threads: [target, ...s.threads.filter(t => t.id !== id)] }));
-                if (currentSession.current !== agentThread.id || pageAbort().aborted) return;
                 branchDrafts.current.set(id, position === "before" ? { text: user.text, references: user.references ?? [] } : { text: "", references: [] });
+                if (currentSession.current !== agentThread.id || pageAbort().aborted) return;
                 openSession(id);
                 setType(cad ? "cad" : "agent");
             },
@@ -624,7 +637,8 @@ export default function CreatePage() {
             remove(targets.map((log) => log.id));
             await agent.remove(id);
             if (ownerOf(`session:${id}`)) await assignProject(`session:${id}`);
-            if (activeSessionId === id) createSession();
+            if (currentSession.current === id) createSession();
+            branchDrafts.current.delete(id);
         } catch (error) {
             console.error("[create] delete session", error);
             toast.error("创作记录暂时无法删除，请稍后重试。", workbenchMessageOptions.error);
@@ -651,7 +665,7 @@ export default function CreatePage() {
                 toast.info("这张图片已在参考图中");
                 return;
             }
-            void acceptReferences([reference], pageAbort(), "append", references).then(accepted => {
+            void acceptReferences([reference], draftAbort(), "append", references).then(accepted => {
                 if (accepted) toast.success("已加入参考图", workbenchMessageOptions.success);
             });
         },
@@ -735,7 +749,7 @@ export default function CreatePage() {
         config: generationConfig,
         updateConfig: updateCreateConfig,
         onGenerate: generate,
-        onAddFiles: (files: File[]) => void addReferenceFiles(files, pageAbort()),
+        onAddFiles: (files: File[]) => void addReferenceFiles(files, draftAbort()),
         onRemoveReference: (id: string) => setReferences((items) => items.filter((item) => item.id !== id)),
         onPreviewReference: (item: ReferenceImage, items: ReferenceImage[] = references) => {
             const list = items.length ? items : [item];
@@ -756,7 +770,7 @@ export default function CreatePage() {
     };
     const composer = agentThread?.cad && !window.canvasDesktop?.autocad ? <p className="p-4 text-center text-sm text-muted-foreground">请使用 Windows 或 macOS 桌面版继续 CAD 对话</p> : missingSession && agentMode ? <div className="space-x-2 p-3 text-sm">本机无法恢复原生会话，历史记录可查看。
         <Button variant="outline" onClick={history.record}>基于此记录新建对话</Button>
-    </div> : <>{type !== "cad" && <AgentApprovals session={createKey(activeSessionId)} />}<CreateComposer {...composerProps} /></>;
+    </div> : <>{type !== "cad" && <AgentApprovals session={createKey(activeSessionId)} />}<CreateComposer key={activeSessionId} {...composerProps} /></>;
 
     return (
         <main className="flex h-full min-w-0 overflow-hidden bg-background text-foreground">
@@ -772,7 +786,7 @@ export default function CreatePage() {
                             </button>
                         ))}
                     </div>
-                    <div className="mt-8 w-full max-w-[1000px]"><CreateComposer {...composerProps} inline /></div>
+                    <div className="mt-8 w-full max-w-[1000px]"><CreateComposer key={activeSessionId} {...composerProps} inline /></div>
                 </div> : <>
                     <div ref={feed} onScroll={({ currentTarget: el }) => { followFeed.current = Math.ceil(el.scrollTop + el.clientHeight) >= el.scrollHeight; }} className={`thin-scrollbar min-h-0 flex-1 overflow-y-auto px-6 pt-8 lg:px-10 lg:pt-10 ${proposal || questions ? "pb-4" : "pb-96 sm:pb-80"}`}>
                         <div className="mx-auto w-full max-w-[1000px]">

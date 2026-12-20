@@ -76,11 +76,11 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
         const editor = editorRef.current;
         if (!editor || composing.current || expanded) return;
         // 键入时保留光标；外部恢复草稿时，即使编辑器仍聚焦也要同步。
-        if (promptValue(editor) === value) return;
         if (!value) {
             editor.replaceChildren();
             return;
         }
+        if (promptValue(editor) === value) return;
         if (slash) editor.replaceChildren(...agentDraftNodes(value, images));
         else editor.textContent = value;
         const range = document.createRange();
@@ -322,6 +322,8 @@ function syncValue(editor: HTMLElement, onChange: (value: string) => void) {
 }
 
 function promptValue(editor: HTMLElement) {
+    // 清空 contentEditable 后浏览器留下的占位换行不属于会话草稿。
+    if (editor.childNodes.length === 1 && editor.firstChild?.nodeName === "BR") return "";
     return readPrompt(editor).replace(/\n{3,}/g, "\n\n");
 }
 
