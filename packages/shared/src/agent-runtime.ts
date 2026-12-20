@@ -31,7 +31,64 @@ export type AgentEngineId = AgentSessionBinding["engineId"];
 export type AgentApproval = { id: string; title: string; detail: string; directory: string };
 export type AgentMessagePhase = "commentary" | "final_answer" | "plan" | "goal";
 export type QuestionRecord = { source?: string; entries: ({ hidden: true } | { question: string; options?: CodexQuestion["options"]; selected?: number; answer?: string })[] };
+export type AgentRuntimeSource = "system-agent" | "codex-native";
+export type AgentConfigSnapshot = {
+    engine: AgentEngineId;
+    model?: string;
+    reasoningEffort?: string;
+    configuredContextWindow?: number;
+    autoCompact?: boolean;
+    webSearch?: boolean;
+    contextWindowSource: "system-agent-settings" | "codex-native" | "unavailable";
+};
+export type AgentTokenCounts = Partial<Record<"inputTokens" | "cachedInputTokens" | "outputTokens" | "reasoningOutputTokens" | "totalTokens", number>>;
+export type AgentTokenSnapshot = {
+    source: AgentRuntimeSource | "unavailable";
+    currentTurn?: AgentTokenCounts;
+    sessionTotal?: AgentTokenCounts;
+    contextTokens?: number;
+    contextWindow?: number;
+    outputTokensPerSecond?: number;
+};
+export type AgentPlanSnapshot = {
+    source: AgentRuntimeSource | "business";
+    steps: { title: string; status: "pending" | "in_progress" | "completed" }[];
+    explanation?: string;
+};
+export type AgentCompactionSnapshot = {
+    source: AgentRuntimeSource;
+    status: "running" | "completed" | "failed";
+    startedAt?: number;
+    completedAt?: number;
+    message?: string;
+};
+export type AgentSearchSnapshot = AgentCompactionSnapshot & {
+    action?: "search" | "openPage" | "findInPage" | "other";
+    query?: string;
+    resultCount?: number;
+    urls?: string[];
+};
+export type AgentRuntimeSnapshot = {
+    config: AgentConfigSnapshot;
+    usage: AgentTokenSnapshot;
+    plan?: AgentPlanSnapshot;
+    draft?: string;
+    summary?: string;
+    compaction?: AgentCompactionSnapshot;
+    search?: AgentSearchSnapshot;
+    retry?: "retrying" | "recovered";
+    goal?: CodexGoal;
+    status?: string;
+    lastUpdatedAt: number;
+};
+export type AgentSnapshotEvent = {
+    type: "snapshot";
+    threadId: string;
+    turnId: string;
+    patch: Partial<Pick<AgentRuntimeSnapshot, "usage" | "plan" | "draft" | "search" | "compaction" | "retry">>;
+};
 export type AgentEvent =
+    | AgentSnapshotEvent
     | { type: "questions-answered"; record: QuestionRecord }
     | { type: "text-delta" | "reasoning-delta"; text: string; phase?: AgentMessagePhase }
     | { type: "tool-call"; toolCallId: string; toolName: string; input: unknown }

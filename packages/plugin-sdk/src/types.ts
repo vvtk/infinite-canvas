@@ -1,5 +1,7 @@
 import type { createNodeAgentQueue, NodeAgentDelegation, NodeAgentRun } from "./node-agent";
 import type { AgentPromptReference } from "./agent-prompt-references";
+import type { AgentRuntimeSnapshot } from "@infinite-canvas/shared/agent-runtime";
+export type { AgentRuntimeSnapshot, AgentTokenSnapshot, AgentTokenCounts, AgentConfigSnapshot, AgentPlanSnapshot } from "@infinite-canvas/shared/agent-runtime";
 import type { AgentTokenUsage } from "./agent-usage";
 import type { z } from "zod";
 import type { AgentModelSettings, ReasoningEffort } from "@infinite-canvas/shared/model-execution";
@@ -320,6 +322,8 @@ export type ImageMaskEditParams = {
 
 export type CanvasNodeContentProps = { ctx: CanvasNodeContext };
 export type AgentCommandControls = {
+    snapshot?: AgentRuntimeSnapshot;
+    openStatus?(): void;
     codexMode?: {
         openGoal?(): void;
         resumeGoal?(): void;
@@ -363,6 +367,7 @@ export type CanvasInlinePanel = {
         questions?(threadId: string): { waiting: ReactNode; card: ReactNode } | undefined;
         stop?(threadId: string): void;
         status(threadId: string): string | undefined;
+        snapshot?(threadId: string): AgentRuntimeSnapshot | undefined;
         start(threadId: string, controller: AbortController, delegated: boolean): {
             onQuestions?(record: (value: import("@infinite-canvas/shared/agent-runtime").QuestionRecord) => void): void;
             onProposalAccepted?(accept: () => void): void;
