@@ -57,3 +57,12 @@ export async function sketchupAction(session: string, model: string, action: "re
         throw error;
     } finally { lease.close(); }
 }
+
+export async function forkSketchupModel(session: string, model: string, targetSession: string, signal: AbortSignal) {
+    const lease = await sketchupLease(session, signal);
+    try {
+        const result = await lease.request("fork", { model, targetSession });
+        if (!result.model || result.model.id === model) throw Error("请先保存并核对原 SKP 工作副本。");
+        return result.model;
+    } finally { lease.close(); }
+}

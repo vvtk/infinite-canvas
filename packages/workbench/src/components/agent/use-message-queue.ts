@@ -18,7 +18,7 @@ export function queueChoice(binding: AgentSessionBinding, model: string, mode?: 
 export function verifyQueue(item: Queued, binding: AgentSessionBinding, drawingId?: string) {
     const { target, selection } = item;
     const member: Parameters<typeof ownerOf>[0] = target.canvasId ? `canvas:${target.canvasId}` : `session:${target.sessionId}`;
-    if (target.projectId !== ownerOf(member)?.id || target.drawingId !== drawingId) throw Error("原项目或图纸已改变，请核对后继续。");
+    if (target.projectId !== ownerOf(member)?.id || target.drawingId !== drawingId) throw Error("原项目或工作副本已改变，请核对后继续。");
     if (binding.engineId !== selection.engine) throw Error("会话引擎已改变，请重新选择。");
     if (binding.engineId === "codex" && selection.engine === "codex") {
         const goal = binding.interaction;

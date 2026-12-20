@@ -74,7 +74,7 @@ export function branchHistory<T extends Item>(items: T[], messages: ModelMessage
 
 export async function createBranch(options: {
     key: string; sessionId: string; title: string; binding: AgentSessionBinding; roundId: string;
-    position: "before" | "after"; native: boolean; canvasId?: string; nodeId?: string; cad?: boolean;
+    position: "before" | "after"; native: boolean; canvasId?: string; nodeId?: string; cad?: boolean; sketchup?: boolean;
     session(id: string): string; valid(): boolean;
     save(id: string, binding: AgentSessionBinding, origin: AgentBranchOrigin): Promise<void>;
 }) {
@@ -92,7 +92,7 @@ export async function createBranch(options: {
             if (queue.state.items.length && !queue.state.paused) throw Error("请先暂停消息队列，再创建分支。");
         }
         check();
-        const warning = cad ? "将复制当前已保存的 DWG，未保存修改不会复制，也不会恢复历史图纸。" : nodeId ? "后续操作仍会修改当前节点。若需要独立结果，请先复制节点。" : "画布和工作文件不会回滚。";
+        const warning = options.sketchup ? "将复制当前已保存的 SKP，未保存修改不会复制，也不会恢复历史模型。" : cad ? "将复制当前已保存的 DWG，未保存修改不会复制，也不会恢复历史图纸。" : nodeId ? "后续操作仍会修改当前节点。若需要独立结果，请先复制节点。" : "画布和工作文件不会回滚。";
         if (!window.confirm(`${position === "before" ? "编辑并新建分支，不自动发送。" : native ? "从此回合创建原生分支？" : "基于此处记录新建对话？"}\n${native ? "" : "仅使用可见历史，不继承原生上下文、目标和审批。\n"}${warning}`)) return;
         const token = "branch-operation:" + JSON.stringify([getSession().userId, key, roundId, position, native]);
         const records = storage.workspacePreferences ?? storage.state;

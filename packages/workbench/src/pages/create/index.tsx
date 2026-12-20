@@ -1,4 +1,4 @@
-import { useSketchupConnections } from "@workbench/services/create/sketchup";
+import { forkSketchupModel, useSketchupConnections } from "@workbench/services/create/sketchup";
 import { getSessionSignal } from "@workbench/features/llmroam/session-context";
 import { useMessageQueue, queueChoice, checkImages, verifyQueue } from "@workbench/components/agent/use-message-queue";
 import { QueueBlocked, messageQueue } from "@workbench/stores/use-agent-queue";
@@ -405,7 +405,7 @@ export default function CreatePage() {
 
     const nextMode = useAgentRuns(s => s.live[createKey(activeSessionId)]?.nextMode);
     const queue = useMessageQueue(createKey(activeSessionId), {
-        surface: "create", sessionId: activeSessionId, projectId: savedProject?.id, drawingId: agentThread?.cad?.id,
+        surface: "create", sessionId: activeSessionId, projectId: savedProject?.id, drawingId: agentThread?.sketchup?.id ?? agentThread?.cad?.id,
     }, queueChoice(engineBinding, agentModel, nextMode?.mode === "none" ? undefined : nextMode?.mode), async (queued, saved) => {
         const id = queued.target.sessionId;
         const signal = getSessionSignal();
@@ -420,7 +420,8 @@ export default function CreatePage() {
         const current = useThreads.getState().threads.find(t => t.id === id);
         if (activeSessionId !== id || !current || current.items.some(i => i.id === queued.id || i.role === "tool" && ["waiting", "generating"].includes(i.status))) throw new QueueBlocked("请先核对原任务及生成卡片。");
         if (current.cad && !useCadConnections.getState()[id]) throw new QueueBlocked("请先重新连接原工作副本。");
-        verifyQueue(queued, bindingFor(current), current.cad?.id);
+        if (current.sketchup && useSketchupConnections.getState()[id] !== "已连接") throw new QueueBlocked("请先核实并重新连接原 SKP 工作副本。");
+        verifyQueue(queued, bindingFor(current), current.sketchup?.id ?? current.cad?.id);
         await agent.send(id, queued.draft.text, { references: refs, logs, queued, saved,
             model: queued.selection.engine === "codex" ? queued.selection.model : undefined });
     }, {
@@ -607,21 +608,22 @@ export default function CreatePage() {
         setSearchParams({ session: id }, { replace: true });
     };
 
-    const history = branchActions(agentThread?.sketchup ? [] : agentThread?.items ?? [], !missingSession && engineBinding.engineId === "codex" && !!engineBinding.nativeThreadId, (user, items, position, native) => {
+    const history = branchActions(agentThread?.items ?? [], !missingSession && engineBinding.engineId === "codex" && !!engineBinding.nativeThreadId, (user, items, position, native) => {
         if (!agentThread || user.role !== "user") return;
         void createBranch({ key: createKey(agentThread.id), sessionId: agentThread.id, title: agentThread.title, binding: engineBinding,
-            roundId: user.id, position, native, cad: !!agentThread.cad, session: id => id,
+            roundId: user.id, position, native, cad: !!agentThread.cad, sketchup: !!agentThread.sketchup, session: id => id,
             valid: () => useThreads.getState().threads.includes(agentThread) && !agentThread.items.some(i => i.role === "tool" && ["waiting", "running", "generating"].includes(i.status)),
             async save(id, binding, origin) {
                 const now = Date.now();
                 const cad = agentThread.cad && await forkDrawing(agentThread.id, agentThread.cad.id, id, pageAbort());
-                const target = { id, cad, title: `${agentThread.title} · 分支`, createdAt: now, updatedAt: now, origin, ...branchHistory(items, agentThread.messages, binding, position === "before" ? user.round : undefined) };
+                const sketchup = agentThread.sketchup && await forkSketchupModel(agentThread.id, agentThread.sketchup.id, id, pageAbort());
+                const target = { id, cad, sketchup, title: `${agentThread.title} · 分支`, createdAt: now, updatedAt: now, origin, ...branchHistory(items, agentThread.messages, binding, position === "before" ? user.round : undefined) };
                 await saveAgentThread(target);
                 useThreads.setState(s => ({ threads: [target, ...s.threads.filter(t => t.id !== id)] }));
                 branchDrafts.current.set(id, position === "before" ? { text: user.text, references: user.references ?? [] } : { text: "", references: [] });
                 if (currentSession.current !== agentThread.id || pageAbort().aborted) return;
                 openSession(id);
-                setType(cad ? "cad" : "agent");
+                setType(sketchup ? "sketchup" : cad ? "cad" : "agent");
             },
         });
     });
@@ -737,7 +739,7 @@ export default function CreatePage() {
         type,
         onCadOpen: (id: string) => {
             if (currentSession.current !== activeSessionId) return;
-            setType(type);
+            if (agentThread?.sketchup) branchDrafts.current.set(activeSessionId, latestDraft.current);
             setActiveSessionId(id);
             setSearchParams({ session: id }, { replace: true });
         },

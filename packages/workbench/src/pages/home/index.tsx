@@ -12,7 +12,7 @@ import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { PromptMasonry } from "@workbench/components/prompts/prompt-masonry";
 import { usePromptList } from "@workbench/components/prompts/use-prompt-list";
 import { PromptDetailDialog } from "@workbench/components/prompts/prompt-detail-dialog";
-import { readAgentThreads } from "@workbench/services/create/agent-logs";
+import { agentSession, readAgentThreads } from "@workbench/services/create/agent-logs";
 import { CreateComposer } from "@workbench/pages/create/components/create-composer";
 import { CanvasProjectCard } from "@workbench/components/canvas/canvas-project-card";
 import { CanvasDeleteProjectsDialog } from "@workbench/components/canvas/canvas-delete-projects-dialog";
@@ -64,7 +64,7 @@ export default function HomePage() {
     editedPrompt.current = prompt;
     const history = useQuery({
         queryKey: ["recent-create-agent-threads"], enabled: false, networkMode: "always",
-        queryFn: async ({ signal }) => (await readAgentThreads(signal)).map(({ id, title, updatedAt }) => ({ id, title, updatedAt })),
+        queryFn: async ({ signal }) => (await readAgentThreads(signal)).map(agentSession),
     });
     const [preparing, setPreparing] = useState(false);
     const [promptDialogOpen, setPromptDialogOpen] = useState(false);
