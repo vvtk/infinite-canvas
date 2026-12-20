@@ -1,3 +1,6 @@
+import { getAgentUsage, systemCounts, type AgentTokenUsage } from "@infinite-canvas/plugin-sdk";
+import type { AgentRuntimeSnapshot, AgentTokenCounts } from "@infinite-canvas/shared/agent-runtime";
+import { readPlanSteps } from "@workbench/lib/agent/plan";
 import { displayReferences } from "@infinite-canvas/shared/agent-references";
 import { preparedReferences } from "./references";
 import { ownerOf } from "@workbench/stores/use-creative-project-store";
@@ -18,6 +21,9 @@ type AgentScenario = Omit<RunPluginArgs, "config" | "script" | "onAgentEvent" | 
     config?: ModelCall; messages: ModelMessage[]; signal: AbortSignal;
     onAgentEvent?(event: AgentEvent): void;
     onNativeCompacted?(): void;
+    onNativeTurn?(): void;
+    onNativeSummary?(text: string): void;
+    reconcile?: boolean;
     stopAfterTool?(output: unknown): boolean;
 };
 type Session = {
@@ -269,10 +275,17 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
     };
     let started = performance.now();
     let text = "";
-    let usage: Partial<Record<"inputTokens" | "outputTokens" | "cachedInputTokens" | "reasoningOutputTokens", number>> = {};
+    let usage: AgentTokenCounts = {};
+    let firstOutput: number | undefined, lastOutput: number | undefined;
+    const visibleOutput = () => {
+        lastOutput = performance.now();
+        firstOutput ??= lastOutput;
+    };
     const finishTurn = () => {
         const tokens = { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, inputTokenDetails: { cacheReadTokens: usage.cachedInputTokens }, outputTokenDetails: { reasoningTokens: usage.reasoningOutputTokens } };
-        emit({ type: "finish-step", proposal: !clarification && finalText.trim() ? proposalMode(binding.interaction) : undefined, usage: tokens, performance: { responseTimeMs: performance.now() - started } });
+        const duration = lastOutput !== undefined && firstOutput !== undefined ? lastOutput - firstOutput : 0;
+        const outputTokensPerSecond = duration > 0 && usage.outputTokens ? usage.outputTokens * 1000 / duration : undefined;
+        emit({ type: "finish-step", proposal: !clarification && finalText.trim() ? proposalMode(binding.interaction) : undefined, usage: tokens, performance: { responseTimeMs: performance.now() - started, outputTokensPerSecond } });
     };
     const controller = new AbortController();
     const active = AbortSignal.any([signal, controller.signal]);
@@ -305,7 +318,7 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
     const single = target?.execution === "single";
     if (single) input.push({ type: "text", text: `仅执行一轮，当前目标：${target.goal}` });
     const run = {
-        binding, skillIds, controlId, resumeGoal: !single && session.resumeGoal, goalResult: single ? undefined : session.goalResult,
+        binding, skillIds, controlId, reconcile: scenario.reconcile, resumeGoal: !single && session.resumeGoal, goalResult: single ? undefined : session.goalResult,
         adoptGoal: !single && followUp?.adoptGoal, sessionId: session.id, member: session.member,
         mode: compactContext ? "compact" : "run", instructions, input, effort: binding.effort,
     };
@@ -314,6 +327,7 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
     try {
         await streamAgent("run", run, async event => {
             if (event.type === "binding") {
+                scenario.onNativeTurn?.();
                 if (event.changed) toast.info("工作目录已更改，原目录中的文件已保留");
                 await session.save(event.binding);
                 active.throwIfAborted();
@@ -323,6 +337,8 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
                 await saveGoal(event.status);
             } else if (event.type === "turn-boundary") {
                 finishTurn();
+                scenario.onNativeTurn?.();
+                firstOutput = lastOutput = undefined;
                 usage = {};
                 started = performance.now();
                 phase = undefined;
@@ -353,15 +369,16 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
                 finalText = "";
             } else if (event.type === "text-delta") {
                 startContent();
+                if (event.text) visibleOutput();
                 text += event.text;
                 if (phase !== "commentary") finalText += event.text;
                 scenario.onDelta?.(text);
                 emit({ type: "text-delta", text: event.text, phase });
             } else if (event.type === "reasoning-delta") {
-                startContent();
-                scenario.onReasoningDelta?.(event.text);
+                scenario.onNativeSummary?.(event.text);
             }
             else if (event.type === "snapshot") {
+                if (event.patch.draft) visibleOutput();
                 if (event.patch.usage) usage = event.patch.usage.currentTurn ?? {};
                 emit(event);
             } else if (event.type === "tool-call" || event.type === "tool-result") emit?.(event);
@@ -457,11 +474,108 @@ export function runAgent(session: Session, scenario: AgentScenario) {
                 });
             } };
     }
-    return engines[session.binding.engineId].runtime.send(session, scenario).catch(error => {
+    const run = session.referenceRun ?? (!session.source && session.approvalId ? agentRun(session.approvalId) : undefined);
+    const observer = run && observeRun(run, session.binding, scenario);
+    return engines[session.binding.engineId].runtime.send(session, observer?.scenario ?? scenario).catch(error => {
+        observer?.fail(error);
         if (!scenario.signal.aborted) scenario.onAgentEvent?.({ type: "error", message: error instanceof LocalAgentError ? error.message : "执行失败" });
         throw error;
     });
 }
 export function archiveAgent(id: string, binding?: AgentSessionBinding) {
     if (binding) void engines[binding.engineId].runtime.archive?.(binding, id).catch(() => toast.error("Codex 原生会话未能归档"));
+}
+
+/** Observe the executing run, never the parent that happens to handle its approvals. */
+function observeRun(run: AgentRun, binding: AgentSessionBinding, original: AgentScenario) {
+    const { key } = run;
+    const previous = useAgentRuns.getState().snapshots[key];
+    const native = binding.engineId === "codex";
+    const settings = !native ? original.config?.agentSettings : undefined;
+    const prior = native && binding.nativeThreadId && previous?.config.engine === "codex" ? previous : undefined;
+    const sameModel = native && prior?.config.model === binding.model;
+    const contextWindow = native ? sameModel ? prior?.usage.contextWindow : undefined : settings?.contextWindow;
+    const steps: AgentTokenUsage[] = [];
+    let snapshot: AgentRuntimeSnapshot = {
+        config: {
+            engine: binding.engineId, model: native ? binding.model : original.config?.model,
+            reasoningEffort: native ? binding.effort : settings?.reasoningEffort ?? original.config?.reasoningEffort,
+            configuredContextWindow: settings?.contextWindow, autoCompact: settings?.autoCompact, webSearch: settings?.webSearch,
+            contextWindowSource: contextWindow ? native ? "codex-native" : "system-agent-settings" : "unavailable",
+        },
+        usage: { source: native ? "codex-native" : "system-agent", contextWindow,
+            contextTokens: native ? prior?.usage.contextTokens : original.contextTokens, sessionTotal: prior?.usage.sessionTotal },
+        lastUpdatedAt: Date.now(),
+    };
+    function publish(patch: Partial<AgentRuntimeSnapshot>) {
+        if (agentRun(key) !== run || run.controller.signal.aborted) return;
+        snapshot = { ...snapshot, ...patch, lastUpdatedAt: Date.now() };
+        useAgentRuns.setState(state => ({ snapshots: { ...state.snapshots, [key]: snapshot } }));
+    }
+    const scenario: AgentScenario = {
+        ...original,
+        reconcile: prior?.status === "连接中断，需要重新核对",
+        onNativeTurn() {
+            scenario.reconcile = false;
+            publish({ retry: undefined, summary: undefined, draft: undefined, plan: undefined, search: undefined, compaction: undefined,
+                usage: { ...snapshot.usage, currentTurn: undefined, outputTokensPerSecond: undefined } });
+        },
+        onNativeSummary(text) { publish({ summary: (snapshot.summary ?? "") + text }); },
+        onAgentEvent(event) {
+            if (event.type === "snapshot") {
+                const { usage, ...patch } = event.patch;
+                if (usage) {
+                    const contextWindow = usage.contextWindow ?? snapshot.usage.contextWindow;
+                    publish({ config: { ...snapshot.config, contextWindowSource: contextWindow ? "codex-native" : "unavailable" },
+                        usage: { ...usage, contextWindow, sessionTotal: usage.sessionTotal ?? snapshot.usage.sessionTotal,
+                            contextTokens: usage.contextTokens ?? snapshot.usage.contextTokens } });
+                } else publish(patch);
+                return;
+            }
+            if (event.type === "tool-call" && event.toolName === "update_plan") {
+                const steps = readPlanSteps(event.input);
+                if (steps.length) publish({ plan: { source: native ? "business" : "system-agent", steps } });
+            }
+            if (event.type === "finish-step") {
+                const outputTokensPerSecond = event.performance?.outputTokensPerSecond;
+                if (native) publish({ usage: { ...snapshot.usage, outputTokensPerSecond } });
+                else {
+                    const { inputTokens, outputTokens, inputTokenDetails, outputTokenDetails } = event.usage;
+                    steps.push({ inputTokens, outputTokens, cacheReadTokens: inputTokenDetails?.cacheReadTokens, reasoningTokens: outputTokenDetails?.reasoningTokens });
+                    const contextTokens = inputTokens !== undefined && outputTokens !== undefined ? inputTokens + outputTokens : undefined;
+                    publish({ usage: { ...snapshot.usage, currentTurn: systemCounts(getAgentUsage(steps)), contextTokens, outputTokensPerSecond } });
+                }
+            }
+            original.onAgentEvent?.(event);
+        },
+        onWebSearch(event) {
+            original.onWebSearch?.(event);
+            const running = event.status === "running";
+            publish({ search: { source: "system-agent", query: event.query, action: "search", status: event.status === "done" ? "completed" : event.status,
+                startedAt: running ? Date.now() : snapshot.search?.startedAt, completedAt: running ? undefined : Date.now() } });
+        },
+        onAgentCompacting(active) {
+            original.onAgentCompacting?.(active);
+            if (active) publish({ compaction: { source: native ? "codex-native" : "system-agent", status: "running", startedAt: Date.now() } });
+        },
+        onAgentContextCompacted(messages, usage) {
+            original.onAgentContextCompacted?.(messages, usage);
+            publish({ compaction: { ...snapshot.compaction, source: "system-agent", status: "completed", completedAt: Date.now() },
+                usage: { ...snapshot.usage, contextTokens: undefined } });
+        },
+        onNativeCompacted() {
+            original.onNativeCompacted?.();
+            publish({ compaction: { ...snapshot.compaction, source: "codex-native", status: "completed", completedAt: Date.now() },
+                usage: { ...snapshot.usage, contextTokens: snapshot.usage.currentTurn?.totalTokens } });
+        },
+    };
+    publish({});
+    return { scenario, fail(error: unknown) {
+        const message = error instanceof LocalAgentError ? error.message : undefined;
+        const disconnected = native && (scenario.reconcile || error instanceof TypeError || /断开|通信中断|进程已退出|连接已中断/.test(message ?? ""));
+        const failure = { status: "failed", completedAt: Date.now(), message } as const;
+        publish({ status: disconnected ? "连接中断，需要重新核对" : "失败", retry: undefined, draft: undefined,
+            search: snapshot.search?.status === "running" ? { ...snapshot.search, ...failure } : snapshot.search,
+            compaction: snapshot.compaction?.status === "running" ? { ...snapshot.compaction, ...failure } : snapshot.compaction });
+    } };
 }

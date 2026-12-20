@@ -1,5 +1,5 @@
 import type { PendingQuestionState } from "@workbench/components/agent/codex-questions";
-import type { CodexGoal, CodexSessionMode, QuestionRecord } from "@infinite-canvas/shared/agent-runtime";
+import type { AgentRuntimeSnapshot, CodexGoal, CodexSessionMode, QuestionRecord } from "@infinite-canvas/shared/agent-runtime";
 import { create } from "zustand";
 import { useLayoutEffect } from "react";
 import { toast } from "sonner";
@@ -46,11 +46,18 @@ export type PlanApprovalState = {
 };
 type LiveState = { goal?: CodexGoal; pendingQuestions?: PendingQuestionState[]; pendingPlan?: PlanApprovalState; liveItems?: AgentChatItem[]; compacting?: boolean; nextMode?: CodexSessionMode };
 type State = {
+    snapshots: Record<string, AgentRuntimeSnapshot | undefined>;
     runs: Record<string, AgentRun | undefined>;
     live: Record<string, LiveState | undefined>;
     statuses: Record<string, Status | undefined>;
 };
-export const useAgentRuns = create<State>(() => ({ runs: {}, live: {}, statuses: {} }));
+export const useAgentRuns = create<State>(() => ({ runs: {}, live: {}, statuses: {}, snapshots: {} }));
+let sessionKey = getSession().key;
+subscribe(() => {
+    if (sessionKey === getSession().key) return;
+    sessionKey = getSession().key;
+    useAgentRuns.setState({ snapshots: {}, statuses: {} });
+});
 export const agentRun = (key: string) => useAgentRuns.getState().runs[key];
 export async function stopAgentRun(run?: AgentRun) {
     if (!run || run.controller.signal.aborted) return;
@@ -104,7 +111,11 @@ export function startAgentRun(target: Target, title: string, controller = new Ab
             useAgentRuns.setState(state => {
                 const runs = { ...state.runs }, live = { ...state.live };
                 delete runs[key]; delete live[key];
-                return { runs, live };
+                const saved = state.snapshots[key];
+                if (!saved || !controller.signal.aborted) return { runs, live };
+                return { runs, live, snapshots: { ...state.snapshots, [key]: { ...saved, draft: undefined, retry: undefined,
+                    search: saved.search?.status === "running" ? undefined : saved.search,
+                    compaction: saved.compaction?.status === "running" ? undefined : saved.compaction } } };
             });
             end(); release?.(); resolve();
             if (!account.aborted && getSession() === owner) run.applyNextMode?.();

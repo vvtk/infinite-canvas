@@ -15,7 +15,7 @@ import type { CreateLog } from "@workbench/services/create/logs";
 import type { CreateAgentItem, CreateAgentThread } from "@workbench/services/create/agent-logs";
 import type { AiConfig } from "@workbench/stores/use-config-store";
 import { CreateAgentGenerationCard, type GenerationCardPatch } from "./create-agent-generation-card";
-import { readPlanSteps } from "../create-agent-plan";
+import { readPlanSteps } from "@workbench/lib/agent/plan";
 import { collectCreateAgentImages, type CreateAgentImage } from "../create-agent-images";
 import { getAgentUsage } from "@infinite-canvas/plugin-sdk";
 import { CreateEntry, type CreateEntryActions } from "./create-entry";

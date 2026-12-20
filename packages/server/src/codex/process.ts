@@ -12,7 +12,7 @@ import { nativeGoalStatusSchema, type NativeGoalStatus, codexQuestionSchema, pro
 
 export const digest = (id: string) => createHash("sha256").update(id).digest("hex");
 export type Run = {
-    resumeGoal?: boolean; goalResult?: string;
+    reconcile?: boolean; resumeGoal?: boolean; goalResult?: string;
     claimThread?(id: string): void;
     controlGoal?: (control: (action: "read" | "pause") => Promise<NativeGoalStatus | undefined>) => void;
     goalAction?: "probe" | "read" | "clear" | "pause";
@@ -277,6 +277,12 @@ enabled = false
             }
             emit({ type: "goal-state", status: run.goalAction === "clear" ? null : goalStatus ?? current?.status ?? null });
             return;
+        }
+        if (run.reconcile && binding.nativeThreadId) {
+            const { thread } = await rpc("thread/read", { threadId: binding.nativeThreadId, includeTurns: false });
+            if (thread?.id !== binding.nativeThreadId || !["idle", "notLoaded"].includes(thread.status?.type)) {
+                throw Error("无法确认上次任务已经停止，需要重新核对原生会话");
+            }
         }
         const guidance = preview === "plan" ? "本轮处于计划模式，只制定或修改可实施的计划，不执行实际操作或调用业务工具。先前目标已失效。对于会实质影响方案、且无法从现有上下文确定的信息，优先使用原生 request_user_input 向用户提问，不可用时用文字澄清。能够自行确定的内容不要重复询问。收到回答后继续完善计划，信息充分后输出完整中文计划，等待用户确认。"
             : preview === "goal" ? "本轮只将用户最新要求整理成一条明确、可执行的中文目标。只返回目标正文，不含前缀、问题、技能正文和本机路径。不要执行操作或调用工具，等待确认。"

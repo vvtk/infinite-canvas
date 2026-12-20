@@ -33,3 +33,9 @@ export function getAgentUsage(usages: AgentTokenUsage[]) {
         : undefined;
     return { ...totals, cacheHitRate };
 }
+
+export function systemCounts(usage: AgentTokenUsage) {
+    const { inputTokens, outputTokens, cacheReadTokens, reasoningTokens } = usage;
+    return { inputTokens, outputTokens, cachedInputTokens: cacheReadTokens, reasoningOutputTokens: reasoningTokens,
+        totalTokens: inputTokens !== undefined && outputTokens !== undefined ? inputTokens + outputTokens : undefined };
+}
