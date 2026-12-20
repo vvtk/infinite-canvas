@@ -415,7 +415,7 @@ export default function CreatePage() {
             model: queued.selection.engine === "codex" ? queued.selection.model : undefined });
     }, {
         recorded: id => !!useThreads.getState().threads.find(t => t.id === activeSessionId)?.items.some(i => i.id === id && i.role === "user"),
-        draft: { text: prompt, references: references.map(({ id, name, type, storageKey }) => ({ id, name, type, storageKey })) }, disabled: blocked || !prompt.trim() || !!questions || !!proposal,
+        draft: { text: prompt, references: references.map(({ id, name, type, storageKey }) => ({ id, name, type, storageKey })) }, disabled: blocked || (!prompt.trim() && !references.length) || !!questions || !!proposal,
         restore(draft) { if (currentSession.current === activeSessionId) { setPrompt(draft.text); setReferences(draft.references as ReferenceImage[]); } },
         clear() {
             if (currentSession.current !== activeSessionId) return;

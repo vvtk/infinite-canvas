@@ -343,9 +343,10 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
             const messageId = crypto.randomUUID();
             run.update({ steering: true });
             submitting = (async () => {
-                const input = [{ type: "text", text: displayReferences(text) }, ...images.map(url => ({ type: "image", url }))];
+                const input = images.map(url => ({ type: "image", url } as const));
+                const content = text.trim() ? [{ type: "text", text: displayReferences(text) }, ...input] : input;
                 const response = await localRequest("steer", { sessionId: session.id, groupId: binding.groupId, nativeThreadId: event.threadId,
-                    expectedTurnId: event.turnId, controlId, messageId, input }, active).then(r => r.json()).catch(() => undefined);
+                    expectedTurnId: event.turnId, controlId, messageId, input: content }, active).then(r => r.json()).catch(() => undefined);
                 if (response?.result === "accepted" || echoes.has(messageId)) {
                     run.supplements = [...(run.supplements ?? []), { id: messageId, text: displayText }];
                     run.update({ supplements: run.supplements });

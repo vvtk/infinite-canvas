@@ -84,7 +84,7 @@ export function CreateComposer({ queue, commands, engineLabel, nativeModel, nati
     const { openStatus, statusDialog } = useAgentStatus(createKey(sessionId ?? ""), agentMode ? snapshot : undefined);
     const cadReady = useCadConnections(s => !!sessionId && s[sessionId]);
     const maxImages = type === "video" ? settings.maxImages : undefined;
-    const disabled = (type === "cad" && !cadReady) || !prompt || (running && !queue) || blocked || (maxImages !== undefined && references.length > maxImages);
+    const disabled = (type === "cad" && !cadReady) || (!prompt && !(queue && references.length)) || (running && !queue) || blocked || (maxImages !== undefined && references.length > maxImages);
     const summary = agentMode ? "" : type === "image"
         ? `${imageSizeLabel(config.size).replace(/^(\d+)k/i, "$1K")} · ${Math.max(1, Math.min(10, Number(config.count) || 1))} 张`
         : type === "video"
@@ -153,7 +153,7 @@ export function CreateComposer({ queue, commands, engineLabel, nativeModel, nati
                 <CreationPromptEditor
                     goalLine={<>{goalLine}{statusDialog}</>}
                     onCancelEdit={queue?.editing ? () => queue.edit() : undefined}
-                    expandedHeader={<>{drawing}<QueueBar queue={queue}/>{queue && prompt && <QueueSend queue={queue}/>}</>}
+                    expandedHeader={<>{drawing}<QueueBar queue={queue}/>{queue && (prompt || references.length > 0) && <QueueSend queue={queue}/>}</>}
                     slash={agentMode ? { scope: { cad: type === "cad", projectId, groupId: commands.groupId, model: boundModel || config.textModel }, items: parent => agentCommands({
                         ...commands, codexMode, openStatus,
                         ...modelControls(config, engineLabel ? nativeModel || "" : boundModel || config.textModel, running || !!blocked,
@@ -213,7 +213,7 @@ export function CreateComposer({ queue, commands, engineLabel, nativeModel, nati
                         <ComposerTool label="提示词库" icon={<BookOpen className="size-4" />} onClick={onOpenPrompts} />
                         <ComposerTool label="我的资产" icon={<FolderPlus className="size-4" />} onClick={onOpenAssets} />
                     </TooltipProvider>
-                    {queue && prompt && <QueueSend queue={queue} />}
+                    {queue && (prompt || references.length > 0) && <QueueSend queue={queue} />}
                     {(!queue || running) && <Button type="button" size="icon" className="ml-auto shrink-0 rounded-full" disabled={running ? !onStop : disabled} aria-busy={running} onClick={running && onStop ? onStop : onGenerate}>
                         {running && onStop ? <Square className="size-4 fill-current" /> : running ? <LoaderCircle className="animate-spin" /> : <Send />}
                         <span className="sr-only">{running && onStop ? "停止" : "生成"}</span>

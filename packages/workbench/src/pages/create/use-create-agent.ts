@@ -98,7 +98,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
 
     const send = useCallback(async (sessionId: string, prompt: string, options: RunOptions) => {
         const text = prompt.trim();
-        if (!text || agentRun(createKey(sessionId))) return;
+        if ((!text && !(options.queued && options.references.length)) || agentRun(createKey(sessionId))) return;
         const current = useThreads.getState().threads.find((item) => item.id === sessionId);
         const interaction = current?.binding?.engineId === "codex" ? current.binding.interaction : undefined;
         if (options.resumeGoal && interaction?.mode === "goal" && interaction.waitingIds?.length) {
