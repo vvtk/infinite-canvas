@@ -100,9 +100,9 @@ export function useNodeAgentThreads<Turn extends { id: string; parts?: unknown[]
             setCompactNotice(value: string) { slot.compactNotice = value; draw(); },
             setTaskProgress(value: Progress | null) { slot.taskProgress = value; draw(); },
             invalidateTask() { task.current = null; slot.setTaskProgress(null); },
-            begin(controller: AbortController, active: AbortSignal, delegated = false, modify = true) {
+            begin(controller: AbortController, active: AbortSignal, delegated = false, modify = true, dispatchId?: string) {
                 if (running.current) throw new Error("当前会话正在运行");
-                const run = host?.start(id, controller, delegated);
+                const run = host?.start(id, controller, delegated, dispatchId);
                 round = run?.round;
                 run?.onQuestions?.(record => {
                     const turn = current.current?.threads.find(t => t.id === id)?.turns.at(-1);
@@ -237,7 +237,13 @@ export function useNodeConversation<T extends { id: string; prompt: string; roun
     const drafts = useRef(new Map<string, NodeQueueDraft>());
     const latest = useRef(input);
     latest.current = input;
-    const queue = host?.useQueue?.({ ...input, id, recorded: key => !!history.active?.turns.some(t => t.id === key) });
+    const queue = host?.useQueue?.({ ...input, id,
+        recorded: key => !!history.active?.turns.some(t => t.id === key),
+        activeReferences() {
+            const turn = history.active?.turns.at(-1);
+            return turn && !turn.round?.endedAt ? input.original(turn) : undefined;
+        },
+    });
     const actions = new Map<string, HistoryActions>();
     const source = history.active;
     let last: HistoryActions | undefined;
@@ -248,7 +254,7 @@ export function useNodeConversation<T extends { id: string; prompt: string; roun
             const start = source.turns.findIndex(t => t.id === first);
             if (start < 0) continue;
             const user = source.turns[start];
-            const available = input.session?.codex?.hasThread && !input.session.missing && !!turn.round?.roundId && !turn.round.recordOnly && turn.round.outcome === "done" && !!turn.round.endedAt;
+            const available = !!input.session?.codex?.hasThread && !input.session.missing && !!turn.round?.roundId && !turn.round.recordOnly && turn.round.outcome === "done" && !!turn.round.endedAt;
             const branch = (position: "before" | "after", native: boolean) => host.branch!({
                 id, roundId: user.id, position, native, title: source.title || source.turns[0].prompt,
                 valid: () => history.lookup(id) === source && !history.busy(id),

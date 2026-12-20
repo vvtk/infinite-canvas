@@ -292,7 +292,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         if (currentTask?.snapshot()?.retrySave) throw new Error("请先重试保存已验收的 GLB。");
         const entry: SketchupTurn = { id: dispatch?.id ?? crypto.randomUUID(), prompt: text };
         if (textReferences.length) entry.textReferences = textReferences;
-        const run = slot.begin(controller, active, delegated);
+        const run = slot.begin(controller, active, delegated, true, dispatch?.id);
         let outcome: "已完成" | "失败" | "待确认" = "失败";
         entry.round = { startedAt: slot.startedAt, roundId: resumeGoal ? turns.at(-1)?.round?.roundId : entry.id };
         const progress = createNodeAgentProgress(toolLabels, active, slot.startedAt, parts => setLiveTurn({ id: entry.id, parts }), report);
@@ -480,7 +480,13 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         async send(draft, model, dispatch) {
             const thread = history.lookup(history.selected);
             if (!thread || thread.turns.some(t => t.id === dispatch.id)) throw Error("请先核对原对话的提交记录。");
-            return start(draft.text, signal, draft.attachments, model, draft.textReferences, false, false, history.selected, undefined, undefined, false, dispatch);
+            const attachments = draft.attachments.map(file => {
+                if (file.source !== "current") return file;
+                const current = getSavedModel();
+                if (!current || file.nodeId !== ctx.node.id) throw Error("当前节点模型已失效，请编辑后继续。");
+                return { ...file, storageKey: current.storageKey, name: current.name ?? ctx.node.title };
+            });
+            return start(draft.text, signal, attachments, model, draft.textReferences, false, false, history.selected, undefined, undefined, false, dispatch);
         },
     });
     return {

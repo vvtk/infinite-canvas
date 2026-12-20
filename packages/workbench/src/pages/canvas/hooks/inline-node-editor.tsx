@@ -4,7 +4,7 @@ import { messageQueue } from "@workbench/stores/use-agent-queue";
 import { ownerOf } from "@workbench/stores/use-creative-project-store";
 import { storage } from "@workbench/services/storage/runtime";
 import type { AgentSessionBinding } from "@infinite-canvas/shared/agent-runtime";
-import type { NodeQueueDraft } from "@infinite-canvas/plugin-sdk";
+import { getAgentReferenceNodes, upstreamAttachments, formatAttachmentContext, formatAgentTextReferences, type NodeQueueDraft } from "@infinite-canvas/plugin-sdk";
 import { prepareReferences } from "@workbench/services/agent/references";
 import { CodexQuestions, QuestionWaiting } from "@workbench/components/agent/codex-questions";
 import { AgentApprovals } from "@workbench/components/agent/agent-approvals";
@@ -90,6 +90,15 @@ export function InlineNodeEditor({ node, record, visible, host, theme, activate,
     const pluginId = ctx.plugin.id;
     const bindings = storage.pluginData(pluginId);
     const bindingKey = (id: string) => `agent-binding:${JSON.stringify([projectId, node.id, id])}`;
+    const validateReferences = (message: NodeQueueDraft) => {
+        const { nodes, connections } = ctx.getSnapshot();
+        const linked = getAgentReferenceNodes(ctx.getUpstream(), nodes, node.id, connections);
+        const files = upstreamAttachments(linked);
+        if (message.textReferences.some(t => !linked.some(n => n.id === t.id && n.type === "text")) ||
+            message.attachments.some(a => a.source === "upstream" && !files.some(f => f.nodeId === a.nodeId && f.storageKey === a.storageKey && f.mimeType === a.mimeType))) {
+            throw Error("部分引用已失效，请编辑后继续。");
+        }
+    };
     const queueFor = (id: string) => messageQueue(runKey(target(id)));
     return createPortal(<dialog ref={setContainer} role="dialog" inert={!visible} aria-hidden={!visible || undefined} aria-label={record.definition.title}
         data-canvas-shortcuts-ignore data-canvas-no-zoom
@@ -114,13 +123,35 @@ export function InlineNodeEditor({ node, record, visible, host, theme, activate,
                             item.target.canvasId !== projectId || item.target.pluginId !== pluginId) throw Error("请返回原项目核对节点和对话。");
                         verifyQueue(item, current);
                         const message = item.draft as NodeQueueDraft;
-                        if (message.attachments.some(a => a.nodeId && !ctx.getNode(a.nodeId)) || message.textReferences.some(t => !ctx.getNode(t.id))) throw Error("部分引用已失效，请编辑后继续。");
+                        validateReferences(message);
+                        try {
+                            for (const file of message.attachments) {
+                                if (file.source === "current") continue;
+                                if (file.source === "upload" && file.storageKey && !await ctx.plugin.files.read(file.storageKey)) throw Error();
+                                if (file.mimeType.startsWith("image/")) await ctx.images.read(file.modelStorageKey ?? file.storageKey, undefined, ctx.scope.signal);
+                                else if (file.source === "upstream") await ctx.media.read(file.storageKey, undefined, ctx.scope.signal);
+                            }
+                        } catch { throw Error("部分附件已失效，请编辑后继续。"); }
+                        validateReferences(message);
                         await input.send(message, item.selection.engine === "system" ? item.selection.textModel : item.selection.model, { id: item.id, saved });
-                    }, { clear, draft, disabled, recorded: input.recorded, restore: value => restore(value as NodeQueueDraft), snapshot() {
-                        const value = input.snapshot();
-                        if (!value) return null;
-                        if (value.attachments.some(a => !a.modelStorageKey && !a.storageKey)) throw Error("请等待附件保存完成或重新选择引用。");
-                        return { text: value.text, textReferences: value.textReferences, attachments: value.attachments.map(({ url, ...file }) => file) };
+                    }, { clear, draft, disabled, recorded: input.recorded, restore: value => restore(value as NodeQueueDraft),
+                        steerText(draft) {
+                            const message = draft as NodeQueueDraft;
+                            validateReferences(message);
+                            const original = input.activeReferences?.();
+                            const denied = Error("当前内容需要新的授权，请改为排队发送。");
+                            const files = message.attachments.filter(a => !a.mimeType.startsWith("image/")).map(a => {
+                                const match = original?.attachments.find(f => f.storageKey === a.storageKey && f.nodeId === a.nodeId && f.mimeType === a.mimeType);
+                                if (!match) throw denied;
+                                return match;
+                            });
+                            if (message.textReferences.some(t => !original?.textReferences.some(r => r.id === t.id && r.text === t.text))) throw denied;
+                            return message.text + formatAgentTextReferences(message.textReferences) + formatAttachmentContext("当前任务已有附件", files);
+                        }, snapshot() {
+                            const value = input.snapshot();
+                            if (!value) return null;
+                            if (value.attachments.some(a => !a.modelStorageKey && !a.storageKey)) throw Error("请等待附件保存完成或重新选择引用。");
+                            return { text: value.text, textReferences: value.textReferences, attachments: value.attachments.map(({ url, ...file }) => file) };
                     } });
                 },
                 async removeQueue(id) {
@@ -156,10 +187,10 @@ export function InlineNodeEditor({ node, record, visible, host, theme, activate,
                     if (shown !== key) return useAgentRuns.getState().snapshots[key]?.value;
                     return snapshot && goal ? { ...snapshot, goal } : snapshot;
                 },
-                start: (id, controller, delegated) => {
+                start: (id, controller, delegated, dispatchId) => {
                     const run = startAgentRun({ ...target(id), delegated }, node.title, controller);
                     const head = queueFor(id).state.items[0];
-                    if (!delegated && head?.state === "dispatching") run.selection = head.selection;
+                    if (!delegated && head?.state === "dispatching" && dispatchId === head.id) run.selection = head.selection;
                     return { ...run, round(roundId) { run.roundId = roundId; return run.supplements; }, onQuestions(record) { run.recordQuestions = record; }, onProposalAccepted(accept) { run.acceptDraft = accept; }, prepare: (text, model, groupId, descriptions) => prepareReferences(run, text, {
                         canvasId: projectId, model, groupId, node: { canvasId: projectId, descriptions, labels: {} },
                     }) };

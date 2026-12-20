@@ -315,7 +315,7 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
         const run = controlled;
         if (!run || active.aborted) return;
         if (event.state === "completed") return run.update({ steer: undefined });
-        const steer = async (text: string, images: string[]) => {
+        const steer = async (text: string, images: string[], displayText = text) => {
             const state = useAgentRuns.getState();
             const live = state.live[run.key];
             const snapshot = state.snapshots[run.key]?.value;
@@ -334,13 +334,13 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
                 const response = await localRequest("steer", { sessionId: session.id, groupId: binding.groupId, nativeThreadId: event.threadId,
                     expectedTurnId: event.turnId, controlId, messageId, input }, active).then(r => r.json()).catch(() => undefined);
                 if (response?.result === "accepted" || echoes.has(messageId)) {
-                    (run.supplements ??= []).push({ id: messageId, text });
+                    (run.supplements ??= []).push({ id: messageId, text: displayText });
                     run.update({ supplements: [...run.supplements] });
                     return;
                 }
                 if (response?.result === "rejected") throw Error("当前轮次无法接收补充，可以改为排队发送。");
                 run.outcome ??= "unconfirmed";
-                (run.supplements ??= []).push({ id: messageId, text, unconfirmed: true });
+                (run.supplements ??= []).push({ id: messageId, text: displayText, unconfirmed: true });
                 run.update({ uncertain: messageId, supplements: [...run.supplements] });
                 throw Error("补充指令的接收结果尚未确认，请先核对。");
             })();

@@ -128,7 +128,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         const controller = new AbortController();
         const active = AbortSignal.any([signal, caller, controller.signal]);
         active.throwIfAborted();
-        const run = slot.begin(controller, active, delegated);
+        const run = slot.begin(controller, active, delegated, true, dispatch?.id);
         let outcome: "已完成" | "失败" | "待确认" = "失败";
         const entry: Turn = { id: dispatch?.id ?? crypto.randomUUID(), prompt: resume ? text ? `继续任务：${text}` : "继续任务" : text, delegated };
         const sent = snapshotAttachments(entry.id, draft.attachments);

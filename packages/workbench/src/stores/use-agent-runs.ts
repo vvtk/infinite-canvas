@@ -51,7 +51,7 @@ export type PlanApprovalState = {
     decide(decision: ProposalDecision): void;
 };
 type LiveState = {
-    steer?(text: string, images: string[]): Promise<void>;
+    steer?(text: string, images: string[], displayText?: string): Promise<void>;
     steering?: boolean;
     supplements?: AgentRun["supplements"];
     uncertain?: string;

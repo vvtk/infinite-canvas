@@ -373,7 +373,7 @@ export type CanvasInlinePanel = {
         stop?(threadId: string): void;
         status(threadId: string): string | undefined;
         snapshot?(threadId: string): AgentRuntimeSnapshot | undefined;
-        start(threadId: string, controller: AbortController, delegated: boolean): {
+        start(threadId: string, controller: AbortController, delegated: boolean, dispatchId?: string): {
             round?(id: string): import("./agent-progress").AgentRound["supplements"];
             onQuestions?(record: (value: import("@infinite-canvas/shared/agent-runtime").QuestionRecord) => void): void;
             onProposalAccepted?(accept: () => void): void;
@@ -877,6 +877,7 @@ export type NodeQueueDraft = {
 export type NodeDispatch = { id: string; saved(): Promise<void> };
 export type NodeQueueInput = {
     id: string; model: string; session?: NodeAgentSession; disabled: boolean;
+    activeReferences?(): NodeQueueDraft | undefined;
     recorded?(id: string): boolean;
     draft: NodeQueueDraft; snapshot(): NodeQueueDraft | null;
     restore(draft: NodeQueueDraft): void; clear(): void;
