@@ -1,0 +1,145 @@
+import { create } from "zustand";
+import { toast } from "sonner";
+import type { AgentDispatchOutcome, AgentQueuedMessage, AgentQueueSelection, AgentQueueTarget } from "@infinite-canvas/shared/agent-runtime";
+import { getSession, getSessionSignal, subscribe } from "@workbench/features/llmroam/session-context";
+import { storage } from "@workbench/services/storage/runtime";
+
+export type Queued = AgentQueuedMessage<{ text: string; [field: string]: unknown }>;
+export type QueueSender = (message: Queued, saved: () => Promise<void>) => Promise<void>;
+type Queue = { items: Queued[]; paused: boolean; expanded?: boolean; editing?: string; reason?: string };
+export const useAgentQueues = create<Record<string, Queue | undefined>>(() => ({}));
+const queues = new Map<string, ReturnType<typeof createQueue>>();
+let account = getSession().key;
+subscribe(() => {
+    if (account === getSession().key) return;
+    account = getSession().key;
+    queues.clear();
+    useAgentQueues.setState({}, true);
+});
+export function messageQueue(key: string) {
+    let queue = queues.get(key);
+    if (!queue) queues.set(key, queue = createQueue(key));
+    return queue;
+}
+function createQueue(key: string) {
+    const owner = getSession(), signal = getSessionSignal();
+    const records = () => storage.workspacePreferences ?? storage.state;
+    const storageKey = `agent-queue:${JSON.stringify([owner.userId, key])}`;
+    let sender: QueueSender | undefined;
+    let running = false, draining = false, waiting = false, loaded = false;
+    let state: Queue = { items: [], paused: false };
+    let writes = Promise.resolve();
+    function check() {
+        if (signal.aborted || owner.key !== getSession().key) throw Error("账号已切换，请重新打开对话。");
+    }
+    function patch(change: Partial<Queue>) {
+        check();
+        state = { ...state, ...change };
+        useAgentQueues.setState({ [key]: state });
+    }
+    function serialize(action: () => Promise<void>) {
+        const result = writes.then(async () => {
+            check();
+            if (!loaded) {
+                const items = await records().getItem<Queued[]>(storageKey) ?? [];
+                if (items.length) patch({ paused: true, reason: "已恢复未发送消息，请核对后继续。", items: items.map(item => item.state === "dispatching"
+                    ? { ...item, state: "unconfirmed", error: "上次提交结果待核对，请查看聊天记录后移除，不会自动重发。" } : item) });
+                loaded = true;
+            }
+            check();
+            await action();
+        });
+        writes = result.catch(() => {});
+        return result;
+    }
+    const load = () => serialize(async () => {});
+    const change = (fn: (items: Queued[]) => Queued[]) => serialize(async () => {
+        const items = fn(state.items);
+        if (items.length) await records().setItem(storageKey, items);
+        else await records().removeItem(storageKey);
+        patch({ items });
+    });
+    const pause = (reason?: string) => patch({ paused: true, reason });
+    async function drain() {
+        await writes;
+        if (!state.items.length) sender = undefined;
+        if (signal.aborted || draining || running || waiting || state.paused || state.editing || !sender) return;
+        const head = state.items[0];
+        if (!head || head.state !== "queued") return;
+        const send = sender;
+        draining = true;
+        let accepted = false;
+        try {
+            await change(items => {
+                if (items[0] !== head || state.paused || state.editing) return items;
+                return [{ ...head, state: "dispatching" }, ...items.slice(1)];
+            });
+            if (state.items[0]?.id !== head.id || state.items[0].state !== "dispatching") return;
+            if (state.paused || running || waiting || state.editing) {
+                await change(items => [head, ...items.slice(1)]);
+                return;
+            }
+            await send(head, async () => {
+                check();
+                accepted = true;
+                await change(items => items.filter(m => m.id !== head.id));
+            });
+            if (!accepted) throw Error("消息未确认提交，请核对会话和引用。");
+        } catch (error) {
+            if (signal.aborted) return;
+            const reason = error instanceof Error ? error.message : "队列提交失败，请核对聊天记录。";
+            pause(reason);
+            await change(items => items.map(m => m.id !== head.id ? m : { ...m, state: accepted ? "unconfirmed" : "needsAttention", error: reason }))
+                .catch(() => pause("队列保存失败，请先核对聊天记录。"));
+            toast.error(state.reason);
+        } finally {
+            draining = false;
+            if (!signal.aborted && accepted && !state.paused) void drain();
+        }
+    }
+    return {
+        load, get state() { return state; },
+        start() {
+            running = true; waiting = false;
+            if (loaded && !state.items.length && !draining) patch({ paused: false, reason: undefined });
+        },
+        finish(outcome: AgentDispatchOutcome) {
+            if (signal.aborted) return;
+            running = false;
+            waiting = outcome === "waiting";
+            if (!waiting && outcome !== "completed") pause("上次任务未正常完成，请核对后继续。");
+            if (!waiting) void drain();
+        },
+        async add(target: AgentQueueTarget, selection: AgentQueueSelection, draft: Queued["draft"], send: QueueSender) {
+            const now = Date.now();
+            const item: Queued = structuredClone({ id: crypto.randomUUID(), createdAt: now, updatedAt: now, target, selection, draft, state: "queued" });
+            await change(items => [...items, item]);
+            sender = send;
+            void drain();
+        },
+        pause,
+        resume(send: QueueSender) {
+            if (state.items[0]?.state !== "queued") throw Error("请先处理队首消息。");
+            sender = send;
+            patch({ paused: false, reason: undefined });
+            void drain();
+        },
+        expand(expanded: boolean) { patch({ expanded }); },
+        edit(editing?: string) {
+            if (editing && !state.items.some(m => m.id === editing && ["queued", "needsAttention"].includes(m.state))) return;
+            patch({ editing, expanded: true });
+            if (!editing) void drain();
+        },
+        async replace(id: string, draft?: Queued["draft"], selection?: AgentQueueSelection) {
+            await change(items => {
+                const old = items.find(m => m.id === id);
+                if (!old || old.state === "dispatching" || draft && old.state === "unconfirmed") throw Error("当前消息不可编辑。");
+                return draft ? items.map(m => m !== old ? m : { ...m, draft, selection: selection ?? m.selection, updatedAt: Date.now(), state: "queued", error: undefined })
+                    : items.filter(m => m !== old);
+            });
+            if (state.editing === id) patch({ editing: undefined });
+            void drain();
+        },
+        async clear() { pause(); await change(() => []); sender = undefined; patch({ editing: undefined }); },
+    };
+}
