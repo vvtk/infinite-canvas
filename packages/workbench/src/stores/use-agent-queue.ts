@@ -113,13 +113,14 @@ function createQueue(key: string) {
         load, get state() { return state; },
         start() {
             running = true; waiting = false;
-            if (loaded && !state.items.length && !draining) patch({ paused: false, reason: undefined });
+            if (loaded && !state.items.length && !draining) patch({ paused: false, reason: undefined, choice: undefined });
         },
         finish(outcome: AgentDispatchOutcome) {
             if (signal.aborted) return;
             running = false;
             waiting = outcome === "waiting";
             if (!waiting && outcome !== "completed") pause("上次任务未正常完成，请核对后继续。");
+            if (!waiting && !state.items.length && state.choice) patch({ choice: undefined });
             if (!waiting) void drain();
         },
         async add(target: AgentQueueTarget, selection: AgentQueueSelection, draft: Queued["draft"], send: QueueSender) {
@@ -156,6 +157,14 @@ function createQueue(key: string) {
             if (!state.items.length) patch({ paused: false, reason: undefined, expanded: false });
             void drain();
         },
-        async clear() { pause(); await change(() => []); sender = undefined; patch({ editing: undefined }); },
+        async clear() {
+            pause();
+            await change(items => {
+                if (running || items.some(item => item.state === "dispatching")) throw Error("请先等待当前任务结束。");
+                return [];
+            });
+            sender = undefined;
+            patch({ editing: undefined, choice: undefined, editChoice: undefined });
+        },
     };
 }

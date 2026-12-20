@@ -35,6 +35,7 @@ export function useMessageQueue(key: string, target: AgentQueueTarget, selection
     const live = useAgentRuns(s => s.live[key]);
     const status = useAgentRuns(s => s.statuses[key]);
     const running = useAgentRuns(s => !!s.runs[key]);
+    const suspended = useAgentRuns(s => s.snapshots[key]?.value.retry === "retrying" || s.snapshots[key]?.value.compaction?.status === "running");
     const editing = state.items.find(m => m.id === state.editing);
     const selected = (editing ? state.editChoice ?? editing.selection : state.choice) ?? selection;
     const next: AgentQueueControls["next"] = running || state.items.length ? {
@@ -50,9 +51,16 @@ export function useMessageQueue(key: string, target: AgentQueueTarget, selection
     } : undefined;
     const previous = useRef<{ key: string; draft: Queued["draft"] } | undefined>(undefined);
     const busy = useRef(false);
+    const head = state.items[0];
+    const confirmed = head?.state === "unconfirmed" && !running && compose.recorded?.(head.id) ? head.id : undefined;
     useEffect(() => {
-        void queue.load(compose.recorded).catch(() => toast.error("消息队列读取失败。"));
-        return () => { if (messageQueue(key) === queue && queue.state.editing) { queue.pause(); queue.edit(); } };
+        void queue.load(confirmed ? id => id === confirmed : undefined).catch(() => toast.error("消息队列读取失败。"));
+    }, [queue, confirmed]);
+    useEffect(() => () => {
+        if (previous.current?.key === key && messageQueue(key) === queue && queue.state.editing) {
+            queue.pause();
+            queue.edit();
+        }
     }, [queue, key]);
     const report = (e: unknown) => toast.error(e instanceof Error ? e.message : "消息未能保存，草稿已保留。");
     const cancel = () => {
@@ -61,7 +69,7 @@ export function useMessageQueue(key: string, target: AgentQueueTarget, selection
         queue.edit();
     };
     async function submit(steer = false) {
-        if (busy.current || compose.disabled) return;
+        if (busy.current || compose.disabled || queue.state.editing !== state.editing) return;
         busy.current = true;
         try {
             const draft = compose.snapshot ? compose.snapshot() : compose.draft;
@@ -73,7 +81,8 @@ export function useMessageQueue(key: string, target: AgentQueueTarget, selection
             if (steer) {
                 const text = compose.steerText?.(draft) ?? draft.text;
                 if (!live?.steer) throw Error("当前轮次已结束，请改为排队发送。");
-                await live.steer(text, await Promise.all(images.map(i => imageToDataUrl(i))), draft.text);
+                const urls = await Promise.all(images.map(i => imageToDataUrl(i)));
+                await live.steer(text, urls, draft.text);
             } else if (state.editing) {
                 await queue.replace(state.editing, draft, selected);
                 cancel();
@@ -88,7 +97,7 @@ export function useMessageQueue(key: string, target: AgentQueueTarget, selection
     }
     const controls: AgentQueueControls = {
         ...state, next, supplements: live?.supplements, expand: queue.expand, submit: () => void submit(),
-        steer: live?.steer && status === "运行中" && !live.steering && !live.uncertain && !live.nextMode && next?.mode === "chat" && !live.pendingPlan && !live.pendingQuestions?.length ? () => void submit(true) : undefined,
+        steer: live?.steer && !suspended && status === "运行中" && !live.steering && !live.uncertain && !live.nextMode && next?.mode === "chat" && !live.pendingPlan && !live.pendingQuestions?.length ? () => void submit(true) : undefined,
         toggle() { try { state.paused ? queue.resume(sender) : queue.pause(); } catch (e) { report(e); } },
         edit(id) {
             if (!id) return cancel();
