@@ -237,6 +237,10 @@ export function NodeAgentPanel({ ctx, inline, agent, attachments, remove, fileTy
     const picker = useRef<HTMLInputElement>(null);
     if (!inline.target) return null;
     const { theme } = ctx;
+    const questions = inline.agentRuns?.questions?.(agent.artifactScope.threadId);
+    if (questions) return createPortal(<div className="flex max-h-[75dvh] flex-col" style={{ color: theme.node.text }} data-canvas-shortcuts-ignore data-canvas-no-zoom>
+        {questions.waiting}{questions.card}
+    </div>, inline.target);
     const { PromptInput, PromptLibrary } = inline;
     const pinned = Boolean(ctx.node.metadata?.panelPinned);
     const disabled = running || agent.uploading || agent.settingsSaving;

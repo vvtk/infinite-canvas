@@ -4,6 +4,7 @@ import { useCodexMode } from "./use-codex-mode";
 import { useSlashMenu } from "./slash-menu";
 import { agentCommands, modelControls } from "./slash-commands";
 import { ArtifactContext, ArtifactList } from "@workbench/components/agent/agent-files";
+import { CodexQuestions, QuestionWaiting } from "./codex-questions";
 import { CodexConfirmation } from "./codex-confirmation";
 import { CodexProposal } from "./codex-proposal";
 import { AgentMarkdown } from "@workbench/components/agent/agent-markdown";
@@ -78,6 +79,7 @@ export function AgentChat() {
     const saving = Boolean(localRun && !live);
     // 替换停止按钮，避免按下时的回复结束后，松开鼠标或空格却激活下一轮。
     const actionKey = useMemo(() => localRun ? crypto.randomUUID() : "send", [localRun]);
+    const questions = panelOpen ? live?.pendingQuestions?.[0] : undefined;
     const thinking = busy && !live?.pendingPlan && !saving && !items?.some((item) => item.status === "running" && (item.role === "tool" || item.text));
     const usage = useMemo(() => getAgentUsage(items?.flatMap((item) => item.usage ? [item.usage] : []) ?? []), [items]);
     const outputTokensPerSecond = items?.findLast((item) => item.usage)?.outputTokensPerSecond;
@@ -213,16 +215,17 @@ export function AgentChat() {
                         </div>
                     ))}
                     </ArtifactContext.Provider>
-                    {thinking ? <div role="status" aria-live="polite"><Shimmer className="text-sm">{compacting ? "正在压缩上下文…" : "正在思考…"}</Shimmer></div> : null}
+                    {questions ? <QuestionWaiting source={questions.source} stop={() => localRun?.controller.abort()} /> : thinking ? <div role="status" aria-live="polite"><Shimmer className="text-sm">{compacting ? "正在压缩上下文…" : "正在思考…"}</Shimmer></div> : null}
                 </ConversationContent>
                 <ConversationScrollButton aria-label="回到最新消息" />
             </Conversation>}
             <div className="shrink-0 px-3 pb-3">
                 {saveError || storageError ? <p role="alert" className="mb-2 text-xs" style={{ color: theme.node.muted }}>{saveError || "聊天记录暂时无法读取或保存，请检查存储后重试。"}{storageError && <Button type="button" variant="ghost" size="xs" onClick={() => void useAgentChatStore.getState().flush().catch((error) => console.error("[agent] retry chat storage", error))}>重试聊天记录</Button>}</p> : null}
-                <AgentUsageBar theme={theme} usage={usage} outputTokensPerSecond={outputTokensPerSecond} contextTokens={thread?.contextTokens} contextWindow={contextWindow} />
+                {!questions && <><AgentUsageBar theme={theme} usage={usage} outputTokensPerSecond={outputTokensPerSecond} contextTokens={thread?.contextTokens} contextWindow={contextWindow} />
                 {imageError || adding ? <p role="status" className="mb-2 text-xs" style={{ color: theme.node.muted }}>{adding ? "正在添加图片…" : imageError}</p> : null}
+                </>}
                 <AgentApprovals session={key} />
-                {panelOpen && live?.pendingPlan ? <CodexConfirmation key={key} pending={live.pendingPlan} theme={theme} /> : missingSession ? <div className="space-y-2 text-xs">本机无法恢复原生会话，历史记录可查看。
+                {questions ? <CodexQuestions pending={questions} theme={theme} /> : panelOpen && live?.pendingPlan ? <CodexConfirmation key={key} pending={live.pendingPlan} theme={theme} /> : missingSession ? <div className="space-y-2 text-xs">本机无法恢复原生会话，历史记录可查看。
                     <Button variant="outline" size="sm" onClick={() => {
                         transferred.current = transcript(thread?.items ?? []);
                         useAgentChatStore.getState().createThread(projectId);

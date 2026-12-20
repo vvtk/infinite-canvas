@@ -3,6 +3,7 @@ import { getAgentUsage } from "@infinite-canvas/plugin-sdk";
 import { nativeModelLabel } from "@workbench/services/agent/runtime";
 import { useMissingSession, transcript } from "@workbench/components/agent/use-native-session";
 import { CodexConfirmation } from "@workbench/components/agent/codex-confirmation";
+import { CodexQuestions } from "@workbench/components/agent/codex-questions";
 import { AgentApprovals } from "@workbench/components/agent/agent-approvals";
 import { bindingFor, nativeModelsFor, sessionModel, setEngineOptions, useAgentEngine } from "@workbench/stores/use-agent-engine";
 import { createKey, useAgentRuns, isAgentVisible, useVisibleAgent, startAgentRun, agentRun } from "@workbench/stores/use-agent-runs";
@@ -126,6 +127,7 @@ export default function CreatePage() {
     const sessions = useMemo(() => mergeSessions(createSessions(logs), agent.threads.map(agentSession)), [logs, agent.threads]);
     const entries = useMemo(() => sessionLogs(logs, activeSessionId), [logs, activeSessionId]);
     const agentRunning = Boolean(agent.running);
+    const questions = useAgentRuns(s => agentMode ? s.live[createKey(activeSessionId)]?.pendingQuestions?.[0] : undefined);
     const proposal = useAgentRuns(s => agentMode ? s.live[createKey(activeSessionId)]?.pendingPlan : undefined);
     useVisibleAgent(agentMode ? createKey(activeSessionId) : undefined);
     const engineState = useAgentEngine();
@@ -188,11 +190,11 @@ export default function CreatePage() {
         for (const log of logs) generation.resume(log);
     }, [loaded, projectsReady]);
 
-    useEffect(() => { followFeed.current = true; }, [activeSessionId, proposal]);
+    useEffect(() => { followFeed.current = true; }, [activeSessionId, proposal, questions?.id]);
     useEffect(() => {
         if (!agentThread) feed.current?.scrollTo({ top: feed.current.scrollHeight, behavior: "smooth" });
         else if (feed.current && followFeed.current) feed.current.scrollTop = feed.current.scrollHeight;
-    }, [activeSessionId, entries.length, agentThread?.updatedAt, proposal]);
+    }, [activeSessionId, entries.length, agentThread?.updatedAt, proposal, questions?.id, questions?.index]);
 
     useEffect(() => {
         let controller = new AbortController();
@@ -681,7 +683,7 @@ export default function CreatePage() {
                     </div>
                     <div className="mt-8 w-full max-w-[1000px]"><CreateComposer {...composerProps} inline /></div>
                 </div> : <>
-                    <div ref={feed} onScroll={({ currentTarget: el }) => { followFeed.current = Math.ceil(el.scrollTop + el.clientHeight) >= el.scrollHeight; }} className={`thin-scrollbar min-h-0 flex-1 overflow-y-auto px-6 pt-8 lg:px-10 lg:pt-10 ${proposal ? "pb-4" : "pb-96 sm:pb-80"}`}>
+                    <div ref={feed} onScroll={({ currentTarget: el }) => { followFeed.current = Math.ceil(el.scrollTop + el.clientHeight) >= el.scrollHeight; }} className={`thin-scrollbar min-h-0 flex-1 overflow-y-auto px-6 pt-8 lg:px-10 lg:pt-10 ${proposal || questions ? "pb-4" : "pb-96 sm:pb-80"}`}>
                         <div className="mx-auto w-full max-w-[1000px]">
                             <div className="mb-10 flex items-center justify-between gap-4">
                                 {agentThread?.cad?.origin && <Button variant="ghost" size="sm" onClick={() => navigate(`/canvas/${encodeURIComponent(agentThread.cad!.origin!.canvasId)}`)}><ArrowLeft />返回画布</Button>}
@@ -703,7 +705,10 @@ export default function CreatePage() {
                             )}
                         </div>
                     </div>
-                    {proposal ? <div className="mx-auto w-full max-w-[1048px] shrink-0 px-3 pb-3 sm:px-6 sm:pb-5">
+                    {questions ? <div className="mx-auto w-full max-w-[1048px] shrink-0 px-3 pb-3 sm:px-6 sm:pb-5">
+                        <AgentApprovals session={createKey(activeSessionId)} />
+                        <CodexQuestions pending={questions} />
+                    </div> : proposal ? <div className="mx-auto w-full max-w-[1048px] shrink-0 px-3 pb-3 sm:px-6 sm:pb-5">
                         <CodexConfirmation key={activeSessionId} pending={proposal} />
                     </div> : composer}
                 </>}

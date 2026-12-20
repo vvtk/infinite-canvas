@@ -1,4 +1,5 @@
 import { prepareReferences } from "@workbench/services/agent/references";
+import { CodexQuestions, QuestionWaiting } from "@workbench/components/agent/codex-questions";
 import { AgentApprovals } from "@workbench/components/agent/agent-approvals";
 import { useAgentEngine } from "@workbench/stores/use-agent-engine";
 import { useConfigStore } from "@workbench/stores/use-config-store";
@@ -68,6 +69,8 @@ export function InlineNodeEditor({ node, record, visible, host, theme, activate,
         setShown(owner);
         return () => { hide(); setShown(undefined); };
     }, [projectId, node.id]);
+    const questions = useAgentRuns(state => shown ? state.live[shown]?.pendingQuestions?.[0] : undefined);
+    const owner = useAgentRuns(state => shown ? state.runs[shown] : undefined);
     const approvals = shown && <aside className="fixed right-4 bottom-4 z-[1200] max-h-[85dvh] w-[min(380px,90vw)] overflow-auto empty:hidden">
         <AgentApprovals session={shown} />
     </aside>;
@@ -90,6 +93,10 @@ export function InlineNodeEditor({ node, record, visible, host, theme, activate,
                 requested: threadId ? { key, threadId } : undefined,
                 hold: () => retainCanvas(projectId),
                 show,
+                questions: id => questions && owner?.key === runKey(target(id)) ? {
+                    waiting: <QuestionWaiting stop={() => owner.controller.abort()} />,
+                    card: <CodexQuestions pending={questions} theme={theme} />,
+                } : undefined,
                 status: id => statuses[runKey(target(id))],
                 start: (id, controller, delegated) => {
                     const run = startAgentRun({ ...target(id), delegated }, node.title, controller);

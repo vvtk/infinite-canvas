@@ -171,6 +171,7 @@ export function useNodeAgentThreads<Turn extends { id: string; parts?: unknown[]
                 return { artifacts, error: "节点已保存，但未能登记交付文件，请从节点下载原件。" };
             }
         },
+        questions: host?.questions?.(selected),
         activity, selected, forThread, busy, show: shown ? host?.show : undefined, anyRunning: () => [...slots.current.keys()].some(busy),
         status: (id: string) => host?.status(id), requested,
         active: history?.threads.find(t => t.id === selected), threads: history?.threads ?? [], ready: !!history, error: failure?.message ?? "", saving,

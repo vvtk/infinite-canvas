@@ -2,7 +2,8 @@ import { CadFileCard } from "./cad-files";
 import { displayReferences } from "@infinite-canvas/shared/agent-references";
 import { toolLabels } from "@workbench/lib/agent/tool-labels";
 import { ArtifactContext, ArtifactList } from "@workbench/components/agent/agent-files";
-import { createKey, useAgentRuns } from "@workbench/stores/use-agent-runs";
+import { QuestionWaiting } from "@workbench/components/agent/codex-questions";
+import { agentRun, createKey, useAgentRuns } from "@workbench/stores/use-agent-runs";
 import { CodexProposal } from "@workbench/components/agent/codex-proposal";
 import { AgentMarkdown } from "@workbench/components/agent/agent-markdown";
 import { useMemo, type ReactNode } from "react";
@@ -56,6 +57,7 @@ export function CreateAgentConversation({ thread, logs, actions, running, agentM
     const usage = getAgentUsage(thread.items.slice(Math.max(0, lastUser)).flatMap((item) => item.role === "assistant" && item.usage ? [item.usage] : []));
     const activeTool = thread.items.findLast((item) => item.role === "tool" && item.status === "running");
     const streaming = thread.items.findLast((item) => item.role === "assistant" && item.status === "running");
+    const questions = useAgentRuns(s => agentMode ? s.live[createKey(thread.id)]?.pendingQuestions?.[0] : undefined);
     const confirming = useAgentRuns(s => !!s.live[createKey(thread.id)]?.pendingPlan);
     const showStatus = Boolean(compacting) || (running && !confirming && !activeTool && !(streaming?.role === "assistant" && streaming.text));
     // 只在 Agent 真正给出回复、并且本轮没有等待确认或仍在执行的工具时展示本轮汇总。
@@ -78,11 +80,11 @@ export function CreateAgentConversation({ thread, logs, actions, running, agentM
                     </div>
                 ))}
             </ArtifactContext.Provider>
-            {thread.cad && !confirming && <CadFileCard key={thread.id} thread={thread} running={running} />}
+            {thread.cad && !questions && !confirming && <CadFileCard key={thread.id} thread={thread} running={running} />}
             {onRestore && agentMode && !running && !pending && request?.role === "user" && request.round?.outcome === "failed" && displayReferences(request.text) !== request.text &&
                 <Button type="button" variant="ghost" size="xs" className="self-start" onClick={() => onRestore(request)}>恢复草稿重试</Button>}
             {waiting && !running ? <p role="status" className="text-sm text-muted-foreground">等待你在生成卡片中确认后继续…</p> : null}
-            {showStatus ? <AgentStatus label={compacting ? "正在压缩上下文…" : "正在思考…"} /> : null}
+            {questions ? <QuestionWaiting source={questions.source} stop={() => agentRun(createKey(thread.id))?.controller.abort()} /> : showStatus ? <AgentStatus label={compacting ? "正在压缩上下文…" : "正在思考…"} /> : null}
             {answered ? <UsageSummary usage={usage} contextTokens={thread.contextTokens} contextWindow={contextWindow} /> : null}
         </div>
     );

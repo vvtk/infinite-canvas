@@ -27,6 +27,7 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
     const historyList = useRef<HTMLDivElement>(null);
     const focusHistory = useRef(false);
     const threadId = agent.history.active?.id;
+    const questions = open && agent.history.questions;
     const feed = useAgentFeed(open && tab === "chat", threadId);
     const busy = Boolean(agent.status);
     const progress = agent.taskProgress;
@@ -107,13 +108,13 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
                     {progress.reason && <p className="m-0 text-muted-foreground">{progress.reason}</p>}
                 </div>}
                 {agent.compactNotice && <p role="status" className="m-0 px-1 text-xs text-muted-foreground">{agent.compactNotice}</p>}
-                {agent.status && (!agent.liveTurn?.parts.length || /保存|交付|排队|压缩/.test(agent.status)) && <p className="m-0 px-1 text-xs text-muted-foreground" role="status">{agent.status}</p>}
+                {questions ? questions.waiting : agent.status && (!agent.liveTurn?.parts.length || /保存|交付|排队|压缩/.test(agent.status)) && <p className="m-0 px-1 text-xs text-muted-foreground" role="status">{agent.status}</p>}
             </div>}
         </>}
         {agent.history.error && <p className="px-3 pb-2 text-xs" role="alert" style={{ color: theme.node.muted }}>
             {agent.history.error}<Button type="button" size="xs" variant="ghost" disabled={agent.history.saving} onClick={() => void agent.history.retry()}>重试聊天记录</Button>
         </p>}
-        {tab === "chat" && <div className="shrink-0 px-3 pb-3">
+        {tab === "chat" && questions ? <div className="flex min-h-0 max-h-[75%] flex-col px-3 pb-3">{questions.card}</div> : tab === "chat" && <div className="shrink-0 px-3 pb-3">
             {settingsError && <p role="alert" className="mb-2 text-xs text-destructive">{settingsError}</p>}
             {(agent.referenceError || agent.uploading) && <p role="status" className="mb-2 text-xs" style={{ color: theme.node.muted }}>{agent.uploading ? "正在添加附件…" : agent.referenceError}</p>}
             {agent.taskProgress && agent.taskProgress.status !== "running" && !busy && <div className="mb-2 flex gap-1">

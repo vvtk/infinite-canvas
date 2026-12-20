@@ -1,6 +1,6 @@
 import type { CanvasTheme } from "@infinite-canvas/plugin-sdk";
 import type { CodexQuestion } from "@infinite-canvas/shared/agent-runtime";
-import { ArrowRight, ChevronLeft, ChevronRight, CircleHelp, ListChecks, Mic, Pencil, X } from "lucide-react";
+import { ArrowRight, ChevronLeft, ChevronRight, CircleHelp, ListChecks, Mic, Pencil, Square, X } from "lucide-react";
 import { useLayoutEffect, useRef, type KeyboardEvent } from "react";
 import { isImeComposing, isPlainEnterKey } from "@workbench/lib/keyboard-event";
 
@@ -10,10 +10,12 @@ export type PendingQuestionState = QuestionDraft & {
     change(draft: QuestionDraft, submit?: boolean): void;
 };
 
-export function QuestionWaiting({ source }: { source?: string }) {
+export function QuestionWaiting({ source, stop }: { source?: string; stop(): void }) {
     return <div role="status" className="space-y-5 py-2 text-[17px] leading-7 opacity-40">
         <div className="flex items-center gap-2"><CircleHelp size={17} />正在询问问题{source && ` · ${source}`}</div>
-        <div className="flex items-center gap-2"><ListChecks size={17} />正在等待你的回答</div>
+        <div className="flex items-center gap-2"><ListChecks size={17} />正在等待你的回答
+            <button type="button" aria-label="停止任务" title="停止任务" className="ml-auto grid size-7 place-items-center rounded-full hover:bg-current/10" onClick={stop}><Square size={14} /></button>
+        </div>
     </div>;
 }
 

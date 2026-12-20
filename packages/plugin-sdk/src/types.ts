@@ -357,6 +357,7 @@ export type CanvasInlinePanel = {
         requested?: { key: string; threadId: string };
         hold(): () => void;
         show(threadId: string): () => void;
+        questions?(threadId: string): { waiting: ReactNode; card: ReactNode } | undefined;
         status(threadId: string): string | undefined;
         start(threadId: string, controller: AbortController, delegated: boolean): {
             onProposalAccepted?(accept: () => void): void;
