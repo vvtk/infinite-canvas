@@ -5,6 +5,7 @@ import { getSession, getSessionSignal, subscribe } from "@workbench/features/llm
 import { storage } from "@workbench/services/storage/runtime";
 
 export type Queued = AgentQueuedMessage<{ text: string; [field: string]: unknown }>;
+export class QueueBlocked extends Error {}
 export type QueueSender = (message: Queued, saved: () => Promise<void>) => Promise<void>;
 type Queue = { items: Queued[]; paused: boolean; expanded?: boolean; editing?: string; reason?: string };
 export const useAgentQueues = create<Record<string, Queue | undefined>>(() => ({}));
@@ -53,7 +54,13 @@ function createQueue(key: string) {
         writes = result.catch(() => {});
         return result;
     }
-    const load = () => serialize(async () => {});
+    const load = (recorded?: (id: string) => boolean) => serialize(async () => {
+        if (!recorded || !state.items.some(item => item.state === "unconfirmed" && recorded(item.id))) return;
+        const items = state.items.filter(item => item.state !== "unconfirmed" || !recorded(item.id));
+        if (items.length) await records().setItem(storageKey, items);
+        else await records().removeItem(storageKey);
+        patch({ items, paused: !!items.length, reason: items.length ? "已核对历史记录，请确认后继续。" : undefined });
+    });
     const change = (fn: (items: Queued[]) => Queued[]) => serialize(async () => {
         const items = fn(state.items);
         if (items.length) await records().setItem(storageKey, items);
@@ -83,14 +90,18 @@ function createQueue(key: string) {
             await send(head, async () => {
                 check();
                 accepted = true;
-                await change(items => items.filter(m => m.id !== head.id));
+                await change(items => items.filter(m => m.id !== head.id)).catch(() => {
+                    // 正式记录已落盘。即使删除队首失败，也不能让同一业务请求重新进入发送路径。
+                    pause("待发送列表保存失败，请刷新核对聊天记录。");
+                    patch({ items: state.items.map(m => m.id === head.id ? { ...m, state: "unconfirmed" } : m) });
+                });
             });
             if (!accepted) throw Error("消息未确认提交，请核对会话和引用。");
         } catch (error) {
             if (signal.aborted) return;
             const reason = error instanceof Error ? error.message : "队列提交失败，请核对聊天记录。";
             pause(reason);
-            await change(items => items.map(m => m.id !== head.id ? m : { ...m, state: accepted ? "unconfirmed" : "needsAttention", error: reason }))
+            await change(items => items.map(m => m.id !== head.id ? m : { ...m, state: accepted ? "unconfirmed" : error instanceof QueueBlocked ? "queued" : "needsAttention", error: reason }))
                 .catch(() => pause("队列保存失败，请先核对聊天记录。"));
             toast.error(state.reason);
         } finally {
@@ -120,6 +131,7 @@ function createQueue(key: string) {
         },
         pause,
         resume(send: QueueSender) {
+            if (waiting) throw Error("请先处理当前任务的确认或目标。");
             if (state.items[0]?.state !== "queued") throw Error("请先处理队首消息。");
             sender = send;
             patch({ paused: false, reason: undefined });
@@ -139,6 +151,7 @@ function createQueue(key: string) {
                     : items.filter(m => m !== old);
             });
             if (state.editing === id) patch({ editing: undefined });
+            if (!state.items.length) patch({ paused: false, reason: undefined, expanded: false });
             void drain();
         },
         async clear() { pause(); await change(() => []); sender = undefined; patch({ editing: undefined }); },

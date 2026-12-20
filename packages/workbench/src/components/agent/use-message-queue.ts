@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { toast } from "sonner";
 import type { AgentQueueControls } from "@infinite-canvas/plugin-sdk";
 import type { AgentQueueSelection, AgentQueueTarget, AgentSessionBinding } from "@infinite-canvas/shared/agent-runtime";
-import { messageQueue, useAgentQueues, type Queued, type QueueSender } from "@workbench/stores/use-agent-queue";
+import { QueueBlocked, messageQueue, useAgentQueues, type Queued, type QueueSender } from "@workbench/stores/use-agent-queue";
 import { agentRun, useAgentRuns } from "@workbench/stores/use-agent-runs";
 import { getModelConfigIssue, getTextAgentSettings, useConfigStore } from "@workbench/stores/use-config-store";
 import { ownerOf } from "@workbench/stores/use-creative-project-store";
@@ -22,14 +22,14 @@ export function verifyQueue(item: Queued, binding: AgentSessionBinding, drawingI
     if (binding.engineId !== selection.engine) throw Error("会话引擎已改变，请重新选择。");
     if (binding.engineId === "codex" && selection.engine === "codex") {
         const goal = binding.interaction;
-        if (goal?.mode === "goal" && goal.goal && goal.status !== "complete") throw Error("请先继续或结束当前目标。");
+        if (goal?.mode === "goal" && goal.goal && goal.status !== "complete") throw new QueueBlocked("请先继续或结束当前目标。");
         if (binding.groupId !== selection.groupId || !nativeModelsFor(useAgentEngine.getState(), binding).includes(selection.model)) throw Error("原 Codex 模型不可用，请重新选择。");
     } else if (selection.engine === "system" && getModelConfigIssue(generationDefaults(useConfigStore.getState().config, selection.textModel, "text"), selection.textModel)) {
         throw Error("排队消息原先选择的模型不可用，请重新选择。");
     }
 }
 export function useMessageQueue(key: string, target: AgentQueueTarget, selection: AgentQueueSelection, sender: QueueSender,
-    compose: { snapshot?(): Queued["draft"] | null; draft: Queued["draft"]; restore(draft: Queued["draft"]): void; clear(): void; disabled?: boolean }) {
+    compose: { recorded?(id: string): boolean; snapshot?(): Queued["draft"] | null; draft: Queued["draft"]; restore(draft: Queued["draft"]): void; clear(): void; disabled?: boolean }) {
     const queue = messageQueue(key);
     const state = useAgentQueues(s => s[key]) ?? queue.state;
     const live = useAgentRuns(s => s.live[key]);
@@ -37,7 +37,7 @@ export function useMessageQueue(key: string, target: AgentQueueTarget, selection
     const previous = useRef<{ key: string; draft: Queued["draft"] } | undefined>(undefined);
     const busy = useRef(false);
     useEffect(() => {
-        void queue.load().catch(() => toast.error("消息队列读取失败。"));
+        void queue.load(compose.recorded).catch(() => toast.error("消息队列读取失败。"));
         return () => { if (messageQueue(key) === queue && queue.state.editing) { queue.pause(); queue.edit(); } };
     }, [queue, key]);
     const report = (e: unknown) => toast.error(e instanceof Error ? e.message : "消息未能保存，草稿已保留。");
@@ -48,13 +48,13 @@ export function useMessageQueue(key: string, target: AgentQueueTarget, selection
     };
     async function submit(steer = false) {
         if (busy.current || compose.disabled) return;
-        const draft = compose.snapshot ? compose.snapshot() : compose.draft;
-        if (!draft) return;
-        const files = draft.attachments as import("@infinite-canvas/plugin-sdk").AgentAttachment[] | undefined;
-        const images = (draft.images ?? draft.references ?? files?.filter(f => f.mimeType.startsWith("image/")).map(f => ({ storageKey: f.modelStorageKey ?? f.storageKey })) ?? []) as { storageKey?: string }[];
-        if (!draft.text.trim() && !images.length) return;
         busy.current = true;
         try {
+            const draft = compose.snapshot ? compose.snapshot() : compose.draft;
+            if (!draft) throw Error("请核对输入和附件是否可用。");
+            const files = draft.attachments as import("@infinite-canvas/plugin-sdk").AgentAttachment[] | undefined;
+            const images = (draft.images ?? draft.references ?? files?.filter(f => f.mimeType.startsWith("image/")).map(f => ({ storageKey: f.modelStorageKey ?? f.storageKey })) ?? []) as { storageKey?: string }[];
+            if (!draft.text.trim() && !images.length) return;
             if (images.some(i => !i.storageKey)) throw Error("请等待附件保存完成或重新添加图片。");
             if (steer) {
                 if (files?.some(f => !f.mimeType.startsWith("image/")) || (draft.textReferences as unknown[])?.length) throw Error("当前内容需要新的授权，请改为排队发送。");

@@ -237,7 +237,7 @@ export function useNodeConversation<T extends { id: string; prompt: string; roun
     const drafts = useRef(new Map<string, NodeQueueDraft>());
     const latest = useRef(input);
     latest.current = input;
-    const queue = host?.useQueue?.({ ...input, id });
+    const queue = host?.useQueue?.({ ...input, id, recorded: key => !!history.active?.turns.some(t => t.id === key) });
     const actions = new Map<string, HistoryActions>();
     const source = history.active;
     let last: HistoryActions | undefined;

@@ -1,5 +1,6 @@
+import { getSessionSignal } from "@workbench/features/llmroam/session-context";
 import { useMessageQueue, queueChoice, checkImages, verifyQueue } from "@workbench/components/agent/use-message-queue";
-import { messageQueue } from "@workbench/stores/use-agent-queue";
+import { QueueBlocked, messageQueue } from "@workbench/stores/use-agent-queue";
 import { forkDrawing, useCadConnections } from "@workbench/services/create/autocad";
 import { withConversation } from "@infinite-canvas/plugin-sdk";
 import { useChatSnapshot } from "@workbench/components/agent/use-chat-snapshot";
@@ -396,15 +397,23 @@ export default function CreatePage() {
         surface: "create", sessionId: activeSessionId, projectId: savedProject?.id, drawingId: agentThread?.cad?.id,
     }, queueChoice(engineBinding, agentModel, nextMode?.mode === "none" ? undefined : nextMode?.mode), async (queued, saved) => {
         const id = queued.target.sessionId;
-        const current = useThreads.getState().threads.find(t => t.id === id);
-        if (activeSessionId !== id || !current || current.items.some(i => i.id === queued.id || i.role === "tool" && ["waiting", "generating"].includes(i.status))) throw Error("请先核对原任务及生成卡片。");
-        if (current.cad && !useCadConnections.getState()[id]) throw Error("请先重新连接原工作副本。");
+        const signal = getSessionSignal();
+        const [images, videos, audio] = await Promise.all([
+            readGenerationRecords<ImageLog>("image", signal), readGenerationRecords<VideoLog>("video", signal), readGenerationRecords<AudioLog>("audio", signal),
+        ]);
+        const logs = sessionLogs([...images.map(log => ({ ...log, kind: "image" as const })), ...videos.map(log => ({ ...log, kind: "video" as const })),
+            ...audio.map(log => ({ ...log, kind: "audio" as const }))], id);
         const refs = queued.draft.references as ReferenceImage[];
         await checkImages(refs);
+        signal.throwIfAborted();
+        const current = useThreads.getState().threads.find(t => t.id === id);
+        if (activeSessionId !== id || !current || current.items.some(i => i.id === queued.id || i.role === "tool" && ["waiting", "generating"].includes(i.status))) throw new QueueBlocked("请先核对原任务及生成卡片。");
+        if (current.cad && !useCadConnections.getState()[id]) throw new QueueBlocked("请先重新连接原工作副本。");
         verifyQueue(queued, bindingFor(current), current.cad?.id);
-        await agent.send(id, queued.draft.text, { references: refs, logs: entries, queued, saved,
+        await agent.send(id, queued.draft.text, { references: refs, logs, queued, saved,
             model: queued.selection.engine === "codex" ? queued.selection.model : undefined });
     }, {
+        recorded: id => !!useThreads.getState().threads.find(t => t.id === activeSessionId)?.items.some(i => i.id === id && i.role === "user"),
         draft: { text: prompt, references: references.map(({ id, name, type, storageKey }) => ({ id, name, type, storageKey })) }, disabled: blocked || !prompt.trim() || !!questions || !!proposal,
         restore(draft) { if (currentSession.current === activeSessionId) { setPrompt(draft.text); setReferences(draft.references as ReferenceImage[]); } },
         clear() {

@@ -15,8 +15,9 @@ export function useCodexMode(key: string, sessionId: string, binding: CodexBindi
                 const result = await controlGoal(binding, sessionId, "clear");
                 if (result.status !== null) throw Error("目标结束状态未确认");
             }
-            messageQueue(key).pause("目标已结束，请核对后继续队列。");
-            if (!agentRun(key)) control.choose({ mode: "none" });
+            if (agentRun(key)) return;
+            messageQueue(key).finish("paused");
+            control.choose({ mode: "none" });
         },
         interaction: next ?? control.interaction,
         choose(value) {

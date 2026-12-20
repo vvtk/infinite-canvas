@@ -132,6 +132,7 @@ export function AgentChat() {
             verifyQueue(queued, bindingFor(source));
             await sendAgentMessage(projectId, queued.draft.text, { images, queued, saved });
         }, {
+            recorded: id => !!useAgentChatStore.getState().threads.find(t => t.projectId === projectId && t.id === draftThread)?.items.some(i => i.id === id && i.role === "user"),
             draft: { text: prompt, images }, disabled: threadLocked || adding || saving || !ready,
             restore(draft) { setPrompt(draft.text); restoreImages(draft.images as typeof images); },
             clear() { if (batch && !batch.signal.aborted) { batch.received(); setPrompt(value => value === prompt ? "" : value); } },

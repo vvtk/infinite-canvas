@@ -116,10 +116,10 @@ export function InlineNodeEditor({ node, record, visible, host, theme, activate,
                         const message = item.draft as NodeQueueDraft;
                         if (message.attachments.some(a => a.nodeId && !ctx.getNode(a.nodeId)) || message.textReferences.some(t => !ctx.getNode(t.id))) throw Error("部分引用已失效，请编辑后继续。");
                         await input.send(message, item.selection.engine === "system" ? item.selection.textModel : item.selection.model, { id: item.id, saved });
-                    }, { clear, draft, disabled, restore: value => restore(value as NodeQueueDraft), snapshot() {
+                    }, { clear, draft, disabled, recorded: input.recorded, restore: value => restore(value as NodeQueueDraft), snapshot() {
                         const value = input.snapshot();
                         if (!value) return null;
-                        if (value.attachments.some(a => !a.modelStorageKey && !a.storageKey)) return null;
+                        if (value.attachments.some(a => !a.modelStorageKey && !a.storageKey)) throw Error("请等待附件保存完成或重新选择引用。");
                         return { text: value.text, textReferences: value.textReferences, attachments: value.attachments.map(({ url, ...file }) => file) };
                     } });
                 },

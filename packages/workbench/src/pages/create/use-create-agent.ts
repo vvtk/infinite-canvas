@@ -12,7 +12,7 @@ import { useCallback, useEffect, useState } from "react";
 import { stopAgentRun, isAgentVisible, agentRun, createKey, startAgentRun, useAgentRuns } from "@workbench/stores/use-agent-runs";
 import { cadPrompt, cadSupportTools, startCadRound } from "./cad-tools";
 import { nanoid } from "nanoid";
-import { channelWrites, getModelConfigIssue, resolveModelRequestConfig, type AiConfig } from "@workbench/stores/use-config-store";
+import { useConfigStore, channelWrites, getModelConfigIssue, resolveModelRequestConfig, type AiConfig } from "@workbench/stores/use-config-store";
 import { callScriptsReady } from "@workbench/stores/use-call-script-store";
 import type { AgentTokenUsage } from "@infinite-canvas/plugin-sdk";
 import { toModelError } from "@infinite-canvas/model-runtime/execute";
@@ -158,7 +158,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
             signal.throwIfAborted();
             const binding = bindingFor(thread);
             const model = sessionModel(binding, config.textModel);
-            const agentConfig = generationDefaults(config, model, "text");
+            const agentConfig = generationDefaults(choice ? useConfigStore.getState().config : config, model, "text");
             if (!engines[binding.engineId].capabilities.nativeSession && getModelConfigIssue(agentConfig, model)) {
                 if (isAgentVisible(run.key)) openConfigDialog(true);
                 throw new Error("TEXT_CONFIG_MISSING");

@@ -875,6 +875,7 @@ export type NodeQueueDraft = {
 export type NodeDispatch = { id: string; saved(): Promise<void> };
 export type NodeQueueInput = {
     id: string; model: string; session?: NodeAgentSession; disabled: boolean;
+    recorded?(id: string): boolean;
     draft: NodeQueueDraft; snapshot(): NodeQueueDraft | null;
     restore(draft: NodeQueueDraft): void; clear(): void;
     send(draft: NodeQueueDraft, model: string, dispatch: NodeDispatch): Promise<unknown>;
