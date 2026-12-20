@@ -67,6 +67,7 @@ enabled = false
         ...["shell_tool", "unified_exec", "computer_use", "browser_use", "view_image", "plugins", "code_mode", "multi_agent"].map(key => `features.${key}=false`),
     ] : [files];
     if (mode === "run") settingsForRun.push("features.default_mode_request_user_input=true");
+    if (run.effort && run.effort !== "auto") settingsForRun.push(`model_reasoning_effort=${JSON.stringify(run.effort)}`);
     const child = spawn(executable, ["app-server", "-c", 'default_permissions="canvas"', ...settingsForRun.flatMap(value => ["-c", value])], {
         cwd: home, windowsHide: true, env: { ...env, CODEX_HOME: home, PATH: `${path.join(runtime, "codex-path")}${path.delimiter}${process.env.PATH}` },
     });
