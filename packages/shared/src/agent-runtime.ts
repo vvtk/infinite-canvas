@@ -32,3 +32,8 @@ export type AgentEvent =
     | { type: "approval"; approval: AgentApproval }
     | { type: "completed" | "interrupted" }
     | { type: "error"; message: string };
+export const codexQuestionSchema = z.object({
+    id: z.string(), header: z.string(), question: z.string(), isOther: z.boolean().optional(), isSecret: z.boolean().optional(),
+    options: z.array(z.object({ label: z.string(), description: z.string() })).nullish(),
+});
+export type CodexQuestion = z.infer<typeof codexQuestionSchema>;
