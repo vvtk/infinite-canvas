@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
 import { copyFile, constants, lstat, mkdir, open, realpath } from "node:fs/promises";
 import { basename, extname, join, relative } from "node:path";
 import { waitForLock } from "fs-native-extensions";
@@ -12,7 +13,8 @@ import { AutoCadMissing, CadClient } from "./client.js";
 import { cadRoot, CadError } from "./install.js";
 
 const request = z.object({
-    action: z.enum(["create", "resume", "begin", "tool", "confirm", "reveal", "export"]),
+    targetSession: z.string().uuid().optional(),
+    action: z.enum(["fork", "create", "resume", "begin", "tool", "confirm", "reveal", "export"]),
     session: z.string().regex(/^[\w-]+$/), lease: z.string().uuid(), drawing: z.string().uuid().optional(),
     origin: cadOrigin.optional(), blank: z.boolean().optional(), op: z.string().optional(), input: z.unknown().optional(), approval: z.string().uuid().optional(),
 }).strict();
@@ -37,6 +39,11 @@ async function verified(path: string) {
     const stat = await lstat(path);
     if (!stat.isFile() || stat.nlink !== 1 || !stat.size || relative(path, await realpath(path))) throw unavailable();
     return stat;
+}
+async function fingerprint(file: string) {
+    const hash = createHash("sha256");
+    for await (const chunk of createReadStream(file)) hash.update(chunk);
+    return hash.digest("hex");
 }
 async function checkDwg(path: string) {
     const stat = await verified(path);
@@ -100,12 +107,12 @@ export function mountAutoCad(app: Express, storage: FsStorage) {
             const where = () => storage.projectOperation(async folders => {
                 const row = await storage.read<{ cad?: CadDrawing }>("agentRecords", session);
                 const location = await folders.workingDirectory(`session:${session}`);
-                if (creating ? !!row : row?.value.cad?.id !== drawing || location.project !== binding?.project) throw unavailable();
-                const origin = row?.value.cad?.origin;
+                if (creating ? !!row : row?.value?.cad?.id !== drawing || location.project !== binding?.project) throw unavailable();
+                const origin = row?.value?.cad?.origin;
                 if (!creating && (origin?.canvasId !== node?.canvasId || origin?.nodeId !== node?.nodeId)) throw unavailable();
                 if (node) {
                     const board = await storage.read<{ nodes: { id: string; type: string }[] }>("projects", node.canvasId);
-                    if (!board?.value.nodes.some(n => n.id === node.nodeId && n.type === "autocad:drawing") ||
+                    if (!board?.value?.nodes.some(n => n.id === node.nodeId && n.type === "autocad:drawing") ||
                         (await folders.workingDirectory(`canvas:${node.canvasId}`)).project !== location.project) throw unavailable();
                 }
                 return location;
@@ -132,6 +139,41 @@ export function mountAutoCad(app: Express, storage: FsStorage) {
             if (!creating) {
                 if (relative(cwd, target) !== binding?.relative) throw unavailable();
                 await verified(target);
+            }
+            if (action === "fork") {
+                const destination = parsed.data.targetSession;
+                if (!destination || destination === session) throw unavailable();
+                const validate = async () => {
+                    await recheck();
+                    const other = await storage.projectOperation(folders => folders.workingDirectory(`session:${destination}`));
+                    if (other.cwd !== cwd || other.project !== project || await storage.read("agentRecords", destination)) throw unavailable();
+                };
+                await validate();
+                const operation = join(storage.directory, "private", "autocad", `branch-${destination}.json`);
+                const existing = await readDiskJson<{ source: string; drawing: CadDrawing }>(operation);
+                if (existing) {
+                    if (existing.source !== drawing) throw unavailable();
+                    await checkDwg(join(cwd, "AutoCAD", existing.drawing.id, existing.drawing.name));
+                    return void res.json({ drawing: existing.drawing });
+                }
+                const before = await verified(target);
+                await checkDwg(target);
+                const digest = await fingerprint(target);
+                const newId = randomUUID();
+                const copy = { id: newId, name: `分支-${newId}.dwg` };
+                const directory = join(cwd, "AutoCAD", newId);
+                const file = join(directory, copy.name);
+                await mkdir(directory);
+                if (relative(directory, await realpath(directory))) throw unavailable();
+                await copyFile(target, file, constants.COPYFILE_EXCL);
+                const bytes = await checkDwg(file);
+                if (bytes !== before.size || await fingerprint(file) !== digest || await fingerprint(target) !== digest) throw unavailable();
+                const after = await verified(target);
+                if (after.ino !== before.ino || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs) throw unavailable();
+                await validate();
+                await writeDiskJson(mapping(newId), { ...copy, session: destination, project, relative: relative(cwd, file) });
+                await writeDiskJson(operation, { source: drawing, drawing: copy });
+                return void res.json({ drawing: copy, bytes });
             }
             if (action === "reveal") {
                 await ask(signal, "reveal", { file: target });

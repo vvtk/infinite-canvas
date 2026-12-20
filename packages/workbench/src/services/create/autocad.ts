@@ -72,6 +72,15 @@ export async function createDrawing(blank: boolean, project: string | undefined,
     }
 }
 
+export async function forkDrawing(session: string, drawing: string, targetSession: string, signal: AbortSignal) {
+    const lease = await cadLease(session, signal);
+    try {
+        const result = await lease.request("fork", { drawing, targetSession });
+        if (!result.drawing || result.drawing.id === drawing) throw Error("请先保存并核对原 DWG 工作副本。");
+        return result.drawing;
+    } finally { lease.close(); }
+}
+
 export async function drawingAction(session: string, drawing: string, action: "resume" | "export" | "reveal", signal: AbortSignal) {
     const lease = await cadLease(session, signal);
     try {

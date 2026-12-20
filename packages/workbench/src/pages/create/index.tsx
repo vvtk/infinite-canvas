@@ -1,6 +1,6 @@
 import { useMessageQueue, queueChoice, checkImages, verifyQueue } from "@workbench/components/agent/use-message-queue";
 import { messageQueue } from "@workbench/stores/use-agent-queue";
-import { useCadConnections } from "@workbench/services/create/autocad";
+import { forkDrawing, useCadConnections } from "@workbench/services/create/autocad";
 import { useChatSnapshot } from "@workbench/components/agent/use-chat-snapshot";
 import { nativeModelLabel } from "@workbench/services/agent/runtime";
 import { useMissingSession } from "@workbench/components/agent/use-native-session";
@@ -577,18 +577,20 @@ export default function CreatePage() {
     };
 
     const history = branchActions(agentThread?.items ?? [], !missingSession && engineBinding.engineId === "codex" && !!engineBinding.nativeThreadId, (user, items, position, native) => {
-        if (!agentThread || user.role !== "user" || agentThread.cad) return;
+        if (!agentThread || user.role !== "user") return;
         void createBranch({ key: createKey(agentThread.id), sessionId: agentThread.id, title: agentThread.title, binding: engineBinding,
-            roundId: user.id, position, native, session: id => id,
+            roundId: user.id, position, native, cad: !!agentThread.cad, session: id => id,
             valid: () => useThreads.getState().threads.includes(agentThread) && !agentThread.items.some(i => i.role === "tool" && ["waiting", "running", "generating"].includes(i.status)),
             async save(id, binding, origin) {
                 const now = Date.now();
-                const target = { id, title: `${agentThread.title} · 分支`, createdAt: now, updatedAt: now, binding, origin, items, messages: visibleMessages(items) };
+                const cad = agentThread.cad && await forkDrawing(agentThread.id, agentThread.cad.id, id, pageAbort());
+                const target = { id, cad, title: `${agentThread.title} · 分支`, createdAt: now, updatedAt: now, binding, origin, items, messages: visibleMessages(items) };
                 await saveAgentThread(target);
                 useThreads.setState(s => ({ threads: [target, ...s.threads.filter(t => t.id !== id)] }));
                 if (currentSession.current !== agentThread.id || pageAbort().aborted) return;
                 branchDrafts.current.set(id, position === "before" ? { text: user.text, references: user.references ?? [] } : { text: "", references: [] });
                 openSession(id);
+                setType(cad ? "cad" : "agent");
             },
         });
     });
@@ -769,7 +771,7 @@ export default function CreatePage() {
                             </div>
                             <BranchSource origin={agentThread?.origin} open={agent.threads.some(t => t.id === agentThread?.origin?.sourceSessionId) ? () => openSession(agentThread!.origin!.sourceSessionId) : undefined}/>
                             {agentThread ? (
-                                <CreateAgentConversation history={agentMode && !agentRunning && !agentThread.cad ? history.actions : undefined} onRestore={prompt || references.length || missingSession ? undefined : item => {
+                                <CreateAgentConversation history={agentMode && !agentRunning ? history.actions : undefined} onRestore={prompt || references.length || missingSession ? undefined : item => {
                                     setPrompt(item.text);
                                     setReferences(item.references ?? []);
                                 }} thread={agentThread} logs={entries} actions={actions} running={agentRunning} agentMode={agentMode} compacting={agent.compacting} snapshot={snapshot} config={generationConfig} onChangeCard={changeGenerationCard} onConfirmGeneration={confirmAgentGeneration} onRejectGeneration={rejectAgentGeneration} />
