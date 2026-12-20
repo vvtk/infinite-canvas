@@ -1,3 +1,4 @@
+import { sketchupDialog } from "./sketchup/dialog.mjs";
 import { cadDialog } from "./autocad/dialog.mjs";
 import { app, BrowserWindow, dialog, shell } from "electron";
 import { createWorkbenchTray } from "./workbench.mjs";
@@ -160,14 +161,15 @@ void app.whenReady().then(() => {
     host = fork(join(cli, app.isPackaged ? "dist/index.js" : "src/dev.ts"), args, {
         execPath: process.execPath,
         execArgv: app.isPackaged ? [] : ["--import", pathToFileURL(createRequire(join(cli, "package.json")).resolve("tsx")).href],
-        env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", INFINITE_CANVAS_DESKTOP_HOST: "1", INFINITE_CANVAS_CAD: join(app.getAppPath(), "autocad") },
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", INFINITE_CANVAS_DESKTOP_HOST: "1", INFINITE_CANVAS_CAD: join(app.getAppPath(), "autocad"), INFINITE_CANVAS_SKETCHUP: join(app.getAppPath(), "sketchup") },
         stdio: ["ignore", "inherit", "inherit", "ipc"],
     });
     host.on("message", (message) => {
         if (stopping || !message) return;
-        if (message.type === "cad-dialog" && window && !startup) {
-            void cadDialog(window, message).catch(() => null).then(value => {
-                if (host?.connected) host.send({ type: "cad-dialog-result", id: message.id, value });
+        if ((message.type === "cad-dialog" || message.type === "sketchup-dialog") && window && !startup) {
+            const show = message.type === "cad-dialog" ? cadDialog : sketchupDialog;
+            void show(window, message).catch(() => null).then(value => {
+                if (host?.connected) host.send({ type: `${message.type}-result`, id: message.id, value });
             });
         } else if (!app.isPackaged && message.type === "restart-desktop" && window && process.connected) {
             if (!restarting) {

@@ -1,0 +1,77 @@
+# Loaded after the upstream handlers, in a namespace private to this extension.
+module InfiniteCanvasSketchup
+  module Guard
+    def same_model?(model, target)
+      return false unless model && !model.path.empty? && File.file?(target)
+      File.identical?(model.path, target) && !File.symlink?(target) && File.stat(target).nlink == 1
+    end
+
+    # Dispatch runs on SketchUp's UI timer. No separate check/use round trip.
+    def call_handler(tool, params)
+      return { error: 'operation' } unless tool == 'canvas_sketchup'
+      op, target, data = params.values_at('op', 'target', 'data')
+      model = Sketchup.active_model
+      if op == 'ready'
+        return { ok: true, value: { pid: Process.pid, version: '0.5.0', major: Sketchup.version.to_i } }
+      end
+      if op == 'open' || op == 'new'
+        unless same_model?(model, target)
+          return { error: 'busy' } if model && model.modified?
+          previous = data['previous']
+          if data['automatic'] && model && !model.path.empty? && !(previous && same_model?(model, previous))
+            return { error: 'switched' }
+          end
+          if op == 'new'
+            return { error: 'save' } if File.exist?(target)
+            Sketchup.file_new
+            fresh = Sketchup.active_model
+            return { error: 'busy' } unless fresh && fresh.path.empty? && !fresh.equal?(model)
+            fresh.entities.clear! unless fresh.entities.length.zero?
+            return { error: 'save' } unless fresh.save(target)
+          else
+            return { error: 'switched' } unless Sketchup.open_file(target)
+          end
+          model = Sketchup.active_model
+        end
+      end
+      return { error: 'switched' } unless same_model?(model, target)
+      return { error: 'save' } unless File.writable?(target)
+      case op
+      when 'open', 'new'
+        @bound_model = model
+        value = true
+      else
+        return { error: 'switched' } unless @bound_model.equal?(model)
+        if op == 'save'
+          return { error: 'save' } unless model.save && !model.modified?
+          value = true
+        elsif op == 'get_viewport_screenshot' && Sketchup.version.to_i < 26
+          return { error: 'version' }
+        else
+          value = super(op, data)
+          value.delete('path') if op == 'get_model_info'
+        end
+      end
+      return { error: 'switched' } unless Sketchup.active_model.equal?(model) && same_model?(model, target)
+      { ok: true, value: value }
+    rescue StandardError, ScriptError, SystemStackError
+      { error: 'operation' }
+    end
+  end
+
+  Handlers::Dispatch.singleton_class.prepend(Guard)
+  root = File.join(Dir.home, '.infinite-canvas', 'sketchup')
+  config = Core::Config
+  config.load_from_defaults!
+  config.host = '127.0.0.1'
+  config.port = 0
+  config.log_to_file = false
+  config.load_token!(File.join(root, 'auth_token'))
+  server = Core::Server.new
+  server.start
+  port = server.instance_variable_get(:@server).local_address.ip_port
+  endpoint = File.join(root, "instance-#{Process.pid}.json")
+  File.write(endpoint + '.tmp', JSON.generate(port: port))
+  File.rename(endpoint + '.tmp', endpoint)
+  at_exit { File.delete(endpoint) if File.exist?(endpoint) }
+end

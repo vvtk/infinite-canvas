@@ -23,6 +23,7 @@ declare global {
             update(action: "check" | "recheck" | "skip" | "close" | "download" | "cancel" | "install" | "show"): void;
             onUpdate(callback: (state: UpdateState) => void): () => void;
             autocad?: boolean;
+            sketchup?: boolean;
             selectFolder(): Promise<string | undefined>;
             login(): Promise<string>;
             syncTheme(theme: { mode: "light" | "dark"; background: string; foreground: string; muted: string; accent: string; accentText: string }): void;

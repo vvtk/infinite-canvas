@@ -64,7 +64,7 @@ async function installer() {
 }
 
 try {
-    for (const file of ['main.mjs', 'cloud.mjs', 'workbench.mjs', 'tray.png', 'preload.cjs', 'autocad', 'update', 'splash']) {
+    for (const file of ['main.mjs', 'cloud.mjs', 'workbench.mjs', 'tray.png', 'preload.cjs', 'autocad', 'sketchup', 'update', 'splash']) {
         await cp(new URL(file, import.meta.url), join(temporary, file), { recursive: true });
     }
     await cp(join(root, 'packages/workbench/public/logo.svg'), join(temporary, 'splash/logo.svg'));
