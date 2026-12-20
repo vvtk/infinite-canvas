@@ -3,6 +3,7 @@ import { createKey } from "@workbench/stores/use-agent-runs";
 import { CadPicker } from "./cad-files";
 import { cadPrompts, useCadConnections } from "@workbench/services/create/autocad";
 import { displayReferences } from "@infinite-canvas/shared/agent-references";
+import { useGoalMenu } from "@workbench/components/agent/use-goal-menu";
 import { agentCommands, modelControls, type RecentConversations } from "@workbench/components/agent/slash-commands";
 import type { AgentCommandControls } from "@infinite-canvas/plugin-sdk";
 import { AudioLines, Bot, PencilRuler, ImageIcon, Video, BookOpen, FolderPlus, LoaderCircle, Plus, Send, SlidersHorizontal, Square, X } from "lucide-react";
@@ -72,6 +73,7 @@ export function CreateComposer({ commands, engineLabel, nativeModel, nativeModel
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const { config: videoConfig, settings } = useVideoSettings({ ...config, model: config.videoModel || config.model });
     const agentMode = type === "agent" || type === "cad";
+    const { codexMode, goalLine } = useGoalMenu(createKey(sessionId ?? ""), agentMode ? commands.codexMode : undefined);
     const cadReady = useCadConnections(s => !!sessionId && s[sessionId]);
     const maxImages = type === "video" ? settings.maxImages : undefined;
     const disabled = (type === "cad" && !cadReady) || !prompt || running || blocked || (maxImages !== undefined && references.length > maxImages);
@@ -140,9 +142,10 @@ export function CreateComposer({ commands, engineLabel, nativeModel, nativeModel
                     </TooltipProvider>
                 </div>
                 <CreationPromptEditor
+                    goalLine={goalLine}
                     expandedHeader={drawing}
                     slash={agentMode ? { scope: { cad: type === "cad", projectId, groupId: commands.groupId, model: boundModel || config.textModel }, items: parent => agentCommands({
-                        ...commands,
+                        ...commands, codexMode,
                         ...modelControls(config, engineLabel ? nativeModel || "" : boundModel || config.textModel, running || !!blocked,
                             engineLabel ? onNativeModelChange : boundModel ? undefined : model => updateConfig("textModel", model),
                             engineLabel ? { models: nativeModels, effort: agentReasoningEffort, update: onAgentReasoningChange } : undefined),

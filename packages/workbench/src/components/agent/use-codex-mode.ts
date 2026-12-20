@@ -1,10 +1,21 @@
 import type { AgentCommandControls } from "@infinite-canvas/plugin-sdk";
+import type { CodexBinding } from "@infinite-canvas/shared/agent-runtime";
+import { controlGoal } from "@workbench/services/agent/runtime";
 import { agentRun, useAgentRuns } from "@workbench/stores/use-agent-runs";
 
-export function useCodexMode(key: string, control: AgentCommandControls["codexMode"]): AgentCommandControls["codexMode"] {
+export function useCodexMode(key: string, sessionId: string, binding: CodexBinding | undefined, control: AgentCommandControls["codexMode"]): AgentCommandControls["codexMode"] {
     const next = useAgentRuns(state => state.live[key]?.nextMode);
     if (!control) return;
     return {
+        ...control,
+        async endGoal() {
+            if (!binding || agentRun(key)) return;
+            if (binding.interaction?.mode === "goal" && binding.interaction.execution === "native") {
+                const result = await controlGoal(binding, sessionId, "clear");
+                if (result.status !== null) throw Error("目标结束状态未确认");
+            }
+            if (!agentRun(key)) control.choose({ mode: "none" });
+        },
         interaction: next ?? control.interaction,
         choose(value) {
             const run = agentRun(key);

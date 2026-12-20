@@ -1,5 +1,6 @@
 import { displayReferences } from "@infinite-canvas/shared/agent-references";
 import { toolLabels } from "@workbench/lib/agent/tool-labels";
+import { useGoalMenu } from "./use-goal-menu";
 import { useCodexMode } from "./use-codex-mode";
 import { useSlashMenu } from "./slash-menu";
 import { agentCommands, modelControls } from "./slash-commands";
@@ -145,7 +146,10 @@ export function AgentChat() {
         } });
     };
 
-    const codexMode = useCodexMode(key, codex && {
+    const mode = useCodexMode(key, draftThread, codex, codex && {
+        resumeGoal() {
+            if (useAgentChatStore.getState().activeThreadIds[projectId] === draftThread) void sendAgentMessage(projectId, "", { resumeGoal: true });
+        },
         interaction: codex.interaction,
         choose(interaction) {
             const history = useAgentChatStore.getState();
@@ -154,6 +158,7 @@ export function AgentChat() {
             else if (!thread) setDraftBinding({ ...codex, interaction });
         },
     });
+    const { codexMode, goalLine } = useGoalMenu(key, missingSession ? undefined : mode, theme);
     const slash = useSlashMenu({ theme, textarea: { value: prompt, change: value => { editedPrompt.current = value; setPrompt(value); } }, scope: { canvasId: projectId, groupId: codex?.groupId, model }, items: () => agentCommands({
         ...modelControls(config, codex?.model ?? model, !!settingsDisabled,
             codex ? model => updateCodex({ model }) : thread?.items.length ? undefined : model => updateConfig("textModel", model),
@@ -234,6 +239,7 @@ export function AgentChat() {
                         transferred.current = transcript(thread?.items ?? []);
                         useAgentChatStore.getState().createThread(projectId);
                     }}>基于此记录新建对话</Button></div> : <AgentComposer theme={theme} onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.stopPropagation(); } }} onDrop={(event) => { if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); void addImages(Array.from(event.dataTransfer.files)); } }} onPaste={(event) => { const files = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith("image/")); if (files.length) { event.preventDefault(); event.stopPropagation(); void addImages(files); } }}>
+                    {goalLine}
                     {images.length ? <AgentChatImages key={`${projectId}:${threadId}`} images={images} activePreview={activeImagePreview} onRemove={removeImage} removeDisabled={saving} /> : null}
                     {slash.menu}
                     <AgentPrompt {...slash.handlers} readOnly={threadLocked || saving} value={displayReferences(prompt)} onChange={slash.onTextChange} onSend={send} />

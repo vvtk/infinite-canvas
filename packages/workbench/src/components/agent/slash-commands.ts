@@ -52,11 +52,12 @@ export function agentCommands(c: AgentCommandControls & { recent?: RecentConvers
     const control = c.codexMode;
     if (control) {
         const current = control.interaction;
+        const hasGoal = current?.mode === "goal" && current.goal;
+        if (!hasGoal) items.push({ id: "plan", label: "计划", detail: "让 Codex 先制定执行计划", icon: ListChecks, checked: current?.mode === "plan", forward: true,
+                run: () => control.choose({ mode: "plan" }) });
         items.push(
-            { id: "plan", label: "计划", detail: "让 Codex 先制定执行计划", icon: ListChecks, checked: current?.mode === "plan", forward: true,
-                run: () => control.choose({ mode: "plan" }) },
-            { id: "goal", label: "目标", detail: "设置当前 Codex 目标", icon: Target, checked: current?.mode === "goal", forward: true,
-                run: () => control.choose({ mode: "goal", goal: current?.mode === "goal" ? current.goal : undefined, editingGoal: true }) },
+            { id: "goal", label: "目标", detail: hasGoal ? "查看和管理当前目标" : "设置当前 Codex 目标", icon: Target, checked: current?.mode === "goal", forward: true,
+                run: () => hasGoal ? control.openGoal?.() : control.choose({ mode: "goal", editingGoal: true }) },
         );
     }
     items.push({ id: "mcp", label: "MCP", detail: "查看外部 MCP 连接", icon: Plug, children: [

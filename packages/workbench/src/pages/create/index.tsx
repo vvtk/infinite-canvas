@@ -132,7 +132,8 @@ export default function CreatePage() {
     useVisibleAgent(agentMode ? createKey(activeSessionId) : undefined);
     const engineState = useAgentEngine();
     const engineBinding = bindingFor(agentThread);
-    const codexMode = useCodexMode(createKey(activeSessionId), engineBinding.engineId === "codex" ? {
+    const codexMode = useCodexMode(createKey(activeSessionId), activeSessionId, engineBinding.engineId === "codex" ? engineBinding : undefined, engineBinding.engineId === "codex" ? {
+        resumeGoal: () => void agent.send(activeSessionId, "继续当前目标。", { references: [], logs: entries, visible: false, notice: "继续目标", resumeGoal: true }),
         interaction: agentThread ? engineBinding.interaction : draftModes[activeSessionId],
         choose(interaction) {
             if (agentThread || agentRunning) void agent.setInteraction(activeSessionId, interaction)?.catch(() => toast.error("模式未保存，请重试。"));

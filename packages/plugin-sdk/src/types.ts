@@ -321,6 +321,9 @@ export type ImageMaskEditParams = {
 export type CanvasNodeContentProps = { ctx: CanvasNodeContext };
 export type AgentCommandControls = {
     codexMode?: {
+        openGoal?(): void;
+        resumeGoal?(): void;
+        endGoal?(): Promise<void>;
         interaction?: CodexSelection["interaction"];
         choose(value: NonNullable<CodexSelection["interaction"]>): void;
     };

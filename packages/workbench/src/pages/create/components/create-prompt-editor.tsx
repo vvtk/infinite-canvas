@@ -44,12 +44,13 @@ function agentDraftNodes(value: string, images: ReferenceImage[]) {
     });
 }
 
-export function CreationPromptEditor({ value, references, placeholder, onChange, onSubmit, slash, expandedHeader, dialog = false }: {
+export function CreationPromptEditor({ value, references, placeholder, onChange, onSubmit, slash, goalLine, expandedHeader, dialog = false }: {
     value: string;
     references: ReferenceImage[];
     placeholder: string;
     onChange: (value: string) => void;
     onSubmit: () => void | boolean;
+    goalLine?: ReactNode;
     expandedHeader?: ReactNode;
     dialog?: boolean;
     slash?: SlashOptions;
@@ -173,6 +174,7 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
 
     return (
         <div className="relative">
+            {!expanded && goalLine}
             {!expanded && menu}
             {mention && options.length ? (
                 <div className="absolute bottom-full left-0 mb-2 max-h-52 w-72 overflow-y-auto rounded-xl border bg-popover p-1 text-popover-foreground shadow-lg">
@@ -253,6 +255,7 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
                             </div>
                             <Dialog.Description className="sr-only">在更大的输入框中编辑提示词，支持输入 @ 引用参考图。</Dialog.Description>
                             {expandedHeader}
+                            {goalLine}
                             <div className="mt-3">
                                 <CreationPromptEditor
                                     dialog
