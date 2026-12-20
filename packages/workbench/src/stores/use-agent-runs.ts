@@ -1,4 +1,5 @@
-import type { CodexSessionMode } from "@infinite-canvas/shared/agent-runtime";
+import type { PendingQuestionState } from "@workbench/components/agent/codex-questions";
+import type { CodexSessionMode, QuestionRecord } from "@infinite-canvas/shared/agent-runtime";
 import { create } from "zustand";
 import { useLayoutEffect } from "react";
 import { toast } from "sonner";
@@ -8,7 +9,7 @@ import { beginProjectRun } from "./use-creative-project-store";
 import { retainCanvas } from "@workbench/lib/canvas/live-sessions";
 
 type Target = { threadId: string; projectId?: string; nodeId?: string; delegated?: boolean };
-type Status = "运行中" | "排队中" | "等待审批" | "待确认" | "已完成" | "失败" | "已停止";
+type Status = "运行中" | "排队中" | "等待回答" | "等待审批" | "待确认" | "已完成" | "失败" | "已停止";
 export const runKey = ({ projectId, nodeId, threadId }: Target) => JSON.stringify([projectId, nodeId, threadId]);
 export const createKey = (threadId: string) => runKey({ threadId });
 export const chatKey = (projectId: string, threadId: string) => runKey({ projectId, threadId });
@@ -28,6 +29,7 @@ export function useVisibleAgent(key?: string) {
     }, [key]);
 }
 export type AgentRun = Target & {
+    recordQuestions?(record: QuestionRecord): void;
     acceptDraft?(): void;
     applyNextMode?(): void;
     key: string; controller: AbortController; done: Promise<void>;
@@ -40,7 +42,7 @@ export type PlanApprovalState = {
     mode: "plan" | "goal"; text: string; model: string; effort?: string;
     decide(decision: ProposalDecision): void;
 };
-type LiveState = { pendingPlan?: PlanApprovalState; liveItems?: AgentChatItem[]; compacting?: boolean; nextMode?: CodexSessionMode };
+type LiveState = { pendingQuestions?: PendingQuestionState[]; pendingPlan?: PlanApprovalState; liveItems?: AgentChatItem[]; compacting?: boolean; nextMode?: CodexSessionMode };
 type State = {
     runs: Record<string, AgentRun | undefined>;
     live: Record<string, LiveState | undefined>;
@@ -73,9 +75,14 @@ export function startAgentRun(target: Target, title: string, controller = new Ab
             useAgentRuns.setState(s => ({ live: { ...s.live, [key]: { ...s.live[key], ...patch } } }));
         },
         status(status) {
+            const live = useAgentRuns.getState().live[key];
+            if (status === "运行中" || status === "待确认") {
+                if (live?.pendingQuestions?.length) status = "等待回答";
+                else if (live?.pendingPlan) status = "待确认";
+            }
             if (agentRun(key) !== run || useAgentRuns.getState().statuses[key] === status) return;
             useAgentRuns.setState(s => ({ statuses: { ...s.statuses, [key]: status } }));
-            if (!target.delegated && !account.aborted && !isAgentVisible(key) && ["等待审批", "待确认", "已完成", "失败"].includes(status)) {
+            if (!target.delegated && !account.aborted && !isAgentVisible(key) && ["等待回答", "等待审批", "待确认", "已完成", "失败"].includes(status)) {
                 toast(`${title} · ${status}`, { action: { label: "返回会话", onClick: () => { if (!account.aborted) openThread(url); } } });
             }
         },

@@ -6,7 +6,8 @@ import { asSchema, type ModelMessage, type ToolSet } from "ai";
 import { create } from "zustand";
 import { toast } from "sonner";
 import { proposalMode, type CodexBinding, type CodexSessionMode } from "@infinite-canvas/shared/agent-runtime";
-import type { AgentApproval, AgentEngineId, AgentEvent, AgentMessagePhase, AgentSessionBinding } from "@infinite-canvas/shared/agent-runtime";
+import type { PendingQuestionState } from "@workbench/components/agent/codex-questions";
+import type { CodexAnswers, CodexQuestion, AgentApproval, AgentEngineId, AgentEvent, AgentMessagePhase, AgentSessionBinding } from "@infinite-canvas/shared/agent-runtime";
 import type { ModelCall } from "@infinite-canvas/shared/model-execution";
 import { runModelCall, type RunPluginArgs } from "../api/model-plugin";
 import type { TextAgentResult } from "../api/text-agent";
@@ -47,6 +48,45 @@ export function requestApproval(session: Pick<Session, "id" | "approvalId" | "so
         owner?.status("等待审批");
     });
 }
+function enqueueQuestions(owner: AgentRun, session: Session, id: string, questions: CodexQuestion[], signal: AbortSignal) {
+    const queue = () => useAgentRuns.getState().live[owner.key]?.pendingQuestions ?? [];
+    const update = (pendingQuestions: PendingQuestionState[]) => {
+        owner.update({ pendingQuestions });
+        owner.status(useApprovals.getState().requests.some(r => r.session === owner.key) ? "等待审批" : pendingQuestions.length ? "等待回答" : "运行中");
+    };
+    const remove = () => {
+        signal.removeEventListener("abort", remove);
+        update(queue().filter(item => item.id !== id));
+    };
+    const pending: PendingQuestionState = {
+        id, questions, source: session.source, index: 0, choices: questions.map(() => ({})),
+        change(draft, submit = false) {
+            const [current, ...rest] = queue();
+            if (signal.aborted || current?.id !== id || current.submitting) return;
+            const next = { ...current, ...draft, submitting: submit, error: undefined };
+            owner.update({ pendingQuestions: [next, ...rest] });
+            if (!submit) return;
+            const result: CodexAnswers = { answers: Object.fromEntries(questions.map((q, i) => {
+                const answer = draft.choices[i].answer;
+                return [q.id, { answers: answer == null ? [] : [answer] }];
+            })) };
+            // The stream acknowledges accepted answers, even if the POST response is lost.
+            void localRequest("reply", { id, sessionId: session.id, result }, signal).catch(error => {
+                if (signal.aborted || queue()[0] !== next) return;
+                if (error instanceof LocalAgentError && error.status === 409) {
+                    remove();
+                    toast.error("提问已失效，无法再次提交");
+                    return;
+                }
+                owner.update({ pendingQuestions: [{ ...next, submitting: false, error: "回答发送失败，请重新提交" }, ...queue().slice(1)] });
+            });
+        },
+    };
+    signal.addEventListener("abort", remove, { once: true });
+    update([...queue(), pending]);
+    return remove;
+}
+
 const system: AgentRuntime = {
     async send(_, scenario) {
         if (!scenario.config) throw Error("TEXT_CONFIG_MISSING");
@@ -200,6 +240,8 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
     let total: number | undefined;
     const controller = new AbortController();
     const active = AbortSignal.any([signal, controller.signal]);
+    const pending = new Map<string, () => void>();
+    const owner = agentRun(session.approvalId ?? session.id);
     const instructions = scenario.messages.filter(m => m.role === "system").map(m => m.content).join("\n");
     const input = compactContext ? [] : followUp ? [{ type: "text", text: followUp.text }] : await inputs(scenario);
     const skillIds = !compactContext && !followUp && session.referenceRun ? preparedReferences.get(session.referenceRun)?.skillIds : undefined;
@@ -213,6 +255,20 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
                 await session.save(event.binding);
                 active.throwIfAborted();
                 if (!compactContext) emit?.({ type: "start-step" });
+            } else if (event.type === "questions") {
+                if (!owner || agentRun(owner.key) !== owner) throw new LocalAgentError("提问所属会话已结束");
+                pending.set(event.id, enqueueQuestions(owner, session, event.id, event.questions, active));
+            } else if (event.type === "questions-answered" || event.type === "questions-expired") {
+                const remove = pending.get(event.id);
+                if (!remove) return;
+                pending.delete(event.id);
+                remove();
+                if (event.type === "questions-expired") { toast.info("提问已失效"); return; }
+                const record = { entries: event.entries, source: session.source };
+                needsStep = true;
+                finalText = "";
+                if (owner?.recordQuestions) owner.recordQuestions(record);
+                else emit({ type: "questions-answered", record });
             } else if (event.type === "clarification") {
                 clarification = true;
             } else if (event.type === "message-start") {
@@ -249,12 +305,14 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
             }
         }, active);
         active.throwIfAborted();
+        if (pending.size) throw new LocalAgentError("Codex 提问已中断，请重新发送消息");
         const tokens = { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, inputTokenDetails: { cacheReadTokens: usage.cachedInputTokens }, outputTokenDetails: { reasoningTokens: usage.reasoningOutputTokens } };
         if (compactContext) scenario.onNativeCompacted?.();
         else emit({ type: "finish-step", proposal: !clarification && finalText.trim() ? proposalMode(binding.interaction) : undefined, usage: tokens, performance: { responseTimeMs: performance.now() - started } });
         return { text, finalText, messages: [], clarification };
     } catch (error) {
         if (controller.signal.aborted) throw controller.signal.reason;
+        if (pending.size && !signal.aborted) throw new LocalAgentError("Codex 提问已中断，请重新发送消息");
         throw error;
     } finally {
         controller.abort();

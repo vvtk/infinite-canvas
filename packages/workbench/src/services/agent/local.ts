@@ -1,6 +1,6 @@
 import { storage } from "../storage/runtime";
 
-export class LocalAgentError extends Error {}
+export class LocalAgentError extends Error { status?: number }
 export async function localRequest(action: string, body?: unknown, signal?: AbortSignal) {
     if (storage.kind !== "server") throw new LocalAgentError("Codex 需要桌面端或 CLI 本地服务");
     const response = await fetch(`/api/agent/${action}`, {
@@ -12,7 +12,7 @@ export async function localRequest(action: string, body?: unknown, signal?: Abor
         if (action === "show-credential" && response.status === 404 && !data?.message) {
             throw new LocalAgentError("当前本地服务不支持查看渠道信息，请退出并重新启动桌面客户端");
         }
-        throw new LocalAgentError(data?.message || "本地服务请求失败，请检查连接");
+        throw Object.assign(new LocalAgentError(data?.message || "本地服务请求失败，请检查连接"), { status: response.status });
     }
     return response;
 }
