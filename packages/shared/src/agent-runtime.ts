@@ -69,6 +69,7 @@ export type AgentSearchSnapshot = AgentCompactionSnapshot & {
     urls?: string[];
 };
 export type AgentRuntimeSnapshot = {
+    conversation?: AgentConversationInfo;
     config: AgentConfigSnapshot;
     usage: AgentTokenSnapshot;
     plan?: AgentPlanSnapshot;
@@ -106,3 +107,38 @@ export const codexQuestionSchema = z.object({
 export type CodexQuestion = z.infer<typeof codexQuestionSchema>;
 export const codexAnswersSchema = z.object({ answers: z.record(z.string(), z.object({ answers: z.array(z.string()) }).strict()) }).strict();
 export type CodexAnswers = z.infer<typeof codexAnswersSchema>;
+
+export type AgentTurnControlEvent = { type: "turn-control"; threadId: string; turnId: string; state: "started" | "completed" };
+export const agentInputSchema = z.array(z.discriminatedUnion("type", [
+    z.object({ type: z.literal("text"), text: z.string() }),
+    z.object({ type: z.literal("image"), url: z.string().startsWith("data:image/") }),
+]));
+export const steerSchema = z.object({
+    sessionId: z.string().min(1), groupId: z.string(), nativeThreadId: z.string().min(1),
+    controlId: z.string().uuid(), expectedTurnId: z.string().min(1), messageId: z.string().uuid(), input: agentInputSchema.min(1),
+});
+export type AgentSteerRequest = z.infer<typeof steerSchema>;
+export type AgentSteerResult = "accepted" | "rejected" | "unconfirmed";
+export const forkSchema = z.object({
+    operationId: z.string().uuid(), targetSessionId: z.string().min(1), roundId: z.string().min(1), position: z.enum(["before", "after"]),
+});
+export type AgentFork = z.infer<typeof forkSchema>;
+export type AgentBranchOrigin = {
+    sourceSessionId: string; sourceTitle: string; sourceRoundId: string;
+    position: AgentFork["position"]; kind: "native" | "record";
+};
+export type AgentDispatchOutcome = "completed" | "waiting" | "paused" | "rejected" | "skipped" | "stopped" | "failed" | "interrupted" | "unconfirmed";
+export type AgentQueueSelection =
+    | { engine: "system"; textModel: string; settings?: import("./model-execution.js").AgentModelSettings }
+    | { engine: "codex"; groupId: string; model: string; effort?: string; mode?: "chat" | "plan" | "goal" };
+export type AgentQueueTarget = {
+    surface: "create" | "canvas" | "node"; sessionId: string; projectId?: string; canvasId?: string; nodeId?: string; pluginId?: string; drawingId?: string;
+};
+export type AgentQueuedMessage<Draft = { text: string }> = {
+    id: string; createdAt: number; updatedAt: number; target: AgentQueueTarget;
+    draft: Draft; selection: AgentQueueSelection;
+    state: "queued" | "dispatching" | "needsAttention" | "unconfirmed"; error?: string;
+};
+export type AgentConversationInfo = {
+    count: number; paused: boolean; steer?: boolean; origin?: AgentBranchOrigin;
+};
