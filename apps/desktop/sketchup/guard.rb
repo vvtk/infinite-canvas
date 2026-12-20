@@ -12,14 +12,17 @@ module InfiniteCanvasSketchup
       op, target, data = params.values_at('op', 'target', 'data')
       model = Sketchup.active_model
       if op == 'ready'
-        return { error: 'busy' } unless model || Sketchup.platform == :platform_osx
         return { ok: true, value: { pid: Process.pid, instance: INSTANCE, version: Core::Compat::SERVER_VERSION, major: Sketchup.version.to_i } }
       end
       if op == 'open' || op == 'new'
         if data['automatic']
           previous = data['previous']
-          return { error: 'switched' } unless previous && previous['instance'] == INSTANCE &&
-            @bound_model.equal?(model) && same_model?(model, previous['path'])
+          if previous
+            return { error: 'switched' } unless previous['instance'] == INSTANCE &&
+              @bound_model.equal?(model) && same_model?(model, previous['path'])
+          elsif model && !model.path.empty?
+            return { error: 'switched' }
+          end
         end
         unless same_model?(model, target)
           return { error: 'busy' } if model && model.modified?
