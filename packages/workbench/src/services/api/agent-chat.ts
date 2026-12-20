@@ -116,6 +116,13 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
         items = items.map((item) => item.id === id ? { ...item, ...patch } : item);
         run.update({ liveItems: items });
     };
+    // Delegated Codex turns also report to the originating canvas run, not the selected thread.
+    run.recordQuestions = questions => {
+        if (signal.aborted) return;
+        items = [...items, { id: nanoid(), role: "notice", text: "", questions }];
+        run.update({ liveItems: items });
+        history.updateThread(threadId, { items });
+    };
     const delivery = submitted && artifactTools({ canvasId: projectId, threadId }, submitted.id, signal,
         items.flatMap(item => item.artifacts ?? []), artifacts => {
             updateItem(submitted.id, { artifacts });

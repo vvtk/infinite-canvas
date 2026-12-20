@@ -12,7 +12,7 @@ export type CreateAgentItem = { artifacts?: import("@infinite-canvas/shared/agen
     | { id: string; role: "user"; text: string; createdAt: number; references?: ReferenceImage[] }
     | { id: string; role: "assistant"; text: string; references?: ReferenceImage[]; reasoning?: string; status: "running" | "done" | "failed"; usage?: AgentTokenUsage; createdAt: number }
     | { id: string; role: "tool"; toolName: string; input: unknown; output?: string; status: "running" | "waiting" | "generating" | "done" | "failed" | "rejected"; createdAt: number; logId?: string; references?: ReferenceImage[] }
-    | { id: string; role: "notice"; text: string; usage?: AgentTokenUsage; createdAt: number }
+    | { id: string; role: "notice"; questions?: import("@infinite-canvas/shared/agent-runtime").QuestionRecord; text: string; usage?: AgentTokenUsage; createdAt: number }
     | { id: string; role: "error"; text: string; createdAt: number });
 
 export const useThreads = create<{ threads: CreateAgentThread[] }>(() => ({ threads: [] }));

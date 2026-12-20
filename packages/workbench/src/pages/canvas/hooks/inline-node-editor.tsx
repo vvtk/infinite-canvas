@@ -100,7 +100,7 @@ export function InlineNodeEditor({ node, record, visible, host, theme, activate,
                 status: id => statuses[runKey(target(id))],
                 start: (id, controller, delegated) => {
                     const run = startAgentRun({ ...target(id), delegated }, node.title, controller);
-                    return { ...run, onProposalAccepted(accept) { run.acceptDraft = accept; }, prepare: (text, model, groupId, descriptions) => prepareReferences(run, text, {
+                    return { ...run, onQuestions(record) { run.recordQuestions = record; }, onProposalAccepted(accept) { run.acceptDraft = accept; }, prepare: (text, model, groupId, descriptions) => prepareReferences(run, text, {
                         canvasId: projectId, model, groupId, node: { canvasId: projectId, descriptions, labels: {} },
                     }) };
                 },

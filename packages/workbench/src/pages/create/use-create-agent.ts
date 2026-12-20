@@ -254,7 +254,10 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
                         return;
                     }
                     if ("toolName" in event && typeof event.toolName === "string" && temporaryTool(event.toolName)) return;
-                    if (event.type === "start-step") {
+                    if (event.type === "questions-answered") {
+                        update([...latest.items, { id: nanoid(), role: "notice", text: "", questions: event.record, createdAt: Date.now() }]);
+                        commit(latest, true);
+                    } else if (event.type === "start-step") {
                         assistantId = nanoid();
                         update([...latest.items.map(item => item.role === "assistant" && item.status === "running" ? { ...item, status: "done" as const } : item), { id: assistantId, role: "assistant", text: "", status: "running", createdAt: Date.now() }]);
                     } else if (event.type === "text-delta") {

@@ -107,6 +107,8 @@ export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClos
                     </div>;
                 })}
                 {agent.compactNotice && <p role="status" className="m-0 px-1 text-xs text-muted-foreground">{agent.compactNotice}</p>}
+                {!busy && agent.agentSession.session?.codex && agent.turns.at(-1)?.round && !agent.turns.at(-1)?.round?.endedAt &&
+                    <p role="status" className="text-sm text-muted-foreground">上次任务已中断，请重新发送消息。</p>}
                 {questions ? questions.waiting : agent.status && (!agent.liveTurn?.parts.length || agent.status !== "生成中") && <p className="m-0 px-1 text-xs text-muted-foreground" role="status">{agent.status}</p>}
             </div>}
         </>}

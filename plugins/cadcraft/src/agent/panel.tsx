@@ -108,6 +108,8 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
                     {progress.reason && <p className="m-0 text-muted-foreground">{progress.reason}</p>}
                 </div>}
                 {agent.compactNotice && <p role="status" className="m-0 px-1 text-xs text-muted-foreground">{agent.compactNotice}</p>}
+                {!busy && agent.agentSession.session?.codex && agent.turns.at(-1)?.round && !agent.turns.at(-1)?.round?.endedAt &&
+                    <p role="status" className="text-sm text-muted-foreground">上次任务已中断，请重新发送消息。</p>}
                 {questions ? questions.waiting : agent.status && (!agent.liveTurn?.parts.length || /保存|交付|排队|压缩/.test(agent.status)) && <p className="m-0 px-1 text-xs text-muted-foreground" role="status">{agent.status}</p>}
             </div>}
         </>}

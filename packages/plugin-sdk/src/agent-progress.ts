@@ -1,6 +1,6 @@
-import type { AgentMessagePhase } from "@infinite-canvas/shared/agent-runtime";
+import type { AgentMessagePhase, QuestionRecord } from "@infinite-canvas/shared/agent-runtime";
 
-export type AgentRound = { startedAt: number; endedAt?: number; outcome?: "done" | "failed" | "stopped" | "paused" };
+export type AgentRound = { questions?: QuestionRecord[]; startedAt: number; endedAt?: number; outcome?: "done" | "failed" | "stopped" | "paused" };
 export type AgentProgress =
     | { type: "step" }
     | { type: "text"; text: string; phase?: AgentMessagePhase }

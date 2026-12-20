@@ -1,8 +1,24 @@
 import type { AgentArtifact, ArtifactScope } from "@infinite-canvas/shared/agent-artifact";
 import { Suspense, type ComponentType, useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, ChevronDown, CircleAlert, CircleStop, LoaderCircle } from "lucide-react";
+import type { QuestionRecord } from "@infinite-canvas/shared/agent-runtime";
+import { Check, CircleHelp, ChevronDown, CircleAlert, CircleStop, LoaderCircle } from "lucide-react";
 import { elapsedTime, nativeLabels, type AgentOperation, type AgentPart, type AgentRound } from "../agent-progress";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./collapsible";
+
+export function QuestionHistory({ record }: { record: QuestionRecord }) {
+    return <Collapsible className="min-w-0 text-[17px] leading-7">
+        <CollapsibleTrigger className="group flex items-center gap-1.5 rounded-md text-left opacity-55 hover:opacity-80 focus-visible:outline-ring">
+            <CircleHelp size={17} />已询问 {record.entries.length} 个问题{record.source && ` · ${record.source}`}
+            <ChevronDown size={16} className="group-data-[state=open]:rotate-180" />
+        </CollapsibleTrigger>
+        <CollapsibleContent className="space-y-3.5 pt-3 whitespace-pre-wrap wrap-anywhere">
+            {record.entries.map((entry, i) => "hidden" in entry
+                ? <div key={i} className="opacity-50">敏感问题，回答已隐藏</div>
+                : <div key={i} className="space-y-0.5"><div className="opacity-55">{entry.question}</div>
+                    <div className="opacity-35">{entry.answer ?? "已跳过"}</div></div>)}
+        </CollapsibleContent>
+    </Collapsible>;
+}
 
 export function AgentElapsed({ startedAt, endedAt }: Pick<AgentRound, "startedAt" | "endedAt">) {
     const [now, setNow] = useState(Date.now);
@@ -84,6 +100,7 @@ export function NodeAgentTurn({ artifacts, scope, round, parts = [], summary, ru
             <AgentParts parts={process} renderText={renderAgentText} />
         </AgentProcess> : !round && <AgentParts parts={parts.map(part => part.kind === "tool"
             ? { ...part, call: { ...part.call, label: labels[part.call.name] } } : part)} renderText={renderAgentText} />}
+        {round?.questions?.map((record, i) => <QuestionHistory key={i} record={record} />)}
         {answer && <div className="whitespace-pre-wrap wrap-anywhere leading-7">{renderAgentText(answer)}</div>}
         {ArtifactList && scope && !!artifacts?.length && <Suspense fallback="正在读取交付文件…"><ArtifactList files={artifacts} scope={scope} /></Suspense>}
     </>;

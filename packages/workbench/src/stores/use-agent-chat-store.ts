@@ -14,7 +14,7 @@ import type { ModelMessage } from "ai";
 import type { AgentPart, AgentRound, AgentTokenUsage } from "@infinite-canvas/plugin-sdk";
 
 export type AgentChatImage = { storageKey: string; name: string; width: number; height: number; bytes: number; mimeType: string };
-export type AgentChatItem = { artifacts?: import("@infinite-canvas/shared/agent-artifact").AgentArtifact[]; round?: AgentRound; phase?: AgentMessagePhase; childParts?: AgentPart[]; id: string; role: "user" | "assistant" | "tool" | "error" | "notice"; text: string; images?: AgentChatImage[]; toolName?: string; toolInput?: unknown; toolOutput?: unknown; status?: "running" | "done" | "failed"; usage?: AgentTokenUsage; outputTokensPerSecond?: number };
+export type AgentChatItem = { questions?: import("@infinite-canvas/shared/agent-runtime").QuestionRecord; artifacts?: import("@infinite-canvas/shared/agent-artifact").AgentArtifact[]; round?: AgentRound; phase?: AgentMessagePhase; childParts?: AgentPart[]; id: string; role: "user" | "assistant" | "tool" | "error" | "notice"; text: string; images?: AgentChatImage[]; toolName?: string; toolInput?: unknown; toolOutput?: unknown; status?: "running" | "done" | "failed"; usage?: AgentTokenUsage; outputTokensPerSecond?: number };
 export type AgentThread = { binding?: AgentSessionBinding; id: string; projectId: string; title: string; updatedAt: string; items: AgentChatItem[]; messages: ModelMessage[]; contextMessages?: ModelMessage[]; contextTokens?: number };
 type ChatStore = {
     threads: AgentThread[];

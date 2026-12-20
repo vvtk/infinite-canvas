@@ -25,7 +25,7 @@ import { Upload } from "lucide-react";
 import { Conversation, ConversationContent, ConversationScrollButton } from "@workbench/components/ai-elements/conversation";
 import { Message, MessageContent } from "@workbench/components/ai-elements/message";
 import { Shimmer } from "@workbench/components/ai-elements/shimmer";
-import { AgentAction, AgentParts, AgentProcess } from "@infinite-canvas/plugin-sdk/ui/agent-process";
+import { AgentAction, AgentParts, AgentProcess, QuestionHistory } from "@infinite-canvas/plugin-sdk/ui/agent-process";
 import { agentRows } from "@workbench/lib/agent/agent-rows";
 
 import { ModelPicker } from "@workbench/components/model-picker";
@@ -75,6 +75,7 @@ export function AgentChat() {
     useLayoutEffect(() => { if (threadId && hasDraft) return holdChatDraft(threadId); }, [threadId, hasDraft]);
     const ready = useAgentChatStore((state) => state.ready);
     const items = live?.liveItems ?? thread?.items;
+    const lastRound = items?.findLast(item => item.round)?.round;
     const busy = Boolean(localRun);
     const saving = Boolean(localRun && !live);
     // 替换停止按钮，避免按下时的回复结束后，松开鼠标或空格却激活下一轮。
@@ -172,6 +173,7 @@ export function AgentChat() {
         const delegated = item.toolName === cadTool || item.toolName === sketchupTool;
         const nodeId = item.toolName === sketchupTool && (item.toolInput as { nodeId?: string } | undefined)?.nodeId;
         const childScope = typeof nodeId === "string" ? { canvasId: projectId, threadId: `delegate:${threadId}`, pluginId: "sketchup-viewer" as const, nodeId } : undefined;
+        if (item.questions) return <QuestionHistory key={item.id} record={item.questions} />;
         return item.role === "tool" ? (
             <div key={item.id} className="min-w-0">
                 <AgentAction initiallyOpen={delegated && busy && item.status === "running"} name={item.toolName ?? ""} title={card?.title} label={toolLabels[item.toolName!]}
@@ -215,6 +217,8 @@ export function AgentChat() {
                         </div>
                     ))}
                     </ArtifactContext.Provider>
+                    {!busy && codex && lastRound && !lastRound.endedAt &&
+                        <p role="status" className="text-sm text-muted-foreground">上次任务已中断，请重新发送消息。</p>}
                     {questions ? <QuestionWaiting source={questions.source} stop={() => localRun?.controller.abort()} /> : thinking ? <div role="status" aria-live="polite"><Shimmer className="text-sm">{compacting ? "正在压缩上下文…" : "正在思考…"}</Shimmer></div> : null}
                 </ConversationContent>
                 <ConversationScrollButton aria-label="回到最新消息" />

@@ -22,7 +22,7 @@ import { CreateEntry, type CreateEntryActions } from "./create-entry";
 import { ImageThumbnail } from "@workbench/components/image-thumbnail";
 import { Shimmer } from "@workbench/components/ai-elements/shimmer";
 import { Message, MessageContent } from "@workbench/components/ai-elements/message";
-import { AgentAction, AgentProcess } from "@infinite-canvas/plugin-sdk/ui/agent-process";
+import { AgentAction, AgentProcess, QuestionHistory } from "@infinite-canvas/plugin-sdk/ui/agent-process";
 import { agentRows } from "@workbench/lib/agent/agent-rows";
 import { Tool, ToolContent, ToolHeader } from "@workbench/components/ai-elements/tool";
 
@@ -65,6 +65,7 @@ export function CreateAgentConversation({ thread, logs, actions, running, agentM
     const pending = roundItems.some((item) => item.role === "tool" && (item.status === "running" || item.status === "waiting" || item.status === "generating"));
     const lastAnswered = roundItems.findLast((item) => item.role === "assistant" && item.status === "done" && Boolean(item.text || item.references?.length));
     const answered = agentMode && !running && !pending && Boolean(lastAnswered);
+    const lastRound = thread.items.findLast(item => item.round)?.round;
     const waiting = roundItems.some((item) => item.role === "tool" && item.status === "waiting");
     const renderItem = (item: CreateAgentItem) => <AgentItem key={item.id} item={item} logs={logs} config={config} actions={actions} referencePicker={referencePicker} onConfirmGeneration={onConfirmGeneration} onRejectGeneration={onRejectGeneration} />;
     return (
@@ -83,6 +84,8 @@ export function CreateAgentConversation({ thread, logs, actions, running, agentM
             {thread.cad && !questions && !confirming && <CadFileCard key={thread.id} thread={thread} running={running} />}
             {onRestore && agentMode && !running && !pending && request?.role === "user" && request.round?.outcome === "failed" && displayReferences(request.text) !== request.text &&
                 <Button type="button" variant="ghost" size="xs" className="self-start" onClick={() => onRestore(request)}>恢复草稿重试</Button>}
+            {!running && thread.binding?.engineId === "codex" && lastRound && !lastRound.endedAt &&
+                <p role="status" className="text-sm text-muted-foreground">上次任务已中断，请重新发送消息。</p>}
             {waiting && !running ? <p role="status" className="text-sm text-muted-foreground">等待你在生成卡片中确认后继续…</p> : null}
             {questions ? <QuestionWaiting source={questions.source} stop={() => agentRun(createKey(thread.id))?.controller.abort()} /> : showStatus ? <AgentStatus label={compacting ? "正在压缩上下文…" : "正在思考…"} /> : null}
             {answered ? <UsageSummary usage={usage} contextTokens={thread.contextTokens} contextWindow={contextWindow} /> : null}
@@ -130,6 +133,7 @@ function AgentItem({ item, logs, config, actions, referencePicker, onConfirmGene
         </Message>
     );
     if (item.role === "error") return <p role="status" className="text-sm leading-6 text-muted-foreground">{item.text}</p>;
+    if (item.role === "notice" && item.questions) return <QuestionHistory record={item.questions} />;
     if (item.role === "notice") return (
         <div className="rounded-lg border border-dashed px-3 py-2 text-xs leading-5 text-muted-foreground">
             <p className="flex items-center gap-1.5"><Sparkles className="size-3.5" aria-hidden="true" />{item.text}</p>

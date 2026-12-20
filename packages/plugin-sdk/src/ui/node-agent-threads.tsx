@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import type { CanvasInlinePanel, CanvasNodeContext } from "../types";
 import { proposalMode, type CodexSessionMode } from "@infinite-canvas/shared/agent-runtime";
+import type { AgentRound } from "../agent-progress";
 import { createNodeAgentQueue } from "../node-agent";
 
 type WriteMode = "submit" | "finish";
 type Result = "已完成" | "失败" | "已停止" | "待确认";
 
-export function useNodeAgentThreads<Turn extends { id: string; parts?: unknown[] }, Context, Task = never, Progress = never>(
+export function useNodeAgentThreads<Turn extends { id: string; parts?: unknown[]; round?: AgentRound }, Context, Task = never, Progress = never>(
     ctx: CanvasNodeContext, inline: CanvasInlinePanel | undefined, prefix: string, label: string,
 ) {
     type Thread = { id: string; updatedAt: number; turns: Turn[]; context?: Context };
@@ -99,6 +100,12 @@ export function useNodeAgentThreads<Turn extends { id: string; parts?: unknown[]
             begin(controller: AbortController, active: AbortSignal, delegated = false, modify = true) {
                 if (running.current) throw new Error("当前会话正在运行");
                 const run = host?.start(id, controller, delegated);
+                run?.onQuestions?.(record => {
+                    const turn = current.current?.threads.find(t => t.id === id)?.turns.at(-1);
+                    if (!turn?.round || turn.round.endedAt || active.aborted || running.current !== controller) return;
+                    const questions = [...(turn.round.questions ?? []), record];
+                    void slot.record({ ...turn, round: { ...turn.round, questions } }, "finish");
+                });
                 running.current = controller;
                 slot.active = active;
                 slot.startedAt = Date.now();
@@ -140,7 +147,10 @@ export function useNodeAgentThreads<Turn extends { id: string; parts?: unknown[]
                 const turns = [...(thread?.turns ?? [])];
                 const index = turns.findIndex(t => t.id === turn.id);
                 if (index < 0) turns.push(turn);
-                else turns[index] = turn;
+                else {
+                    const questions = turns[index].round?.questions;
+                    turns[index] = questions && turn.round?.endedAt ? { ...turn, round: { ...turn.round, questions } } : turn;
+                }
                 const next = { id, updatedAt: Date.now(), turns, context: context ?? thread?.context };
                 const activeId = mode === "submit" && !delegated && !saved.activeId && draft.current === id ? id : saved.activeId;
                 return persist({ activeId, threads: [next, ...saved.threads.filter(t => t.id !== id)] }, mode);

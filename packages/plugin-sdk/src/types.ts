@@ -360,6 +360,7 @@ export type CanvasInlinePanel = {
         questions?(threadId: string): { waiting: ReactNode; card: ReactNode } | undefined;
         status(threadId: string): string | undefined;
         start(threadId: string, controller: AbortController, delegated: boolean): {
+            onQuestions?(record: (value: import("@infinite-canvas/shared/agent-runtime").QuestionRecord) => void): void;
             onProposalAccepted?(accept: () => void): void;
             prepare?(text: string, model: string, groupId: string | undefined, descriptions: Record<string, string>): Promise<boolean>;
             status(value: "排队中" | "运行中"): void;
