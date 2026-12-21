@@ -8,6 +8,7 @@ const failures: Record<string, string> = {
     switched: "活动模型或实例已改变，请检查工作副本后重新连接。",
     busy: "SketchUp 有未保存的修改或正忙，请先在软件中处理。",
     save: "无法确认 SKP 已保存，请检查模型和写入权限。",
+    template: "无法读取 SketchUp 默认模板，请在软件中选择可用的模型模板。",
     version: "当前 SketchUp 版本不支持此操作。",
     operation: "SketchUp 未确认操作完成，请核实模型。",
 };
@@ -27,6 +28,7 @@ export class SketchupClient {
             if (!tools.tools.some(t => t.name === "canvas_sketchup")) throw new SketchupError(failures.authentication);
             const ready = await this.call("ready", "", { pid }, signal);
             if (ready.pid !== pid || typeof ready.instance !== "string" || !ready.instance || ready.version !== "0.5.0") throw new SketchupError(failures.authentication);
+            if (ready.guard !== 2) throw new SketchupError("请保存工作并重启 SketchUp，加载更新后的「无限画布 SketchUp」扩展。");
             return ready;
         } catch (error) {
             await this.close();

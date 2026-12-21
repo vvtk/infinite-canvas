@@ -12,7 +12,7 @@ module InfiniteCanvasSketchup
       op, target, data = params.values_at('op', 'target', 'data')
       model = Sketchup.active_model
       if op == 'ready'
-        return { ok: true, value: { pid: Process.pid, instance: INSTANCE, version: Core::Compat::SERVER_VERSION, major: Sketchup.version.to_i } }
+        return { ok: true, value: { pid: Process.pid, instance: INSTANCE, guard: 2, version: Core::Compat::SERVER_VERSION, major: Sketchup.version.to_i } }
       end
       if op == 'open' || op == 'new'
         if data['automatic']
@@ -24,18 +24,17 @@ module InfiniteCanvasSketchup
             return { error: 'switched' }
           end
         end
+        return { error: 'save' } if op == 'new' && File.exist?(target)
         unless same_model?(model, target)
           return { error: 'busy' } if model && model.modified?
           if op == 'new'
-            return { error: 'save' } if File.exist?(target)
-            Sketchup.file_new
-            fresh = Sketchup.active_model
-            return { error: 'busy' } unless fresh && fresh.path.empty? && !fresh.equal?(model)
-            fresh.entities.clear! unless fresh.entities.length.zero?
-            return { error: 'save' } unless fresh.save(target)
-          else
-            return { error: 'switched' } unless Sketchup.open_file(target)
+            # On Windows file_new can return before the active model changes.
+            # Open a private copy instead; never clear the active untitled document.
+            template = Sketchup.template
+            return { error: 'template' } unless template && File.file?(template)
+            File.open(target, 'wbx') { |file| IO.copy_stream(template, file) }
           end
+          return { error: 'switched' } unless Sketchup.open_file(target)
           model = Sketchup.active_model
         end
       end
@@ -43,6 +42,11 @@ module InfiniteCanvasSketchup
       return { error: 'save' } unless File.writable?(target)
       case op
       when 'open', 'new'
+        if op == 'new'
+          model.entities.clear! unless model.entities.length.zero?
+          return { error: 'switched' } unless Sketchup.active_model.equal?(model) && same_model?(model, target)
+          return { error: 'save' } unless model.entities.length.zero? && model.save && !model.modified?
+        end
         @bound_model = model
         value = true
       else
