@@ -5,6 +5,11 @@ description: 已实现、仍需人工确认的关键场景
 
 # 待测试
 
+## 插件默认下载源
+
+- 在未设置下载源的桌面版、CLI 和普通 Web 中，确认默认地址为 `https://canvas.llmroam.com/__official-plugins/index.json`，插件列表与官网目录一致，并验证安装、启用和更新。
+- 确认已保存的自定义下载源保持不变，Docker Web 未配置下载源时仍读取同源目录。
+
 ## 正式版 CLI 与桌面版启动
 
 CLI 已将 `yaml` 声明为生产依赖。已在仓库外解包 Windows x64 本地安装包，使用包内程序和隔离工作区验证：
