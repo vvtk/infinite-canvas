@@ -36,6 +36,10 @@ export async function runtime(confirm: () => Promise<boolean>, signal: AbortSign
         return launch;
     } catch (error) {
         if (error instanceof CadError) throw error;
-        throw new CadError("AutoCAD 连接组件安装未完成，请检查 GitHub、PyPI 网络及磁盘空间后重试");
+        if (signal.aborted) throw new CadError("已取消安装 AutoCAD 连接组件");
+        const cause = error && typeof error === "object" && "cause" in error ? error.cause : undefined;
+        const code = cause && typeof cause === "object" && "code" in cause ? cause.code : undefined;
+        const detail = code ? `（${String(code)}）` : error instanceof Error ? `：${error.message}` : "";
+        throw new CadError(`AutoCAD 连接组件安装未完成${detail}，请检查 GitHub、PyPI 网络及磁盘空间后重试`);
     }
 }

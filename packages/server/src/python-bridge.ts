@@ -28,7 +28,16 @@ export async function installPythonBridge(params: {
     for (const key of Object.keys(env)) if (/^(UV_|PIP_|PYTHON)/i.test(key) && !["UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR"].includes(key)) delete env[key];
     const options = { signal, cwd, env, windowsHide: true };
     async function extract(url: string, name: string, digest: string) {
-        const res = await fetch(url, { signal });
+        let res: Response;
+        try {
+            res = await fetch(url, { signal });
+        } catch (error) {
+            const cause = error && typeof error === "object" && "cause" in error ? error.cause : undefined;
+            const code = cause && typeof cause === "object" && "code" in cause ? cause.code : undefined;
+            if (code === "ENOTFOUND" || code === "EAI_AGAIN") throw failure(`组件下载失败：无法解析 ${new URL(url).hostname}（${code}），请检查 DNS 或代理设置`);
+            if (code === "ECONNREFUSED" || code === "ETIMEDOUT") throw failure(`组件下载失败：无法连接 ${new URL(url).hostname}（${code}），请检查网络或代理设置`);
+            throw failure(`组件下载失败：${error instanceof Error ? error.message : String(error)}`);
+        }
         if (!res.ok) throw failure(`组件下载失败 HTTP ${res.status}，请检查网络后重试`);
         const bytes = Buffer.from(await res.arrayBuffer());
         if (createHash("sha256").update(bytes).digest("hex") !== digest) throw failure("组件校验失败，未运行");
