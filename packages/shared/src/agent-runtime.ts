@@ -132,6 +132,14 @@ export type AgentDispatchOutcome = "completed" | "waiting" | "paused" | "rejecte
 export type AgentQueueSelection =
     | { engine: "system"; textModel: string; settings?: import("./model-execution.js").AgentModelSettings }
     | { engine: "codex"; groupId: string; model: string; effort?: string; mode?: "chat" | "plan" | "goal" };
+export type NativeFileSession = {
+    pendingFile?: "cad" | "sketchup";
+    cad?: import("./autocad.js").CadDrawing;
+    sketchup?: import("./sketchup.js").SketchupModel;
+};
+export function nativeFileMode(thread?: NativeFileSession): NativeFileSession["pendingFile"] {
+    return thread?.cad ? "cad" : thread?.sketchup ? "sketchup" : thread?.pendingFile;
+}
 export type AgentQueueTarget = {
     surface: "create" | "canvas" | "node"; sessionId: string; projectId?: string; canvasId?: string; nodeId?: string; pluginId?: string; drawingId?: string;
 };

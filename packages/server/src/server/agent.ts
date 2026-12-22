@@ -5,7 +5,7 @@ import { realpath, mkdir } from "node:fs/promises";
 import path from "node:path";
 import type { Express } from "express";
 import { z } from "zod";
-import { agentBindingSchema, agentInputSchema, forkSchema, steerSchema, codexAnswersSchema } from "@infinite-canvas/shared/agent-runtime";
+import { nativeFileMode, type NativeFileSession, agentBindingSchema, agentInputSchema, forkSchema, steerSchema, codexAnswersSchema } from "@infinite-canvas/shared/agent-runtime";
 import { accountChannelPrefix } from "@infinite-canvas/shared/models";
 import { desktopChannels, findChannelGroup } from "../models/channels.js";
 import type { FsStorage } from "../storage/fs-storage.js";
@@ -234,8 +234,9 @@ export function mountAgents(app: Express, storage: FsStorage) {
                     emit({ ...event, id });
                 });
                 const creation = input.sessionId && member === `session:${input.sessionId}`
-                    ? (await storage.read<{ cad?: unknown; sketchup?: unknown }>("agentRecords", input.sessionId))?.value : undefined;
-                await runCodex({ ...input, cad: !!creation?.cad, sketchup: !!creation?.sketchup, binding, cwd, workspace: storage.directory, baseUrl: channel.baseUrl, apiKey: secret, signal, ask,
+                    ? (await storage.read<NativeFileSession>("agentRecords", input.sessionId))?.value : undefined;
+                const fileMode = nativeFileMode(creation);
+                await runCodex({ ...input, cad: fileMode === "cad", sketchup: fileMode === "sketchup", binding, cwd, workspace: storage.directory, baseUrl: channel.baseUrl, apiKey: secret, signal, ask,
                     emit, claimThread: claim,
                     controlTurn: input.controlId && input.sessionId && !delegatedSession(input.sessionId) ? (id, steer) => {
                         const live = threads.get(id);

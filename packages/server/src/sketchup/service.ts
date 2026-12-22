@@ -6,6 +6,7 @@ import { waitForLock } from "fs-native-extensions";
 import type { Express } from "express";
 import { z } from "zod";
 import { sketchupInputs, sketchupOrigin, type SketchupModel, type SketchupOperation } from "@infinite-canvas/shared/sketchup";
+import type { NativeFileSession } from "@infinite-canvas/shared/agent-runtime";
 import type { FsStorage } from "../storage/fs-storage.js";
 import { readDiskJson, writeDiskJson } from "../storage/records.js";
 import { requestSignal } from "../server/request-signal.js";
@@ -15,7 +16,7 @@ import { connectSketchup, windowsTemplate } from "./desktop.js";
 
 const request = z.object({
     targetSession: z.string().uuid().optional(),
-    action: z.enum(["fork", "create", "resume", "begin", "tool", "reveal", "export"]),
+    action: z.enum(["fork", "create", "prepare", "resume", "begin", "tool", "reveal", "export"]),
     session: z.string().regex(/^[\w-]+$/), lease: z.string().uuid(), model: z.string().uuid().optional(),
     origin: sketchupOrigin.optional(), blank: z.boolean().optional(), op: z.string().optional(), input: z.unknown().optional(),
 }).strict();
@@ -104,20 +105,23 @@ export function mountSketchup(app: Express, storage: FsStorage) {
         let release!: () => void;
         owner.busy = new Promise<void>(resolve => { release = resolve; });
         try {
-            const creating = action === "create";
+            const creating = action === "create" || action === "prepare";
+            if (action === "prepare" && (origin || owner.model || blank === undefined)) throw unavailable();
             if (creating && model || !creating && origin) throw unavailable();
             const binding = model ? await readDiskJson<Binding>(mapping(model)) : undefined;
             if (!creating && (!binding || binding.session !== session || binding.id !== model)) throw unavailable();
             const node = binding?.origin ?? origin;
             const pending = await readDiskJson<{ session: string; name: string }>(barrier);
             if (pending && action !== "reveal") {
-                if (action !== "resume" && action !== "create") throw new SketchupError("上次操作待核实，请检查模型并手动重新连接。");
+                if (action !== "resume" && !creating) throw new SketchupError("上次操作待核实，请检查模型并手动重新连接。");
                 if (!await ask<boolean>(signal, "verify", { name: pending.name, session: pending.session })) throw new SketchupError("操作待核实，未恢复写入。");
             }
             const where = () => storage.projectOperation(async folders => {
-                const row = await storage.read<{ sketchup?: SketchupModel }>("agentRecords", session);
+                const row = await storage.read<NativeFileSession>("agentRecords", session);
                 const location = await folders.workingDirectory(`session:${session}`);
-                if (creating ? !!row : row?.value?.sketchup?.id !== model || location.project !== binding?.project) throw unavailable();
+                if (action === "prepare") {
+                    if (row?.value?.pendingFile !== "sketchup" || row.value.cad || row.value.sketchup) throw unavailable();
+                } else if (creating ? !!row : row?.value?.sketchup?.id !== model || location.project !== binding?.project) throw unavailable();
                 const origin = row?.value?.sketchup?.origin;
                 if (!creating && (origin?.canvasId !== node?.canvasId || origin?.nodeId !== node?.nodeId)) throw unavailable();
                 if (node) {

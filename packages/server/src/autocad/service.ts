@@ -6,6 +6,7 @@ import { waitForLock } from "fs-native-extensions";
 import type { Express } from "express";
 import { z } from "zod";
 import { cadApproval, cadInputs, cadOrigin, type CadAction, type CadDrawing, type CadOperation } from "@infinite-canvas/shared/autocad";
+import type { NativeFileSession } from "@infinite-canvas/shared/agent-runtime";
 import type { FsStorage } from "../storage/fs-storage.js";
 import { readDiskJson, writeDiskJson } from "../storage/records.js";
 import { requestSignal } from "../server/request-signal.js";
@@ -14,7 +15,7 @@ import { cadRoot, CadError } from "./install.js";
 
 const request = z.object({
     targetSession: z.string().uuid().optional(),
-    action: z.enum(["fork", "create", "resume", "begin", "tool", "confirm", "reveal", "export"]),
+    action: z.enum(["fork", "create", "prepare", "resume", "begin", "tool", "confirm", "reveal", "export"]),
     session: z.string().regex(/^[\w-]+$/), lease: z.string().uuid(), drawing: z.string().uuid().optional(),
     origin: cadOrigin.optional(), blank: z.boolean().optional(), op: z.string().optional(), input: z.unknown().optional(), approval: z.string().uuid().optional(),
 }).strict();
@@ -99,15 +100,18 @@ export function mountAutoCad(app: Express, storage: FsStorage) {
         owner.busy = true;
         try {
             if (owner.pending && action !== "confirm") throw unavailable();
-            const creating = action === "create";
+            const creating = action === "create" || action === "prepare";
+            if (action === "prepare" && (origin || owner.drawing || blank === undefined)) throw unavailable();
             if (creating && drawing || !creating && origin) throw unavailable();
             const binding = drawing ? await readDiskJson<Binding>(mapping(drawing)) : undefined;
             if (!creating && (!binding || binding.session !== session || binding.id !== drawing)) throw unavailable();
             const node = binding?.origin ?? origin;
             const where = () => storage.projectOperation(async folders => {
-                const row = await storage.read<{ cad?: CadDrawing }>("agentRecords", session);
+                const row = await storage.read<NativeFileSession>("agentRecords", session);
                 const location = await folders.workingDirectory(`session:${session}`);
-                if (creating ? !!row : row?.value?.cad?.id !== drawing || location.project !== binding?.project) throw unavailable();
+                if (action === "prepare") {
+                    if (row?.value?.pendingFile !== "cad" || row.value.cad || row.value.sketchup) throw unavailable();
+                } else if (creating ? !!row : row?.value?.cad?.id !== drawing || location.project !== binding?.project) throw unavailable();
                 const origin = row?.value?.cad?.origin;
                 if (!creating && (origin?.canvasId !== node?.canvasId || origin?.nodeId !== node?.nodeId)) throw unavailable();
                 if (node) {
