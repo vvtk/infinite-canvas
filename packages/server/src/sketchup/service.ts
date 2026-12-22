@@ -112,7 +112,7 @@ export function mountSketchup(app: Express, storage: FsStorage) {
             if (!creating && (!binding || binding.session !== session || binding.id !== model)) throw unavailable();
             const node = binding?.origin ?? origin;
             const pending = await readDiskJson<{ session: string; name: string }>(barrier);
-            if (pending && action !== "reveal") {
+            if (pending && action !== "reveal" && !(creating && blank)) {
                 if (action !== "resume" && !creating) throw new SketchupError("上次操作待核实，请检查模型并手动重新连接。");
                 if (!await ask<boolean>(signal, "verify", { name: pending.name, session: pending.session })) throw new SketchupError("操作待核实，未恢复写入。");
             }
