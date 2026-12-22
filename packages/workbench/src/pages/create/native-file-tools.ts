@@ -7,7 +7,9 @@ import { LocalAgentError } from "@workbench/services/agent/local";
 
 type Connection = Awaited<ReturnType<typeof connectNativeFile>>;
 export async function nativeFileTools(run: AgentRun, thread: CreateAgentThread, bind: (connection: Connection) => Promise<void>) {
-    const { signal } = run.controller;
+    // 引擎可能在选文件或排队期间先结束，此时还没有可关闭的工作副本。
+    const lifetime = new AbortController();
+    const signal = AbortSignal.any([run.controller.signal, lifetime.signal]);
     const tools: ToolSet = {};
     let current: Connection | undefined;
     let attempted = false;
@@ -40,7 +42,7 @@ export async function nativeFileTools(run: AgentRun, thread: CreateAgentThread, 
     });
     return {
         tools, get current() { return current; },
-        close() { current?.lease.close(); },
+        close() { lifetime.abort(); current?.lease.close(); },
         check() { if (failure) throw failure; },
     };
 }

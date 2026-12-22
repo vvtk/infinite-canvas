@@ -14,6 +14,7 @@ export async function connectNativeFile(thread: CreateAgentThread, signal: Abort
     try {
         const reply = file ? await lease.request("begin", cad ? { drawing: file.id } : { model: file.id })
             : await lease.request("prepare", { blank });
+        signal.throwIfAborted();
         if (reply.cancelled) throw new LocalAgentError("已取消选择文件，本轮未创建工作副本。");
         const opened = "drawing" in reply ? reply.drawing : "model" in reply ? reply.model : undefined;
         if (!opened || file && opened.id !== file.id) throw new LocalAgentError("无法确认工作副本，请检查本机连接。");
