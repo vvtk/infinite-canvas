@@ -5,11 +5,12 @@ import { toast } from "sonner";
 import { formatBytes } from "@workbench/lib/image-utils";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { createDrawing, drawingAction, useCadConnections } from "@workbench/services/create/autocad";
+import { choosePendingFile } from "@workbench/services/create/native-file";
 import { useThreads, type CreateAgentThread } from "@workbench/services/create/agent-logs";
 import { LocalAgentError } from "@workbench/services/agent/local";
 import { createKey, useAgentRuns } from "@workbench/stores/use-agent-runs";
 
-function useDrawingAction() {
+export function useDrawingAction() {
     const current = useRef<AbortController | undefined>(undefined);
     const [busy, setBusy] = useState(false);
     useEffect(() => () => current.current?.abort(), []);
@@ -25,7 +26,8 @@ function useDrawingAction() {
     return { busy, perform, cancel: () => current.current?.abort() };
 }
 
-export function NativeFilePicker({ sketchup, session, project, model, disabled, onOpen }: {
+export function NativeFilePicker({ action, sketchup, session, project, model, disabled, onOpen }: {
+    action: ReturnType<typeof useDrawingAction>;
     sketchup: boolean; session?: string; project?: string; model?: string; disabled: boolean; onOpen: (id: string) => void;
 }) {
     const file = useThreads(s => s.threads.find(t => t.id === session)?.[sketchup ? "sketchup" : "cad"]);
@@ -36,8 +38,10 @@ export function NativeFilePicker({ sketchup, session, project, model, disabled, 
     const cadReady = useCadConnections(s => !!session && s[session]);
     const online = sketchup ? connection === "已连接" : cadReady;
     const status = useAgentRuns(s => session && s.runs[createKey(session)] && s.statuses[createKey(session)]);
-    const { busy, perform, cancel } = useDrawingAction();
+    const { busy, perform, cancel } = action;
     const choose = (blank: boolean) => perform(async signal => {
+        const thread = useThreads.getState().threads.find(t => t.id === session);
+        if (thread?.pendingFile) return choosePendingFile(thread, blank, signal);
         const id = sketchup ? await createSketchupModel(blank, project, file?.origin, signal, model, setProgress)
             : await createDrawing(blank, project, file?.origin, signal, model);
         if (id && !signal.aborted) onOpen(id);
@@ -55,10 +59,11 @@ export function NativeFilePicker({ sketchup, session, project, model, disabled, 
                 <span role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground"><span className={`size-1.5 rounded-full ${online ? "bg-primary" : "bg-muted-foreground"}`} />{status || (online ? `${app} 已连接` : sketchup && connection || "待连接")}</span>
                 {!online && <Button variant="outline" size="sm" disabled={disabled} onClick={reconnect}><Unplug />重新连接</Button>}
                 <span className="flex-1" />
-            </> : null}
-            <Button type="button" size="sm" variant={file ? "ghost" : "outline"} disabled={disabled} onClick={() => choose(false)}><FolderOpen />{file ? sketchup ? "更换模型" : "更换图纸" : sketchup ? "打开 SketchUp 文件" : "打开 CAD 文件"}</Button>
+            </> : <span role="status" className="flex-auto text-xs text-muted-foreground">
+                {status === "排队中" ? sketchup && connection || `正在准备 ${app} 工作副本…` : `直接描述需求，AI 会按需新建或请你选择 ${sketchup ? "SKP" : "DWG、DXF"} 文件`}
+            </span>}
+            <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={() => choose(false)}><FolderOpen />{file ? sketchup ? "更换模型" : "更换图纸" : sketchup ? "打开 SketchUp 文件" : "打开 CAD 文件"}</Button>
             <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={() => choose(true)}><FilePlus2 />{sketchup ? "新建空白模型" : "新建空白图纸"}</Button>
-            {!file && <span className="text-xs text-muted-foreground">支持 {sketchup ? "SKP · 默认编辑工作副本" : "DWG、DXF · 仅编辑工作副本"}</span>}
         </>}
     </div>;
 }

@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { toast } from "sonner";
 import type { AgentQueueControls } from "@infinite-canvas/plugin-sdk";
-import type { AgentQueueSelection, AgentQueueTarget, AgentSessionBinding } from "@infinite-canvas/shared/agent-runtime";
+import { nativeFileMode, type NativeFileSession, type AgentQueueSelection, type AgentQueueTarget, type AgentSessionBinding } from "@infinite-canvas/shared/agent-runtime";
 import { QueueBlocked, messageQueue, useAgentQueues, type Queued, type QueueSender } from "@workbench/stores/use-agent-queue";
 import { agentRun, useAgentRuns } from "@workbench/stores/use-agent-runs";
 import { getModelConfigIssue, getTextAgentSettings, useConfigStore } from "@workbench/stores/use-config-store";
@@ -15,10 +15,12 @@ export function queueChoice(binding: AgentSessionBinding, model: string, mode?: 
     const config = generationDefaults(useConfigStore.getState().config, model, "text");
     return { engine: "system", textModel: model, settings: getTextAgentSettings(config, model) };
 }
-export function verifyQueue(item: Queued, binding: AgentSessionBinding, drawingId?: string) {
+export function verifyQueue(item: Queued, binding: AgentSessionBinding, thread?: NativeFileSession) {
     const { target, selection } = item;
     const member: Parameters<typeof ownerOf>[0] = target.canvasId ? `canvas:${target.canvasId}` : `session:${target.sessionId}`;
-    if (target.projectId !== ownerOf(member)?.id || target.drawingId !== drawingId) throw Error("原项目或工作副本已改变，请核对后继续。");
+    // 首次选文件前入队的消息跟随同一会话首次绑定的副本；已有副本仍严格核对 ID。
+    const fileChanged = target.pendingFile ? target.pendingFile !== nativeFileMode(thread) : target.drawingId !== (thread?.sketchup ?? thread?.cad)?.id;
+    if (target.projectId !== ownerOf(member)?.id || fileChanged) throw Error("原项目或工作副本已改变，请核对后继续。");
     if (binding.engineId !== selection.engine) throw Error("会话引擎已改变，请重新选择。");
     if (binding.engineId === "codex" && selection.engine === "codex") {
         const goal = binding.interaction;

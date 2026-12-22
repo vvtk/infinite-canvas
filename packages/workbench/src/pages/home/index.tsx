@@ -96,13 +96,14 @@ export default function HomePage() {
 
     const startCreate = async () => {
         const text = prompt.trim();
-        if (!text || preparing || type === "cad" || type === "sketchup") return;
+        if (!text || preparing) return;
+        const agentMode = type === "agent" || type === "cad" || type === "sketchup";
         setPreparing(true);
         try {
             for (const item of references) await readReference(item, pageAbort());
             pageAbort().throwIfAborted();
-            stageCreateDraft({ type, prompt: type === "agent" ? text : undefined, references, creativeProjectId, interaction: type === "agent" && engineBinding.engineId === "codex" ? interaction : undefined, nativeModel: type === "agent" ? nativeModel : undefined });
-            navigate(`/create?${type === "agent" ? "" : `prompt=${encodeURIComponent(text)}&`}type=${type}&run=1${creativeProjectId ? `&project=${encodeURIComponent(creativeProjectId)}` : ""}`);
+            stageCreateDraft({ type, prompt: agentMode ? text : undefined, references, creativeProjectId, interaction: agentMode && engineBinding.engineId === "codex" ? interaction : undefined, nativeModel: agentMode ? nativeModel : undefined });
+            navigate(`/create?${agentMode ? "" : `prompt=${encodeURIComponent(text)}&`}type=${type}&run=1${creativeProjectId ? `&project=${encodeURIComponent(creativeProjectId)}` : ""}`);
         } catch (error) {
             console.error("[home] prepare create", error);
             if (!pageAbort().aborted) toast.error("参考图暂时无法带入创作页，请重试。", workbenchMessageOptions.error);

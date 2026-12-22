@@ -42,7 +42,7 @@ import { readMediaBlob } from "@workbench/services/file-storage";
 import { saveGeneratedAsset } from "@workbench/stores/use-asset-store";
 import { useConfigStore, useEffectiveConfig, type AiConfig } from "@workbench/stores/use-config-store";
 import { nanoid } from "nanoid";
-import type { CodexSessionMode } from "@infinite-canvas/shared/agent-runtime";
+import { nativeFileMode, type CodexSessionMode } from "@infinite-canvas/shared/agent-runtime";
 import { useCodexMode } from "@workbench/components/agent/use-codex-mode";
 import { takeCreateDraft } from "@workbench/services/create/draft";
 import type { ReferenceImage } from "@workbench/types/image";
@@ -177,7 +177,7 @@ export default function CreatePage() {
 
     const applySessionMode = useCallback((id: string) => {
         const thread = agent.threads.find(item => item.id === id);
-        if (thread) setType(thread.sketchup ? "sketchup" : thread.cad ? "cad" : "agent");
+        if (thread) setType(nativeFileMode(thread) ?? "agent");
         else {
             const target = sessionLogs(logs, id)[0];
             if (target) setType(target.kind);
@@ -406,7 +406,7 @@ export default function CreatePage() {
 
     const nextMode = useAgentRuns(s => s.live[createKey(activeSessionId)]?.nextMode);
     const queue = useMessageQueue(createKey(activeSessionId), {
-        surface: "create", sessionId: activeSessionId, projectId: savedProject?.id, drawingId: agentThread?.sketchup?.id ?? agentThread?.cad?.id,
+        surface: "create", sessionId: activeSessionId, projectId: savedProject?.id, pendingFile: agentThread?.pendingFile, drawingId: agentThread?.sketchup?.id ?? agentThread?.cad?.id,
     }, queueChoice(engineBinding, agentModel, nextMode?.mode === "none" ? undefined : nextMode?.mode), async (queued, saved) => {
         const id = queued.target.sessionId;
         const signal = getSessionSignal();
@@ -422,7 +422,7 @@ export default function CreatePage() {
         if (activeSessionId !== id || !current || current.items.some(i => i.id === queued.id || i.role === "tool" && ["waiting", "generating"].includes(i.status))) throw new QueueBlocked("请先核对原任务及生成卡片。");
         if (current.cad && !useCadConnections.getState()[id]) throw new QueueBlocked("请先重新连接原工作副本。");
         if (current.sketchup && useSketchupConnections.getState()[id] !== "已连接") throw new QueueBlocked("请先核实并重新连接原 SKP 工作副本。");
-        verifyQueue(queued, bindingFor(current), current.sketchup?.id ?? current.cad?.id);
+        verifyQueue(queued, bindingFor(current), current);
         await agent.send(id, queued.draft.text, { references: refs, logs, queued, saved,
             model: queued.selection.engine === "codex" ? queued.selection.model : undefined });
     }, {
@@ -439,7 +439,9 @@ export default function CreatePage() {
     const queueSend = agentMode && (agentRunning || !!queue.items.length || !!agentThread?.items.some(i => i.role === "tool" && ["waiting", "generating"].includes(i.status)));
     const generate = async () => {
         if (queueSend) return queue.submit();
-        if (!prompt || running || blocked || submitting.current || Boolean(agentThread?.cad) !== (type === "cad") || Boolean(agentThread?.sketchup) !== (type === "sketchup")) return;
+        if (!prompt.trim() || running || blocked || submitting.current) return;
+        const fileMode = nativeFile ? type : undefined;
+        if (!blank && nativeFileMode(agentThread) !== fileMode) return;
         if (blank && creativeProjectId && !savedProject) {
             submitting.current = true;
             setBinding(true);
@@ -455,13 +457,13 @@ export default function CreatePage() {
                 setBinding(false);
             }
         }
-        if (type === "sketchup" && (!agentThread?.sketchup || useSketchupConnections.getState()[activeSessionId] !== "已连接")) return;
-        if (type === "cad" && (!agentThread?.cad || !useCadConnections.getState()[activeSessionId])) return;
+        if (agentThread?.sketchup && useSketchupConnections.getState()[activeSessionId] !== "已连接") return;
+        if (agentThread?.cad && !useCadConnections.getState()[activeSessionId]) return;
         if (agentMode) {
             touched.current = true;
             const text = prompt;
             const sent = references;
-            void agent.send(activeSessionId, text, { references: sent, logs: entries, interaction: codexMode?.interaction, model: nativeModel, accepted() {
+            void agent.send(activeSessionId, text, { pendingFile: fileMode, references: sent, logs: entries, interaction: codexMode?.interaction, model: nativeModel, accepted() {
                 if (currentSession.current !== activeSessionId) return;
                 setPrompt(value => value === text ? "" : value);
                 setReferences(value => value === sent ? [] : value);
@@ -618,13 +620,13 @@ export default function CreatePage() {
                 const now = Date.now();
                 const cad = agentThread.cad && await forkDrawing(agentThread.id, agentThread.cad.id, id, pageAbort());
                 const sketchup = agentThread.sketchup && await forkSketchupModel(agentThread.id, agentThread.sketchup.id, id, pageAbort());
-                const target = { id, cad, sketchup, title: `${agentThread.title} · 分支`, createdAt: now, updatedAt: now, origin, ...branchHistory(items, agentThread.messages, binding, position === "before" ? user.round : undefined) };
+                const target = { id, cad, sketchup, pendingFile: agentThread.pendingFile, title: `${agentThread.title} · 分支`, createdAt: now, updatedAt: now, origin, ...branchHistory(items, agentThread.messages, binding, position === "before" ? user.round : undefined) };
                 await saveAgentThread(target);
                 useThreads.setState(s => ({ threads: [target, ...s.threads.filter(t => t.id !== id)] }));
                 branchDrafts.current.set(id, position === "before" ? { text: user.text, references: user.references ?? [] } : { text: "", references: [] });
                 if (currentSession.current !== agentThread.id || pageAbort().aborted) return;
                 openSession(id);
-                setType(sketchup ? "sketchup" : cad ? "cad" : "agent");
+                setType(nativeFileMode(target) ?? "agent");
             },
         });
     });
@@ -775,7 +777,8 @@ export default function CreatePage() {
         openConfigDialog,
         onStop: agentRunning ? agent.stop : undefined,
     };
-    const composer = agentThread?.sketchup && !window.canvasDesktop?.sketchup ? <p className="p-4 text-center text-sm text-muted-foreground">请使用 Windows 或 macOS 桌面版继续 SketchUp 对话</p> : agentThread?.cad && !window.canvasDesktop?.autocad ? <p className="p-4 text-center text-sm text-muted-foreground">请使用 Windows 或 macOS 桌面版继续 CAD 对话</p> : missingSession && agentMode ? <div className="space-x-2 p-3 text-sm">本机无法恢复原生会话，历史记录可查看。
+    const sessionMode = nativeFileMode(agentThread);
+    const composer = sessionMode === "sketchup" && !window.canvasDesktop?.sketchup ? <p className="p-4 text-center text-sm text-muted-foreground">请使用 Windows 或 macOS 桌面版继续 SketchUp 对话</p> : sessionMode === "cad" && !window.canvasDesktop?.autocad ? <p className="p-4 text-center text-sm text-muted-foreground">请使用 Windows 或 macOS 桌面版继续 CAD 对话</p> : missingSession && agentMode ? <div className="space-x-2 p-3 text-sm">本机无法恢复原生会话，历史记录可查看。
         <Button variant="outline" onClick={history.record}>基于此记录新建对话</Button>
     </div> : <>{!nativeFile && <AgentApprovals session={createKey(activeSessionId)} />}<CreateComposer key={activeSessionId} {...composerProps} /></>;
 

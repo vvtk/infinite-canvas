@@ -142,6 +142,7 @@ export function nativeFileMode(thread?: NativeFileSession): NativeFileSession["p
 }
 export type AgentQueueTarget = {
     surface: "create" | "canvas" | "node"; sessionId: string; projectId?: string; canvasId?: string; nodeId?: string; pluginId?: string; drawingId?: string;
+    pendingFile?: NativeFileSession["pendingFile"];
 };
 export type AgentQueuedMessage<Draft = { text: string }> = {
     id: string; createdAt: number; updatedAt: number; target: AgentQueueTarget;

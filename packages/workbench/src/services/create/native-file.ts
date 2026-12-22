@@ -1,6 +1,7 @@
 import { nativeFileMode } from "@infinite-canvas/shared/agent-runtime";
 import { LocalAgentError } from "../agent/local";
-import type { CreateAgentThread } from "./agent-logs";
+import { beginProjectRun } from "@workbench/stores/use-creative-project-store";
+import { saveAgentThread, useThreads, type CreateAgentThread } from "./agent-logs";
 import { cadConnected, cadLease } from "./autocad";
 import { sketchupLease, sketchupStatus } from "./sketchup";
 
@@ -32,4 +33,17 @@ export function bindNativeFile(thread: CreateAgentThread, { file, note }: Awaite
     if (!thread.pendingFile || thread.cad || thread.sketchup) throw new LocalAgentError("当前对话已变更，请核对工作副本。");
     return { ...thread, [thread.pendingFile]: file, pendingFile: undefined, updatedAt: now,
         items: note ? [...thread.items, { id: crypto.randomUUID(), role: "notice", text: note, createdAt: now }] : thread.items };
+}
+
+export async function choosePendingFile(thread: CreateAgentThread, blank: boolean, signal: AbortSignal) {
+    const release = beginProjectRun(`session:${thread.id}`);
+    let opened: Awaited<ReturnType<typeof connectNativeFile>> | undefined;
+    try {
+        opened = await connectNativeFile(thread, signal, blank);
+        const current = useThreads.getState().threads.find(t => t.id === thread.id);
+        if (!current || current.pendingFile !== thread.pendingFile) throw new LocalAgentError("当前对话已变更，请核对工作副本。");
+        const next = bindNativeFile(current, opened);
+        await saveAgentThread(next);
+        useThreads.setState(s => ({ threads: [next, ...s.threads.filter(t => t.id !== next.id)] }));
+    } finally { opened?.lease.close(); release(); }
 }

@@ -1,7 +1,8 @@
 import { sketchupPrompts, useSketchupConnections } from "@workbench/services/create/sketchup";
 import { AgentApprovals } from "@workbench/components/agent/agent-approvals";
 import { createKey } from "@workbench/stores/use-agent-runs";
-import { NativeFilePicker } from "./cad-files";
+import { useThreads } from "@workbench/services/create/agent-logs";
+import { NativeFilePicker, useDrawingAction } from "./cad-files";
 import { cadPrompts, useCadConnections } from "@workbench/services/create/autocad";
 import { displayReferences } from "@infinite-canvas/shared/agent-references";
 import { useGoalMenu } from "@workbench/components/agent/use-goal-menu";
@@ -84,10 +85,13 @@ export function CreateComposer({ queue, commands, engineLabel, nativeModel, nati
         model: engineLabel ? nativeModel : modelOptionLabel(config, systemModel), effort: agentReasoningEffort,
         settings: engineLabel ? undefined : getTextAgentSettings(config, systemModel) });
     const { openStatus, statusDialog } = useAgentStatus(createKey(sessionId ?? ""), agentMode ? snapshot : undefined);
+    const fileAction = useDrawingAction();
+    const hasFile = useThreads(s => nativeFile && !!sessionId && !!s.threads.find(t => t.id === sessionId)?.[type]);
     const sketchupReady = useSketchupConnections(s => !!sessionId && s[sessionId] === "已连接");
     const cadReady = useCadConnections(s => !!sessionId && s[sessionId]);
     const maxImages = type === "video" ? settings.maxImages : undefined;
-    const disabled = (type === "sketchup" && !sketchupReady && !running) || (type === "cad" && !cadReady) || (!prompt && !(queue && references.length)) || (running && !queue) || blocked || (maxImages !== undefined && references.length > maxImages);
+    const disconnected = hasFile && (type === "sketchup" ? !sketchupReady && !running : !cadReady);
+    const disabled = fileAction.busy || disconnected || (!prompt.trim() && !(queue && references.length)) || (running && !queue) || blocked || (maxImages !== undefined && references.length > maxImages);
     const summary = agentMode ? "" : type === "image"
         ? `${imageSizeLabel(config.size).replace(/^(\d+)k/i, "$1K")} · ${Math.max(1, Math.min(10, Number(config.count) || 1))} 张`
         : type === "video"
@@ -95,7 +99,7 @@ export function CreateComposer({ queue, commands, engineLabel, nativeModel, nati
             : `${audioVoiceLabel(config.audioVoice)} · ${audioFormatLabel(config.audioFormat)} · ${audioSpeedLabel(config.audioSpeed)}`;
     const modelKey = agentMode ? "textModel" : type === "image" ? "imageModel" : type === "video" ? "videoModel" : "audioModel";
     const drawing = nativeFile && <>
-        <NativeFilePicker sketchup={type === "sketchup"} key={`${type}:${sessionId || "draft"}`} session={sessionId} project={projectId} model={nativeModel} disabled={running || !!blocked} onOpen={onCadOpen} />
+        <NativeFilePicker action={fileAction} sketchup={type === "sketchup"} key={`${type}:${sessionId || "draft"}`} session={sessionId} project={projectId} model={nativeModel} disabled={running || !!blocked} onOpen={onCadOpen} />
         {!prompt && !running && <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 px-1">
             {(type === "sketchup" ? sketchupPrompts : cadPrompts).map(text => <button type="button" className="text-xs text-muted-foreground hover:text-foreground" key={text} onClick={() => onPromptChange(text)}>{text}</button>)}
         </div>}
@@ -171,8 +175,8 @@ export function CreateComposer({ queue, commands, engineLabel, nativeModel, nati
                     onSubmit={() => { if (disabled) return false; onGenerate(); }}
                 />
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5 sm:gap-2">
-                    <ProjectPicker chooseRef={chooseProject} key={sessionId || "draft"} draft={projectId} member={sessionId ? `session:${sessionId}` : undefined} disabled={running || blocked || nativeFile && !!sessionId} onChange={onProjectChange} />
-                    <Select value={type} onValueChange={value => {
+                    <ProjectPicker chooseRef={chooseProject} key={sessionId || "draft"} draft={projectId} member={sessionId ? `session:${sessionId}` : undefined} disabled={fileAction.busy || running || blocked || nativeFile && !!sessionId} onChange={onProjectChange} />
+                    <Select disabled={fileAction.busy} value={type} onValueChange={value => {
                         if (agentMode && value !== "cad" && value !== "sketchup" && value !== "agent") onPromptChange(displayReferences(prompt));
                         onTypeChange(value as CreateMode);
                     }}>
