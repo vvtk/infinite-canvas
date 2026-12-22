@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import type { NativeMcpSnapshot, NativeMcpState } from "@infinite-canvas/shared/agent-runtime";
+import { access, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
@@ -15,6 +16,45 @@ const platform = `${process.platform}-${process.arch}`;
 
 export function uvPlatform() {
     return platforms[platform as keyof typeof platforms];
+}
+
+export function bridgeInstalled(files: string[]) {
+    return Promise.all(files.map(file => access(file))).then(() => true, (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return false;
+        throw error;
+    });
+}
+
+// 只检查当前版本所需文件。启动检查不能覆盖随后到达的连接事件。
+export function nativeMcpStatus(mode: keyof NativeMcpSnapshot, inspect: () => Promise<{ files: string[] }>) {
+    let state: NativeMcpState | undefined;
+    let revision = 0;
+    function set(next: NativeMcpState) {
+        revision++;
+        if (state === next) return;
+        state = next;
+        if (process.connected) process.send?.({ type: "native-mcp", mode, state });
+    }
+    async function check(fallback: NativeMcpState) {
+        const start = revision;
+        const installed = await inspect().then(({ files }) => bridgeInstalled(files)).catch(() => undefined);
+        if (revision === start) set(installed === undefined ? "error" : installed ? fallback : "missing");
+    }
+    void check("stopped");
+    return {
+        set,
+        async connect<T>(signal: AbortSignal, start: () => Promise<T>) {
+            if (state !== "running") set("connecting");
+            try {
+                const result = await start();
+                if (state === "connecting") set("running");
+                return result;
+            } catch (error) {
+                if (state === "connecting") void check(signal.aborted ? "stopped" : "error");
+                throw error;
+            }
+        },
+    };
 }
 
 export async function installPythonBridge(params: {

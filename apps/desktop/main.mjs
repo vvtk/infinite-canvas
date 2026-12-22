@@ -21,6 +21,12 @@ let pendingInstall;
 let updates;
 let startup;
 let workbenchUrl;
+const nativeMcp = { cad: "stopped", sketchup: "stopped" };
+function sendNativeMcp() {
+    if (window && !window.isDestroyed() && window.webContents.getURL().startsWith(`${workbenchUrl}/`)) {
+        window.webContents.send("canvas:native-mcp", nativeMcp);
+    }
+}
 
 function loadWorkbench() {
     void window.loadURL(workbenchUrl).catch(() => startup?.("failed"));
@@ -97,6 +103,9 @@ async function openWorkbench(origin) {
             const modifiers = redo ? ["meta", "shift"] : [mac ? "meta" : "control"];
             for (const type of ["keyDown", "keyUp"]) contents.sendInputEvent({ type, keyCode: redo ? "Z" : value, modifiers });
         }
+    });
+    contents.ipc.on("canvas:native-mcp", event => {
+        if (event.senderFrame === contents.mainFrame && local(contents.getURL())) sendNativeMcp();
     });
     contents.ipc.on("canvas:theme", (event, value) => {
         if (event.senderFrame !== contents.mainFrame || !local(contents.getURL())) return;
@@ -184,7 +193,10 @@ function startDesktop() {
     });
     host.on("message", (message) => {
         if (stopping || !message) return;
-        if ((message.type === "cad-dialog" || message.type === "sketchup-dialog") && window && !startup) {
+        if (message.type === "native-mcp" && Object.hasOwn(nativeMcp, message.mode)) {
+            nativeMcp[message.mode] = message.state;
+            sendNativeMcp();
+        } else if ((message.type === "cad-dialog" || message.type === "sketchup-dialog") && window && !startup) {
             const show = message.type === "cad-dialog" ? cadDialog : sketchupDialog;
             void show(window, message).catch(() => null).then(value => {
                 if (host?.connected) host.send({ type: `${message.type}-result`, id: message.id, value });
@@ -209,6 +221,8 @@ function startDesktop() {
     });
     const hostExited = () => {
         host = undefined;
+        nativeMcp.cad = nativeMcp.sketchup = "error";
+        sendNativeMcp();
         if (!stopping) dialog.showErrorBox("本地工作台已停止", startupError ?? "请检查工作区是否可用，然后重新启动。");
         if (stopping && restarting && !pendingInstall && process.connected) {
             process.send("restart-desktop");

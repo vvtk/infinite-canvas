@@ -221,7 +221,7 @@ export function mountAutoCad(app: Express, storage: FsStorage) {
                 return void res.json({ value, bytes });
             }
             if (action === "begin" && interrupted) throw new CadError("上次操作未确认，请检查 AutoCAD 后重新连接");
-            await cad.connect(() => ask(signal, "install"), signal);
+            await cad.mcp.connect(signal, () => cad.connect(() => ask(signal, "install"), signal));
             await cad.call("launch", target, {}, signal);
             await recheck();
             const dxf = source && /\.dxf$/i.test(source) ? join(folder, `${id}.dxf`) : undefined;

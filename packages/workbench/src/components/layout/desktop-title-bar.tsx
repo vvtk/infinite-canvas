@@ -22,6 +22,7 @@ declare global {
             startup(phase: "projects" | "plugins" | "rendering" | "ready" | "failed"): void;
             update(action: "check" | "recheck" | "skip" | "close" | "download" | "cancel" | "install" | "show"): void;
             onUpdate(callback: (state: UpdateState) => void): () => void;
+            onNativeMcp(callback: (state: import("@infinite-canvas/shared/agent-runtime").NativeMcpSnapshot) => void): () => void;
             autocad?: boolean;
             sketchup?: boolean;
             selectFolder(): Promise<string | undefined>;

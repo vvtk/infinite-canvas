@@ -1,10 +1,10 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { access, readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { installPythonBridge, uvPlatform } from "../python-bridge.js";
+import { bridgeInstalled, installPythonBridge, uvPlatform } from "../python-bridge.js";
 
 const repo = "zinin/sketchup-mcp2";
 const commit = "926205f9d0f329e815200002778f95977bcc14f9"; // v0.5.0
@@ -12,7 +12,7 @@ const checksum = "cea06c160fd0bac4014030e4911ec7a619d1b0bfcbb20ed715e93a656e9bd2
 export const sketchupRoot = join(homedir(), ".infinite-canvas", "sketchup");
 export class SketchupError extends Error {}
 
-export async function runtime(confirm: () => Promise<boolean>, signal: AbortSignal) {
+export async function bridge() {
     const assets = process.env.INFINITE_CANVAS_SKETCHUP;
     if (!assets || !uvPlatform()) throw new SketchupError("仅支持 Windows x64 和 macOS 桌面版");
     const requirements = join(assets, "requirements.txt");
@@ -24,7 +24,13 @@ export async function runtime(confirm: () => Promise<boolean>, signal: AbortSign
     const args = ["-I", "-B", "-X", "utf8", join(assets, "bridge.py"), join(source, "src")];
     const launch = { command: python, cwd, args };
     const files = [marker, python, join(source, "src/sketchup_mcp/connection.py"), join(source, "mcp_for_sketchup/mcp_for_sketchup/main.rb")];
-    if (!await Promise.all(files.map(file => access(file))).then(() => true, () => false)) {
+    return { files, launch, source, assets, marker, version, requirements };
+}
+
+export async function runtime(confirm: () => Promise<boolean>, signal: AbortSignal) {
+    const { files, launch, source, assets, marker, version, requirements } = await bridge();
+    if (!await bridgeInstalled(files).catch(() => false)) {
+        const { cwd, command: python, args } = launch;
         if (!await confirm()) throw new SketchupError("已取消安装 SketchUp 连接组件");
         try {
             const options = await installPythonBridge({ cwd, python, requirements, repo, commit, checksum, signal, failure: message => new SketchupError(message) });

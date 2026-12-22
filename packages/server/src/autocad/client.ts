@@ -1,6 +1,7 @@
+import { nativeMcpStatus } from "../python-bridge.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { CadError, runtime } from "./install.js";
+import { CadError, runtime, bridge } from "./install.js";
 
 const deadlines: Record<string, number> = { launch: 120_000, open: 300_000, convert: 300_000, save: 300_000 };
 const failures: Record<string, string> = {
@@ -16,12 +17,17 @@ export class AutoCadMissing extends CadError {}
 
 export class CadClient {
     private client?: Client;
+    readonly mcp = nativeMcpStatus("cad", bridge);
     async connect(confirm: () => Promise<boolean>, signal: AbortSignal) {
         if (this.client) return;
         const options = await runtime(confirm, signal);
         signal.throwIfAborted();
         const client = this.client = new Client({ name: "infinite-canvas-autocad", version: "1" });
-        client.onclose = () => { if (client === this.client) this.client = undefined; };
+        client.onclose = () => {
+            if (client !== this.client) return;
+            this.client = undefined;
+            this.mcp.set("error");
+        };
         // MCP 默认环境不含公共数据目录，COM 冷启动的 AutoCAD 许可代理会找不到本机服务地址。
         const env: Record<string, string> = {};
         if (process.platform === "win32") {
@@ -32,7 +38,7 @@ export class CadClient {
         try {
             await client.connect(transport, { signal, timeout: deadlines.launch });
         } catch {
-            await this.close();
+            await this.close(!signal.aborted);
             throw new CadError("AutoCAD 连接组件启动失败，请检查本机组件或重新安装");
         }
     }
@@ -47,14 +53,16 @@ export class CadClient {
             if (!reply.ok) throw new CadError(failures[reply.error] ?? failures.operation);
             return reply.value as string;
         } catch (error) {
-            await this.close();
+            await this.close(!signal.aborted);
             if (error instanceof CadError) throw error;
             throw new CadError("AutoCAD 操作超时或连接中断，请检查是否已执行，不会自动重试。");
         }
     }
-    async close() {
+    async close(failed = false) {
         const client = this.client;
+        if (!client) return;
         this.client = undefined;
-        await client?.close().catch(() => {});
+        this.mcp.set(failed ? "error" : "stopped");
+        await client.close().catch(() => {});
     }
 }

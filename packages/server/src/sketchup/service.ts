@@ -244,7 +244,8 @@ export function mountSketchup(app: Express, storage: FsStorage) {
                 if (launchYear) await checkSkp(target);
                 return target;
             };
-            const ready = await connectSketchup(client, (op, fields) => ask(signal, op, { ...fields, session }), signal, owner.status, prepare, active?.pid);
+            const ready = await client.mcp.connect(signal, () =>
+                connectSketchup(client, (op, fields) => ask(signal, op, { ...fields, session }), signal, owner.status, prepare, active?.pid));
             if (!ready.launched) await prepare();
             await dispatch(creating && blank ? "new" : "open", {
                 automatic: action === "begin", previous: active, launched: ready.launched, templateDigest,

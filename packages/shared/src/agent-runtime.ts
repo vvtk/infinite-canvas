@@ -132,6 +132,8 @@ export type AgentDispatchOutcome = "completed" | "waiting" | "paused" | "rejecte
 export type AgentQueueSelection =
     | { engine: "system"; textModel: string; settings?: import("./model-execution.js").AgentModelSettings }
     | { engine: "codex"; groupId: string; model: string; effort?: string; mode?: "chat" | "plan" | "goal" };
+export type NativeMcpState = "stopped" | "missing" | "connecting" | "running" | "error";
+export type NativeMcpSnapshot = Record<"cad" | "sketchup", NativeMcpState>;
 export type NativeFileSession = {
     pendingFile?: "cad" | "sketchup";
     cad?: import("./autocad.js").CadDrawing;

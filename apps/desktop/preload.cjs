@@ -16,6 +16,12 @@ if (process.isMainFrame) contextBridge.exposeInMainWorld("canvasDesktop", {
         },
     } : undefined,
     update: action => ipcRenderer.send("canvas:update", action),
+    onNativeMcp(callback) {
+        const listener = (_, state) => callback(state);
+        ipcRenderer.on("canvas:native-mcp", listener);
+        ipcRenderer.send("canvas:native-mcp");
+        return () => { ipcRenderer.off("canvas:native-mcp", listener); };
+    },
     onUpdate(callback) {
         const listener = (_, state) => callback(state);
         ipcRenderer.on("canvas:update-state", listener);

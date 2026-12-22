@@ -1,7 +1,7 @@
-import { installPythonBridge, uvPlatform } from "../python-bridge.js";
+import { bridgeInstalled, installPythonBridge, uvPlatform } from "../python-bridge.js";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { access, readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -16,7 +16,7 @@ export const cadRoot = join(homedir(), ".infinite-canvas", "autocad");
 export class CadError extends Error {}
 
 // 由桌面宿主传入只读资源目录；不在项目目录查找解释器、配置或脚本。
-export async function runtime(confirm: () => Promise<boolean>, signal: AbortSignal) {
+export async function bridge() {
     const assets = process.env.INFINITE_CANVAS_CAD;
     if (!assets || !uvPlatform()) throw new CadError("仅支持 Windows x64 和 macOS 桌面版");
     const [, uvDigest] = uvPlatform();
@@ -27,7 +27,13 @@ export async function runtime(confirm: () => Promise<boolean>, signal: AbortSign
     const python = join(cwd, "env", windows ? "Scripts/python.exe" : "bin/python");
     const marker = join(cwd, "ready");
     const launch = { command: python, cwd, args: ["-I", "-B", "-X", "utf8", join(assets, "bridge.py"), source] };
-    if (await Promise.all([marker, python, join(source, "server.py")].map(file => access(file))).then(() => true, () => false)) return launch;
+    return { files: [marker, python, join(source, "server.py")], launch, marker, version, requirements };
+}
+
+export async function runtime(confirm: () => Promise<boolean>, signal: AbortSignal) {
+    const { files, launch, marker, version, requirements } = await bridge();
+    if (await bridgeInstalled(files).catch(() => false)) return launch;
+    const { cwd, command: python } = launch;
     if (!await confirm()) throw new CadError("已取消安装 AutoCAD 连接组件");
     try {
         const options = await installPythonBridge({ cwd, python, requirements, repo, commit, checksum, signal, failure: message => new CadError(message) });
