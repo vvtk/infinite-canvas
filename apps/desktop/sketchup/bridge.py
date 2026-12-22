@@ -1,5 +1,4 @@
 """stdio MCP endpoint backed by sketchup-mcp2's authenticated connection."""
-import asyncio
 import json
 from pathlib import Path
 import sys
@@ -23,9 +22,6 @@ async def canvas_sketchup(op: str, target: str, data: dict) -> str:
         if op == 'ready':
             root = Path.cwd().parent
             endpoint = root / f'instance-{int(data["pid"])}.json'
-            # Only wait for publication of the endpoint. Never resend a command.
-            while not endpoint.is_file():
-                await asyncio.sleep(0.25)
             instance = json.loads(endpoint.read_text(encoding='utf-8'))
             token = (root / 'auth_token').read_text(encoding='ascii').strip()
             connection = SketchUpConnection('127.0.0.1', instance['port'], 120, token=token)

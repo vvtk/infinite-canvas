@@ -3,7 +3,7 @@ import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { access, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { readDiskJson, writeDiskJson } from "../storage/records.js";
@@ -13,7 +13,7 @@ import type { SketchupClient } from "./client.js";
 const run = promisify(execFile);
 const windows = process.platform === "win32";
 const preferred = join(sketchupRoot, "application.json");
-type Installation = { file: string; year: string; pid?: number };
+type Installation = { file: string; year: string; pid?: number; welcome?: boolean };
 type Dialog = <T>(action: string, fields?: Record<string, string>) => Promise<T>;
 const exists = (file: string) => access(file).then(() => true, () => false);
 
@@ -36,7 +36,7 @@ foreach($path in $paths) {
     $app = Get-Item -LiteralPath $path
     if($app.Name -ne 'SketchUp.exe' -or $app.VersionInfo.ProductName -notlike '*SketchUp*') { continue }
     $proc = $running | Where-Object Path -eq $app.FullName | Select-Object -First 1
-    @{file=$app.FullName; year=[string](2000 + $app.VersionInfo.FileMajorPart % 100); pid=$proc.Id} | ConvertTo-Json -Compress
+    @{file=$app.FullName; year=[string](2000 + $app.VersionInfo.FileMajorPart % 100); pid=$proc.Id; welcome=$proc.MainWindowTitle -match '^(欢迎使用|Welcome to) *SketchUp$'} | ConvertTo-Json -Compress
     break
 }`;
         const powershell = join(process.env.SystemRoot!, "System32/WindowsPowerShell/v1.0/powershell.exe");
@@ -84,7 +84,18 @@ export async function installExtension(plugins: string, source: string, assets: 
     await writeFile(loader, await readFile(join(assets, "ic_sketchup.rb")));
 }
 
-export async function connectSketchup(client: SketchupClient, ask: Dialog, signal: AbortSignal, status: (text: string) => void, preferredPid?: number) {
+export async function windowsTemplate(year: string) {
+    const file = join(process.env.LOCALAPPDATA!, "SketchUp", `SketchUp ${year}`, "SketchUp/PrivatePreferences.json");
+    const prefs = await readDiskJson<{ "This Computer Only"?: { Preferences?: Record<string, unknown> } }>(file).catch(() => null);
+    const template = prefs?.["This Computer Only"]?.Preferences?.[`DefaultTemplate${year.slice(-2)}`];
+    if (typeof template !== "string" || !isAbsolute(template) || !/\.skp$/i.test(template) || !await exists(template)) {
+        throw new SketchupError("请先在 SketchUp 中选择可用的默认模板，再重新新建模型。");
+    }
+    return template;
+}
+
+export async function connectSketchup(client: SketchupClient, ask: Dialog, signal: AbortSignal, status: (text: string) => void,
+    prepareLaunch: (year: string) => Promise<string>, preferredPid?: number) {
     const saved = await readDiskJson<Installation>(preferred);
     let app = await detect(saved?.file, signal, preferredPid);
     if (!app) {
@@ -113,14 +124,16 @@ export async function connectSketchup(client: SketchupClient, ask: Dialog, signa
         if (app.pid) throw new SketchupError("扩展已安装。请保存工作并重启 SketchUp，按提示启用「无限画布 SketchUp」后重新连接。");
     }
     await writeDiskJson(preferred, { file, year });
+    if (app.welcome) throw new SketchupError("SketchUp 正停在欢迎页，请退出 SketchUp 后重试，或选择模板进入建模界面后重新连接。");
+    const startupFile = windows && !app.pid ? await prepareLaunch(year) : undefined;
     const startup = AbortSignal.any([signal, AbortSignal.timeout(120_000)]);
     let pid = app.pid;
     if (!pid) {
         status("启动中");
         startup.throwIfAborted();
-        if (windows) {
+        if (startupFile) {
             const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(INFINITE_CANVAS_|ELECTRON_|NODE_OPTIONS$|NODE_CHANNEL_|CODEX_)/i.test(key)));
-            const child = spawn(file, [], { detached: true, stdio: "ignore", env });
+            const child = spawn(file, [startupFile], { detached: true, stdio: "ignore", env });
             await once(child, "spawn", { signal: startup });
             child.unref();
             pid = child.pid;
@@ -135,5 +148,17 @@ export async function connectSketchup(client: SketchupClient, ask: Dialog, signa
     }
     if (!pid) throw new SketchupError("无法启动 SketchUp");
     status("连接中");
-    return client.connect(launch, pid, startup);
+    // 在原有轮询中同时检查目标进程，只等待连接文件，不重发模型操作。
+    const endpoint = join(sketchupRoot, `instance-${pid}.json`);
+    while (!await exists(endpoint)) {
+        try { process.kill(pid, 0); }
+        catch { throw new SketchupError("SketchUp 在连接完成前已退出，请检查启动提示后重试。"); }
+        try { await delay(250, undefined, { signal: startup }); }
+        catch {
+            signal.throwIfAborted();
+            throw new SketchupError("SketchUp 未加载连接扩展，请检查欢迎页、授权提示和「无限画布 SketchUp」扩展状态。");
+        }
+    }
+    const ready = await client.connect(launch, pid, startup);
+    return { ...ready, launched: !!startupFile };
 }

@@ -11,7 +11,7 @@ import { readDiskJson, writeDiskJson } from "../storage/records.js";
 import { requestSignal } from "../server/request-signal.js";
 import { SketchupClient } from "./client.js";
 import { sketchupRoot, SketchupError } from "./install.js";
-import { connectSketchup } from "./desktop.js";
+import { connectSketchup, windowsTemplate } from "./desktop.js";
 
 const request = z.object({
     targetSession: z.string().uuid().optional(),
@@ -221,18 +221,30 @@ export function mountSketchup(app: Express, storage: FsStorage) {
                 const result = await dispatch(op, data);
                 return void res.json({ value: result.value, bytes: op === "save" ? result.bytes : undefined });
             }
-            const ready = await connectSketchup(client, (op, fields) => ask(signal, op, { ...fields, session }), signal, owner.status, active?.pid);
-            await recheck();
-            if (creating) {
-                if (relative(join(cwd, "SketchUp"), await realpath(join(cwd, "SketchUp")))) throw unavailable();
-                await mkdir(folder);
-                if (source) {
-                    await checkSkp(source);
-                    await copyFile(source, target, constants.COPYFILE_EXCL);
-                    if (await fingerprint(source) !== await fingerprint(target)) throw unavailable();
+            let templateDigest: string | undefined;
+            const prepare = async (launchYear?: string) => {
+                await recheck();
+                if (launchYear && action === "begin" && active) throw new SketchupError("SketchUp 实例已退出，请手动重新连接工作副本。");
+                if (creating) {
+                    const original = source ?? (launchYear ? await windowsTemplate(launchYear) : undefined);
+                    if (relative(join(cwd, "SketchUp"), await realpath(join(cwd, "SketchUp")))) throw unavailable();
+                    await mkdir(folder);
+                    if (original) {
+                        await checkSkp(original);
+                        await copyFile(original, target, constants.COPYFILE_EXCL);
+                        const digest = await fingerprint(original);
+                        if (digest !== await fingerprint(target)) throw unavailable();
+                        if (blank) templateDigest = digest;
+                    }
                 }
-            }
-            await dispatch(creating && blank ? "new" : "open", { automatic: action === "begin", previous: active });
+                if (launchYear) await checkSkp(target);
+                return target;
+            };
+            const ready = await connectSketchup(client, (op, fields) => ask(signal, op, { ...fields, session }), signal, owner.status, prepare, active?.pid);
+            if (!ready.launched) await prepare();
+            await dispatch(creating && blank ? "new" : "open", {
+                automatic: action === "begin", previous: active, launched: ready.launched, templateDigest,
+            });
             const info: SketchupModel = { id, name, origin: node };
             if (creating) await writeDiskJson(mapping(id), { ...info, project, session, relative: relative(cwd, target) });
             owner.model = id;

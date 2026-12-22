@@ -12,9 +12,17 @@ module InfiniteCanvasSketchup
       op, target, data = params.values_at('op', 'target', 'data')
       model = Sketchup.active_model
       if op == 'ready'
-        return { ok: true, value: { pid: Process.pid, instance: INSTANCE, guard: 2, version: Core::Compat::SERVER_VERSION, major: Sketchup.version.to_i } }
+        return { ok: true, value: { pid: Process.pid, instance: INSTANCE, guard: 3, version: Core::Compat::SERVER_VERSION, major: Sketchup.version.to_i } }
       end
-      if op == 'open' || op == 'new'
+      if data['launched'] && (op == 'new' || op == 'open')
+        # The command line already opened the copy. Never switch files or clear a changed model.
+        return { error: 'switched' } unless same_model?(model, target)
+        return { error: 'busy' } if model.modified?
+        if op == 'new'
+          require 'digest/sha2'
+          return { error: 'switched' } unless Digest::SHA256.file(target).hexdigest == data['templateDigest']
+        end
+      elsif op == 'open' || op == 'new'
         if data['automatic']
           previous = data['previous']
           if previous
