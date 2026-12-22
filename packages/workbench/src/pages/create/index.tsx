@@ -1,8 +1,8 @@
-import { forkSketchupModel, useSketchupConnections } from "@workbench/services/create/sketchup";
+import { sketchupPrompts, forkSketchupModel, useSketchupConnections } from "@workbench/services/create/sketchup";
 import { getSessionSignal } from "@workbench/features/llmroam/session-context";
 import { useMessageQueue, queueChoice, checkImages, verifyQueue } from "@workbench/components/agent/use-message-queue";
 import { QueueBlocked, messageQueue } from "@workbench/stores/use-agent-queue";
-import { forkDrawing, useCadConnections } from "@workbench/services/create/autocad";
+import { cadPrompts, forkDrawing, useCadConnections } from "@workbench/services/create/autocad";
 import { withConversation } from "@infinite-canvas/plugin-sdk";
 import { useChatSnapshot } from "@workbench/components/agent/use-chat-snapshot";
 import { nativeModelLabel } from "@workbench/services/agent/runtime";
@@ -789,7 +789,7 @@ export default function CreatePage() {
                     <Button type="button" variant="ghost" size="sm" className="absolute right-4 top-4 lg:hidden" onClick={() => setHistoryOpen(true)}><History data-icon="inline-start" />创作记录</Button>
                     <h2 className="text-balance text-center text-3xl font-semibold tracking-tight sm:text-[38px]">{greeting()}，今天想要创作什么？</h2>
                     <div className="mt-6 flex w-full max-w-[900px] flex-wrap items-center justify-center gap-2">
-                        {!nativeFile && PRESET_PROMPTS.map((preset) => (
+                        {(type === "cad" ? cadPrompts : type === "sketchup" ? sketchupPrompts : PRESET_PROMPTS).map((preset) => (
                             <button key={preset} type="button" title="点击填入输入框" aria-label={`填入提示词：${preset}`} onClick={() => setPrompt(preset)}
                                 className="rounded-full border border-border/70 bg-card px-4 py-2 text-sm text-muted-foreground shadow-sm transition-colors hover:border-foreground/20 hover:text-foreground">
                                 {preset}

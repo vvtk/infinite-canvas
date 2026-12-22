@@ -1,9 +1,9 @@
-import { sketchupPrompts, useSketchupConnections } from "@workbench/services/create/sketchup";
+import { useSketchupConnections } from "@workbench/services/create/sketchup";
 import { AgentApprovals } from "@workbench/components/agent/agent-approvals";
 import { createKey } from "@workbench/stores/use-agent-runs";
 import { useThreads } from "@workbench/services/create/agent-logs";
 import { NativeFilePicker, useDrawingAction } from "./cad-files";
-import { cadPrompts, useCadConnections } from "@workbench/services/create/autocad";
+import { useCadConnections } from "@workbench/services/create/autocad";
 import { displayReferences } from "@infinite-canvas/shared/agent-references";
 import { useGoalMenu } from "@workbench/components/agent/use-goal-menu";
 import { agentCommands, modelControls, type RecentConversations } from "@workbench/components/agent/slash-commands";
@@ -98,20 +98,18 @@ export function CreateComposer({ queue, commands, engineLabel, nativeModel, nati
             ? `${videoResolutionLabel(videoConfig.vquality)} · ${videoSizeLabel(videoConfig.videoSize)} · ${videoSecondsLabel(videoConfig.videoSeconds)}`
             : `${audioVoiceLabel(config.audioVoice)} · ${audioFormatLabel(config.audioFormat)} · ${audioSpeedLabel(config.audioSpeed)}`;
     const modelKey = agentMode ? "textModel" : type === "image" ? "imageModel" : type === "video" ? "videoModel" : "audioModel";
-    const drawing = nativeFile && <>
-        <NativeFilePicker action={fileAction} sketchup={type === "sketchup"} key={`${type}:${sessionId || "draft"}`} session={sessionId} project={projectId} model={nativeModel} disabled={running || !!blocked} onOpen={onCadOpen} />
-        {!prompt && !running && <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 px-1">
-            {(type === "sketchup" ? sketchupPrompts : cadPrompts).map(text => <button type="button" className="text-xs text-muted-foreground hover:text-foreground" key={text} onClick={() => onPromptChange(text)}>{text}</button>)}
-        </div>}
-    </>;
+    const fileMenu = nativeFile && <NativeFilePicker action={fileAction} sketchup={type === "sketchup"} key={`${type}:${sessionId || "draft"}`}
+        session={sessionId} project={projectId} model={nativeModel} disabled={running || !!blocked} onOpen={onCadOpen} />;
     return (
         <div className={inline ? "relative w-full" : "pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-background via-background to-transparent px-3 pb-3 pt-12 sm:px-6 sm:pb-5"}>
             <div data-agent-composer onKeyDown={e => queueEscape(e, queue)} className={cn("pointer-events-auto mx-auto max-w-[1000px] rounded-[24px] border bg-card px-3 pb-3 pt-3 sm:px-4 shadow-[0_16px_50px_rgba(0,0,0,0.09)]", nativeFile && running && "max-h-[85dvh] overflow-y-auto")}>
-                {drawing && sessionId && <AgentApprovals session={createKey(sessionId)} />}
-                {drawing}
-                <QueueBar queue={queue} />
+                <div className={nativeFile ? "relative pr-8" : "contents"}>
+                    {fileMenu && <div className="absolute -right-1 -top-1 z-10">{fileMenu}</div>}
+                    {nativeFile && sessionId && <AgentApprovals session={createKey(sessionId)} />}
+                    <QueueBar queue={queue} />
+                </div>
                 <div
-                    className="flex min-h-[84px] items-center gap-3 overflow-x-auto px-1 py-2"
+                    className={cn("flex min-h-[84px] items-center gap-3 overflow-x-auto px-1 py-2", nativeFile && "mr-8")}
                     onDragOver={(event) => event.preventDefault()}
                     onDrop={(event) => {
                         event.preventDefault();
@@ -160,7 +158,8 @@ export function CreateComposer({ queue, commands, engineLabel, nativeModel, nati
                 <CreationPromptEditor
                     goalLine={<>{goalLine}{statusDialog}</>}
                     onCancelEdit={queue?.editing ? () => queue.edit() : undefined}
-                    expandedHeader={<>{drawing}<QueueBar queue={queue}/>{queue && (prompt || references.length > 0) && <QueueSend queue={queue}/>}</>}
+                    expandedAction={fileMenu}
+                    expandedHeader={<><QueueBar queue={queue}/>{queue && (prompt || references.length > 0) && <QueueSend queue={queue}/>}</>}
                     slash={agentMode ? { scope: { cad: type === "cad", sketchup: type === "sketchup", projectId, groupId: commands.groupId, model: boundModel || config.textModel }, items: parent => agentCommands({
                         ...commands, codexMode, openStatus,
                         ...modelControls(config, engineLabel ? nativeModel || "" : boundModel || config.textModel, running || !!blocked,

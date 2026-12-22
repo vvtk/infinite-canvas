@@ -10,7 +10,14 @@ import { createSessionId } from "./logs";
 
 export const useCadConnections = create<Record<string, boolean>>(() => ({}));
 export const cadConnected = (id: string, connected: boolean) => useCadConnections.setState({ [id]: connected });
-export const cadPrompts = ["检查图纸尺寸，标出需要复核的位置", "整理当前图纸的图层和颜色", "根据参考图绘制平面布局", "补充主要墙体的尺寸标注"];
+export const cadPrompts = [
+    "绘制一套两室一厅的住宅平面图，标注主要尺寸",
+    "检查现有图纸中的尺寸标注，标出需要复核的位置",
+    "根据参考图绘制平面布局，用不同图层区分墙体和门窗",
+    "整理现有图纸的图层，统一线型、线宽和颜色",
+    "绘制一张实木书桌的三视图，标注板材厚度",
+    "为已有平面图补充墙体尺寸、门窗编号和图例",
+];
 
 type Reply = { cancelled?: boolean; drawing?: CadDrawing; note?: string; value?: string; approval?: AgentApproval; bytes?: number };
 export async function cadLease(session: string, signal: AbortSignal) {

@@ -9,7 +9,14 @@ import { createSessionId } from "./logs";
 
 export const useSketchupConnections = create<Record<string, string>>(() => ({}));
 export const sketchupStatus = (id: string, status: string) => useSketchupConnections.setState({ [id]: status });
-export const sketchupPrompts = ["检查模型尺寸和组件层级", "根据参考图搭建白模", "创建带门窗的房间", "整理标签和材质"];
+export const sketchupPrompts = [
+    "搭建一间带落地窗的客厅，布置沙发、茶几和书架",
+    "检查现有模型的主要尺寸，梳理群组和组件层级",
+    "根据参考图搭建两层住宅的建筑白模，保留门窗洞口",
+    "整理现有模型的标签，统一木饰面和墙面的材质",
+    "设计一个开放式书柜，分隔出不同高度的层板",
+    "为已有建筑模型添加屋顶、檐口和露台栏杆",
+];
 type Reply = { cancelled?: boolean; model?: SketchupModel; screenshot?: boolean; value?: unknown; bytes?: number; note?: string };
 export async function sketchupLease(session: string, signal: AbortSignal, progress?: (text: string) => void) {
     if (!window.canvasDesktop?.sketchup) throw new LocalAgentError("请使用 Windows 或 macOS 桌面版连接 SketchUp");

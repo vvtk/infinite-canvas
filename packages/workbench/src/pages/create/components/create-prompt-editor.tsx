@@ -44,7 +44,7 @@ function agentDraftNodes(value: string, images: ReferenceImage[]) {
     });
 }
 
-export function CreationPromptEditor({ value, references, placeholder, onChange, onSubmit, slash, goalLine, expandedHeader, onCancelEdit, dialog = false }: {
+export function CreationPromptEditor({ value, references, placeholder, onChange, onSubmit, slash, goalLine, expandedAction, expandedHeader, onCancelEdit, dialog = false }: {
     value: string;
     references: ReferenceImage[];
     placeholder: string;
@@ -52,6 +52,7 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
     onSubmit: () => void | boolean;
     onCancelEdit?(): void;
     goalLine?: ReactNode;
+    expandedAction?: ReactNode;
     expandedHeader?: ReactNode;
     dialog?: boolean;
     slash?: SlashOptions;
@@ -253,7 +254,8 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
                             if (onCancelEdit) { event.preventDefault(); onCancelEdit(); }
                         }} className="fixed left-1/2 top-1/2 z-[1100] w-[min(760px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-2xl border bg-card p-5 shadow-2xl" onOpenAutoFocus={(event) => event.preventDefault()}>
                             <div className="flex items-center justify-between gap-2">
-                                <Dialog.Title className="text-base font-semibold">编辑提示词</Dialog.Title>
+                                <Dialog.Title className="mr-auto text-base font-semibold">编辑提示词</Dialog.Title>
+                                {expandedAction}
                                 <Dialog.Close asChild>
                                     <Button type="button" variant="ghost" size="icon-sm" aria-label="关闭"><X className="size-4" /></Button>
                                 </Dialog.Close>
