@@ -1,6 +1,8 @@
+import { nativeFileTools } from "./native-file-tools";
+import { bindNativeFile } from "@workbench/services/create/native-file";
 import { sketchupPrompt, startSketchupRound } from "./sketchup-tools";
 import { roundSelection, visibleMessages } from "@workbench/services/agent/branch";
-import { proposalMode, type CodexSessionMode } from "@infinite-canvas/shared/agent-runtime";
+import { nativeFileMode, proposalMode, type CodexSessionMode } from "@infinite-canvas/shared/agent-runtime";
 import { toast } from "sonner";
 import { prepareReferences, referenceScope } from "@workbench/services/agent/references";
 import { artifactTools, deliveryInstruction } from "@workbench/services/agent/artifacts";
@@ -26,8 +28,18 @@ import type { CreateLog } from "@workbench/services/create/logs";
 import { createAgentSystemPrompt, createCreateAgentTools, isGenerationConfirmation, projectImagePrompt } from "./create-agent-tools";
 import { collectCreateAgentImages, referenceSource } from "./create-agent-images";
 
-type SendOptions = { accepted?(): void; references: ReferenceImage[]; logs: CreateLog[]; model?: string };
+type SendOptions = { pendingFile?: CreateAgentThread["pendingFile"]; accepted?(): void; references: ReferenceImage[]; logs: CreateLog[]; model?: string };
 type RunOptions = SendOptions & { queued?: import("@workbench/stores/use-agent-queue").Queued; saved?(): Promise<void>; resumeGoal?: boolean; goalResult?: string; interaction?: CodexSessionMode; visible?: boolean; notice?: string };
+
+function sessionPrompt(thread: CreateAgentThread) {
+    const mode = nativeFileMode(thread);
+    if (!mode) return createAgentSystemPrompt;
+    const file = thread.cad ?? thread.sketchup;
+    const instruction = file
+        ? `${file.origin ? "画布节点已指定" : "本对话已绑定"}工作副本，只操作此文件，不得新建或切换文件。`
+        : `本对话尚未绑定文件。纯咨询直接回答，不要启动软件。需要操作文件时，先根据用户意图单独调用 prepare_working_file：从零绘制、建模或根据参考图片创作选 blank；查看、检查或修改已有图纸、模型选 pick，让用户在本机选择文件。意图不明先追问，不要求用户预先上传或新建。等待成功再操作，取消或失败立即停止，不能改用另一种方式。`;
+    return `${mode === "cad" ? cadPrompt : sketchupPrompt}\n${instruction}`;
+}
 
 function usageOf(usage: { inputTokens?: number; outputTokens?: number; outputTokenDetails?: { reasoningTokens?: number }; inputTokenDetails?: { cacheReadTokens?: number } }): AgentTokenUsage {
     return {
@@ -121,6 +133,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
         const choice = options.queued?.selection;
         const sessionBinding = choice?.engine === "system" ? { engineId: "system" as const, textModel: choice.textModel } : bindingFor(current);
         const thread: CreateAgentThread = {
+            pendingFile: current ? current.pendingFile : options.pendingFile,
             origin: current?.origin, sketchup: current?.sketchup, sketchupSaved: current?.sketchupSaved, cad: current?.cad, cadSaved: current?.cadSaved,
             id: sessionId, binding: sessionBinding.engineId === "codex" ? {
                 ...sessionBinding, model: options.model ?? sessionBinding.model, effort: choice?.engine === "codex" ? choice.effort : sessionBinding.effort,
@@ -133,6 +146,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
             messages,
             contextTokens: current?.contextTokens,
         };
+        const fileMode = nativeFileMode(thread);
         let latest = thread;
         const update = (nextItems: CreateAgentItem[], nextMessages = latest.messages) => {
             latest = { ...latest, items: nextItems, messages: nextMessages, updatedAt: Date.now() };
@@ -148,7 +162,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
         const { controller } = run;
         let failed = false;
         const { signal } = controller;
-        if (entry.role === "user" && !await prepareReferences(run, text, { ...referenceScope(sessionBinding), sketchup: !!current?.sketchup, cad: !!current?.cad })) {
+        if (entry.role === "user" && !await prepareReferences(run, text, { ...referenceScope(sessionBinding), sketchup: fileMode === "sketchup", cad: fileMode === "cad" })) {
             run.finish("已停止");
             return;
         }
@@ -217,16 +231,19 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
                 attachments.set(reference.id, attachment);
                 return true;
             }, [...attachments.keys()], sessionId, project.current, delivery.get);
-            if (thread.cad) nativeRound = await startCadRound(run, thread.cad, bytes => {
-                latest = { ...latest, cadSaved: bytes ? { bytes, at: Date.now() } : undefined };
-                commit(latest, true);
-            });
-            if (thread.sketchup) nativeRound = await startSketchupRound(run, thread.sketchup, bytes => {
-                latest = { ...latest, sketchupSaved: bytes ? { bytes, at: Date.now() } : undefined };
-                commit(latest, true);
-            }, png => {
-                attachments.set("sketchup-viewport", { name: "SketchUp 当前视口", part: { type: "file", mediaType: "image/png", data: Uint8Array.from(atob(png), c => c.charCodeAt(0)) } });
-            });
+            if (fileMode) {
+                const connection = await nativeFileTools(run, thread, async opened => {
+                    latest = bindNativeFile(latest, opened);
+                    await commit(latest, true);
+                });
+                const saved = (bytes?: number) => {
+                    latest = { ...latest, [fileMode === "cad" ? "cadSaved" : "sketchupSaved"]: bytes ? { bytes, at: Date.now() } : undefined };
+                    commit(latest, true);
+                };
+                nativeRound = fileMode === "cad" ? startCadRound(run, connection, saved) : startSketchupRound(run, connection, saved, png => {
+                    attachments.set("sketchup-viewport", { name: "SketchUp 当前视口", part: { type: "file", mediaType: "image/png", data: Uint8Array.from(atob(png), c => c.charCodeAt(0)) } });
+                });
+            }
             const result = await runAgent({
                 resumeGoal: options.resumeGoal, goalResult: options.goalResult,
                 binding, recordContext: current?.origin?.kind === "record" ? JSON.stringify(visibleMessages(current.items)) : undefined, id: sessionId, approvalId: run.key, referenceRun: run, member: `session:${sessionId}`,
@@ -253,7 +270,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
                 },
                 stopAfterTool: nativeRound ? value => Boolean((value as { stop?: boolean })?.stop) : isGenerationConfirmation,
                 stopWhen: ({ steps }) => steps.at(-1)?.toolResults.some(({ output }) => nativeRound ? Boolean((output as { stop?: boolean })?.stop) : isGenerationConfirmation(output)) ?? false,
-                messages: [{ role: "system", content: (nativeRound ? [thread.sketchup ? sketchupPrompt : cadPrompt, project.prompt] : [createAgentSystemPrompt, deliveryInstruction, project.current && projectImagePrompt, generationSystemPrompt(agentConfig, model, "text"), project.prompt]).filter(Boolean).join("\n\n") }, ...messages],
+                messages: [{ role: "system", content: (nativeRound ? [sessionPrompt(thread), project.prompt] : [createAgentSystemPrompt, deliveryInstruction, project.current && projectImagePrompt, generationSystemPrompt(agentConfig, model, "text"), project.prompt]).filter(Boolean).join("\n\n") }, ...messages],
                 contextTokens: latest.contextTokens,
                 signal,
                 onAgentCompacting: (compacting) => run.update({ compacting }),
@@ -347,7 +364,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
             failed = true;
             const aborted = signal.aborted;
             const modelError = toModelError(error);
-            const message = aborted && thread.sketchup ? "已停止。请在 SketchUp 核实已发送的操作，不会自动重试。" : aborted && thread.cad ? "已停止。已发送的操作可能已执行，请在 AutoCAD 核实副本。" : aborted ? "已停止本次 Agent 运行，已完成的生成保留在记录中。"
+            const message = aborted && fileMode === "sketchup" ? "已停止。请在 SketchUp 核实已发送的操作，不会自动重试。" : aborted && fileMode === "cad" ? "已停止。已发送的操作可能已执行，请在 AutoCAD 核实副本。" : aborted ? "已停止本次 Agent 运行，已完成的生成保留在记录中。"
                 : error instanceof Error && error.message === "TEXT_TOOLS_UNSUPPORTED" ? "当前调用方式不支持工具调用，请在渠道设置中选择支持工具调用的文本模型或调用方式。"
                     : error instanceof Error && error.message === "TEXT_CONFIG_MISSING" ? "请先在渠道设置中选择可用的文本模型。"
                         : error instanceof Error && error.message === "CHAT_COMPACTION_FAILED" ? "上下文压缩没有完成，本次运行已停止。可稍后重试，或新建对话继续。"
@@ -409,7 +426,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
                 save: async next => { latest = { ...latest, binding: next }; await commit(latest, true); },
             }, {
                 capability: "text", signal, config: request, tools: {}, compactContext: true,
-                messages: [{ role: "system", content: thread.sketchup ? sketchupPrompt : thread.cad ? cadPrompt : createAgentSystemPrompt }, ...thread.messages],
+                messages: [{ role: "system", content: sessionPrompt(thread) }, ...thread.messages],
                 onAgentCompacting: compacting => run.update({ compacting }),
                 onAgentContextCompacted: (messages, usage) => finish("已压缩较早的对话，保留最近两轮原文。", persistentMessages(messages.slice(1)), usageOf(usage)),
                 onNativeCompacted: () => finish("Codex 已压缩上下文。完整聊天记录仍可查看。"),

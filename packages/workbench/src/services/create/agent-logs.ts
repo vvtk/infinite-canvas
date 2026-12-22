@@ -1,6 +1,5 @@
-import type { SketchupModel } from "@infinite-canvas/shared/sketchup";
+import { nativeFileMode, type NativeFileSession } from "@infinite-canvas/shared/agent-runtime";
 import { create } from "zustand";
-import type { CadDrawing } from "@infinite-canvas/shared/autocad";
 import { displayReferences } from "@infinite-canvas/shared/agent-references";
 import type { ModelMessage } from "ai";
 import type { AgentRound, AgentTokenUsage } from "@infinite-canvas/plugin-sdk";
@@ -17,11 +16,9 @@ export type CreateAgentItem = { artifacts?: import("@infinite-canvas/shared/agen
     | { id: string; role: "error"; text: string; createdAt: number });
 
 export const useThreads = create<{ threads: CreateAgentThread[] }>(() => ({ threads: [] }));
-export type CreateAgentThread = {
+export type CreateAgentThread = NativeFileSession & {
     origin?: import("@infinite-canvas/shared/agent-runtime").AgentBranchOrigin;
-    sketchup?: SketchupModel;
     sketchupSaved?: { bytes: number; at: number };
-    cad?: CadDrawing;
     cadSaved?: { bytes: number; at: number };
     binding?: import("@infinite-canvas/shared/agent-runtime").AgentSessionBinding;
     id: string;
@@ -74,7 +71,7 @@ export function deleteAgentThread(id: string) {
 }
 
 export function agentSession(thread: CreateAgentThread): CreateSession {
-    return { id: thread.id, title: thread.sketchup ? `SketchUp · ${thread.title}` : thread.title || "新对话", count: thread.items.filter((item) => item.role === "user").length, updatedAt: thread.updatedAt };
+    return { id: thread.id, title: nativeFileMode(thread) === "sketchup" ? `SketchUp · ${thread.title}` : thread.title || "新对话", count: thread.items.filter((item) => item.role === "user").length, updatedAt: thread.updatedAt };
 }
 
 /** 会话标题取首条用户消息，保持和生成记录一致。 */
