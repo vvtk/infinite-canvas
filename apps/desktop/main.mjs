@@ -1,7 +1,7 @@
 import { sketchupDialog } from "./sketchup/dialog.mjs";
 import { cadDialog } from "./autocad/dialog.mjs";
 import { app, BrowserWindow, dialog, shell } from "electron";
-import { createWorkbenchTray } from "./workbench.mjs";
+import { createWorkbenchTray, showWorkbench } from "./workbench.mjs";
 import { createUpdates } from "./update/controller.mjs";
 import { createSplash } from "./splash/window.mjs";
 import { normalizeStartupTheme, saveStartupTheme } from "./splash/theme.mjs";
@@ -137,7 +137,25 @@ async function openWorkbench(origin) {
     if (window && !stopping) loadWorkbench();
 }
 
-void app.whenReady().then(() => {
+function showDesktop() {
+    if (stopping) return;
+    // 启动期间工作台仍隐藏，只唤起已显示的启动画面。
+    const target = startup ? BrowserWindow.getAllWindows().find(item => item.isVisible() || item.isMinimized()) : window;
+    if (target && !target.isDestroyed()) showWorkbench(target);
+}
+
+if (!app.requestSingleInstanceLock()) {
+    app.quit();
+} else {
+    app.on("second-instance", showDesktop);
+    app.on("activate", showDesktop);
+    void app.whenReady().then(startDesktop).catch(() => {
+        dialog.showErrorBox("无法启动无限画布", "请检查启动参数和应用文件后重试。");
+        app.quit();
+    });
+}
+
+function startDesktop() {
     updates = createUpdates(install => {
         if (stopping || pendingInstall || (!window && !startup)) return;
         pendingInstall = install;
@@ -201,7 +219,4 @@ void app.whenReady().then(() => {
         startupError = "无法启动本地工作台，请检查应用是否完整。";
         if (!host?.pid) hostExited();
     });
-}).catch(() => {
-    dialog.showErrorBox("无法启动无限画布", "请检查启动参数和应用文件后重试。");
-    app.quit();
-});
+}
