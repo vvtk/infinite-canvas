@@ -1,9 +1,6 @@
-import { useSketchupConnections } from "@workbench/services/create/sketchup";
 import { AgentApprovals } from "@workbench/components/agent/agent-approvals";
 import { createKey } from "@workbench/stores/use-agent-runs";
-import { useThreads } from "@workbench/services/create/agent-logs";
 import { NativeFilePicker, useDrawingAction } from "./cad-files";
-import { useCadConnections } from "@workbench/services/create/autocad";
 import { displayReferences } from "@infinite-canvas/shared/agent-references";
 import { useGoalMenu } from "@workbench/components/agent/use-goal-menu";
 import { agentCommands, modelControls, type RecentConversations } from "@workbench/components/agent/slash-commands";
@@ -86,12 +83,8 @@ export function CreateComposer({ queue, commands, engineLabel, nativeModel, nati
         settings: engineLabel ? undefined : getTextAgentSettings(config, systemModel) });
     const { openStatus, statusDialog } = useAgentStatus(createKey(sessionId ?? ""), agentMode ? snapshot : undefined);
     const fileAction = useDrawingAction();
-    const hasFile = useThreads(s => nativeFile && !!sessionId && !!s.threads.find(t => t.id === sessionId)?.[type]);
-    const sketchupReady = useSketchupConnections(s => !!sessionId && s[sessionId] === "已连接");
-    const cadReady = useCadConnections(s => !!sessionId && s[sessionId]);
     const maxImages = type === "video" ? settings.maxImages : undefined;
-    const disconnected = hasFile && (type === "sketchup" ? !sketchupReady && !running : !cadReady);
-    const disabled = fileAction.busy || disconnected || (!prompt.trim() && !(queue && references.length)) || (running && !queue) || blocked || (maxImages !== undefined && references.length > maxImages);
+    const disabled = fileAction.busy || (!prompt.trim() && !(queue && references.length)) || (running && !queue) || blocked || (maxImages !== undefined && references.length > maxImages);
     const summary = agentMode ? "" : type === "image"
         ? `${imageSizeLabel(config.size).replace(/^(\d+)k/i, "$1K")} · ${Math.max(1, Math.min(10, Number(config.count) || 1))} 张`
         : type === "video"

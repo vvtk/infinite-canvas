@@ -1,8 +1,8 @@
-import { sketchupPrompts, forkSketchupModel, useSketchupConnections } from "@workbench/services/create/sketchup";
+import { sketchupPrompts, forkSketchupModel } from "@workbench/services/create/sketchup";
 import { getSessionSignal } from "@workbench/features/llmroam/session-context";
 import { useMessageQueue, queueChoice, checkImages, verifyQueue } from "@workbench/components/agent/use-message-queue";
 import { QueueBlocked, messageQueue } from "@workbench/stores/use-agent-queue";
-import { cadPrompts, forkDrawing, useCadConnections } from "@workbench/services/create/autocad";
+import { cadPrompts, forkDrawing } from "@workbench/services/create/autocad";
 import { withConversation } from "@infinite-canvas/plugin-sdk";
 import { useChatSnapshot } from "@workbench/components/agent/use-chat-snapshot";
 import { nativeModelLabel } from "@workbench/services/agent/runtime";
@@ -420,8 +420,6 @@ export default function CreatePage() {
         signal.throwIfAborted();
         const current = useThreads.getState().threads.find(t => t.id === id);
         if (activeSessionId !== id || !current || current.items.some(i => i.id === queued.id || i.role === "tool" && ["waiting", "generating"].includes(i.status))) throw new QueueBlocked("请先核对原任务及生成卡片。");
-        if (current.cad && !useCadConnections.getState()[id]) throw new QueueBlocked("请先重新连接原工作副本。");
-        if (current.sketchup && useSketchupConnections.getState()[id] !== "已连接") throw new QueueBlocked("请先核实并重新连接原 SKP 工作副本。");
         verifyQueue(queued, bindingFor(current), current);
         await agent.send(id, queued.draft.text, { references: refs, logs, queued, saved,
             model: queued.selection.engine === "codex" ? queued.selection.model : undefined });
@@ -457,8 +455,6 @@ export default function CreatePage() {
                 setBinding(false);
             }
         }
-        if (agentThread?.sketchup && useSketchupConnections.getState()[activeSessionId] !== "已连接") return;
-        if (agentThread?.cad && !useCadConnections.getState()[activeSessionId]) return;
         if (agentMode) {
             touched.current = true;
             const text = prompt;

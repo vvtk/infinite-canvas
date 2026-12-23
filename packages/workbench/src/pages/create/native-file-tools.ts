@@ -12,25 +12,29 @@ export async function nativeFileTools(run: AgentRun, thread: CreateAgentThread, 
     const signal = AbortSignal.any([run.controller.signal, lifetime.signal]);
     const tools: ToolSet = {};
     let current: Connection | undefined;
+    let bound = thread;
     let attempted = false;
     let failure: LocalAgentError | undefined;
     async function connect(blank?: boolean) {
         run.status("排队中");
         const connection = await connectNativeFile(thread, signal, blank);
         try {
-            if (blank !== undefined) await bind(connection);
+            if (blank !== undefined) {
+                await bind(connection);
+                bound = { ...thread, [thread.pendingFile!]: connection.file, pendingFile: undefined };
+            }
             signal.throwIfAborted();
             current = connection;
             run.status("运行中");
             return { ok: true, name: connection.file.name, note: connection.note, screenshot: connection.screenshot };
         } catch (error) { connection.lease.close(); throw error; }
     }
-    async function reconnect() {
+    async function reconnect(attempt: number) {
         const previous = current;
         current = undefined;
         previous?.lease.close();
         run.status("排队中");
-        const connection = await connectNativeFile(thread, signal, undefined, true);
+        const connection = await connectNativeFile(bound, signal, undefined, attempt);
         current = connection;
         run.status("运行中");
         return connection;

@@ -34,7 +34,7 @@ export function startCadRound(run: AgentRun, connection: NativeFileTools, saved:
         for (let attempt = 0; attempt < maxAttempts; attempt++) {
             signal.throwIfAborted();
             if (attempt) {
-                try { await connection.reconnect(); }
+                try { await connection.reconnect(attempt + 1); }
                 catch (error) { lastError = error; continue; }
             }
             const active = connection.current;

@@ -15,6 +15,7 @@ import { sketchupRoot, SketchupError } from "./install.js";
 import { connectSketchup, windowsTemplate } from "./desktop.js";
 
 const request = z.object({
+    attempt: z.number().int().min(1).max(3).optional(),
     targetSession: z.string().uuid().optional(),
     action: z.enum(["fork", "create", "prepare", "resume", "begin", "tool", "snapshot", "reveal", "export"]),
     session: z.string().regex(/^[\w-]+$/), lease: z.string().uuid(), model: z.string().uuid().optional(),

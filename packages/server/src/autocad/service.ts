@@ -14,6 +14,7 @@ import { AutoCadMissing, CadClient } from "./client.js";
 import { cadRoot, CadError } from "./install.js";
 
 const request = z.object({
+    attempt: z.number().int().min(1).max(3).optional(),
     targetSession: z.string().uuid().optional(),
     action: z.enum(["fork", "create", "prepare", "resume", "begin", "tool", "confirm", "snapshot", "viewport", "reveal", "export"]),
     session: z.string().regex(/^[\w-]+$/), lease: z.string().uuid(), drawing: z.string().uuid().optional(),

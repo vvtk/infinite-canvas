@@ -1,6 +1,18 @@
 import { getSessionSignal } from "@workbench/features/llmroam/session-context";
 import { LocalAgentError, localRequest } from "../agent/local";
 
+async function nativeRequest(app: string, body: object, signal: AbortSignal) {
+    try { return await localRequest(app, body, signal); }
+    catch (error) {
+        signal.throwIfAborted();
+        if (error instanceof LocalAgentError) throw error;
+        throw disconnected();
+    }
+}
+function disconnected() {
+    return Object.assign(new LocalAgentError("本机连接中断"), { code: "connection", retryable: true });
+}
+
 export async function nativeLease<Reply>(app: "autocad" | "sketchup", session: string, signal: AbortSignal, status?: (text: string) => void) {
     const controller = new AbortController();
     const active = AbortSignal.any([signal, controller.signal, getSessionSignal()]);
@@ -11,16 +23,16 @@ export async function nativeLease<Reply>(app: "autocad" | "sketchup", session: s
             ready();
         })).catch(reject);
     });
-    const response = await localRequest(`${app}/lock`, { session }, active).catch(error => { controller.abort(); throw error; });
+    const response = await nativeRequest(`${app}/lock`, { session }, active).catch(error => { controller.abort(); throw error; });
     const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
     let token = "";
     try {
         while (!token.includes("\n")) {
             const part = await reader.read();
-            if (part.done) throw new LocalAgentError("本机连接中断");
+            if (part.done) throw disconnected();
             token += part.value;
         }
-    } catch (error) { controller.abort(); throw error; }
+    } catch { controller.abort(); signal.throwIfAborted(); throw disconnected(); }
     if (status) {
         const receive = async () => {
             let buffer = token.slice(token.indexOf("\n") + 1);
@@ -39,8 +51,14 @@ export async function nativeLease<Reply>(app: "autocad" | "sketchup", session: s
     return {
         close: () => controller.abort(),
         async request(action: string, args: Record<string, unknown> = {}): Promise<Reply> {
-            const reply = await localRequest(app, { ...args, session, action, lease: token.trim() }, active);
-            return reply.json();
+            try {
+                const reply = await nativeRequest(app, { ...args, session, action, lease: token.trim() }, active);
+                return await reply.json();
+            } catch (error) {
+                signal.throwIfAborted();
+                if (error instanceof LocalAgentError) throw error;
+                throw disconnected();
+            }
         },
     };
 }

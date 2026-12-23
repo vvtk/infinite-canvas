@@ -80,6 +80,7 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
         const calls: string[] = [];
         let threadId = "";
         let retryDrawFailed = false;
+        let unavailable = 0;
         t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
             const request = JSON.parse(String(init.body));
             if (url === `/api/agent/${app}/lock`) return new Response(new ReadableStream({ start(controller) {
@@ -96,6 +97,10 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
             }
             assert.equal(request.session, threadId);
             assert.equal(request[key], file.id);
+            if (request.action === "begin" && unavailable > 0) {
+                unavailable--;
+                return Response.json({ code: "connection", retryable: true, message: "连接中断" }, { status: 503 });
+            }
             if (request.action === "begin" && connectionError) return Response.json({ message: connectionError }, { status: 400 });
             if (request.action === "begin" || request.action === "resume") return Response.json({ [key]: file, screenshot: mode !== "unsupported" });
             if (request.op === "eval_ruby") {
@@ -197,8 +202,15 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
             const beforeRetry = calls.length;
             const retried = await delegate();
             assert.equal(retried.result.status, "saved", JSON.stringify(retried));
-            assert.deepEqual(calls.slice(beforeRetry), ["begin", "draw", "resume", "draw", "save", "snapshot", "viewport"]);
+            assert.deepEqual(calls.slice(beforeRetry), ["begin", "draw", "begin", "draw", "save", "snapshot", "viewport"]);
         }
+        mode = "answer";
+        const startConnect = calls.length;
+        unavailable = 1;
+        assert.equal((await delegate()).result.status, "answered");
+        unavailable = 3;
+        assert.match((await delegate()).result.summary, /已尝试 3 次/);
+        assert.deepEqual(calls.slice(startConnect), Array(5).fill("begin"));
         const first = nativeOriginal(target())!;
         const preview = target().metadata!.storageKey!;
         assert.ok(await storage.images.getItem(preview));
