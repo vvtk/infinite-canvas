@@ -62,7 +62,8 @@ export async function saveNativeNode(kind: Kind, connection: Connection, signal:
     const slot = `${kind}-${crypto.randomUUID()}`;
     await patchNode(kind, file, {
         ...cad ? { autocadName: file.name, autocadSlot: slot } : { sketchupName: file.name, sketchupSlot: slot },
-        attachments: [{ slot, storageKey }], storageKey: undefined, naturalWidth: undefined, naturalHeight: undefined, bytes: undefined, nativePreviewError: undefined,
+        attachments: [{ slot, storageKey }], mediaKind: undefined, storageKey: undefined, mimeType: undefined,
+        naturalWidth: undefined, naturalHeight: undefined, bytes: undefined, nativePreviewError: undefined,
     }, signal);
     return refreshNativePreview(kind, connection, signal);
 }
