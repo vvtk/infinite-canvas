@@ -35,7 +35,11 @@ export async function refreshNativePreview(kind: Kind, connection: Connection, s
     const unsupported = kind === "sketchup" && !connection.screenshot;
     try {
         if (!png && kind === "cad") png = (await lease.request("viewport", { drawing: file.id })).value as string;
-        if (!png) throw Error("未取得视口");
+        if (!png && kind === "sketchup" && !unsupported) {
+            const reply = await lease.request("tool", { model: file.id, op: "get_viewport_screenshot", input: { view_preset: "current" } });
+            png = (reply.value as { png_base64?: string })?.png_base64;
+        }
+        if (!png?.startsWith("iVBORw0KGgo")) throw Error("未取得视口");
         const blob = new Blob([Uint8Array.from(atob(png), c => c.charCodeAt(0))], { type: "image/png" });
         const size = await imageBlobDimensions(blob, signal);
         const storageKey = await saveImageBlob(blob);

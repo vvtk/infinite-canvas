@@ -16,7 +16,7 @@ import { connectSketchup, windowsTemplate } from "./desktop.js";
 
 const request = z.object({
     targetSession: z.string().uuid().optional(),
-    action: z.enum(["fork", "create", "prepare", "resume", "begin", "tool", "reveal", "export"]),
+    action: z.enum(["fork", "create", "prepare", "resume", "begin", "tool", "snapshot", "reveal", "export"]),
     session: z.string().regex(/^[\w-]+$/), lease: z.string().uuid(), model: z.string().uuid().optional(),
     origin: sketchupOrigin.optional(), blank: z.boolean().optional(), op: z.string().optional(), input: z.unknown().optional(),
 }).strict();
@@ -153,6 +153,15 @@ export function mountSketchup(app: Express, storage: FsStorage) {
             if (!creating) {
                 if (relative(cwd, target) !== binding?.relative) throw unavailable();
                 await verified(target);
+            }
+            if (action === "snapshot") {
+                if (!model || owner.model !== model || !node) throw unavailable();
+                await recheck();
+                await checkSkp(target);
+                const storageKey = `file:${randomUUID()}`;
+                await storage.saveAsset("media", storageKey, createReadStream(target, { signal }), "application/octet-stream", session);
+                await recheck();
+                return void res.json({ storageKey });
             }
             if (action === "fork") {
                 const destination = parsed.data.targetSession;

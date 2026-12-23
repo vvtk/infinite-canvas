@@ -23,12 +23,12 @@ export const sketchupDescriptions: Record<SketchupOperation, string> = {
     chamfer_edges: "对实体特征边倒角，距离为毫米。",
     fillet_edges: "对实体直线特征边倒圆角，半径为毫米。",
     create_mortise_tenon: "根据两个实体创建榫卯，宽高深为毫米。",
-    get_viewport_screenshot: "获取临时视口截图，支持预设角度和全图缩放。",
+    get_viewport_screenshot: "获取视口截图并更新绑定节点预览，支持预设角度和全图缩放。",
     eval_ruby: "执行当前工作副本的同步 Ruby 建模脚本，用于线面拉伸、复制阵列、标签、材质、相机及场景等。返回简短核验结果。",
     save: "保存工作副本并验证 SKP 文件。",
 };
 
-export function startSketchupRound(run: AgentRun, connection: NativeFileTools, saved: (bytes?: number) => void, screenshot: (png: string) => void) {
+export function startSketchupRound(run: AgentRun, connection: NativeFileTools, saved: (bytes?: number) => void | Promise<void>, screenshot: (png: string) => void | Promise<void>) {
     const { threadId: session, controller: { signal } } = run;
     let dirty = false;
     let failure: LocalAgentError | undefined;
@@ -41,17 +41,17 @@ export function startSketchupRound(run: AgentRun, connection: NativeFileTools, s
         const { lease, file: model, screenshot: canCapture } = connection.current;
         if (op === "get_viewport_screenshot" && !canCapture) return { ok: false, error: "当前 SketchUp 版本不支持视口截图。" };
         try {
-            if (!sketchupReadOnly.has(op) && op !== "save" && !dirty) { dirty = true; saved(); }
+            if (!sketchupReadOnly.has(op) && op !== "save" && !dirty) { dirty = true; await saved(); }
             const reply = await lease.request("tool", { model: model.id, op, input });
             if (op === "save") {
                 if (!reply.bytes) throw new LocalAgentError("未确认 SKP 保存结果");
                 dirty = false;
-                saved(reply.bytes);
+                await saved(reply.bytes);
             }
             if (op === "get_viewport_screenshot" && callId) {
                 const { png_base64, ...metadata } = reply.value as { png_base64: string };
                 captures.set(callId, png_base64);
-                screenshot(png_base64);
+                await screenshot(png_base64);
                 return { ok: true, value: metadata };
             }
             return { ok: true, value: reply.value, bytes: reply.bytes };

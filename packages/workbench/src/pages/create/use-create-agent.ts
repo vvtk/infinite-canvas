@@ -1,4 +1,4 @@
-import { saveNativeNode } from "@workbench/services/create/native-node";
+import { refreshNativePreview, saveNativeNode } from "@workbench/services/create/native-node";
 import { nativeFileTools } from "./native-file-tools";
 import { bindNativeFile } from "@workbench/services/create/native-file";
 import { sketchupPrompt, startSketchupRound } from "./sketchup-tools";
@@ -240,7 +240,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
                 const saved = async (bytes?: number) => {
                     latest = { ...latest, [fileMode === "cad" ? "cadSaved" : "sketchupSaved"]: bytes ? { bytes, at: Date.now() } : undefined };
                     commit(latest, true);
-                    if (!bytes || !connection.current?.file.origin || fileMode !== "cad") return;
+                    if (!bytes || !connection.current?.file.origin) return;
                     try {
                         const warning = await saveNativeNode(fileMode, connection.current, signal);
                         if (warning) update([...latest.items, { id: nanoid(), role: "notice", text: warning, createdAt: Date.now() }]);
@@ -249,7 +249,8 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
                         throw new LocalAgentError("工作副本已保存，但画布工程附件写入失败，请检查后重新保存。");
                     }
                 };
-                nativeRound = fileMode === "cad" ? startCadRound(run, connection, saved) : startSketchupRound(run, connection, saved, png => {
+                nativeRound = fileMode === "cad" ? startCadRound(run, connection, saved) : startSketchupRound(run, connection, saved, async png => {
+                    if (connection.current?.file.origin) await refreshNativePreview("sketchup", connection.current, signal, png);
                     attachments.set("sketchup-viewport", { name: "SketchUp 当前视口", part: { type: "file", mediaType: "image/png", data: Uint8Array.from(atob(png), c => c.charCodeAt(0)) } });
                 });
             }
