@@ -222,7 +222,7 @@ export function mountSketchup(app: Express, storage: FsStorage) {
                 if (operation !== "new") await checkSkp(target);
                 // 当前视口只读截图不改变模型，失败时不应阻断下一次刷新。其他操作仍须核实。
                 const view = data as { view_preset?: string; zoom_extents?: boolean };
-                const capture = operation === "get_viewport_screenshot" && view.view_preset === "current" && !view.zoom_extents;
+                const capture = operation === "get_viewport_screenshot" && (view.view_preset ?? "current") === "current" && !view.zoom_extents;
                 if (!capture) await writeDiskJson(barrier, { session, model: id, name, operation });
                 const value = await client.call(operation, target, data, signal);
                 await recheck();
@@ -268,7 +268,7 @@ export function mountSketchup(app: Express, storage: FsStorage) {
             if (creating) await writeDiskJson(mapping(id), { ...info, project, session, relative: relative(cwd, target) });
             owner.model = id;
             active = { path: target, pid: ready.pid, instance: ready.instance };
-            res.json({ model: info, screenshot: ready.major >= 26 });
+            res.json({ model: info, screenshot: ready.screenshot === true });
         } catch (error) {
             const message = error instanceof SketchupError ? error.message : "无法操作本机模型，请检查工作目录、文件和连接状态。";
             const pending = await readDiskJson(barrier).catch(() => true);

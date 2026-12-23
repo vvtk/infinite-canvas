@@ -12,7 +12,8 @@ module InfiniteCanvasSketchup
       op, target, data = params.values_at('op', 'target', 'data')
       model = Sketchup.active_model
       if op == 'ready'
-        return { ok: true, value: { pid: Process.pid, instance: INSTANCE, guard: 4, version: Core::Compat::SERVER_VERSION, major: Sketchup.version.to_i } }
+        return { ok: true, value: { pid: Process.pid, instance: INSTANCE, guard: 5, version: Core::Compat::SERVER_VERSION,
+                                    major: Sketchup.version.to_i, screenshot: Sketchup::View.method_defined?(:write_image) } }
       end
       if data['launched'] && (op == 'new' || op == 'open')
         # The command line already opened the copy. Never switch files or clear a changed model.
@@ -62,8 +63,14 @@ module InfiniteCanvasSketchup
         if op == 'save'
           return { error: 'save' } unless model.save && !model.modified?
           value = true
-        elsif op == 'get_viewport_screenshot' && Sketchup.version.to_i < 26
-          return { error: 'version' }
+        elsif op == 'get_viewport_screenshot'
+          return { error: 'version' } unless model.active_view.respond_to?(:write_image)
+          # The bridge calls the Ruby handler directly, bypassing the upstream Python defaults.
+          preset = data.fetch('view_preset', 'current')
+          zoom = data.fetch('zoom_extents', false)
+          # A current-view capture must not replace the user's camera with a partial copy.
+          value = super(op, { 'max_size' => 800, 'style' => 'default', 'view_preset' => preset,
+                              'zoom_extents' => zoom, 'restore_view' => preset != 'current' || zoom })
         else
           value = super(op, data)
           value.delete('path') if op == 'get_model_info'
