@@ -10,6 +10,8 @@ import type { FsStorage } from "../storage/fs-storage.js";
 
 async function owner(storage: FsStorage, scope: ArtifactScope) {
     const { threadId, canvasId, nodeId, pluginId } = scope;
+    // 原生 SketchUp 截图由工作台直接交付，不授予按路径读取项目文件的权限。
+    if (pluginId === "sketchup") return;
     if (pluginId) {
         const key = `${pluginId === "cadcraft" ? "agent-history" : "sketchup-agent-history"}:${JSON.stringify([canvasId, nodeId])}`;
         const history = await storage.read<{ threads: { id: string }[] }>(`plugin:${pluginId}`, key);

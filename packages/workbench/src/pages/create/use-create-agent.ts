@@ -7,7 +7,7 @@ import { roundSelection, visibleMessages } from "@workbench/services/agent/branc
 import { nativeFileMode, proposalMode, type CodexSessionMode } from "@infinite-canvas/shared/agent-runtime";
 import { toast } from "sonner";
 import { prepareReferences, referenceScope } from "@workbench/services/agent/references";
-import { artifactTools, deliveryInstruction } from "@workbench/services/agent/artifacts";
+import { artifactTools, deliveryInstruction, saveArtifact } from "@workbench/services/agent/artifacts";
 import { bindingFor, sessionModel } from "@workbench/stores/use-agent-engine";
 import { engines, runAgent, archiveAgent } from "@workbench/services/agent/runtime";
 import { LocalAgentError } from "@workbench/services/agent/local";
@@ -25,7 +25,7 @@ import { toModelError } from "@infinite-canvas/model-runtime/execute";
 import type { FilePart, ModelMessage } from "ai";
 import type { ReferenceImage } from "@workbench/types/image";
 import { useThreads, agentTitle, deleteAgentThread, readAgentThreads, saveAgentThread, type CreateAgentItem, type CreateAgentThread } from "@workbench/services/create/agent-logs";
-import { readImageBlob } from "@workbench/services/image-storage";
+import { imageBlobDimensions, readImageBlob } from "@workbench/services/image-storage";
 import type { CreateLog } from "@workbench/services/create/logs";
 import { createAgentSystemPrompt, createCreateAgentTools, isGenerationConfirmation, projectImagePrompt } from "./create-agent-tools";
 import { collectCreateAgentImages, referenceSource } from "./create-agent-images";
@@ -76,7 +76,7 @@ function commit(thread: CreateAgentThread, persist: boolean) {
     return write;
 }
 
-type Delegation = { attachments: AgentAttachment[]; signal: AbortSignal; approvalId?: string; report?: Parameters<NodeAgentRun>[3] };
+type Delegation = { threadId?: string; attachments: AgentAttachment[]; signal: AbortSignal; approvalId?: string; report?: Parameters<NodeAgentRun>[3] };
 
 export async function runCreateTurn(sessionId: string, prompt: string, options: RunOptions,
     delegate?: Delegation, config = useConfigStore.getState().config, openConfigDialog?: (prompt?: boolean) => void): Promise<NodeAgentResult | undefined> {
@@ -233,9 +233,19 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
                         throw new LocalAgentError("工作副本已保存，但画布工程附件写入失败，请检查后重新保存。");
                     }
                 };
-                nativeRound = fileMode === "cad" ? startCadRound(run, connection, saved, approvalId) : startSketchupRound(run, connection, saved, async png => {
-                    if (connection.current?.file.origin) await refreshNativePreview("sketchup", connection.current, signal, png);
-                    attachments.set("sketchup-viewport", { name: "SketchUp 当前视口", part: { type: "file", mediaType: "image/png", data: Uint8Array.from(atob(png), c => c.charCodeAt(0)) } });
+                nativeRound = fileMode === "cad" ? startCadRound(run, connection, saved, approvalId) : startSketchupRound(run, connection, saved, async (png, name) => {
+                    const source = connection.current;
+                    const data = Uint8Array.from(atob(png), c => c.charCodeAt(0));
+                    if (name) {
+                        const file = new File([data], name, { type: "image/png" });
+                        await imageBlobDimensions(file, signal);
+                        const scope = source?.file.origin
+                            ? { ...source.file.origin, pluginId: "sketchup" as const, threadId: delegate?.threadId ?? sessionId }
+                            : { threadId: sessionId };
+                        delivery.accept([await saveArtifact(scope, entry.id, file, "preview")]);
+                    }
+                    if (source?.file.origin) await refreshNativePreview("sketchup", source, signal, png);
+                    attachments.set("sketchup-viewport", { name: "SketchUp 当前视口", part: { type: "file", mediaType: "image/png", data } });
                 });
             }
             const result = await runAgent({
@@ -396,8 +406,9 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
             const reply = latest.items.slice(items.length).findLast(item => item.role === "error" || (item.role === "assistant" && item.text.trim()));
             const summary = reply && "text" in reply ? reply.text : "";
             if (failed || signal.aborted) return { status: deliveryFailed ? "save_failed" : "failed", summary: summary || "本轮未完成，请核实工作副本。" };
-            if (delivered) return { status: "saved", fileName: delivered, summary: [summary || "工程文件已保存", previewWarning].filter(Boolean).join(" · ") };
-            return { status: "answered", summary: summary || "本轮没有保存工程文件。" };
+            const artifacts = latest.items.find(item => item.id === entry.id)?.artifacts;
+            if (delivered) return { status: "saved", artifacts, fileName: delivered, summary: [summary || "工程文件已保存", previewWarning].filter(Boolean).join(" · ") };
+            return { status: "answered", artifacts, summary: summary || "本轮没有保存工程文件。" };
         }
 }
 

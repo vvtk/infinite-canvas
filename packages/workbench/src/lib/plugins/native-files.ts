@@ -108,7 +108,7 @@ export function nativeNodeRunner(canvas: CanvasSession, kind: Kind): NodeAgentRu
             const approvalId = parent?.startsWith("delegate:") ? chatKey(canvas.projectId, parent.slice("delegate:".length)) : undefined;
             const { runCreateTurn } = await import("@workbench/pages/create/use-create-agent");
             active.throwIfAborted();
-            const result = await runCreateTurn(thread.id, task, { logs: [], references }, { signal: active, approvalId, report, attachments });
+            const result = await runCreateTurn(thread.id, task, { logs: [], references }, { signal: active, approvalId, report, attachments, threadId: parent });
             active.throwIfAborted();
             const updated = current();
             const original = updated && nativeOriginal(updated);

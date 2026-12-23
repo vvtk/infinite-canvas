@@ -153,6 +153,13 @@ test("CAD 和 SketchUp 委派图片按会话读取，工具刷新保留授权，
         for (const id of ["unauthorized", other.id]) assert.equal((await insert(id)).error.code, "ARTIFACT_IMAGE_MISMATCH");
         for (const id of [deleted.id, foreign.id]) assert.equal((await insert(id)).error.code, "SKETCHUP_SOURCE_INVALID");
         assert.equal(writes, 2);
+        graph.nodes.push({ ...model("native", 800), type: "sketchup:model" });
+        const native = await saveArtifact({ canvasId: "canvas", nodeId: "native", pluginId: "sketchup", threadId: "delegate:main" }, "m", png, "preview");
+        const wrong = await saveArtifact({ ...native.scope, nodeId: "su1" }, "m", new File([png], "wrong.png", { type: png.type }), "preview");
+        round.accept([native, wrong]);
+        assert.equal(await add(native.id), assetId);
+        assert.equal((await insert(native.id)).result.sourceNodeId, "native");
+        assert.equal((await insert(wrong.id)).error.code, "SKETCHUP_SOURCE_INVALID");
     });
     const encoded = { ...input, imageUrl: "data:image/png;base64,AAAA" };
     for (const [name, tool] of [["assets_add", (await refresh()).assets_add], ["add_asset", outside]] as const) {

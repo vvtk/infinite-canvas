@@ -15,6 +15,7 @@ const { CanvasSession } = await import("../src/lib/canvas/canvas-session");
 const { registerCanvas } = await import("../src/lib/canvas/live-sessions");
 const { useCanvasStore } = await import("../src/stores/canvas/use-canvas-store");
 const { activatePlugin, agentCallers, deactivatePlugin, getPluginContext, getPluginNodeContext, setPluginCanvas } = await import("../src/lib/plugins/runtime");
+const { artifactTools } = await import("../src/services/agent/artifacts");
 const { delegationCard } = await import("../src/lib/agent/professional-agents");
 const { createCanvasTools } = await import("../src/lib/agent/canvas-tools");
 const { readNodeResource, getNodeDefinition, resolveNodeTools } = await import("../src/lib/canvas/node-registry");
@@ -60,7 +61,12 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
         assert.equal(readNodeResource(target()), null);
         const parent = new AbortController();
         const progress: string[] = [];
-        agentCallers.set(parent.signal, { threadId: "parent", report(id) { progress.push(id); } });
+        const filenames = ["客厅.png", "餐厅.png", "厨房.png", "主卧.png", "次卧.png"];
+        const delivery = artifactTools({ canvasId: projectId, threadId: "parent" }, "turn", parent.signal, [], () => {});
+        agentCallers.set(parent.signal, { threadId: "parent", report(id) { progress.push(id); }, deliver(id, files) {
+            assert.equal(id, command);
+            delivery.accept(files);
+        } });
         const waiting = new Set<string>();
         const tools = await createCanvasTools(projectId, parent.signal, waiting);
         const run = (name: string, input: object, abortSignal?: AbortSignal) => tools[name].execute!(input, { messages: [], toolCallId: name, abortSignal }) as Promise<{
@@ -111,6 +117,7 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
                 return Response.json({ storageKey });
             }
             if (request.action === "viewport" || request.op === "get_viewport_screenshot") {
+                if (!cad) assert.equal(request.input.export_name, undefined);
                 if (mode === "no-preview") return Response.json({}, { status: 400 });
                 return Response.json({ value: cad ? png : { png_base64: png } });
             }
@@ -145,6 +152,14 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
             } else if (mode === "script-error" || mode === "pending") {
                 const result = await scenario.tools!.sketchup_eval_ruby.execute!({ code: "page.camera = cam" }, { toolCallId: "ruby", messages: [] });
                 assert.equal((result as { stop: boolean }).stop, true);
+            } else if (mode === "export") {
+                const capture = scenario.tools!.sketchup_get_viewport_screenshot;
+                for (const name of ["../bad.png", "bad.skp", ...filenames]) {
+                    const receipt = await capture.execute!({ view_preset: "current", export_name: name }, { toolCallId: name, messages: [] }) as { ok: boolean; exported?: string };
+                    assert.equal(receipt.ok, filenames.includes(name));
+                    if (receipt.ok) assert.equal(receipt.exported, name);
+                    assert.doesNotMatch(JSON.stringify(receipt), /png_base64|iVBOR/);
+                }
             } else if (mode === "capture") {
                 const capture = scenario.tools!.sketchup_get_viewport_screenshot;
                 await capture.execute!({ view_preset: "current" }, { toolCallId: "capture", messages: [] });
@@ -243,6 +258,18 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
             mode = "capture";
             assert.equal((await delegate()).result.status, "answered");
             assert.notEqual(target().metadata?.storageKey, before);
+            assert.deepEqual(nativeOriginal(target()), original);
+            mode = "export";
+            const start = calls.length;
+            const exported = await delegate();
+            assert.equal(exported.result.status, "answered", JSON.stringify(exported));
+            const list = await delivery.tools.artifact_list.execute!({}, { messages: [], toolCallId: "list" }) as { files: { id: string; name: string; sourceNodeId: string }[] };
+            assert.deepEqual(list.files.map(item => item.name), filenames);
+            for (const item of list.files) {
+                assert.equal(item.sourceNodeId, "target");
+                assert.equal(Buffer.from(await (await delivery.get(item.id)).arrayBuffer()).toString("base64"), png);
+            }
+            assert.deepEqual(calls.slice(start), ["begin", ...filenames.map(() => "get_viewport_screenshot")]);
             assert.deepEqual(nativeOriginal(target()), original);
             for (mode of ["script-error", "pending"]) {
                 const beforeError = calls.length;
