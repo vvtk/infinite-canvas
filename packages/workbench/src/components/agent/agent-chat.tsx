@@ -43,7 +43,7 @@ import { useThemeStore } from "@workbench/stores/use-theme-store";
 import { modelOptionLabel, useConfigStore } from "@workbench/stores/use-config-store";
 import { useAgentStore } from "@workbench/stores/use-agent-store";
 import { holdChatDraft, saveCanvasBranch, useAgentChatStore, type AgentChatItem, type ChatSubmission } from "@workbench/stores/use-agent-chat-store";
-import { cadTool, sketchupTool, delegationCard } from "@workbench/lib/agent/professional-agents";
+import { isDelegateTool, sketchupTool, delegationCard } from "@workbench/lib/agent/professional-agents";
 import { createChatSubmission, sendAgentMessage } from "@workbench/services/api/agent-chat";
 import { AgentChatSettings } from "./agent-chat-settings";
 import { AgentChatImages } from "./agent-chat-images";
@@ -221,7 +221,7 @@ export function AgentChat() {
 
     const renderItem = (item: AgentChatItem) => {
         const card = item.role === "tool" ? delegationCard(item) : undefined;
-        const delegated = item.toolName === cadTool || item.toolName === sketchupTool;
+        const delegated = isDelegateTool(item.toolName);
         const nodeId = item.toolName === sketchupTool && (item.toolInput as { nodeId?: string } | undefined)?.nodeId;
         const childScope = typeof nodeId === "string" ? { canvasId: projectId, threadId: `delegate:${threadId}`, pluginId: "sketchup-viewer" as const, nodeId } : undefined;
         if (item.questions) return <QuestionHistory key={item.id} record={item.questions} />;

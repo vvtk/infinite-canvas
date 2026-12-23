@@ -2,6 +2,7 @@ import { pluginErrorMessages } from "../../plugins.js";
 
 const messages: Record<string, string> = {
     ...pluginErrorMessages,
+    UPSTREAM_NOT_SAVED: "上游专业节点本轮尚未保存，请先完成交付。",
     CANVAS_DISCONNECTED: "目标网页已断开，请重新连接后继续。",
     CANVAS_NOT_OPEN: "请先打开具体画布，再执行此操作。",
     CANVAS_CHANGED: "当前画布已切换，请重新读取目标画布后继续。",

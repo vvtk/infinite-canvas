@@ -1,15 +1,6 @@
-import type { NodeResourceContribution, ReadonlyCanvasNode } from "./types";
-
-export const nativeNodeTypes = { cad: "autocad:drawing", sketchup: "sketchup:model" } as const;
-
-export function nativeOriginal({ type, metadata }: ReadonlyCanvasNode) {
-    const cad = type === nativeNodeTypes.cad;
-    if (!metadata || !cad && type !== nativeNodeTypes.sketchup) return;
-    const name = cad ? metadata.autocadName : metadata.sketchupName;
-    const slot = cad ? metadata.autocadSlot : metadata.sketchupSlot;
-    const file = metadata.attachments?.find(item => item.slot === slot);
-    if (file?.storageKey && typeof name === "string" && (cad ? /\.(dwg|dxf)$/i : /\.skp$/i).test(name)) return { name, storageKey: file.storageKey };
-}
+import type { NodeResourceContribution } from "./types";
+import { nativeNodeTypes, nativeOriginal } from "@infinite-canvas/shared/canvas/schema/canvas";
+export { nativeNodeTypes, nativeOriginal };
 
 export function nativeResource(type: typeof nativeNodeTypes[keyof typeof nativeNodeTypes]): NodeResourceContribution {
     return { resolve(node, slotId) {

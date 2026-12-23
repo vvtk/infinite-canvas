@@ -43,7 +43,7 @@ export async function refreshNativePreview(kind: Kind, connection: Connection, s
         const blob = new Blob([Uint8Array.from(atob(png), c => c.charCodeAt(0))], { type: "image/png" });
         const size = await imageBlobDimensions(blob, signal);
         const storageKey = await saveImageBlob(blob);
-        await patchNode(kind, file, { mediaKind: "image", storageKey, mimeType: "image/png", ...size, nativePreviewError: undefined }, signal);
+        await patchNode(kind, file, { mediaKind: "image", storageKey, mimeType: "image/png", naturalWidth: size.width, naturalHeight: size.height, bytes: blob.size, nativePreviewError: undefined }, signal);
     } catch (error) {
         signal.throwIfAborted();
         const message = unsupported ? "当前版本不支持预览" : "预览生成失败，请刷新预览";
@@ -62,7 +62,7 @@ export async function saveNativeNode(kind: Kind, connection: Connection, signal:
     const slot = `${kind}-${crypto.randomUUID()}`;
     await patchNode(kind, file, {
         ...cad ? { autocadName: file.name, autocadSlot: slot } : { sketchupName: file.name, sketchupSlot: slot },
-        attachments: [{ slot, storageKey }], storageKey: undefined, nativePreviewError: undefined,
+        attachments: [{ slot, storageKey }], storageKey: undefined, naturalWidth: undefined, naturalHeight: undefined, bytes: undefined, nativePreviewError: undefined,
     }, signal);
     return refreshNativePreview(kind, connection, signal);
 }

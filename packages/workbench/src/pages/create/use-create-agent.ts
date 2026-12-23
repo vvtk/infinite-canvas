@@ -1,4 +1,5 @@
 import { refreshNativePreview, saveNativeNode } from "@workbench/services/create/native-node";
+import { toolLabels } from "@workbench/lib/agent/tool-labels";
 import { nativeFileTools } from "./native-file-tools";
 import { bindNativeFile } from "@workbench/services/create/native-file";
 import { sketchupPrompt, startSketchupRound } from "./sketchup-tools";
@@ -19,7 +20,7 @@ import { cadPrompt, cadSupportTools, startCadRound } from "./cad-tools";
 import { nanoid } from "nanoid";
 import { useConfigStore, channelWrites, getModelConfigIssue, resolveModelRequestConfig, type AiConfig } from "@workbench/stores/use-config-store";
 import { callScriptsReady } from "@workbench/stores/use-call-script-store";
-import type { AgentTokenUsage } from "@infinite-canvas/plugin-sdk";
+import { createNodeAgentProgress, type AgentTokenUsage, type NodeAgentRun, type NodeAgentResult, type AgentAttachment, formatAttachmentContext } from "@infinite-canvas/plugin-sdk";
 import { toModelError } from "@infinite-canvas/model-runtime/execute";
 import type { FilePart, ModelMessage } from "ai";
 import type { ReferenceImage } from "@workbench/types/image";
@@ -75,46 +76,17 @@ function commit(thread: CreateAgentThread, persist: boolean) {
     return write;
 }
 
-export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
-    activeSessionId: string;
-    config: AiConfig;
-    openConfigDialog: (shouldPromptContinue?: boolean) => void;
-}) {
-    const threads = useThreads(state => state.threads);
-    const [historyState, setHistoryState] = useState<"loading" | "ready" | "failed">("loading");
-    const key = createKey(activeSessionId);
-    const running = useAgentRuns(state => state.runs[key]);
-    const compacting = useAgentRuns(state => !!state.live[key]?.compacting);
-    useEffect(() => {
-        const controller = new AbortController();
-        const before = useThreads.getState().threads;
-        void readAgentThreads(controller.signal).then((loaded) => {
-            if (controller.signal.aborted) return;
-            const rows = new Map(loaded.map(thread => [thread.id, thread]));
-            for (const thread of useThreads.getState().threads) {
-                if (agentRun(createKey(thread.id)) || writes.has(thread.id) || !before.includes(thread)) rows.set(thread.id, thread);
-            }
-            useThreads.setState({ threads: [...rows.values()] });
-            setHistoryState("ready");
-        }).catch((error) => {
-            if (controller.signal.aborted) return;
-            console.error("[create-agent] read threads", error);
-            setHistoryState("failed");
-        });
-        return () => controller.abort();
-    }, []);
+type Delegation = { attachments: AgentAttachment[]; signal: AbortSignal; approvalId?: string; report?: Parameters<NodeAgentRun>[3] };
 
-    const patchItem = useCallback((sessionId: string, itemId: string, updater: (item: CreateAgentItem) => CreateAgentItem) => {
-        const current = useThreads.getState().threads.find((thread) => thread.id === sessionId);
-        if (!current) return;
-        return commit({ ...current, items: current.items.map((item) => item.id === itemId ? updater(item) : item), updatedAt: Date.now() }, true);
-    }, [commit]);
-
-    const send = useCallback(async (sessionId: string, prompt: string, options: RunOptions) => {
-        const text = prompt.trim();
+export async function runCreateTurn(sessionId: string, prompt: string, options: RunOptions,
+    delegate?: Delegation, config = useConfigStore.getState().config, openConfigDialog?: (prompt?: boolean) => void): Promise<NodeAgentResult | undefined> {
+        const text = prompt.trim() + (delegate ? formatAttachmentContext("节点与上游附件（工程原件仅在本机，不能把预览当作原件）", delegate.attachments) : "");
         if ((!text && !(options.queued && options.references.length)) || agentRun(createKey(sessionId))) return;
         const current = useThreads.getState().threads.find((item) => item.id === sessionId);
         const interaction = current?.binding?.engineId === "codex" ? current.binding.interaction : undefined;
+        if (delegate && (!current || !(current.cad || current.sketchup) || interaction && interaction.mode !== "none")) {
+            return { status: "failed", summary: "请先核实工作副本或结束创作会话中的计划和目标。" };
+        }
         if (options.resumeGoal && interaction?.mode === "goal" && interaction.waitingIds?.length) {
             const notes = interaction.waitingIds.map(id => {
                 const card = current?.items.find(item => item.id === id);
@@ -153,7 +125,13 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
             latest = { ...latest, items: nextItems, messages: nextMessages, updatedAt: Date.now() };
             commit(latest, false);
         };
-        const run = startAgentRun({ threadId: sessionId }, thread.title);
+        delegate?.signal.throwIfAborted();
+        const run = startAgentRun({ threadId: sessionId, delegated: !!delegate }, thread.title);
+        const cancel = () => run.controller.abort();
+        delegate?.signal.addEventListener("abort", cancel, { once: true });
+        const approvalId = delegate?.approvalId ?? run.key;
+        let delivered: string | undefined, previewWarning: string | undefined;
+        let deliveryFailed = false;
         run.saveSupplements = async () => {
             latest = { ...latest, items: latest.items.map(item => item.id === entry.id && item.round
                 ? { ...item, round: { ...item.round, roundId: run.roundId, supplements: run.supplements } } : item) };
@@ -163,12 +141,14 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
         const { controller } = run;
         let failed = false;
         const { signal } = controller;
-        if (entry.role === "user" && !await prepareReferences(run, text, { ...referenceScope(sessionBinding), sketchup: fileMode === "sketchup", cad: fileMode === "cad" })) {
+        if (!delegate && entry.role === "user" && !await prepareReferences(run, text, { ...referenceScope(sessionBinding), sketchup: fileMode === "sketchup", cad: fileMode === "cad" })) {
             run.finish("已停止");
             return;
         }
         if (thread.binding?.engineId === "codex" && proposalMode(thread.binding.interaction) === "goal") run.acceptDraft = options.accepted;
         else options.accepted?.();
+        const progress = delegate && createNodeAgentProgress(toolLabels, signal, now, () => {}, delegate.report);
+        const traceIds = new Map<string, number>();
         const waitingIds: string[] = [];
         const toolItemIds = new Map<string, string>();
         let assistantId = "";
@@ -182,7 +162,7 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
             const model = sessionModel(binding, config.textModel);
             const agentConfig = generationDefaults(choice ? useConfigStore.getState().config : config, model, "text");
             if (!engines[binding.engineId].capabilities.nativeSession && getModelConfigIssue(agentConfig, model)) {
-                if (isAgentVisible(run.key)) openConfigDialog(true);
+                if (isAgentVisible(run.key)) openConfigDialog?.(true);
                 throw new Error("TEXT_CONFIG_MISSING");
             }
             const requestConfig = engines[binding.engineId].capabilities.nativeSession ? undefined : resolveModelRequestConfig(agentConfig, model);
@@ -238,25 +218,30 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
                     await commit(latest, true);
                 });
                 const saved = async (bytes?: number) => {
+                    delivered = undefined;
                     latest = { ...latest, [fileMode === "cad" ? "cadSaved" : "sketchupSaved"]: bytes ? { bytes, at: Date.now() } : undefined };
                     commit(latest, true);
                     if (!bytes || !connection.current?.file.origin) return;
                     try {
                         const warning = await saveNativeNode(fileMode, connection.current, signal);
+                        delivered = connection.current.file.name;
+                        previewWarning = warning;
                         if (warning) update([...latest.items, { id: nanoid(), role: "notice", text: warning, createdAt: Date.now() }]);
                     } catch {
                         signal.throwIfAborted();
+                        deliveryFailed = true;
                         throw new LocalAgentError("工作副本已保存，但画布工程附件写入失败，请检查后重新保存。");
                     }
                 };
-                nativeRound = fileMode === "cad" ? startCadRound(run, connection, saved) : startSketchupRound(run, connection, saved, async png => {
+                nativeRound = fileMode === "cad" ? startCadRound(run, connection, saved, approvalId) : startSketchupRound(run, connection, saved, async png => {
                     if (connection.current?.file.origin) await refreshNativePreview("sketchup", connection.current, signal, png);
                     attachments.set("sketchup-viewport", { name: "SketchUp 当前视口", part: { type: "file", mediaType: "image/png", data: Uint8Array.from(atob(png), c => c.charCodeAt(0)) } });
                 });
             }
             const result = await runAgent({
                 resumeGoal: options.resumeGoal, goalResult: options.goalResult,
-                binding, recordContext: current?.origin?.kind === "record" ? JSON.stringify(visibleMessages(current.items)) : undefined, id: sessionId, approvalId: run.key, referenceRun: run, member: `session:${sessionId}`,
+                binding, recordContext: current?.origin?.kind === "record" ? JSON.stringify(visibleMessages(current.items)) : undefined, id: sessionId, approvalId, referenceRun: run, snapshotRun: delegate && run,
+                source: delegate && (fileMode === "cad" ? "AutoCAD" : "SketchUp"), member: `session:${sessionId}`,
                 save: async binding => { latest = { ...latest, binding }; await commit(latest, true); },
             }, {
                 capability: "text",
@@ -296,6 +281,14 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
                 },
                 onAgentEvent: (event) => {
                     if (signal.aborted) return;
+                    if (event.type === "start-step") progress?.onProgress({ type: "step" });
+                    if (event.type === "text-delta") progress?.onProgress({ type: "text", text: event.text, phase: event.phase });
+                    if (progress && (event.type === "tool-call" || event.type === "tool-result" || event.type === "tool-error")) {
+                        const id = traceIds.get(event.toolCallId) ?? traceIds.size;
+                        traceIds.set(event.toolCallId, id);
+                        const error = event.type === "tool-error" || event.type === "tool-result" && (event.output as { ok?: boolean })?.ok === false;
+                        progress.onTool({ id, name: event.toolName, input: {}, status: event.type === "tool-call" ? "running" : error ? "failed" : "done" });
+                    }
                     if ("toolName" in event && event.toolName === "send_images") {
                         if (event.type !== "tool-result") return;
                         const result = event.output;
@@ -395,9 +388,57 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
                 outcome: signal.aborted ? "stopped" : failed ? "failed" : waiting || run.goalOutcome ? "paused" : "done" } as const;
             latest = { ...latest, items: latest.items.map(item => item.id === entry.id ? { ...item, round } : item) };
             try { await commit(latest, true); } catch { failed = true; }
+            delegate?.signal.removeEventListener("abort", cancel);
+            progress?.finish(failed && !signal.aborted ? "failed" : round.outcome);
             run.finish(failed ? "失败" : waiting ? "待确认" : "已完成");
         }
-    }, [commit, config, openConfigDialog]);
+        if (delegate) {
+            const reply = latest.items.slice(items.length).findLast(item => item.role === "error" || (item.role === "assistant" && item.text.trim()));
+            const summary = reply && "text" in reply ? reply.text : "";
+            if (failed || signal.aborted) return { status: deliveryFailed ? "save_failed" : "failed", summary: summary || "本轮未完成，请核实工作副本。" };
+            if (delivered) return { status: "saved", fileName: delivered, summary: [summary || "工程文件已保存", previewWarning].filter(Boolean).join(" · ") };
+            return { status: "answered", summary: summary || "本轮没有保存工程文件。" };
+        }
+}
+
+export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
+    activeSessionId: string;
+    config: AiConfig;
+    openConfigDialog: (shouldPromptContinue?: boolean) => void;
+}) {
+    const threads = useThreads(state => state.threads);
+    const [historyState, setHistoryState] = useState<"loading" | "ready" | "failed">("loading");
+    const key = createKey(activeSessionId);
+    const running = useAgentRuns(state => state.runs[key]);
+    const compacting = useAgentRuns(state => !!state.live[key]?.compacting);
+    useEffect(() => {
+        const controller = new AbortController();
+        const before = useThreads.getState().threads;
+        void readAgentThreads(controller.signal).then((loaded) => {
+            if (controller.signal.aborted) return;
+            const rows = new Map(loaded.map(thread => [thread.id, thread]));
+            for (const thread of useThreads.getState().threads) {
+                if (agentRun(createKey(thread.id)) || writes.has(thread.id) || !before.includes(thread)) rows.set(thread.id, thread);
+            }
+            useThreads.setState({ threads: [...rows.values()] });
+            setHistoryState("ready");
+        }).catch((error) => {
+            if (controller.signal.aborted) return;
+            console.error("[create-agent] read threads", error);
+            setHistoryState("failed");
+        });
+        return () => controller.abort();
+    }, []);
+
+    const patchItem = useCallback((sessionId: string, itemId: string, updater: (item: CreateAgentItem) => CreateAgentItem) => {
+        const current = useThreads.getState().threads.find((thread) => thread.id === sessionId);
+        if (!current) return;
+        return commit({ ...current, items: current.items.map((item) => item.id === itemId ? updater(item) : item), updatedAt: Date.now() }, true);
+    }, [commit]);
+
+    const send = useCallback(async (sessionId: string, prompt: string, options: RunOptions) => {
+        await runCreateTurn(sessionId, prompt, options, undefined, config, openConfigDialog);
+    }, [config, openConfigDialog]);
 
     // 用户确认生成后带着结果继续同一轮对话，让 Agent 接着执行规划里的下一步。
     const continueGeneration = useCallback((sessionId: string, itemId: string, note: string, options: SendOptions) => {

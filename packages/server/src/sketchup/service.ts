@@ -220,12 +220,15 @@ export function mountSketchup(app: Express, storage: FsStorage) {
             const dispatch = async (operation: string, data: unknown) => {
                 await recheck();
                 if (operation !== "new") await checkSkp(target);
-                await writeDiskJson(barrier, { session, model: id, name, operation });
+                // 当前视口只读截图不改变模型，失败时不应阻断下一次刷新。其他操作仍须核实。
+                const view = data as { view_preset?: string; zoom_extents?: boolean };
+                const capture = operation === "get_viewport_screenshot" && view.view_preset === "current" && !view.zoom_extents;
+                if (!capture) await writeDiskJson(barrier, { session, model: id, name, operation });
                 const value = await client.call(operation, target, data, signal);
                 await recheck();
                 const bytes = await checkSkp(target);
                 signal.throwIfAborted();
-                await writeDiskJson(barrier, null);
+                if (!capture) await writeDiskJson(barrier, null);
                 return { value, bytes };
             };
             if (action === "tool") {

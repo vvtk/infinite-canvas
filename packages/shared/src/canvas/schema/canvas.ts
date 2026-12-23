@@ -75,6 +75,19 @@ export function sameCanvasVideoRun(a: CanvasWebVideoTask, b: CanvasWebVideoTask)
 export function isWebVideoTaskOwner(projectId: string, node: { readonly id: string; readonly type: string }, binding: CanvasWebVideoTask): boolean {
     return node.type === CanvasNodeType.Video && binding.nodeId === node.id && binding.projectId === projectId;
 }
+export const nativeNodeTypes = { cad: "autocad:drawing", sketchup: "sketchup:model" } as const;
+
+export function nativeOriginal({ type, metadata }: { type: string; metadata?: Readonly<Record<string, unknown>> }) {
+    const cad = type === nativeNodeTypes.cad;
+    if (!metadata || !cad && type !== nativeNodeTypes.sketchup) return;
+    const name = cad ? metadata.autocadName : metadata.sketchupName;
+    const slot = cad ? metadata.autocadSlot : metadata.sketchupSlot;
+    if (typeof name !== "string" || /[\\/]/.test(name) || !(cad ? /\.(dwg|dxf)$/i : /\.skp$/i).test(name)) return;
+    if (typeof slot !== "string" || !slot || !Array.isArray(metadata.attachments)) return;
+    const storageKey: unknown = metadata.attachments.find(item => item?.slot === slot)?.storageKey;
+    if (typeof storageKey === "string" && storageKey) return { name, storageKey };
+}
+
 export const nodeMetadataSchema = z.object({
     content: z.string().optional(),
     composerContent: z.string().optional(),

@@ -1,6 +1,8 @@
+import { readMediaBlob } from "@workbench/services/file-storage";
+import { canvasNeighbors } from "../canvas/graph-index";
 import { createSketchupModel, sketchupAction, useSketchupConnections } from "@workbench/services/create/sketchup";
 import { toast } from "sonner";
-import type { CapabilityCallContext } from "@infinite-canvas/plugin-sdk";
+import { createNodeAgentQueue, nativeNodeTypes, nativeOriginal, upstreamAttachments, getAgentReferenceNodes, formatAgentTextReferences, type CapabilityCallContext, type NodeAgentRun } from "@infinite-canvas/plugin-sdk";
 import type { SketchupCapability, CadState } from "@infinite-canvas/plugin-sdk/builtin";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { LocalAgentError } from "@workbench/services/agent/local";
@@ -8,7 +10,7 @@ import { readAgentThreads, useThreads, type CreateAgentThread } from "@workbench
 import { connectNativeFile } from "@workbench/services/create/native-file";
 import { refreshNativePreview } from "@workbench/services/create/native-node";
 import { createDrawing, drawingAction, useCadConnections } from "@workbench/services/create/autocad";
-import { createKey, openCreationThread, useAgentRuns } from "@workbench/stores/use-agent-runs";
+import { agentRun, chatKey, createKey, openCreationThread, useAgentRuns } from "@workbench/stores/use-agent-runs";
 import { loadProjects, ownerOf } from "@workbench/stores/use-creative-project-store";
 import type { CanvasSession } from "../canvas/canvas-session";
 
@@ -36,10 +38,95 @@ function loadDrawings(canvas: CanvasSession) {
     return pending;
 }
 
+type Kind = keyof typeof nativeNodeTypes;
+const queues = new WeakMap<CanvasSession, Map<string, ReturnType<typeof createNodeAgentQueue>>>();
+function enqueue(canvas: CanvasSession, nodeId: string, signal: AbortSignal) {
+    const entries = queues.get(canvas) ?? new Map<string, ReturnType<typeof createNodeAgentQueue>>();
+    queues.set(canvas, entries);
+    const queue = entries.get(nodeId) ?? createNodeAgentQueue();
+    entries.set(nodeId, queue);
+    return queue(signal);
+}
+
+async function ensureThread(canvas: CanvasSession, nodeId: string, kind: Kind, blank: boolean, signal: AbortSignal) {
+    const canvasId = canvas.projectId;
+    await Promise.all([canvas.flush(), loadDrawings(canvas), loadProjects()]);
+    signal.throwIfAborted();
+    if (!canvas.getSnapshot().nodes.some(n => n.id === nodeId && n.type === nativeNodeTypes[kind])) throw new PluginError("PLUGIN_NOT_FOUND");
+    const existing = drawingThread(canvasId, nodeId, kind);
+    if (existing) return existing;
+    const create = kind === "cad" ? createDrawing : createSketchupModel;
+    const id = await create(blank, ownerOf(`canvas:${canvasId}`)?.id, { canvasId, nodeId }, signal);
+    return id ? drawingThread(canvasId, nodeId, kind) : undefined;
+}
+
+export function nativeNodeRunner(canvas: CanvasSession, kind: Kind): NodeAgentRun {
+    return async ({ nodeId, prompt, resume }, signal, parent, report) => {
+        const stopped = new AbortController();
+        const active = AbortSignal.any([signal, canvas.signal, stopped.signal]);
+        const ticket = enqueue(canvas, nodeId, active);
+        const current = () => canvas.getSnapshot().nodes.find(n => n.id === nodeId && n.type === nativeNodeTypes[kind]);
+        const release = canvas.subscribe(() => { if (!current()) stopped.abort(); });
+        try {
+            await ticket.wait();
+            active.throwIfAborted();
+            if (!current()) return { status: "failed", summary: "找不到目标原生节点。" };
+            await loadDrawings(canvas);
+            const bound = drawingThread(canvas.projectId, nodeId, kind);
+            const running = bound && agentRun(createKey(bound.id));
+            if (running) {
+                // 等待创作页释放同一个副本，取消委派不能停止原对话。
+                active.throwIfAborted();
+                await new Promise<void>(resolve => {
+                    const stop = () => resolve();
+                    active.addEventListener("abort", stop, { once: true });
+                    void running.done.then(() => { active.removeEventListener("abort", stop); resolve(); });
+                });
+            }
+            active.throwIfAborted();
+            const node = current();
+            if (!node) return { status: "failed", summary: "目标原生节点已移除。" };
+            const graph = canvas.getSnapshot();
+            const upstream = getAgentReferenceNodes(canvasNeighbors(graph, nodeId, "upstream", "connection"), graph.nodes, nodeId, graph.connections);
+            const missing = upstream.find(n => (n.type === nativeNodeTypes.cad || n.type === nativeNodeTypes.sketchup) && !nativeOriginal(n));
+            if (missing) return { status: "failed", summary: `${missing.title} 节点尚未保存工程文件。` };
+            const attachments = [...upstreamAttachments([node]).map(a => ({ ...a, source: "current" as const })), ...upstreamAttachments(upstream)];
+            for (const file of attachments) {
+                if (file.storageKey && !/^(image|audio|video)\//.test(file.mimeType)) {
+                    const blob = await readMediaBlob(file.storageKey, undefined, { signal: active });
+                    if (!blob.size) throw new LocalAgentError(`无法读取工程附件：${file.name}`);
+                }
+            }
+            active.throwIfAborted();
+            const thread = await ensureThread(canvas, nodeId, kind, true, active);
+            if (!thread) return { status: "failed", summary: "未创建工作副本。" };
+            const references = attachments.filter(a => a.mimeType.startsWith("image/")).map(a => ({
+                id: crypto.randomUUID(), name: a.name, type: a.mimeType, storageKey: a.storageKey, url: a.url,
+            }));
+            const texts = upstream.flatMap(n => n.type === "text" && n.metadata?.content ? [{ id: n.id, title: n.title, text: n.metadata.content }] : []);
+            const task = (resume ? "继续上次任务，先核实当前状态。若仅交付失败，只重试保存，不重复修改。\n" : "") + prompt + formatAgentTextReferences(texts);
+            const approvalId = parent?.startsWith("delegate:") ? chatKey(canvas.projectId, parent.slice("delegate:".length)) : undefined;
+            const { runCreateTurn } = await import("@workbench/pages/create/use-create-agent");
+            active.throwIfAborted();
+            const result = await runCreateTurn(thread.id, task, { logs: [], references }, { signal: active, approvalId, report, attachments });
+            active.throwIfAborted();
+            const updated = current();
+            const original = updated && nativeOriginal(updated);
+            if (result?.status === "saved" && (!original || original.name !== result.fileName || original.storageKey === nativeOriginal(node)?.storageKey)) {
+                return { status: "save_failed", summary: "未确认节点工程附件，请检查工作副本。" };
+            }
+            return result ?? { status: "failed", summary: "原生会话正在运行，请稍后继续。" };
+        } catch (error) {
+            signal.throwIfAborted();
+            return { status: "failed", summary: error instanceof LocalAgentError ? error.message : "原生节点任务未完成，请检查工作副本、连接和附件。" };
+        } finally { release(); ticket.release(); }
+    };
+}
+
 export function nativeFileMethods(resolve: (context: CapabilityCallContext) => CanvasSession, kind: "cad" | "sketchup"): SketchupCapability {
     const sketchup = kind === "sketchup";
     const plugin = sketchup ? "sketchup" : "autocad";
-    const type = sketchup ? "sketchup:model" : "autocad:drawing";
+    const type = nativeNodeTypes[kind];
     const connections = sketchup ? useSketchupConnections : useCadConnections;
     const opening = new Set<string>();
     function bound(context: CapabilityCallContext, nodeId: string) {
@@ -100,22 +187,18 @@ export function nativeFileMethods(resolve: (context: CapabilityCallContext) => C
             const key = JSON.stringify([canvasId, nodeId]);
             if (opening.has(key)) return;
             opening.add(key);
+            const ticket = enqueue(canvas, nodeId, context.signal);
             try {
-                await Promise.all([canvas.flush(), loadDrawings(canvas), loadProjects()]);
+                await ticket.wait();
+                const thread = await ensureThread(canvas, nodeId, kind, !!blank, context.signal);
+                if (!thread || context.signal.aborted) return;
                 bound(context, nodeId);
-                const existing = drawingThread(canvasId, nodeId, kind);
-                if (sketchup && activate && existing?.sketchup) {
-                    await sketchupAction(existing.id, existing.sketchup.id, "resume", context.signal);
-                    return;
-                }
-                const create = sketchup ? createSketchupModel : createDrawing;
-                const id = existing?.id ?? await create(!!blank, ownerOf(`canvas:${canvasId}`)?.id, { canvasId, nodeId }, context.signal);
-                if (!id || context.signal.aborted) return;
-                bound(context, nodeId);
-                openCreationThread(id);
+                if (sketchup && activate && thread.sketchup) {
+                    await sketchupAction(thread.id, thread.sketchup.id, "resume", context.signal);
+                } else openCreationThread(thread.id);
             } catch (error) {
                 if (!context.signal.aborted) toast.error(error instanceof LocalAgentError ? error.message : "无法打开创作对话，请检查画布保存状态和项目归属");
-            } finally { opening.delete(key); }
+            } finally { ticket.release(); opening.delete(key); }
         },
     };
 }

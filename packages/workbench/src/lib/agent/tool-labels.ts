@@ -1,4 +1,4 @@
-import { cadTool, sketchupTool } from "./professional-agents";
+import { autoCadTool, nativeSketchupTool, cadTool, sketchupTool } from "./professional-agents";
 
 export const toolLabels: Record<string, string> = {
     prepare_working_file: "准备工作副本",
@@ -39,5 +39,6 @@ export const toolLabels: Record<string, string> = {
     project_assets_search: "搜索项目资产", project_history_search: "搜索项目对话", project_memory_search: "搜索项目记忆",
     project_memory_save: "保存项目记忆", project_memory_update: "更新项目记忆", project_memory_forget: "遗忘项目记忆",
     canvas_list_plugins: "查看插件", canvas_install_plugin: "安装插件",
+    [autoCadTool]: "委派 AutoCAD Agent", [nativeSketchupTool]: "委派原生 SketchUp Agent",
     [cadTool]: "委派 CAD Agent", [sketchupTool]: "委派 SketchUp Agent",
 };

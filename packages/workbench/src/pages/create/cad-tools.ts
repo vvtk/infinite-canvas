@@ -19,7 +19,7 @@ export const descriptions: Record<CadOperation, string> = {
     save: "保存当前工作副本并验证 DWG 文件。",
 };
 
-export function startCadRound(run: AgentRun, connection: NativeFileTools, saved: (bytes?: number) => void | Promise<void>) {
+export function startCadRound(run: AgentRun, connection: NativeFileTools, saved: (bytes?: number) => void | Promise<void>, approvalId = run.key) {
     const { threadId: session, controller: { signal } } = run;
     let dirty = false;
     let failure: Error | undefined;
@@ -32,7 +32,7 @@ export function startCadRound(run: AgentRun, connection: NativeFileTools, saved:
         try {
             let result = await lease.request("tool", { drawing: drawing.id, ...action });
             if ("approval" in result && result.approval) {
-                const allowed = await requestApproval({ id: run.key, source: "AutoCAD" }, result.approval, signal);
+                const allowed = await requestApproval({ id: approvalId, source: "AutoCAD" }, result.approval, signal);
                 if (!allowed) {
                     failure = new LocalAgentError("已拒绝 AutoCAD 操作，本轮已停止。请检查此前对副本的修改。");
                     return { ok: false, stop: true, error: failure.message };

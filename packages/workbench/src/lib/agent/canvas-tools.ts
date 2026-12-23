@@ -1,5 +1,6 @@
 import { liveCanvas } from "@workbench/lib/canvas/live-sessions";
-import { executeCanvasAgentOps } from "@workbench/lib/canvas/canvas-agent-ops";
+import { getCanvasReferenceNodes } from "@infinite-canvas/shared/canvas/reference-nodes";
+import { executeCanvasAgentOps, prepareCanvasAgentOps } from "@workbench/lib/canvas/canvas-agent-ops";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import type { AgentCanvasContext } from "@workbench/stores/use-agent-store";
 import { nanoid } from "nanoid";
@@ -14,14 +15,21 @@ import { z } from "zod";
 import type { CanvasDelivery } from "@workbench/services/agent/artifacts";
 import { agentAssetTool, isSiteTool, readViewImage, runSiteTool } from "./agent-site-tools";
 import { listNodeDefinitions } from "@workbench/lib/canvas/node-registry";
-import { cadTool, sketchupTool } from "./professional-agents";
+import { isDelegateTool } from "./professional-agents";
 import { discoverAgentTools } from "./plugin-tools";
 import { canvasBinding, pluginProjectBinding } from "@workbench/lib/plugins/runtime";
 import { runPluginInstallTool } from "./plugin-install-tools";
 
 const insertMedia = toolInputSchemas.canvas_insert_media.extend({ artifactId: z.string().min(1).optional() });
 
-export async function executeCanvasTool(name: ToolName, input: unknown, projectId: string, signal?: AbortSignal, retained?: AgentCanvasContext, delivery?: CanvasDelivery) {
+function requireSaved(snapshot: AgentCanvasContext["snapshot"], nodeId: string, waiting: Set<string>) {
+    const { nodes, connections } = snapshot;
+    const sources = new Set(connections.filter(edge => edge.toNodeId === nodeId).map(edge => edge.fromNodeId));
+    const upstream = getCanvasReferenceNodes(nodes.filter(node => sources.has(node.id)), nodes, nodeId, connections);
+    if (upstream.some(node => waiting.has(node.id))) throw new Error("UPSTREAM_NOT_SAVED");
+}
+
+export async function executeCanvasTool(name: ToolName, input: unknown, projectId: string, signal?: AbortSignal, retained?: AgentCanvasContext, delivery?: CanvasDelivery, waiting?: Set<string>) {
     signal?.throwIfAborted();
     const context = retained ?? useAgentStore.getState().canvasContext;
     context?.signal.throwIfAborted();
@@ -43,6 +51,14 @@ export async function executeCanvasTool(name: ToolName, input: unknown, projectI
     if (isSiteTool(name)) return runSiteTool(name, args, { canvasSnapshot: snapshot, signal, retained, delivery });
     const request = buildCanvasToolRequest(name, args, snapshot, nanoid);
     const ops = request.input.ops as CanvasAgentOp[];
+    if (waiting?.size) {
+        // 按整批操作后的连线和组成员判定，拒绝时不写入半条流程。
+        const prepared = prepareCanvasAgentOps(snapshot, ops);
+        for (const op of prepared.documentOps) {
+            if (op.type === "connect_nodes") requireSaved(prepared.snapshot, op.connection.toNodeId, waiting);
+        }
+        for (const op of prepared.generations) requireSaved(prepared.snapshot, op.nodeId, waiting);
+    }
     const next = await context.applyOps(ops);
     signal?.throwIfAborted();
     if (!retained && useAgentStore.getState().canvasContext?.applyOps !== context.applyOps) throw new Error("CANVAS_CHANGED");
@@ -50,8 +66,13 @@ export async function executeCanvasTool(name: ToolName, input: unknown, projectI
     return summarizeCanvasChanges(snapshot, next, ops);
 }
 
-// 本轮共享等待集合，刷新工具不能让 SketchUp 使用尚未保存的旧 DXF。
+// 同节点允许排队，较早的 saved 不能放行仍在等待的下一次修改。
+const latestDelegation = new WeakMap<Set<string>, Map<string, symbol>>();
+
+// 本轮共享等待集合，刷新工具不能让下游使用未交付的旧资源。
 export async function createCanvasTools(projectId: string, signal?: AbortSignal, waitingForCad = new Set<string>(), delivery?: CanvasDelivery): Promise<ToolSet> {
+    const latest = latestDelegation.get(waitingForCad) ?? new Map<string, symbol>();
+    latestDelegation.set(waitingForCad, latest);
     const session = liveCanvas(projectId);
     const retained: AgentCanvasContext | undefined = session && {
         signal: session.signal,
@@ -80,7 +101,7 @@ export async function createCanvasTools(projectId: string, signal?: AbortSignal,
         execute: async (input, { abortSignal }) => {
             try {
                 const active = signal && abortSignal ? AbortSignal.any([signal, abortSignal]) : signal ?? abortSignal;
-                return { ok: true, result: await executeCanvasTool(name, input, projectId, active, retained, delivery) };
+                return { ok: true, result: await executeCanvasTool(name, input, projectId, active, retained, delivery, waitingForCad) };
             } catch (error) {
                 return { ok: false, error: canvasToolError(error) };
             }
@@ -92,18 +113,23 @@ export async function createCanvasTools(projectId: string, signal?: AbortSignal,
         execute: async (input, { abortSignal, toolCallId }) => {
             const { name } = descriptor;
             const nodeId = (input as { nodeId: string }).nodeId;
-            if (name === cadTool) waitingForCad.add(nodeId);
+            const delegate = isDelegateTool(name) ? Symbol() : undefined;
             try {
                 const active = signal && abortSignal ? AbortSignal.any([signal, abortSignal]) : signal ?? abortSignal;
                 active?.throwIfAborted();
-                if (name === sketchupTool && (retained ?? useAgentStore.getState().canvasContext)?.snapshot.connections.some(edge =>
-                    edge.toNodeId === nodeId && waitingForCad.has(edge.fromNodeId))) {
-                    return { ok: false, error: { message: "上游 CAD 本轮未保存 DXF，请先完成交付。" } };
+                if (delegate) {
+                    const snapshot = (retained ?? useAgentStore.getState().canvasContext)?.snapshot;
+                    if (snapshot && waitingForCad.size) requireSaved(snapshot, nodeId, waitingForCad);
+                    latest.set(nodeId, delegate);
+                    waitingForCad.add(nodeId);
                 }
                 const result = await execute(input, active, toolCallId);
                 const status = (result as { status?: string } | null)?.status;
-                if (name === cadTool && status === "saved") waitingForCad.delete(nodeId);
-                const failed = (name === cadTool || name === sketchupTool) && (status === "failed" || status === "save_failed");
+                if (delegate && status === "saved" && latest.get(nodeId) === delegate) {
+                    waitingForCad.delete(nodeId);
+                    latest.delete(nodeId);
+                }
+                const failed = delegate && (status === "failed" || status === "save_failed");
                 return { ok: !failed, result };
             } catch (error) { return { ok: false, error: canvasToolError(error) }; }
         },

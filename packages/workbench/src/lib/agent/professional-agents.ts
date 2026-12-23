@@ -5,10 +5,16 @@ import { getNodeDefinition } from "@workbench/lib/canvas/node-registry";
 
 export const cadTool = "plugin_call_cadcraft_delegate";
 export const sketchupTool = "plugin_call_sketchup-viewer_delegate";
+export const autoCadTool = "plugin_call_autocad_delegate";
+export const nativeSketchupTool = "plugin_call_sketchup_delegate";
 const agents = [
+    { name: "AutoCAD", type: "autocad:drawing", tool: autoCadTool, tasks: "本机 AutoCAD 绘图、修改和保存 DWG，更新视口" },
+    { name: "原生 SketchUp", type: "sketchup:model", tool: nativeSketchupTool, tasks: "本机 SketchUp 建模、编辑和保存 SKP，更新视口" },
     { name: "CAD", type: "cadcraft:drawing", tool: cadTool, tasks: "户型描图、施工图、DXF 绘制、修改、校核和截图" },
     { name: "SketchUp", type: "sketchup-viewer:model", tool: sketchupTool, tasks: "SU 建模、户型三维还原、DXF 转三维、修改模型、检查和截图，生成 GLB" },
 ];
+
+export const isDelegateTool = (name?: string) => agents.some(agent => agent.tool === name);
 
 export function delegationInstructions(tools: Record<string, unknown>) {
     const { plugins, states } = usePluginStore.getState();
@@ -26,7 +32,8 @@ export function delegationInstructions(tools: Record<string, unknown>) {
         "仅执行用户要求的阶段。专业任务使用上述委派工具，优先于通用生成流程。缺少插件时先用 canvas_list_plugins 查询准确包名，再用 canvas_install_plugin 安装或启用，成功后根据最新工具列表和节点类型继续任务。工具不可用时说明受阻阶段，不假装执行。",
         "先读取选中项、参考图和连线。canvas_get_state 的 pluginNodeTypes 是可创建类型，nodes 是已有实例，按 type 而非标题识别。不要把步骤文本当作插件节点，也不要删除说明或让用户手动建节点、打开编辑器或重复上传。",
         '新任务在 canvas_apply_ops 中用 {"type":"add_node","nodeType":"完整插件类型","referenceNodeIds":["上游节点ID"]} 自动建节点并连线，保留旧版。修改或继续使用明确指定的原节点，缺线用 connect_nodes 补齐。等写入成功后用 createdNodeIds 中的真实 ID 委派。',
-        "传 nodeId 和完整 prompt，交代目标、参考依据、已知尺寸、约束、验收和交付。只将相关资料连入节点。要求先绘图再建模时，先委派 CAD，收到 saved 和 DXF 文件名后才创建 SU 节点并连接该 CAD 节点，再委派 SU 读取原件建模。已有 DXF 直接接入 SU。默认保存 DXF、GLB 及节点预览，不自动下载。",
+        "指定原生节点、本机软件、DWG 或 SKP 时使用对应原生工具，不可改用 CADCraft 或查看器。未绑定时自动新建。原生工程文件留在本机，预览不是原件，不保证跨软件直接转换。仅收到 saved 才能接入下游，预览失败时不得声称已有新效果图。",
+        "传 nodeId 和完整 prompt，交代目标、参考依据、已知尺寸、约束、验收和交付。只将相关资料连入节点。使用 CADCraft 和 SketchUp 查看器先绘图再建模时，先委派 CAD，收到 saved 和 DXF 文件名后才创建 SU 节点并连接该 CAD 节点，再委派 SU 读取原件建模。已有 DXF 直接接入 SU。该组合默认保存 DXF、GLB 及节点预览，不自动下载。",
         "先做有依据的部分。缺少定标、墙高等关键数据时在主对话集中追问，不编造尺寸。子 Agent 的继续或重试操作由你代为执行，不让用户切到插件编辑器。paused 等待用户补充后在原节点传 resume=true，save_failed 重试交付也传 resume=true。answered 仅表示已答复，未登记计划的追问补齐信息后在原节点正常委派。",
         "按实际回执汇报，只有 saved 表示保存成功。草稿、仅下载、暂停、失败或中断都不能启动依赖未保存成果的下一阶段。保留已有成果，核实状态后再行动，不重复生成。",
     ].join("\n");

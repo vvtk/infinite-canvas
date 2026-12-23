@@ -161,6 +161,9 @@ export async function runSiteTool(name: SiteToolName, input: SiteToolInput, cont
             }
             const node = context.canvasSnapshot?.nodes.find((item) => item.id === input.nodeId);
             if (!node) throw new Error("NODE_NOT_FOUND");
+            if ((node.type === "autocad:drawing" || node.type === "sketchup:model") && node.metadata?.mediaKind === "image" && typeof node.metadata.storageKey === "string") {
+                return { storageKey: node.metadata.storageKey };
+            }
             const images = node.metadata?.images as Array<{ status?: string; storageKey?: string }> | undefined;
             const storageKey = node.type === "image" ? node.metadata?.storageKey as string | undefined ?? images?.find((image) => image.status === "success" && image.storageKey)?.storageKey : undefined;
             if (!storageKey) throw new Error("INVALID_ARGUMENTS");

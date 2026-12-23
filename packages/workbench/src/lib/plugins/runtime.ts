@@ -1,4 +1,5 @@
-import { nativeFileMethods } from "./native-files";
+import { nativeNodeTypes } from "@infinite-canvas/plugin-sdk";
+import { nativeFileMethods, nativeNodeRunner } from "./native-files";
 import { liveCanvas } from "@workbench/lib/canvas/live-sessions";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import React from "react";
@@ -35,6 +36,7 @@ type Handler = (payload: never) => void | Promise<void>;
 // 只沿宿主创建的命令信号传递发起会话，不从工具参数读取归属。
 export type AgentCaller = { threadId: string; callId?: string; deliver?(callId: string, files: import("@infinite-canvas/plugin-sdk").AgentArtifact[]): void; report(callId: string, parts: import("@infinite-canvas/plugin-sdk").AgentPart[]): void };
 export const agentCallers = new WeakMap<AbortSignal, AgentCaller>();
+const nativeAgentHosts = new Map<string, (canvas: WorkbenchCanvasSession) => NodeAgentRun>();
 export const inlineAgentHosts = new WeakMap<AbortSignal, NodeAgentRun>();
 const instances = new Map<string, Instance>();
 const listeners = new Map<string, Set<Handler>>();
@@ -207,7 +209,8 @@ export function canvasFor(scope: PluginScope, source: CanvasChangeSource, canvas
         runNodeAgent: (input, caller) => {
             assertCurrent();
             const node = canvas.getSnapshot().nodes.find(item => item.id === input.nodeId);
-            const inline = inlineAgentHosts.get(canvas.signal);
+            const native = node && nativeAgentHosts.get(node.type);
+            const inline = native ? native(canvas as WorkbenchCanvasSession) : inlineAgentHosts.get(canvas.signal);
             if (!inline || !producer || !node?.type.startsWith(`${producer.pluginId}:`)) {
                 throw new PluginError("PLUGIN_NOT_FOUND");
             }
@@ -584,9 +587,11 @@ builtinPlugin.capabilities.provide(resources, resourceMethods);
 builtinPlugin.capabilities.provide(networkCapability, networkMethods);
 builtinPlugin.capabilities.provide(canvasSession, canvasMethods);
 if (typeof window !== "undefined" && window.canvasDesktop?.autocad) {
+    nativeAgentHosts.set(nativeNodeTypes.cad, canvas => nativeNodeRunner(canvas, "cad"));
     builtinPlugin.capabilities.provide(autoCadDrawing, nativeFileMethods(capabilityCanvas, "cad"));
 }
 if (typeof window !== "undefined" && window.canvasDesktop?.sketchup) {
+    nativeAgentHosts.set(nativeNodeTypes.sketchup, canvas => nativeNodeRunner(canvas, "sketchup"));
     builtinPlugin.capabilities.provide(sketchupModel, nativeFileMethods(capabilityCanvas, "sketchup"));
 }
 const canvasCommands: PluginCommand<any, any>[] = [
