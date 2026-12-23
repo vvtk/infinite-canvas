@@ -1,0 +1,209 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { nativeOriginal, upstreamAttachments, type CanvasNodeContext } from "@infinite-canvas/plugin-sdk";
+import type { CanvasDocument } from "@infinite-canvas/shared/canvas/schema/canvas";
+import { imageNodeDefaultSize, nodeResourceSchema } from "@infinite-canvas/plugin-sdk/builtin";
+import autocad from "../../../plugins/autocad/src/plugin";
+import sketchup from "../../../plugins/sketchup/src/plugin";
+import { initializeStorage } from "../src/services/storage/runtime";
+import { createMemoryStorage } from "./helpers/storage";
+
+const storage = createMemoryStorage();
+initializeStorage(storage);
+Object.assign(globalThis, { window: { localStorage: { getItem: () => null, setItem() {} }, canvasDesktop: { autocad: true, sketchup: true }, setTimeout, clearTimeout } });
+const { CanvasSession } = await import("../src/lib/canvas/canvas-session");
+const { registerCanvas } = await import("../src/lib/canvas/live-sessions");
+const { useCanvasStore } = await import("../src/stores/canvas/use-canvas-store");
+const { activatePlugin, agentCallers, deactivatePlugin, getPluginContext, getPluginNodeContext, setPluginCanvas } = await import("../src/lib/plugins/runtime");
+const { createCanvasTools } = await import("../src/lib/agent/canvas-tools");
+const { readNodeResource, getNodeDefinition, resolveNodeTools } = await import("../src/lib/canvas/node-registry");
+const { engines } = await import("../src/services/agent/runtime");
+const { setEngineOptions } = await import("../src/stores/use-agent-engine");
+const { chatKey } = await import("../src/stores/use-agent-runs");
+const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
+// 只替换本机租约的 HTTP 边界、图像解码和模型，执行真实插件命令、原生工具、画布事务及存储。
+Object.assign(storage, { kind: "server" });
+Object.assign(navigator, { locks: { request: async (_key: string, _options: unknown, run: () => Promise<void>) => run() } });
+Object.assign(globalThis, {
+    Image: class {
+        naturalWidth = 1; naturalHeight = 1;
+        onload?: () => void;
+        set src(_: string) { this.onload?.(); }
+    },
+    createImageBitmap: async () => ({ width: 1, height: 1, close() {} }),
+    document: { createElement: () => ({ getContext: () => null }) },
+});
+await setEngineOptions({ engine: "codex" });
+await useCanvasStore.getState().load();
+
+for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", "dwg"], ["sketchup", sketchup, "sketchup:model", "skp"]] as const) {
+    test(`${app} 后台委派绑定副本，确认保存后输出工程附件与预览，失败不误用历史结果`, async t => {
+        const cad = app === "autocad";
+        const key = cad ? "drawing" : "model";
+        const store = useCanvasStore.getState();
+        const node = (id: string, type: string) => ({ id, type, title: id, ...imageNodeDefaultSize, position: { x: 0, y: 0 } });
+        const projectId = store.importProject({ nodes: [node("target", type), node("out", "image"), { ...node("text", "text"), metadata: { content: "墙高 3000 mm" } }],
+            connections: [{ id: "in", fromNodeId: "text", toNodeId: "target" }, { id: "edge", fromNodeId: "target", toNodeId: "out" }] });
+        await store.flush(projectId);
+        const canvas = new CanvasSession({ project: store.openProject(projectId)!, store });
+        const release = registerCanvas(canvas, () => {});
+        setPluginCanvas(canvas);
+        t.after(async () => { setPluginCanvas(null); release(); await canvas.close(); await deactivatePlugin(app); });
+        await activatePlugin({ name: `canvas-plugin-${app}`, version: "1.0.0", infiniteCanvas: { id: app, name: app, client: "client.js" } });
+        await plugin.setup!(getPluginContext(app)!);
+        assert.equal(getNodeDefinition(type)?.hasSourceHandle, true);
+        const target = () => canvas.getSnapshot().nodes.find(n => n.id === "target")!;
+        assert.equal(readNodeResource(target()), null);
+        const parent = new AbortController();
+        const progress: string[] = [];
+        agentCallers.set(parent.signal, { threadId: "parent", report(id) { progress.push(id); } });
+        const waiting = new Set<string>();
+        const tools = await createCanvasTools(projectId, parent.signal, waiting);
+        const run = (name: string, input: object, abortSignal?: AbortSignal) => tools[name].execute!(input, { messages: [], toolCallId: name, abortSignal }) as Promise<{
+            ok: boolean; result: { status: string; summary: string; fileName?: string }; error?: { code: string };
+        }>;
+        const command = `plugin_call_${app}_delegate`;
+        const delegate = (abort?: AbortSignal) => run(command, { nodeId: "target", prompt: "按参考绘制" }, abort);
+        const file = { id: crypto.randomUUID(), name: `工作副本.${ext}`, origin: { canvasId: projectId, nodeId: "target" } };
+        let mode = "draw";
+        const calls: string[] = [];
+        let threadId = "";
+        t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+            const request = JSON.parse(String(init.body));
+            if (url === `/api/agent/${app}/lock`) return new Response(new ReadableStream({ start(controller) {
+                controller.enqueue(new TextEncoder().encode("lease\n"));
+                init.signal?.addEventListener("abort", () => controller.close(), { once: true });
+            } }));
+            assert.equal(url, `/api/agent/${app}`);
+            calls.push(request.op ?? request.action);
+            if (request.action === "create") {
+                assert.equal(request.blank, true);
+                assert.deepEqual(request.origin, file.origin);
+                threadId = request.session;
+                return Response.json({ [key]: file });
+            }
+            assert.equal(request.session, threadId);
+            assert.equal(request[key], file.id);
+            if (request.action === "begin") return Response.json({ [key]: file, screenshot: mode !== "unsupported" });
+            if (request.action === "snapshot") {
+                if (mode === "fail") return Response.json({}, { status: 400 });
+                const storageKey = `file:${crypto.randomUUID()}`;
+                await storage.media.setItem(storageKey, new Blob(["工程原件的二进制"]));
+                if (cad && mode === "no-preview") {
+                    await storage.media.setItem("file:source", new Blob(["DXF"]));
+                    return Response.json({ storageKey, dxf: { name: "底图.dxf", storageKey: "file:source" } });
+                }
+                return Response.json({ storageKey });
+            }
+            if (request.action === "viewport" || request.op === "get_viewport_screenshot") {
+                if (mode === "no-preview") return Response.json({}, { status: 400 });
+                return Response.json({ value: cad ? png : { png_base64: png } });
+            }
+            return Response.json({ bytes: request.op === "save" ? 128 : undefined });
+        });
+        const started = Promise.withResolvers<AbortSignal>();
+        const send: typeof engines.codex.runtime.send = async (session, scenario) => {
+            assert.equal(session.id, threadId);
+            assert.equal(session.approvalId, chatKey(projectId, "parent"));
+            assert.match(String(scenario.messages.at(-1)?.content), /按参考绘制[\s\S]*墙高 3000/);
+            if (mode === "cancel") {
+                started.resolve(scenario.signal);
+                await new Promise(resolve => scenario.signal.addEventListener("abort", resolve));
+                scenario.signal.throwIfAborted();
+            }
+            scenario.onAgentEvent?.({ type: "start-step" });
+            if (mode === "answer") {
+                const input = scenario.mapAgentStepMessages!(scenario.messages, true).at(-1)!.content;
+                assert.ok(Array.isArray(input) && input.some(part => part.type === "file" && part.mediaType === "image/png"));
+                assert.match(JSON.stringify(input), /工作副本/);
+                assert.doesNotMatch(JSON.stringify(input), /工程原件的二进制/);
+            } else if (mode === "capture") {
+                const capture = scenario.tools!.sketchup_get_viewport_screenshot;
+                await capture.execute!({ view_preset: "current" }, { toolCallId: "capture", messages: [] });
+                const input = scenario.mapAgentStepMessages!(scenario.messages, true).at(-1)!.content;
+                assert.match(JSON.stringify(input), /SketchUp 当前视口/);
+            } else {
+                const tool = cad ? "autocad_draw" : "sketchup_create_component";
+                const input = cad ? { entities: [{ kind: "line", start: [0, 0], end: [3000, 0] }] }
+                    : { type: "cube", position: [0, 0, 0], dimensions: [2000, 200, 3000] };
+                const result = await scenario.tools![tool].execute!(input, { toolCallId: tool, messages: [] });
+                assert.equal((result as { ok: boolean }).ok, true);
+            }
+            scenario.onAgentEvent?.({ type: "text-delta", text: "已处理" });
+            return { messages: [], text: "已处理" };
+        };
+        t.mock.method(engines.codex.runtime, "send", send);
+        assert.equal((await run(command, { nodeId: "out", prompt: "错误类型" })).result.status, "failed");
+        assert.equal(waiting.size, 0);
+        canvas.transact([
+            { type: "add_node", node: { ...node("missing", type), metadata: { mediaKind: "image", storageKey: "image:preview-only" } } },
+            { type: "connect_nodes", connection: { id: "missing-edge", fromNodeId: "missing", toNodeId: "target" } },
+        ], { source: { kind: "system" } });
+        assert.match((await delegate()).result.summary, /节点尚未保存工程文件/);
+        assert.equal(readNodeResource(canvas.getSnapshot().nodes.find(n => n.id === "missing")!)?.attachment, undefined);
+        canvas.transact([{ type: "delete_node", ids: ["missing"] }], { source: { kind: "system" } });
+        assert.deepEqual(calls, []);
+        const saved = await delegate();
+        assert.equal(saved.result.status, "saved", JSON.stringify(saved));
+        assert.equal(saved.result.fileName, file.name);
+        assert.ok(progress.includes(command));
+        assert.deepEqual(calls, ["create", "begin", cad ? "draw" : "create_component", "save", "snapshot", cad ? "viewport" : "get_viewport_screenshot"]);
+        const first = nativeOriginal(target())!;
+        const preview = target().metadata!.storageKey!;
+        assert.ok(await storage.images.getItem(preview));
+        const persisted = (await storage.projects.getItem<CanvasDocument>(projectId))!.nodes.find(n => n.id === "target")!;
+        assert.equal(persisted.metadata?.storageKey, preview);
+        assert.deepEqual(nativeOriginal(persisted), first);
+        assert.deepEqual(upstreamAttachments([target()]).map(a => a.storageKey), [first.storageKey, preview]);
+        const { signal, contributionId, ...resource } = readNodeResource(target(), "execute")!;
+        assert.deepEqual(nodeResourceSchema.parse(resource), { kind: "image", storageKey: preview, attachment: first });
+        mode = "answer";
+        assert.equal((await delegate()).result.status, "answered");
+        assert.equal((await run("canvas_apply_ops", { ops: [{ type: "run_generation", nodeId: "out" }] })).error?.code, "UPSTREAM_NOT_SAVED");
+        assert.equal((await run("canvas_create_generation_flow", { mode: "image", prompt: "渲染", referenceNodeIds: ["target"] })).error?.code, "UPSTREAM_NOT_SAVED");
+        mode = "fail";
+        assert.equal((await delegate()).result.status, "save_failed");
+        assert.deepEqual(nativeOriginal(target()), first);
+        mode = cad ? "no-preview" : "unsupported";
+        const partial = await delegate();
+        assert.equal(partial.result.status, "saved");
+        assert.match(partial.result.summary, cad ? /预览生成失败/ : /当前版本不支持预览/);
+        assert.notEqual(nativeOriginal(target())?.storageKey, first.storageKey);
+        assert.equal(readNodeResource(target()), null);
+        assert.deepEqual(upstreamAttachments([target()]).map(a => a.name), cad ? [file.name, "底图.dxf"] : [file.name]);
+        assert.equal(waiting.has("target"), false);
+        mode = "draw";
+        const { ctx } = getPluginNodeContext(type, canvas);
+        const toolbar = () => resolveNodeTools({ node: target(), scope: ctx.scope, plugin: ctx } as CanvasNodeContext);
+        assert.ok(toolbar().some(tool => tool.label === "导出工程文件"));
+        assert.equal(toolbar().some(tool => tool.label === "导出原始 DXF"), cad);
+        assert.ok(!toolbar().some(tool => tool.label === "导出效果图"));
+        await toolbar().find(tool => tool.label === "刷新预览")!.onClick();
+        assert.ok(toolbar().some(tool => tool.label === "导出效果图"));
+        assert.ok(readNodeResource(target())?.storageKey);
+        assert.equal(target().metadata?.nativePreviewError, undefined);
+        if (!cad) {
+            const before = target().metadata?.storageKey;
+            const original = nativeOriginal(target());
+            mode = "capture";
+            assert.equal((await delegate()).result.status, "answered");
+            assert.notEqual(target().metadata?.storageKey, before);
+            assert.deepEqual(nativeOriginal(target()), original);
+        }
+        mode = "cancel";
+        const stop = new AbortController();
+        const pending = delegate(stop.signal);
+        const child = await started.promise;
+        const queued = new AbortController();
+        const second = delegate(queued.signal);
+        queued.abort();
+        assert.equal((await second).ok, false);
+        assert.equal(child.aborted, false);
+        stop.abort();
+        assert.equal((await pending).ok, false);
+        assert.equal(child.aborted, true);
+        assert.equal(parent.signal.aborted, false);
+        assert.equal(calls.filter(action => action === "create").length, 1);
+    });
+}
