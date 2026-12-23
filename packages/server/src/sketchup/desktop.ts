@@ -117,7 +117,7 @@ export async function connectSketchup(client: SketchupClient, ask: Dialog, signa
     const previous = await readDiskJson<{ source: string; guard: string }>(installed);
     const guard = createHash("sha256").update(await readFile(join(assets, "guard.rb"))).update(await readFile(join(assets, "ic_sketchup.rb"))).digest("hex");
     if (previous?.source !== source || previous.guard !== guard || !await exists(join(plugins, "ic_sketchup.rb")) || !await exists(join(plugins, "ic_sketchup/main.rb"))) {
-        if (!await confirm()) throw new SketchupError("已取消安装 SketchUp 扩展");
+        if (!await confirm()) throw new SketchupError("已取消安装 SketchUp 扩展", "cancelled");
         signal.throwIfAborted();
         await installExtension(plugins, source, assets);
         await writeDiskJson(installed, { source, guard });
@@ -147,12 +147,12 @@ export async function connectSketchup(client: SketchupClient, ask: Dialog, signa
         }
     }
     if (!pid) throw new SketchupError("无法启动 SketchUp");
-    status("连接中");
+    status("正在连接");
     // 在原有轮询中同时检查目标进程，只等待连接文件，不重发模型操作。
     const endpoint = join(sketchupRoot, `instance-${pid}.json`);
     while (!await exists(endpoint)) {
         try { process.kill(pid, 0); }
-        catch { throw new SketchupError("SketchUp 在连接完成前已退出，请检查启动提示后重试。"); }
+        catch { throw new SketchupError("SketchUp 在连接完成前已退出，请检查启动提示后重试。", "connection", true); }
         try { await delay(250, undefined, { signal: startup }); }
         catch {
             signal.throwIfAborted();

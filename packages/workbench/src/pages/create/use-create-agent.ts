@@ -234,7 +234,7 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
                     } catch {
                         signal.throwIfAborted();
                         deliveryFailed = true;
-                        throw new LocalAgentError("工作副本已保存，但画布工程附件写入失败。继续委派时仅重试交付。");
+                        throw Object.assign(new LocalAgentError("工作副本已保存，但画布工程附件写入失败。继续委派时仅重试交付。"), { code: "delivery" });
                     }
                 };
                 nativeRound = fileMode === "cad" ? startCadRound(run, connection, saved, approvalId) : startSketchupRound(run, connection, saved, async (png, name) => {

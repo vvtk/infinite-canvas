@@ -44,7 +44,7 @@ module InfiniteCanvasSketchup
         end
       end
       return { error: 'switched', not_started: true } unless same_model?(model, target)
-      return { error: 'save', not_started: true } unless File.writable?(target)
+      return { error: 'permission', not_started: true } unless File.writable?(target)
       case op
       when 'open', 'new'
         if op == 'new'
@@ -62,6 +62,7 @@ module InfiniteCanvasSketchup
         elsif op == 'get_viewport_screenshot'
           return { error: 'version' } unless model.active_view.respond_to?(:write_image)
           # The bridge calls the Ruby handler directly, bypassing the upstream Python defaults.
+          return { error: 'busy' } unless model.active_view.camera
           preset = data.fetch('view_preset', 'current')
           zoom = data.fetch('zoom_extents', false)
           # A current-view capture must not replace the user's camera with a partial copy.
@@ -78,12 +79,17 @@ module InfiniteCanvasSketchup
       if ticket.is_a?(String) && ticket.match?(/\A[0-9a-f-]{36}\z/)
         folder = File.join(ENV['USERPROFILE'] || Dir.home, '.infinite-canvas', 'sketchup', 'acks')
         path = File.join(folder, ticket + '.json')
-        File.open(path + '.ruby', 'wb', 0600) { |file| file.write(JSON.generate(outcome: 'completed', value: value)) }
-        File.rename(path + '.ruby', path)
+        begin
+          File.open(path + '.ruby', 'wb', 0600) { |file| file.write(JSON.generate(outcome: 'completed', value: value)) }
+          File.rename(path + '.ruby', path)
+        rescue SystemCallError
+          # The bridge also persists a successfully delivered reply.
+        end
       end
       { ok: true, value: value }
     rescue Core::StructuredError => error
       # eval_ruby wraps the script exception. Never return its source, paths or backtrace.
+      return { error: 'parameters' } if error.code == -32602 && op != 'eval_ruby'
       cause = error.cause
       return { error: 'operation' } unless op == 'eval_ruby' && cause
       return { error: 'switched' } unless Sketchup.active_model.equal?(model) && @bound_model.equal?(model) && same_model?(model, target)

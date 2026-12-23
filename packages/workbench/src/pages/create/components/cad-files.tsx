@@ -43,9 +43,10 @@ export function NativeFilePicker({ action, sketchup, session, project, model, di
     const label = `${app} ${mcpLabels[mcp]}`;
     const dot = <span aria-hidden className={`size-2 shrink-0 rounded-full ${mcp === "running" ? "bg-emerald-500" : mcp === "connecting" ? "bg-amber-500" : "bg-red-500"}`} />;
     const [progress, setProgress] = useState("");
-    const connection = useSketchupConnections(s => session && s[session]);
-    const cadReady = useCadConnections(s => !!session && s[session]);
-    const online = sketchup ? connection === "已连接" : cadReady;
+    const modelStatus = useSketchupConnections(s => sketchup && session && s[session]);
+    const drawingStatus = useCadConnections(s => !sketchup && session && s[session]);
+    const connection = modelStatus || drawingStatus;
+    const online = connection === "已连接";
     const status = useAgentRuns(s => session && s.runs[createKey(session)] && s.statuses[createKey(session)]);
     const { busy, perform, cancel } = action;
     const choose = (blank: boolean) => perform(async signal => {
@@ -79,12 +80,12 @@ export function NativeFilePicker({ action, sketchup, session, project, model, di
                 <div role="status" className="flex items-center gap-2 font-medium">{dot}{label}</div>
                 {file && <div className="space-y-1">
                     <p className="flex items-center gap-2"><Icon className="size-4 shrink-0" /><span className="truncate" title={file.name}>{file.name}</span></p>
-                    <p className="text-xs text-muted-foreground">工作副本 · {status || (online ? "可继续使用" : sketchup && connection || "待连接")}</p>
+                    <p className="text-xs text-muted-foreground">工作副本 · {online ? status || connection : connection || status || "待连接"}</p>
                 </div>}
             </div>
             {busy ? <div className="flex items-center gap-2 pl-2.5">
                 <LoaderCircle className="size-4 shrink-0 animate-spin" />
-                <span role="status" className="flex-1 text-xs">{sketchup ? progress || connection || "连接中" : "正在准备工作副本并连接 AutoCAD"}…</span>
+                <span role="status" className="flex-1 text-xs">{progress || (!online && connection) || "正在连接"}…</span>
                 <Button type="button" variant="ghost" size="sm" onClick={cancel}>取消</Button>
             </div> : <>
                 {file && !online && <Button type="button" className="w-full justify-start" variant="ghost" size="sm" disabled={disabled} onClick={reconnect}><Unplug />重新连接</Button>}

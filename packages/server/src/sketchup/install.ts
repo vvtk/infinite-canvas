@@ -32,7 +32,7 @@ export async function runtime(confirm: () => Promise<boolean>, signal: AbortSign
     const { files, launch, source, assets, marker, version, requirements } = await bridge();
     if (!await bridgeInstalled(files).catch(() => false)) {
         const { cwd, command: python, args } = launch;
-        if (!await confirm()) throw new SketchupError("已取消安装 SketchUp 连接组件");
+        if (!await confirm()) throw new SketchupError("已取消安装 SketchUp 连接组件", "cancelled");
         try {
             const options = await installPythonBridge({ cwd, python, requirements, repo, commit, checksum, signal, failure: message => new SketchupError(message) });
             await promisify(execFile)(python, [...args, "--check"], options);

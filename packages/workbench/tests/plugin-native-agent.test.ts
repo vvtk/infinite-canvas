@@ -106,7 +106,7 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
             if (request.action === "begin" && connectionError) return Response.json({ message: connectionError }, { status: 400 });
             if (request.action === "begin" || request.action === "resume") return Response.json({ [key]: file, screenshot: mode !== "unsupported" });
             if (request.op === "eval_ruby") {
-                return mode === "script-error" ? Response.json({ message: "SketchUp Ruby 执行失败：场景不支持 page.camera=。" }, { status: 422 })
+                return mode === "script-error" ? Response.json({ code: "script", message: "SketchUp Ruby 执行失败：场景不支持 page.camera=。" }, { status: 422 })
                     : Response.json({ code: "pending", message: "待核实：请核实未保存的修改后重新连接。" }, { status: 400 });
             }
             if (mode === "retry" && request.op === "draw") {
@@ -167,7 +167,7 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
                 assert.doesNotMatch(JSON.stringify(input), /工程原件的二进制/);
             } else if (mode === "script-error" || mode === "pending") {
                 const result = await scenario.tools!.sketchup_eval_ruby.execute!({ code: "page.camera = cam" }, { toolCallId: "ruby", messages: [] });
-                assert.equal((result as { stop: boolean }).stop, true);
+                assert.equal(!!(result as { stop?: boolean }).stop, mode === "pending");
             } else if (mode === "export") {
                 const capture = scenario.tools!.sketchup_get_viewport_screenshot;
                 for (const name of ["../bad.png", "bad.skp", ...filenames]) {
@@ -216,12 +216,18 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
             assert.deepEqual(calls.slice(beforeRetry), ["begin", "draw", "begin", "draw", "save", "snapshot", "viewport"]);
         }
         mode = "answer";
+        const states: string[] = [];
+        const connections = cad ? (await import("../src/services/create/autocad")).useCadConnections : useSketchupConnections;
+        const unsubscribe = connections.subscribe(state => states.push(state[threadId]));
         const startConnect = calls.length;
         unavailable = 1;
         assert.equal((await delegate()).result.status, "answered");
         unavailable = 3;
         assert.match((await delegate()).result.summary, /已尝试 3 次/);
+        unsubscribe();
         assert.deepEqual(calls.slice(startConnect), Array(5).fill("begin"));
+        assert.ok(states.includes("正在恢复连接（2/3）") && states.includes("正在恢复连接（3/3）"));
+        assert.equal(states.at(-1), "连接失败");
         const first = nativeOriginal(target())!;
         const preview = target().metadata!.storageKey!;
         assert.ok(await storage.images.getItem(preview));
@@ -310,7 +316,7 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
                 assert.equal(failed.result.status, "failed");
                 assert.equal(failed.stopDelegation, true);
                 assert.match(failed.result.summary, mode === "script-error" ? /page.camera=/ : /未保存的修改/);
-                assert.equal(useSketchupConnections.getState()[threadId], mode === "script-error" ? "已连接" : "待核实");
+                assert.equal(useSketchupConnections.getState()[threadId], mode === "script-error" ? "已连接" : "操作结果待核实");
                 assert.deepEqual(calls.slice(beforeError), ["begin", "eval_ruby"]);
             }
         }
@@ -331,6 +337,32 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
     });
 
 }
+
+test("原生插件可修正明确的 Ruby 错误，取消后不进入下一次重连", async () => {
+    const { startSketchupRound } = await import("../src/pages/create/sketchup-tools");
+    const { nativeRetry } = await import("../src/services/create/native-file");
+    const controller = new AbortController();
+    const calls: string[] = [];
+    const lease = { async request(_: string, { op }: { op: string }) {
+        calls.push(op);
+        if (calls.length === 1) throw Object.assign(new LocalAgentError("参数错误"), { code: "script" });
+        return { bytes: op === "save" ? 64 : undefined };
+    } };
+    const round = startSketchupRound({ controller, threadId: "ruby" } as never,
+        { tools: {}, current: { file: { id: "model" }, lease }, check() {} } as never, () => {}, () => {});
+    const invoke = (code: string) => round.tools.sketchup_eval_ruby.execute!({ code }, { toolCallId: code, messages: [] });
+    assert.deepEqual(await invoke("bad"), { ok: false, error: "参数错误" });
+    assert.equal((await invoke("corrected") as { ok: boolean }).ok, true);
+    await round.finish();
+    assert.deepEqual(calls, ["eval_ruby", "eval_ruby", "save"]);
+    let attempts = 0;
+    await assert.rejects(nativeRetry(controller.signal, async () => {
+        attempts++;
+        controller.abort();
+        throw Object.assign(new LocalAgentError("断线"), { retryable: true });
+    }), { name: "AbortError" });
+    assert.equal(attempts, 1);
+});
 
 test("AutoCAD 工具失败后最多自动重连重试 3 次", async () => {
     const controller = new AbortController();

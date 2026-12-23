@@ -35,7 +35,7 @@ export async function runtime(confirm: () => Promise<boolean>, signal: AbortSign
     const { files, launch, marker, version, requirements } = await bridge();
     if (await bridgeInstalled(files).catch(() => false)) return launch;
     const { cwd, command: python } = launch;
-    if (!await confirm()) throw new CadError("已取消安装 AutoCAD 连接组件");
+    if (!await confirm()) throw new CadError("已取消安装 AutoCAD 连接组件", "cancelled");
     try {
         const options = await installPythonBridge({ cwd, python, requirements, repo, commit, checksum, signal, failure: message => new CadError(message) });
         await run(python, [...launch.args, "--check"], options);
@@ -43,7 +43,7 @@ export async function runtime(confirm: () => Promise<boolean>, signal: AbortSign
         return launch;
     } catch (error) {
         if (error instanceof CadError) throw error;
-        if (signal.aborted) throw new CadError("已取消安装 AutoCAD 连接组件");
+        if (signal.aborted) throw new CadError("已取消安装 AutoCAD 连接组件", "cancelled");
         const cause = error && typeof error === "object" && "cause" in error ? error.cause : undefined;
         const code = cause && typeof cause === "object" && "code" in cause ? cause.code : undefined;
         const detail = code ? `（${String(code)}）` : error instanceof Error ? `：${error.message}` : "";

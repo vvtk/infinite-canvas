@@ -21,7 +21,7 @@ export async function nativeFileTools(run: AgentRun, thread: CreateAgentThread, 
         try {
             if (blank !== undefined) {
                 await bind(connection);
-                bound = { ...thread, [thread.pendingFile!]: connection.file, pendingFile: undefined };
+                bound = connection.bound;
             }
             signal.throwIfAborted();
             current = connection;

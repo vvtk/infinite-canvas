@@ -1,9 +1,12 @@
+import { sketchupReadOnly, type SketchupOperation } from "@infinite-canvas/shared/sketchup";
 import { nativeMcpStatus } from "../python-bridge.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { SketchupError, type runtime, bridge } from "./install.js";
 
 const failures: Record<string, string> = {
+    permission: "SketchUp 工作副本不可写，请检查文件权限。",
+    parameters: "SketchUp 参数无效，请核对实体、视角和工具参数。",
     authentication: "SketchUp 扩展认证或版本不匹配，请检查扩展并重启 SketchUp。",
     connection: "SketchUp 扩展连接中断，请检查扩展、端口和软件状态。",
     switched: "活动模型或实例已改变，请检查工作副本后重新连接。",
@@ -53,7 +56,8 @@ export class SketchupClient {
             signal.throwIfAborted();
             const result = await client.callTool({ name: "canvas_sketchup", arguments: { op, target, ticket, data: op === "ready" ? data : { ...data as object, instance: this.instance } } }, undefined, { signal, timeout });
             const first = Array.isArray(result.content) && result.content[0];
-            if (result.isError || first?.type !== "text") throw new SketchupError(failures.operation);
+            const canRepeat = op === "open" || op === "ready" || sketchupReadOnly.has(op as SketchupOperation);
+            if (result.isError || first?.type !== "text") throw new SketchupError(failures.operation, "operation", canRepeat);
             const reply = JSON.parse(first.text);
             if (op === "eval_ruby" && reply?.error === "ruby") {
                 const reason = reply.kind === "page_camera" ? "场景不支持 page.camera=，请先设置当前视口相机，再调用 page.update(PAGE_USE_CAMERA)"
@@ -64,9 +68,14 @@ export class SketchupClient {
                 if (reply.modified !== false) throw new SketchupError(`${rubyError}请核实未保存的修改后重新连接。`);
                 return { rubyError };
             }
-            if (reply?.ok !== true) throw new SketchupError(failures[reply?.error] ?? failures.operation, Object.hasOwn(failures, reply?.error) ? reply.error : "operation", ["connection", "busy"].includes(reply?.error), reply?.not_started === true);
+            if (reply?.ok !== true) {
+                const code = Object.hasOwn(failures, reply?.error) ? reply.error : "operation";
+                const transient = code === "connection" || code === "busy" || code === "operation" && canRepeat;
+                throw new SketchupError(failures[code], code, transient, reply?.not_started === true);
+            }
             return reply.value;
         } catch (error) {
+            if (error instanceof SketchupError && error.code === "parameters") throw error;
             await this.close(!signal.aborted || signal.reason?.name === "TimeoutError");
             if (error instanceof SketchupError) throw error;
             throw new SketchupError(op === "ready" ? "SketchUp 启动超时，请启用无限画布扩展、处理弹窗并重启软件。" : "SketchUp 操作超时或中断。", "connection", true);

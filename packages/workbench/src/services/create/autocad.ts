@@ -3,13 +3,13 @@ import { create } from "zustand";
 import type { CadDrawing, CadOrigin } from "@infinite-canvas/shared/autocad";
 import { assignProject, beginProjectRun } from "@workbench/stores/use-creative-project-store";
 import { bindingFor } from "@workbench/stores/use-agent-engine";
-import { nativeLease } from "./native-lease";
+import { nativeErrorStatus, nativeLease } from "./native-lease";
 import { LocalAgentError } from "../agent/local";
 import { saveAgentThread, useThreads, type CreateAgentThread } from "./agent-logs";
 import { createSessionId } from "./logs";
 
-export const useCadConnections = create<Record<string, boolean>>(() => ({}));
-export const cadConnected = (id: string, connected: boolean) => useCadConnections.setState({ [id]: connected });
+export const useCadConnections = create<Record<string, string>>(() => ({}));
+export const cadStatus = (id: string, status: string) => useCadConnections.setState({ [id]: status });
 export const cadPrompts = [
     "绘制一套两室一厅的住宅平面图，标注主要尺寸",
     "检查现有图纸中的尺寸标注，标出需要复核的位置",
@@ -46,7 +46,7 @@ export async function createDrawing(blank: boolean, project: string | undefined,
         await saveAgentThread(thread);
         saved = true;
         useThreads.setState(s => ({ threads: [thread, ...s.threads.filter(t => t.id !== id)] }));
-        cadConnected(id, true);
+        cadStatus(id, "已连接");
         return id;
     } finally {
         lease.close(); release?.();
@@ -67,10 +67,10 @@ export async function drawingAction(session: string, drawing: string, action: "r
     const lease = await cadLease(session, signal);
     try {
         const result = await lease.request(action, { drawing });
-        if (action === "resume") cadConnected(session, true);
+        if (action === "resume") cadStatus(session, "已连接");
         return result;
     } catch (error) {
-        if (action === "resume") cadConnected(session, false);
+        if (action === "resume") cadStatus(session, nativeErrorStatus(error));
         throw error;
     } finally { lease.close(); }
 }

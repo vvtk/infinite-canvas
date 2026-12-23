@@ -10,7 +10,7 @@ import type { NativeFileSession } from "@infinite-canvas/shared/agent-runtime";
 import type { FsStorage } from "../storage/fs-storage.js";
 import { readDiskJson, writeDiskJson } from "../storage/records.js";
 import { requestSignal } from "../server/request-signal.js";
-import { nativeFailure, nativePending, type Pending } from "../native-operation.js";
+import { nativeTrace, nativeFailure, nativePending, type Pending } from "../native-operation.js";
 import { SketchupClient } from "./client.js";
 import { sketchupRoot, SketchupError } from "./install.js";
 import { connectSketchup, windowsTemplate } from "./desktop.js";
@@ -24,7 +24,7 @@ const request = z.object({
     origin: sketchupOrigin.optional(), blank: z.boolean().optional(), op: z.string().optional(), input: z.unknown().optional(),
 }).strict();
 type Binding = SketchupModel & { session: string; project?: string; relative: string };
-const unavailable = () => new SketchupError("模型或项目归属已改变，请重新打开工作副本");
+const unavailable = () => new SketchupError("模型或项目归属已改变，请重新打开工作副本", "switched");
 function ask<T>(signal: AbortSignal, action: string, fields = {}) {
     signal.throwIfAborted();
     return new Promise<T>((resolve, reject) => {
@@ -61,12 +61,11 @@ async function checkSkp(path: string) {
 }
 
 /** 仅挂在桌面凭证中间件之后。流连接持有整轮文件锁，刷新/退出/停止释放，不能跨会话借用。 */
-export function mountSketchup(app: Express, storage: FsStorage) {
-    const client = new SketchupClient();
+export function mountSketchup(app: Express, storage: FsStorage, client = new SketchupClient(), root = sketchupRoot) {
     type Owner = { id: string; session: string; signal: AbortSignal; model?: string; busy?: Promise<void>; status: (text: string) => void };
     let current: Owner | undefined;
     let active: { path: string; pid: number } | undefined;
-    const legacyFile = join(sketchupRoot, "pending.json");
+    const legacyFile = join(root, "pending.json");
     let queue = Promise.resolve();
     const mapping = (id: string) => join(storage.directory, "private", "sketchup", `${id}.json`);
     process.once("disconnect", () => { void client.close(); });
@@ -82,8 +81,8 @@ export function mountSketchup(app: Express, storage: FsStorage) {
         try {
             await previous;
             if (signal.aborted) return;
-            await mkdir(sketchupRoot, { recursive: true, mode: 0o700 });
-            file = await open(join(sketchupRoot, "machine.lock"), "a+", 0o600);
+            await mkdir(root, { recursive: true, mode: 0o700 });
+            file = await open(join(root, "machine.lock"), "a+", 0o600);
             await waitForLock(file.fd);
             if (signal.aborted) return;
             const owner: Owner = { id: randomUUID(), session, signal, status: text => { if (!signal.aborted) res.write(`${text}\n`); } };
@@ -101,8 +100,14 @@ export function mountSketchup(app: Express, storage: FsStorage) {
     app.post("/api/agent/sketchup", async (req, res) => {
         const parsed = request.safeParse(req.body);
         const owner = current;
-        if (!parsed.success || !owner || owner.busy || owner.id !== parsed.data.lease || owner.session !== parsed.data.session) return void res.sendStatus(403);
+        if (!parsed.success) return void res.sendStatus(400);
+        if (!owner || owner.id !== parsed.data.lease) return void res.status(409).json({
+            message: "工作副本连接已释放。", stage: "lease", code: "connection", retryable: true, outcome: "not_started",
+        });
+        if (owner.busy || owner.session !== parsed.data.session) return void res.sendStatus(403);
         const { action, operationId, session, model, origin, blank, op, input } = parsed.data;
+        const trace = nativeTrace(storage.directory, "sketchup", action, model, parsed.data.attempt);
+        let failure: ReturnType<typeof nativeFailure> | undefined;
         const signal = AbortSignal.any([requestSignal(res), owner.signal]);
         let release!: () => void;
         let uncertain = false;
@@ -137,6 +142,7 @@ export function mountSketchup(app: Express, storage: FsStorage) {
                 if (location.cwd !== cwd || location.project !== project || relative(cwd, await realpath(cwd))) throw unavailable();
             };
             const id = binding?.id ?? randomUUID();
+            trace.model = id;
             const folder = join(cwd, "SketchUp", id);
             if (creating) {
                 await mkdir(join(cwd, "SketchUp"), { recursive: true });
@@ -152,7 +158,7 @@ export function mountSketchup(app: Express, storage: FsStorage) {
                 if (relative(cwd, target) !== binding?.relative) throw unavailable();
                 await verified(target);
             }
-            const barrier = nativePending(sketchupRoot, id, session);
+            const barrier = nativePending(root, id, session);
             const old = await readDiskJson<Pending>(legacyFile);
             const legacy = old?.model === id && old.session === session ? old : undefined;
             const pending = await barrier.read();
@@ -228,6 +234,7 @@ export function mountSketchup(app: Express, storage: FsStorage) {
             const dispatch = async (operation: string, data: unknown) => {
                 await recheck();
                 if (operation !== "new") await checkSkp(target);
+                trace.stage = operation;
                 const dispatchTool = (ticket?: string) => client.call(operation, target, data, signal, ticket);
                 const verifyFile = async () => {
                     await recheck();
@@ -250,7 +257,7 @@ export function mountSketchup(app: Express, storage: FsStorage) {
                 const result = await dispatch(op, data);
                 // 脚本明确报错且模型无未保存修改，仍须通过 dispatch 的副本复核才能解除阻断。
                 const ruby = result.value as { rubyError?: string } | undefined;
-                if (op === "eval_ruby" && ruby?.rubyError) return void res.status(422).json({ message: ruby.rubyError, code: "script", stage: "tool", retryable: false });
+                if (op === "eval_ruby" && ruby?.rubyError) throw new SketchupError(ruby.rubyError, "script");
                 return void res.json({ value: result.value, bytes: op === "save" ? result.bytes : undefined });
             }
             let templateDigest: string | undefined;
@@ -271,6 +278,7 @@ export function mountSketchup(app: Express, storage: FsStorage) {
                 if (launchYear) await checkSkp(target);
                 return target;
             };
+            trace.stage = "connect";
             const ready = await client.mcp.connect(signal, () =>
                 connectSketchup(client, (op, fields) => ask(signal, op, { ...fields, session }), signal, owner.status, prepare, active?.path === target ? active.pid : undefined));
             if (!ready.launched) await prepare();
@@ -285,7 +293,11 @@ export function mountSketchup(app: Express, storage: FsStorage) {
             active = { path: target, pid: ready.pid };
             res.json({ model: info, screenshot: ready.screenshot === true });
         } catch (error) {
-            res.status(400).json(nativeFailure(error, action, uncertain));
-        } finally { owner.busy = undefined; release(); }
+            failure = nativeFailure(error, trace.stage, uncertain);
+            res.status(failure.code === "script" || failure.code === "parameters" ? 422 : 400).json(failure);
+        } finally {
+            trace.finish(failure?.code ?? (signal.aborted ? "cancelled" : "ok"), failure?.outcome);
+            owner.busy = undefined; release();
+        }
     });
 }

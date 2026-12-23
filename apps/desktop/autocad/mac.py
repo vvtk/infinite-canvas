@@ -262,7 +262,7 @@ def execute(op, target, data):
     elif op == 'zoom':
         window = data.get('window')
         args = f'"_W" "_non" {pt(window[0])} "_non" {pt(window[1])}' if window else '"_E"'
-        code = f'(command-s "_.ZOOM" {args}) "OK"'
+        code = f'(if (> (getvar "VIEWSIZE") 0) (command-s "_.ZOOM" {args}) (exit)) "OK"'
     elif op == 'native':
         code = data['code']
         if data['kind'] == 'command':

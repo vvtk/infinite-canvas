@@ -2,7 +2,8 @@ import { nativeFileMode } from "@infinite-canvas/shared/agent-runtime";
 import { LocalAgentError } from "../agent/local";
 import { beginProjectRun } from "@workbench/stores/use-creative-project-store";
 import { saveAgentThread, useThreads, type CreateAgentThread } from "./agent-logs";
-import { cadConnected, cadLease } from "./autocad";
+import { nativeErrorStatus } from "./native-lease";
+import { cadStatus, cadLease } from "./autocad";
 import { sketchupLease, sketchupStatus } from "./sketchup";
 
 export const nativeAttempts = 3;
@@ -35,21 +36,23 @@ async function openNativeFile(thread: CreateAgentThread, signal: AbortSignal, bl
     if (!mode || !!file !== (blank === undefined)) throw new LocalAgentError("请核对当前对话的工作副本。");
     let lease: Awaited<ReturnType<typeof cadLease | typeof sketchupLease>> | undefined;
     try {
-        lease = await (mode === "cad" ? cadLease : sketchupLease)(id, signal);
+        const recovering = attempt > 1 ? `正在恢复连接（${attempt}/${nativeAttempts}）` : undefined;
+        const status = mode === "cad" ? cadStatus : sketchupStatus;
+        status(id, recovering ?? "正在检查工作副本");
+        lease = mode === "cad" ? await cadLease(id, signal) : await sketchupLease(id, signal, text => status(id, recovering ?? text));
+        status(id, recovering ?? "正在连接");
         const reply = file ? await lease.request("begin", { attempt, ...cad ? { drawing: file.id } : { model: file.id } })
             : await lease.request("prepare", { blank });
         signal.throwIfAborted();
-        if (reply.cancelled) throw new LocalAgentError("已取消选择文件，本轮未创建工作副本。");
+        if (reply.cancelled) throw Object.assign(new LocalAgentError("已取消选择文件，本轮未创建工作副本。"), { code: "cancelled" });
         const opened = "drawing" in reply ? reply.drawing : "model" in reply ? reply.model : undefined;
         if (!opened || file && opened.id !== file.id) throw new LocalAgentError("无法确认工作副本，请检查本机连接。");
-        if (mode === "cad") cadConnected(id, true);
-        else sketchupStatus(id, "已连接");
+        status(id, "已连接");
         return { lease, bound: file ? thread : { ...thread, [mode]: opened, pendingFile: undefined }, file: opened, note: reply.note, screenshot: "screenshot" in reply && !!reply.screenshot };
     } catch (error) {
         lease?.close();
+        (mode === "cad" ? cadStatus : sketchupStatus)(id, signal.aborted ? "已取消" : nativeErrorStatus(error));
         signal.throwIfAborted();
-        if (mode === "cad") cadConnected(id, false);
-        else sketchupStatus(id, error instanceof Error && error.message.includes("待核实") ? "待核实" : "连接异常");
         throw error;
     }
 }

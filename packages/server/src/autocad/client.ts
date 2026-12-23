@@ -7,7 +7,7 @@ const deadlines: Record<string, number> = { launch: 120_000, open: 300_000, conv
 const failures: Record<string, string> = {
     ambiguous: "检测到多个 AutoCAD 实例，请只保留需要连接的实例。",
     missing: "未检测到可自动化的 AutoCAD，请从 Autodesk 安装并激活完整版后重试。",
-    permission: "请在 macOS 隐私与安全性中允许辅助功能和自动化，确认 AutoCAD 的脚本加载授权后重新连接。",
+    permission: process.platform === "win32" ? "请检查 AutoCAD 自动化和工作副本的读写权限。" : "请在 macOS 隐私与安全性中允许辅助功能和自动化，确认 AutoCAD 的脚本加载授权后重新连接。",
     switched: "活动图纸已改变或无法核实，请检查工作副本后重新连接。",
     busy: "AutoCAD 正忙或有待处理的对话框，请先回到软件检查，再重新连接。",
     save: "未确认 DWG 已保存，请在 AutoCAD 检查图纸与写入权限。",
@@ -48,10 +48,15 @@ export class CadClient {
         try {
             const result = await this.client.callTool({ name: "canvas_cad", arguments: { op, target, ticket, input } }, undefined, { signal, timeout: deadlines[op] ?? 60_000 });
             const first = Array.isArray(result.content) && result.content[0];
-            if (result.isError || first?.type !== "text") throw new CadError(failures.operation);
+            const canRepeat = ["launch", "open", "inspect", "viewport", "zoom"].includes(op);
+            if (result.isError || first?.type !== "text") throw new CadError(failures.operation, "operation", canRepeat);
             const reply = JSON.parse(first.text);
             if (reply.error === "missing") throw new AutoCadMissing(failures.missing);
-            if (!reply.ok) throw new CadError(failures[reply.error] ?? failures.operation, Object.hasOwn(failures, reply.error) ? reply.error : "operation", reply.error === "busy" || (reply.error === "operation" && ["launch", "open", "inspect", "viewport", "zoom"].includes(op)), reply.not_started === true);
+            if (!reply.ok) {
+                const code = Object.hasOwn(failures, reply.error) ? reply.error : "operation";
+                const transient = code === "busy" || code === "operation" && canRepeat;
+                throw new CadError(failures[code], code, transient, reply.not_started === true);
+            }
             return reply.value as string;
         } catch (error) {
             await this.close(!signal.aborted);

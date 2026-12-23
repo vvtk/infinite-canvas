@@ -4,7 +4,7 @@ import { assignProject, beginProjectRun } from "@workbench/stores/use-creative-p
 import { bindingFor } from "@workbench/stores/use-agent-engine";
 import { LocalAgentError } from "../agent/local";
 import { saveAgentThread, useThreads, type CreateAgentThread } from "./agent-logs";
-import { nativeLease } from "./native-lease";
+import { nativeErrorStatus, nativeLease } from "./native-lease";
 import { createSessionId } from "./logs";
 
 export const useSketchupConnections = create<Record<string, string>>(() => ({}));
@@ -60,7 +60,7 @@ export async function sketchupAction(session: string, model: string, action: "re
         if (action === "resume") sketchupStatus(session, "已连接");
         return result;
     } catch (error) {
-        if (action === "resume") sketchupStatus(session, error instanceof Error && error.message.includes("待核实") ? "待核实" : "连接异常");
+        if (action === "resume") sketchupStatus(session, nativeErrorStatus(error));
         throw error;
     } finally { lease.close(); }
 }

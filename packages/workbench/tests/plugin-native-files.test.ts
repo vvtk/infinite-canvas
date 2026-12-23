@@ -16,7 +16,7 @@ const { CanvasSession } = await import("../src/lib/canvas/canvas-session");
 const { createCanvasStore } = await import("../src/stores/canvas/use-canvas-store");
 const { nativeFileMethods } = await import("../src/lib/plugins/native-files");
 const { sketchupStatus } = await import("../src/services/create/sketchup");
-const { cadConnected } = await import("../src/services/create/autocad");
+const { cadStatus } = await import("../src/services/create/autocad");
 const { useAgentRuns, createKey, bindAgentNavigation } = await import("../src/stores/use-agent-runs");
 
 for (const [kind, plugin, capability, type, format, title] of [
@@ -24,7 +24,7 @@ for (const [kind, plugin, capability, type, format, title] of [
     ["sketchup", sketchup, sketchupModel, "sketchup:model", "skp", "SketchUp"],
 ] as const) {
     const pluginId = kind === "cad" ? "autocad" : "sketchup";
-    const connected = (id: string, enabled: boolean) => kind === "cad" ? cadConnected(id, enabled) : sketchupStatus(id, enabled ? "已连接" : "待核实");
+    const connected = (id: string, enabled: boolean) => (kind === "cad" ? cadStatus : sketchupStatus)(id, enabled ? "已连接" : "操作结果待核实");
     function fixture() {
         const registry = new ExtensionRegistry();
         const host = registry.createInstance({ id: "builtin", scope: new PluginScope() });
@@ -76,12 +76,10 @@ for (const [kind, plugin, capability, type, format, title] of [
         connected(`${kind}-new`, true);
         useAgentRuns.setState({ statuses: { [createKey(`${kind}-new`)]: "等待审批" } });
         assert.deepEqual(states.at(-1), { name: `new.${format}`, connected: true, status: "等待审批", saved: true });
-        if (kind === "sketchup") {
-            connected(`${kind}-new`, false);
-            assert.equal(states.at(-1)?.status, "待核实");
-            assert.equal(states.at(-1)?.connected, false);
-            connected(`${kind}-new`, true);
-        }
+        connected(`${kind}-new`, false);
+        assert.equal(states.at(-1)?.status, "操作结果待核实");
+        assert.equal(states.at(-1)?.connected, false);
+        connected(`${kind}-new`, true);
         const urls: string[] = [];
         bindAgentNavigation(url => urls.push(url));
         await api.open({ nodeId: "source" });

@@ -30,8 +30,10 @@ async def canvas_cad(op: str, target: str, input: dict, ticket: str = "") -> str
     # Keep COM proxies on the MCP event-loop thread. The host serializes all calls.
     started = False
     try:
-        if ticket:
-            preflight(Path(target))
+        if ticket or op in ('zoom', 'viewport'):
+            doc = preflight(Path(target))
+            if doc is not None and op in ('zoom', 'viewport') and doc.GetVariable('VIEWSIZE') <= 0:
+                raise RuntimeError('busy')
             acknowledge(ticket, 'unknown')
         started = True
         value = viewport(Path(target)) if op == 'viewport' else execute(op, Path(target), input)
@@ -42,6 +44,10 @@ async def canvas_cad(op: str, target: str, input: dict, ticket: str = "") -> str
             acknowledge(ticket, 'not_started')
         # Only stable error codes leave the service, not file paths or upstream tracebacks.
         code = str(exc)
+        if getattr(exc, 'hresult', None) in (-2147418111, -2147417846):
+            code = 'busy'
+        if isinstance(exc, PermissionError) or getattr(exc, 'hresult', None) == -2147024891:
+            code = 'permission'
         if code not in ('missing', 'ambiguous', 'permission', 'switched', 'busy', 'save'):
             code = 'operation'
         return json.dumps({'ok': False, 'error': code, 'not_started': not started})

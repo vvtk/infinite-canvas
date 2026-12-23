@@ -1,4 +1,4 @@
-import { nativeFailure, nativePending } from "../native-operation.js";
+import { nativeTrace, nativeFailure, nativePending } from "../native-operation.js";
 import { createReadStream } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { copyFile, constants, lstat, mkdir, open, realpath } from "node:fs/promises";
@@ -23,7 +23,7 @@ const request = z.object({
     origin: cadOrigin.optional(), blank: z.boolean().optional(), op: z.string().optional(), input: z.unknown().optional(), approval: z.string().uuid().optional(),
 }).strict();
 type Binding = CadDrawing & { session: string; project?: string; relative: string; dxf?: { name: string; storageKey: string } };
-const unavailable = () => new CadError("图纸或项目归属已改变，请重新打开工作副本");
+const unavailable = () => new CadError("图纸或项目归属已改变，请重新打开工作副本", "switched");
 function ask<T>(signal: AbortSignal, action: string, fields = {}) {
     signal.throwIfAborted();
     return new Promise<T>((resolve, reject) => {
@@ -60,8 +60,7 @@ async function checkDwg(path: string) {
 }
 
 /** 仅挂在桌面凭证中间件之后。流连接持有整轮文件锁，刷新/退出/停止释放，不能跨会话借用。 */
-export function mountAutoCad(app: Express, storage: FsStorage) {
-    const cad = new CadClient();
+export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClient(), root = cadRoot) {
     type Owner = { id: string; session: string; signal: AbortSignal; busy?: Promise<void>; drawing?: string; pending?: { id: string; target: string; tool: CadAction; operationId: string } };
     let current: Owner | undefined;
     let queue = Promise.resolve();
@@ -79,8 +78,8 @@ export function mountAutoCad(app: Express, storage: FsStorage) {
         try {
             await previous;
             if (signal.aborted) return;
-            await mkdir(cadRoot, { recursive: true, mode: 0o700 });
-            file = await open(join(cadRoot, "machine.lock"), "a+", 0o600);
+            await mkdir(root, { recursive: true, mode: 0o700 });
+            file = await open(join(root, "machine.lock"), "a+", 0o600);
             await waitForLock(file.fd);
             if (signal.aborted) return;
             const owner: Owner = { id: randomUUID(), session, signal };
@@ -97,8 +96,14 @@ export function mountAutoCad(app: Express, storage: FsStorage) {
     app.post("/api/agent/autocad", async (req, res) => {
         const parsed = request.safeParse(req.body);
         const owner = current;
-        if (!parsed.success || !owner || owner.busy || owner.id !== parsed.data.lease || owner.session !== parsed.data.session) return void res.sendStatus(403);
+        if (!parsed.success) return void res.sendStatus(400);
+        if (!owner || owner.id !== parsed.data.lease) return void res.status(409).json({
+            message: "工作副本连接已释放。", stage: "lease", code: "connection", retryable: true, outcome: "not_started",
+        });
+        if (owner.busy || owner.session !== parsed.data.session) return void res.sendStatus(403);
         const { action, operationId, session, drawing, origin, blank, op, input } = parsed.data;
+        const trace = nativeTrace(storage.directory, "autocad", action, drawing, parsed.data.attempt);
+        let failure: ReturnType<typeof nativeFailure> | undefined;
         const signal = AbortSignal.any([requestSignal(res), owner.signal]);
         let release!: () => void;
         owner.busy = new Promise<void>(resolve => { release = resolve; });
@@ -133,6 +138,7 @@ export function mountAutoCad(app: Express, storage: FsStorage) {
                 if (location.cwd !== cwd || location.project !== project || relative(cwd, await realpath(cwd))) throw unavailable();
             };
             const id = binding?.id ?? randomUUID();
+            trace.model = id;
             const folder = join(cwd, "AutoCAD", id);
             if (creating) {
                 await mkdir(join(cwd, "AutoCAD"), { recursive: true });
@@ -148,7 +154,7 @@ export function mountAutoCad(app: Express, storage: FsStorage) {
                 if (relative(cwd, target) !== binding?.relative) throw unavailable();
                 await verified(target);
             }
-            const barrier = nativePending(cadRoot, id, session);
+            const barrier = nativePending(root, id, session);
             const unresolved = await barrier.read();
             if (unresolved && action !== "reveal") {
                 if (action !== "resume" || !await ask<boolean>(signal, "verify", { name })) {
@@ -256,6 +262,7 @@ export function mountAutoCad(app: Express, storage: FsStorage) {
                     }
                 }
                 await recheck(); await verified(target);
+                trace.stage = tool.op;
                 const write = tool.op !== "inspect" && tool.op !== "zoom";
                 const dispatch = (ticket?: string) => cad.call(tool.op, target, tool.op === "edit" ? tool.input.change : tool.input, signal, ticket);
                 const verify = async () => {
@@ -268,6 +275,7 @@ export function mountAutoCad(app: Express, storage: FsStorage) {
                 return void res.json({ value });
             }
             if (!creating) await checkDwg(target);
+            trace.stage = "connect";
             await cad.mcp.connect(signal, () => cad.connect(() => ask(signal, "install"), signal));
             await cad.call("launch", target, {}, signal);
             await recheck();
@@ -277,6 +285,7 @@ export function mountAutoCad(app: Express, storage: FsStorage) {
                 await mkdir(folder);
                 if (source) { await verified(source); await copyFile(source, dxf || target, constants.COPYFILE_EXCL); }
             }
+            trace.stage = "open";
             const note = await cad.call("open", target, { blank: creating && blank, dxf, automatic: action === "begin" }, signal);
             if (dxf || creating && blank) await cad.call("convert", target, { dxf }, signal);
             await recheck();
@@ -291,7 +300,11 @@ export function mountAutoCad(app: Express, storage: FsStorage) {
             res.json({ drawing: cadDrawing, note });
         } catch (error) {
             if (error instanceof AutoCadMissing && !signal.aborted) await ask(signal, "missing").catch(() => {});
-            res.status(400).json(nativeFailure(error, action, false));
-        } finally { owner.busy = undefined; release(); }
+            failure = nativeFailure(error, trace.stage, false);
+            res.status(failure.code === "script" || failure.code === "parameters" ? 422 : 400).json(failure);
+        } finally {
+            trace.finish(failure?.code ?? (signal.aborted ? "cancelled" : "ok"), failure?.outcome);
+            owner.busy = undefined; release();
+        }
     });
 }

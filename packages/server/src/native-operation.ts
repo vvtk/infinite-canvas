@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
+import { appendFile } from "node:fs/promises";
+import { ZodError } from "zod";
 import { join } from "node:path";
 import { readDiskJson, writeDiskJson } from "./storage/records.js";
 
@@ -7,11 +9,27 @@ export class NativeError extends Error {
 }
 
 export function nativeFailure(error: unknown, stage: string, uncertain: boolean) {
-    const known = error instanceof NativeError ? error : new NativeError("无法操作本机工作副本，请检查文件和项目归属。", "storage");
+    const permission = error instanceof Error && "code" in error && (error.code === "EACCES" || error.code === "EPERM");
+    const known = error instanceof NativeError ? error
+        : error instanceof ZodError ? new NativeError(`工具参数无效，请检查 ${error.issues[0]?.path.join(".") || "输入字段"}。`, "parameters")
+        : permission ? new NativeError("无权读写工作副本或本机连接组件。", "permission")
+        : new NativeError("无法操作本机工作副本，请检查文件和项目归属。", "storage");
     return {
         message: uncertain ? `操作结果待核实：${known.message} 请检查工作副本后手动重新连接。` : known.message,
         code: uncertain ? "pending" : known.code, stage, retryable: !uncertain && known.retryable,
-        outcome: uncertain || known.code === "pending" ? "unknown" : known.code === "receipt" ? "completed" : "not_started",
+        outcome: uncertain || known.code === "pending" ? "unknown" : (known.code === "receipt" || known.code === "script") ? "completed" : "not_started",
+    };
+}
+
+// 只写服务端枚举和已校验的副本 ID，不记录请求参数、错误文本、审批或回执内容。
+export function nativeTrace(directory: string, software: "autocad" | "sketchup", stage: string, model?: string, attempt = 1) {
+    return {
+        stage, model,
+        finish(code: string, outcome?: string) {
+            const row = { time: new Date().toISOString(), software, stage: this.stage, model: this.model, attempt, code, outcome,
+                result: code !== "ok" ? "failed" : attempt > 1 ? "recovered" : "ok" };
+            void appendFile(join(directory, "private", "native-diagnostics.log"), JSON.stringify(row) + "\n", { mode: 0o600 }).catch(() => {});
+        },
     };
 }
 
