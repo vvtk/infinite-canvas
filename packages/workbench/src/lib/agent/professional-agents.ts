@@ -14,7 +14,7 @@ const agents = [
     { name: "SketchUp", type: "sketchup-viewer:model", tool: sketchupTool, tasks: "SU 建模、户型三维还原、DXF 转三维、修改模型、检查和截图，生成 GLB" },
 ];
 
-export const isDelegateTool = (name?: string) => agents.some(agent => agent.tool === name);
+export const delegateNodeType = (name?: string) => agents.find(agent => agent.tool === name)?.type;
 
 export function delegationInstructions(tools: Record<string, unknown>) {
     const { plugins, states } = usePluginStore.getState();

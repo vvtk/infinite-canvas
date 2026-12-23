@@ -15,7 +15,7 @@ import { z } from "zod";
 import type { CanvasDelivery } from "@workbench/services/agent/artifacts";
 import { agentAssetTool, isSiteTool, readViewImage, runSiteTool } from "./agent-site-tools";
 import { listNodeDefinitions } from "@workbench/lib/canvas/node-registry";
-import { isDelegateTool } from "./professional-agents";
+import { delegateNodeType } from "./professional-agents";
 import { discoverAgentTools } from "./plugin-tools";
 import { canvasBinding, pluginProjectBinding } from "@workbench/lib/plugins/runtime";
 import { runPluginInstallTool } from "./plugin-install-tools";
@@ -113,15 +113,18 @@ export async function createCanvasTools(projectId: string, signal?: AbortSignal,
         execute: async (input, { abortSignal, toolCallId }) => {
             const { name } = descriptor;
             const nodeId = (input as { nodeId: string }).nodeId;
-            const delegate = isDelegateTool(name) ? Symbol() : undefined;
+            const expectedType = delegateNodeType(name);
+            const delegate = expectedType ? Symbol() : undefined;
             try {
                 const active = signal && abortSignal ? AbortSignal.any([signal, abortSignal]) : signal ?? abortSignal;
                 active?.throwIfAborted();
                 if (delegate) {
                     const snapshot = (retained ?? useAgentStore.getState().canvasContext)?.snapshot;
-                    if (snapshot && waitingForCad.size) requireSaved(snapshot, nodeId, waitingForCad);
-                    latest.set(nodeId, delegate);
-                    waitingForCad.add(nodeId);
+                    if (snapshot?.nodes.some(node => node.id === nodeId && node.type === expectedType)) {
+                        if (waitingForCad.size) requireSaved(snapshot, nodeId, waitingForCad);
+                        latest.set(nodeId, delegate);
+                        waitingForCad.add(nodeId);
+                    }
                 }
                 const result = await execute(input, active, toolCallId);
                 const status = (result as { status?: string } | null)?.status;
