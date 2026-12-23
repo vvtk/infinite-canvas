@@ -69,6 +69,8 @@ def launch():
                 candidates.append((str(app) + '/Contents/MacOS/' in running, app.name, bundle))
     if not candidates:
         raise RuntimeError('missing')
+    if sum(1 for live, _, _ in candidates if live) > 1:
+        raise RuntimeError('ambiguous')
     live, _, mac.BUNDLE = max(candidates)
     if not live:
         subprocess.run(['open', '-b', mac.BUNDLE], check=True)
@@ -124,8 +126,13 @@ def checked(target, code, timeout=60):
 
 def open_doc(target, data):
     global pending
-    if data.get('previous') and identity(active()) != identity(data['previous']):
-        raise RuntimeError('switched')
+    if data.get('automatic') and documents():
+        if identity(active()) == identity(target):
+            if lisp('(getvar "WRITESTAT")') != '1':
+                raise RuntimeError('switched')
+            return ''
+        if lisp('(getvar "DWGTITLED")') != '0' or lisp('(getvar "DBMOD")') != '0':
+            raise RuntimeError('switched')
     source = Path(data.get('dxf') or target)
     if data.get('blank'):
         before = documents()

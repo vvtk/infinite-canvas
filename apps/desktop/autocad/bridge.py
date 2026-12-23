@@ -31,7 +31,7 @@ async def canvas_cad(op: str, target: str, input: dict) -> str:
     except Exception as exc:
         # Only stable error codes leave the service, not file paths or upstream tracebacks.
         code = str(exc)
-        if code not in ('missing', 'permission', 'switched', 'busy', 'save'):
+        if code not in ('missing', 'ambiguous', 'permission', 'switched', 'busy', 'save'):
             code = 'operation'
         return json.dumps({'ok': False, 'error': code})
 

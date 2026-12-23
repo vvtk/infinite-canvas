@@ -2,6 +2,14 @@ import { dialog, shell } from "electron";
 
 // Only the service can request native file paths. No path-taking API is exposed to the renderer.
 export async function cadDialog(window, { action, file, name }) {
+    if (action === "verify") {
+        const result = await dialog.showMessageBox(window, {
+            type: "warning", defaultId: 0, cancelId: 0, buttons: ["取消", "已核实，重新连接"],
+            message: "上次 AutoCAD 操作结果待核实",
+            detail: `请检查 ${name} 和未保存的修改，确认上次操作已结束。重新连接不会重发命令。`,
+        });
+        return result.response === 1;
+    }
     if (action === "pick") {
         const result = await dialog.showOpenDialog(window, { title: "打开 CAD 文件（使用工作副本）", properties: ["openFile"], filters: [{ name: "AutoCAD 图纸", extensions: ["dwg", "dxf"] }] });
         return result.filePaths[0];

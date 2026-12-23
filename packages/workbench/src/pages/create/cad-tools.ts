@@ -1,3 +1,4 @@
+import { nativeRetry } from "@workbench/services/create/native-file";
 import type { NativeFileTools } from "./native-file-tools";
 import { tool, zodSchema, type ToolSet } from "ai";
 import { requestApproval } from "@workbench/services/agent/runtime";
@@ -20,7 +21,6 @@ export const descriptions: Record<CadOperation, string> = {
 };
 
 export function startCadRound(run: AgentRun, connection: NativeFileTools, saved: (bytes?: number) => void | Promise<void>, approvalId = run.key) {
-    const maxAttempts = 3;
     const { threadId: session, controller: { signal } } = run;
     let dirty = false;
     let failure: Error | undefined;
@@ -30,34 +30,20 @@ export function startCadRound(run: AgentRun, connection: NativeFileTools, saved:
         if (failure) return { ok: false, stop: true, error: failure.message };
         if (!connection.current) return { ok: false, error: "尚未指定工作副本，请先单独调用 prepare_working_file 并等待成功。" };
         let approved = false;
-        let lastError: unknown;
-        for (let attempt = 0; attempt < maxAttempts; attempt++) {
-            signal.throwIfAborted();
-            if (attempt) {
-                try { await connection.reconnect(attempt + 1); }
-                catch (error) { lastError = error; continue; }
-            }
-            const active = connection.current;
-            if (!active) { lastError = new LocalAgentError("AutoCAD 工作副本未连接"); continue; }
-            const { lease, file: drawing } = active;
-            let result: Awaited<ReturnType<typeof lease.request>>;
-            try {
-                result = await lease.request("tool", { drawing: drawing.id, ...action });
-                if ("approval" in result && result.approval) {
-                    if (!approved) {
-                        approved = await requestApproval({ id: approvalId, source: "AutoCAD" }, result.approval, signal);
-                        if (!approved) {
-                            failure = new LocalAgentError("已拒绝 AutoCAD 操作，本轮已停止。请检查此前对副本的修改。");
-                            return { ok: false, stop: true, error: failure.message };
-                        }
-                    }
-                    result = await lease.request("confirm", { drawing: drawing.id, approval: result.approval.id });
+        const drawing = connection.current.file.id;
+        try {
+            const result = await nativeRetry(signal, async attempt => {
+                if (attempt > 1) await connection.reconnect(attempt);
+                const active = connection.current;
+                if (!active || active.file.id !== drawing) throw new LocalAgentError("AutoCAD 工作副本不匹配");
+                const reply = await active.lease.request("tool", { drawing, ...action, attempt });
+                if (!("approval" in reply) || !reply.approval) return reply;
+                if (!approved) {
+                    approved = await requestApproval({ id: approvalId, source: "AutoCAD" }, reply.approval, signal);
+                    if (!approved) throw new LocalAgentError("已拒绝 AutoCAD 操作，本轮已停止。请检查此前对副本的修改。");
                 }
-            } catch (error) {
-                signal.throwIfAborted();
-                lastError = error;
-                continue;
-            }
+                return active.lease.request("confirm", { drawing, approval: reply.approval.id, attempt });
+            });
             try {
                 if (action.op === "save") {
                     if (!result.bytes) throw new LocalAgentError("未确认 DWG 保存结果");
@@ -72,11 +58,12 @@ export function startCadRound(run: AgentRun, connection: NativeFileTools, saved:
                 failure = error instanceof LocalAgentError ? error : new LocalAgentError("AutoCAD 操作结果已取得，但工作台未能记录状态，请检查工作副本。");
                 return { ok: false, stop: true, error: failure.message };
             }
+        } catch (error) {
+            signal.throwIfAborted();
+            cadConnected(session, false);
+            failure = error instanceof LocalAgentError ? error : new LocalAgentError("AutoCAD 操作结果不明，请检查工作副本。");
+            return { ok: false, stop: true, error: failure.message };
         }
-        cadConnected(session, false);
-        const reason = lastError instanceof Error ? `（${lastError.message}）` : "";
-        failure = new LocalAgentError(`AutoCAD 操作失败，已自动重连并重试 ${maxAttempts} 次，请检查工作副本后再继续${reason}`);
-        return { ok: false, stop: true, error: failure.message };
     }
     const tools: ToolSet = connection.tools;
     for (const op of Object.keys(cadInputs) as CadOperation[]) {

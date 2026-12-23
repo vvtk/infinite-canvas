@@ -20,6 +20,7 @@ const { delegationCard } = await import("../src/lib/agent/professional-agents");
 const { createCanvasTools } = await import("../src/lib/agent/canvas-tools");
 const { readNodeResource, getNodeDefinition, resolveNodeTools } = await import("../src/lib/canvas/node-registry");
 const { engines, useApprovals } = await import("../src/services/agent/runtime");
+const { LocalAgentError } = await import("../src/services/agent/local");
 const { startCadRound } = await import("../src/pages/create/cad-tools");
 const { useSketchupConnections } = await import("../src/services/create/sketchup");
 const { setEngineOptions } = await import("../src/stores/use-agent-engine");
@@ -110,7 +111,7 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
             }
             if (mode === "retry" && request.op === "draw" && !retryDrawFailed) {
                 retryDrawFailed = true;
-                return Response.json({ message: "模拟 AutoCAD 回执中断" }, { status: 400 });
+                return Response.json({ message: "模拟 AutoCAD 忙", code: "busy", retryable: true, outcome: "not_started" }, { status: 400 });
             }
             if (request.action === "snapshot") {
                 if (mode === "fail") return Response.json({}, { status: 400 });
@@ -323,7 +324,7 @@ test("AutoCAD 工具失败后最多自动重连重试 3 次", async () => {
     const controller = new AbortController();
     let calls = 0;
     let reconnects = 0;
-    const createLease = () => ({ request: async () => { calls++; throw new Error("模拟连接中断"); }, close() {} });
+    const createLease = () => ({ request: async () => { calls++; throw Object.assign(new LocalAgentError("模拟连接中断"), { retryable: true }); }, close() {} });
     let current = { lease: createLease(), file: { id: "drawing" } };
     const connection = {
         tools: {},
@@ -352,7 +353,7 @@ test("AutoCAD 审批操作重连后沿用授权并重新确认", async () => {
                 return { approval: { id: "approval-" + toolCalls, title: "执行 AutoCAD 原生命令", detail: "(princ)", directory: "drawing.dwg" } };
             }
             confirmCalls++;
-            if (confirmCalls === 1) throw new Error("模拟审批回执中断");
+            if (confirmCalls === 1) throw Object.assign(new LocalAgentError("模拟派发前连接中断"), { retryable: true, outcome: "not_started" });
             return { value: "ok" };
         },
         close() {},
@@ -381,4 +382,10 @@ test("AutoCAD 审批操作重连后沿用授权并重新确认", async () => {
     assert.equal(confirmCalls, 2);
     assert.equal(reconnects, 1);
     assert.equal(useApprovals.getState().requests.length, 0);
+    const rejected = round.tools.autocad_native.execute!({ kind: "command", code: "_.line" }, { toolCallId: "deny", messages: [] });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    useApprovals.getState().requests[0].decide(false);
+    assert.equal((await rejected as { stop: boolean }).stop, true);
+    assert.equal(confirmCalls, 2);
+    assert.equal(reconnects, 1);
 });

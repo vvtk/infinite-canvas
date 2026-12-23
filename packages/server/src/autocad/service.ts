@@ -1,3 +1,4 @@
+import { nativeFailure, nativePending } from "../native-operation.js";
 import { createReadStream } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { copyFile, constants, lstat, mkdir, open, realpath } from "node:fs/promises";
@@ -60,9 +61,8 @@ async function checkDwg(path: string) {
 /** 仅挂在桌面凭证中间件之后。流连接持有整轮文件锁，刷新/退出/停止释放，不能跨会话借用。 */
 export function mountAutoCad(app: Express, storage: FsStorage) {
     const cad = new CadClient();
-    let current: { id: string; session: string; signal: AbortSignal; busy: boolean; drawing?: string; pending?: { id: string; target: string; tool: CadAction } } | undefined;
-    let active: string | undefined;
-    let interrupted = false;
+    type Owner = { id: string; session: string; signal: AbortSignal; busy?: Promise<void>; drawing?: string; pending?: { id: string; target: string; tool: CadAction } };
+    let current: Owner | undefined;
     let queue = Promise.resolve();
     const mapping = (id: string) => join(storage.directory, "private", "autocad", `${id}.json`);
     process.once("disconnect", () => { void cad.close(); });
@@ -82,12 +82,13 @@ export function mountAutoCad(app: Express, storage: FsStorage) {
             file = await open(join(cadRoot, "machine.lock"), "a+", 0o600);
             await waitForLock(file.fd);
             if (signal.aborted) return;
-            const owner = current = { id: randomUUID(), session, signal, busy: false };
+            const owner: Owner = { id: randomUUID(), session, signal };
+            current = owner;
             res.setHeader("Content-Type", "application/x-ndjson");
             res.write(`${owner.id}\n`);
             await new Promise<void>(done => signal.addEventListener("abort", () => done(), { once: true }));
             if (current === owner) current = undefined;
-            if (owner.busy) { interrupted = true; await cad.close(); }
+            await owner.busy;
         } finally {
             try { await file?.close(); } finally { release(); }
         }
@@ -98,7 +99,9 @@ export function mountAutoCad(app: Express, storage: FsStorage) {
         if (!parsed.success || !owner || owner.busy || owner.id !== parsed.data.lease || owner.session !== parsed.data.session) return void res.sendStatus(403);
         const { action, session, drawing, origin, blank, op, input } = parsed.data;
         const signal = AbortSignal.any([requestSignal(res), owner.signal]);
-        owner.busy = true;
+        let release!: () => void;
+        owner.busy = new Promise<void>(resolve => { release = resolve; });
+        let uncertain = false;
         try {
             if (owner.pending && action !== "confirm") throw unavailable();
             const creating = action === "create" || action === "prepare";
@@ -145,8 +148,15 @@ export function mountAutoCad(app: Express, storage: FsStorage) {
                 if (relative(cwd, target) !== binding?.relative) throw unavailable();
                 await verified(target);
             }
+            const barrier = nativePending(cadRoot, id, session);
+            const unresolved = await barrier.read();
+            if (unresolved && action !== "reveal") {
+                if (action !== "resume" || !await ask<boolean>(signal, "verify", { name })) {
+                    throw new CadError("上次操作结果待核实，请检查图纸并手动重新连接。", "pending");
+                }
+            }
             if (action === "snapshot" || action === "viewport") {
-                if (!drawing || owner.drawing !== drawing || interrupted || !node) throw unavailable();
+                if (!drawing || owner.drawing !== drawing || !node) throw unavailable();
                 await recheck();
                 await checkDwg(target);
                 if (action === "snapshot") {
@@ -226,7 +236,7 @@ export function mountAutoCad(app: Express, storage: FsStorage) {
                 return void res.json({ ok: true });
             }
             if (action === "tool" || action === "confirm") {
-                if (interrupted || !drawing || owner.drawing !== drawing) throw unavailable();
+                if (!drawing || owner.drawing !== drawing) throw unavailable();
                 let tool: CadAction;
                 if (action === "confirm") {
                     const pending = owner.pending;
@@ -243,11 +253,15 @@ export function mountAutoCad(app: Express, storage: FsStorage) {
                     }
                 }
                 await recheck(); await verified(target);
+                const write = tool.op !== "inspect" && tool.op !== "zoom";
+                if (write) { await barrier.start(tool.op); uncertain = true; }
                 const value = await cad.call(tool.op, target, tool.op === "edit" ? tool.input.change : tool.input, signal);
                 const bytes = tool.op === "save" ? await checkDwg(target) : undefined;
+                await recheck();
+                if (write) { await barrier.clear(); uncertain = false; }
                 return void res.json({ value, bytes });
             }
-            if (action === "begin" && interrupted) throw new CadError("上次操作未确认，请检查 AutoCAD 后重新连接");
+            if (!creating) await checkDwg(target);
             await cad.mcp.connect(signal, () => cad.connect(() => ask(signal, "install"), signal));
             await cad.call("launch", target, {}, signal);
             await recheck();
@@ -257,7 +271,7 @@ export function mountAutoCad(app: Express, storage: FsStorage) {
                 await mkdir(folder);
                 if (source) { await verified(source); await copyFile(source, dxf || target, constants.COPYFILE_EXCL); }
             }
-            const note = await cad.call("open", target, { blank: creating && blank, dxf, previous: action === "begin" ? active : undefined }, signal);
+            const note = await cad.call("open", target, { blank: creating && blank, dxf, automatic: action === "begin" }, signal);
             if (dxf || creating && blank) await cad.call("convert", target, { dxf }, signal);
             await recheck();
             await checkDwg(target);
@@ -267,13 +281,11 @@ export function mountAutoCad(app: Express, storage: FsStorage) {
                 dxf: node && dxf && source ? { name: basename(source), storageKey: `file:${randomUUID()}` } : undefined,
             });
             owner.drawing = id;
-            active = target;
-            interrupted = false;
+            if (unresolved && action === "resume") await barrier.clear();
             res.json({ drawing: cadDrawing, note });
         } catch (error) {
-            if (current === owner && (action === "tool" || action === "confirm" || action === "begin")) interrupted = true;
             if (error instanceof AutoCadMissing && !signal.aborted) await ask(signal, "missing").catch(() => {});
-            res.status(400).json({ message: error instanceof CadError ? error.message : "无法操作本机图纸，请检查工作目录、文件和连接状态" });
-        } finally { owner.busy = false; }
+            res.status(400).json(nativeFailure(error, action, uncertain));
+        } finally { owner.busy = undefined; release(); }
     });
 }

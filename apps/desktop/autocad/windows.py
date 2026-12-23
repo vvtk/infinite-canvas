@@ -33,6 +33,9 @@ def check(target):
 
 
 def launch():
+    processes = win32com.client.GetObject('winmgmts:').ExecQuery("SELECT ProcessId FROM Win32_Process WHERE Name='acad.exe'")
+    if processes.Count > 1:
+        raise RuntimeError('ambiguous')
     try:
         with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, cad.config.prog_id + r'\CLSID'):
             pass
@@ -52,9 +55,14 @@ def open_doc(target, data):
     global pending
     idle()
     app = cad.application
-    previous = data.get('previous')
-    if previous and (not app.Documents.Count or not same(app.ActiveDocument, previous)):
-        raise RuntimeError('switched')
+    if data.get('automatic') and app.Documents.Count:
+        current = app.ActiveDocument
+        if same(current, target):
+            cad.document = check(target)
+            return ''
+        # A clean, untitled startup document is not another working file.
+        if current.Path or current.GetVariable('DBMOD'):
+            raise RuntimeError('switched')
     source = Path(data.get('dxf') or target)
     if data.get('blank'):
         if not cad.new_drawing():

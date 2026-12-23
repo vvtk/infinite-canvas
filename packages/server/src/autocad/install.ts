@@ -1,3 +1,4 @@
+import { NativeError } from "../native-operation.js";
 import { bridgeInstalled, installPythonBridge, uvPlatform } from "../python-bridge.js";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -13,7 +14,7 @@ const [repo, commit, checksum] = windows
     ? ["AnCode666/multiCAD-mcp", "d724ee4cbc49dffc0f51f61608d02dbc5e1ed3a8", "a0eb9f99b0c40ad8b062ea88c5c7faa518e8438fb30a3be1185edc66589acd2e"]
     : ["medjbilou/autocad-mac-mcp", "f6375ec82aed94e966e08f8bd708b472b5132154", "e43d50e6f65ddfa381dcd97f735414c8a508670ac1fbcd0f07e4060cebfca73e"];
 export const cadRoot = join(homedir(), ".infinite-canvas", "autocad");
-export class CadError extends Error {}
+export class CadError extends NativeError {}
 
 // 由桌面宿主传入只读资源目录；不在项目目录查找解释器、配置或脚本。
 export async function bridge() {
