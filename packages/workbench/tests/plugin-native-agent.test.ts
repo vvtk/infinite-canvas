@@ -19,6 +19,7 @@ const { createCanvasTools } = await import("../src/lib/agent/canvas-tools");
 const { readNodeResource, getNodeDefinition, resolveNodeTools } = await import("../src/lib/canvas/node-registry");
 const { engines, useApprovals } = await import("../src/services/agent/runtime");
 const { startCadRound } = await import("../src/pages/create/cad-tools");
+const { useSketchupConnections } = await import("../src/services/create/sketchup");
 const { setEngineOptions } = await import("../src/stores/use-agent-engine");
 const { chatKey } = await import("../src/stores/use-agent-runs");
 const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
@@ -88,6 +89,10 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
             assert.equal(request.session, threadId);
             assert.equal(request[key], file.id);
             if (request.action === "begin" || request.action === "resume") return Response.json({ [key]: file, screenshot: mode !== "unsupported" });
+            if (request.op === "eval_ruby") {
+                return mode === "script-error" ? Response.json({ message: "SketchUp Ruby 执行失败：场景不支持 page.camera=。" }, { status: 422 })
+                    : Response.json({ message: "待核实：请核实未保存的修改后重新连接。" }, { status: 400 });
+            }
             if (mode === "retry" && request.op === "draw" && !retryDrawFailed) {
                 retryDrawFailed = true;
                 return Response.json({ message: "模拟 AutoCAD 回执中断" }, { status: 400 });
@@ -124,6 +129,9 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
                 assert.ok(Array.isArray(input) && input.some(part => part.type === "file" && part.mediaType === "image/png"));
                 assert.match(JSON.stringify(input), /工作副本/);
                 assert.doesNotMatch(JSON.stringify(input), /工程原件的二进制/);
+            } else if (mode === "script-error" || mode === "pending") {
+                const result = await scenario.tools!.sketchup_eval_ruby.execute!({ code: "page.camera = cam" }, { toolCallId: "ruby", messages: [] });
+                assert.equal((result as { stop: boolean }).stop, true);
             } else if (mode === "capture") {
                 const capture = scenario.tools!.sketchup_get_viewport_screenshot;
                 await capture.execute!({ view_preset: "current" }, { toolCallId: "capture", messages: [] });
@@ -203,6 +211,14 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
             assert.equal((await delegate()).result.status, "answered");
             assert.notEqual(target().metadata?.storageKey, before);
             assert.deepEqual(nativeOriginal(target()), original);
+            for (mode of ["script-error", "pending"]) {
+                const beforeError = calls.length;
+                const failed = await delegate();
+                assert.equal(failed.result.status, "failed");
+                assert.match(failed.result.summary, mode === "script-error" ? /page.camera=/ : /未保存的修改/);
+                assert.equal(useSketchupConnections.getState()[threadId], mode === "script-error" ? "已连接" : "待核实");
+                assert.deepEqual(calls.slice(beforeError), ["begin", "eval_ruby"]);
+            }
         }
         mode = "cancel";
         const stop = new AbortController();

@@ -35,7 +35,7 @@ export class SketchupClient {
             if (!tools.tools.some(t => t.name === "canvas_sketchup")) throw new SketchupError(failures.authentication);
             const ready = await this.call("ready", "", { pid }, signal);
             if (ready.pid !== pid || typeof ready.instance !== "string" || !ready.instance || ready.version !== "0.5.0") throw new SketchupError(failures.authentication);
-            if (ready.guard !== 3) throw new SketchupError("请保存工作并重启 SketchUp，加载更新后的「无限画布 SketchUp」扩展。");
+            if (ready.guard !== 4) throw new SketchupError("请保存工作并重启 SketchUp，加载更新后的「无限画布 SketchUp」扩展。");
             return ready;
         } catch (error) {
             await this.close(!signal.aborted || signal.reason?.name === "TimeoutError");
@@ -53,6 +53,15 @@ export class SketchupClient {
             const first = Array.isArray(result.content) && result.content[0];
             if (result.isError || first?.type !== "text") throw new SketchupError(failures.operation);
             const reply = JSON.parse(first.text);
+            if (op === "eval_ruby" && reply?.error === "ruby") {
+                const reason = reply.kind === "page_camera" ? "场景不支持 page.camera=，请先设置当前视口相机，再调用 page.update(PAGE_USE_CAMERA)"
+                    : reply.kind === "NoMethodError" ? "调用了不存在的方法 (NoMethodError)"
+                    : reply.kind === "SyntaxError" ? "语法错误 (SyntaxError)"
+                    : reply.kind === "ArgumentError" ? "参数错误 (ArgumentError)" : "请检查脚本和模型状态";
+                const rubyError = `SketchUp Ruby 执行失败：${reason}。`;
+                if (reply.modified !== false) throw new SketchupError(`${rubyError}请核实未保存的修改后重新连接。`);
+                return { rubyError };
+            }
             if (reply?.ok !== true) throw new SketchupError(failures[reply?.error] ?? failures.operation);
             return reply.value;
         } catch (error) {

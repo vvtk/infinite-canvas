@@ -12,7 +12,7 @@ module InfiniteCanvasSketchup
       op, target, data = params.values_at('op', 'target', 'data')
       model = Sketchup.active_model
       if op == 'ready'
-        return { ok: true, value: { pid: Process.pid, instance: INSTANCE, guard: 3, version: Core::Compat::SERVER_VERSION, major: Sketchup.version.to_i } }
+        return { ok: true, value: { pid: Process.pid, instance: INSTANCE, guard: 4, version: Core::Compat::SERVER_VERSION, major: Sketchup.version.to_i } }
       end
       if data['launched'] && (op == 'new' || op == 'open')
         # The command line already opened the copy. Never switch files or clear a changed model.
@@ -71,6 +71,13 @@ module InfiniteCanvasSketchup
       end
       return { error: 'switched' } unless Sketchup.active_model.equal?(model) && same_model?(model, target)
       { ok: true, value: value }
+    rescue Core::StructuredError => error
+      # eval_ruby wraps the script exception. Never return its source, paths or backtrace.
+      cause = error.cause
+      return { error: 'operation' } unless op == 'eval_ruby' && cause
+      return { error: 'switched' } unless Sketchup.active_model.equal?(model) && @bound_model.equal?(model) && same_model?(model, target)
+      page_camera = cause.is_a?(NoMethodError) && cause.name == :camera= && cause.receiver.is_a?(Sketchup::Page)
+      { error: 'ruby', kind: page_camera ? 'page_camera' : cause.class.name, modified: model.modified? }
     rescue StandardError, ScriptError, SystemStackError
       { error: 'operation' }
     end
