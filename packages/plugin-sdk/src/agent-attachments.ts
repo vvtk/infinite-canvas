@@ -1,4 +1,4 @@
-import { nativeOriginal } from "./native-resource";
+import { nativeOriginal, nativeSourceDxf } from "./native-resource";
 import type { CanvasDocumentOp, CanvasNodeContext, PluginContext, ReadonlyCanvasNode, RunTextAgentInput } from "./types";
 
 export const agentCanvasAttachmentAccept = "image/*,video/*,audio/*,.dwg,.dxf,.skp,.glb";
@@ -49,6 +49,8 @@ export function upstreamAttachments(nodes: readonly ReadonlyCanvasNode[]): Agent
             const files: AgentAttachment[] = [];
             const original = nativeOriginal(node);
             if (original) files.push({ ...source, id, ...original, mimeType: attachmentMimeType(original.name) });
+            const dxf = nativeSourceDxf(node);
+            if (dxf) files.push({ ...source, id: `${id}:dxf`, ...dxf, mimeType: "application/dxf" });
             if (metadata.mediaKind === "image" && metadata.storageKey) {
                 files.push({ ...source, id: `${id}:media`, name: `${node.title}.png`, storageKey: metadata.storageKey, mimeType: "image/png" });
             }

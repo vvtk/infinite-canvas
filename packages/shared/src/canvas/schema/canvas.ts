@@ -123,6 +123,7 @@ export const nodeMetadataSchema = z.object({
     attachments: z.array(z.object({ slot: z.string(), storageKey: z.string() })).optional(),
     autocadName: z.string().optional(),
     autocadSlot: z.string().optional(),
+    autocadDxfSlot: z.string().optional(),
     sketchupName: z.string().optional(),
     sketchupSlot: z.string().optional(),
     nativePreviewError: z.string().optional(),

@@ -19,7 +19,7 @@ const request = z.object({
     session: z.string().regex(/^[\w-]+$/), lease: z.string().uuid(), drawing: z.string().uuid().optional(),
     origin: cadOrigin.optional(), blank: z.boolean().optional(), op: z.string().optional(), input: z.unknown().optional(), approval: z.string().uuid().optional(),
 }).strict();
-type Binding = CadDrawing & { session: string; project?: string; relative: string };
+type Binding = CadDrawing & { session: string; project?: string; relative: string; dxf?: { name: string; storageKey: string } };
 const unavailable = () => new CadError("图纸或项目归属已改变，请重新打开工作副本");
 function ask<T>(signal: AbortSignal, action: string, fields = {}) {
     signal.throwIfAborted();
@@ -151,8 +151,17 @@ export function mountAutoCad(app: Express, storage: FsStorage) {
                 if (action === "snapshot") {
                     const storageKey = `file:${randomUUID()}`;
                     await storage.saveAsset("media", storageKey, createReadStream(target, { signal }), "application/acad", session);
+                    // 只附带选择文件时留在副本目录的原始 DXF，不把后续 DWG 编辑冒充为 DXF 导出。
+                    let dxf = binding?.dxf;
+                    if (dxf && !await storage.read("media", dxf.storageKey)) {
+                        const source = join(folder, `${id}.dxf`);
+                        try {
+                            await verified(source);
+                            await storage.saveAsset("media", dxf.storageKey, createReadStream(source, { signal }), "application/dxf", session);
+                        } catch { dxf = undefined; }
+                    }
                     await recheck();
-                    return void res.json({ storageKey });
+                    return void res.json({ storageKey, dxf });
                 }
                 const png = await cad.call("viewport", target, {}, signal);
                 const bytes = Buffer.from(png, "base64");
@@ -252,7 +261,10 @@ export function mountAutoCad(app: Express, storage: FsStorage) {
             await recheck();
             await checkDwg(target);
             const cadDrawing: CadDrawing = { id, name, origin: node };
-            if (creating) await writeDiskJson(mapping(id), { ...cadDrawing, project, session, relative: relative(cwd, target) });
+            if (creating) await writeDiskJson(mapping(id), {
+                ...cadDrawing, project, session, relative: relative(cwd, target),
+                dxf: node && dxf && source ? { name: basename(source), storageKey: `file:${randomUUID()}` } : undefined,
+            });
             owner.drawing = id;
             active = target;
             interrupted = false;

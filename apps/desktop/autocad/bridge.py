@@ -18,7 +18,7 @@ def viewport(target):
     # Both adapters guard the active document before and after this fixed command.
     with tempfile.TemporaryDirectory() as folder:
         png = Path(folder) / 'viewport.png'
-        execute('native', target, {'kind': 'command', 'code': f'_.PNGOUT\n{png.as_posix()}\n_ALL\n'})
+        execute('native', target, {'kind': 'command', 'code': f'_.PNGOUT\n{png.as_posix()}\n'})
         return base64.b64encode(png.read_bytes()).decode('ascii')
 
 

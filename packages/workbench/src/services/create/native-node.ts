@@ -57,12 +57,16 @@ export async function saveNativeNode(kind: Kind, connection: Connection, signal:
     const { file, lease } = connection;
     if (!file.origin) return;
     const cad = kind === "cad";
-    const { storageKey } = await lease.request("snapshot", cad ? { drawing: file.id } : { model: file.id });
+    const snapshot = await lease.request("snapshot", cad ? { drawing: file.id } : { model: file.id });
+    const { storageKey } = snapshot;
+    const dxf = cad && "dxf" in snapshot ? snapshot.dxf : undefined;
     if (!storageKey) throw new LocalAgentError("工作副本已保存，但未取得工程附件");
     const slot = `${kind}-${crypto.randomUUID()}`;
+    const attachments = [{ slot, storageKey }];
+    if (dxf) attachments.push({ slot: dxf.name, storageKey: dxf.storageKey });
     await patchNode(kind, file, {
-        ...cad ? { autocadName: file.name, autocadSlot: slot } : { sketchupName: file.name, sketchupSlot: slot },
-        attachments: [{ slot, storageKey }], mediaKind: undefined, storageKey: undefined, mimeType: undefined,
+        ...cad ? { autocadName: file.name, autocadSlot: slot, autocadDxfSlot: dxf?.name } : { sketchupName: file.name, sketchupSlot: slot },
+        attachments, mediaKind: undefined, storageKey: undefined, mimeType: undefined,
         naturalWidth: undefined, naturalHeight: undefined, bytes: undefined, nativePreviewError: undefined,
     }, signal);
     return refreshNativePreview(kind, connection, signal);

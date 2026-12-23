@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Box, DraftingCompass, Download, FilePlus2, FolderOpen, ImageDown, MessageSquare, Plug, RefreshCw } from "lucide-react";
 import { autoCadDrawing, nodeResources, nodes, nodeTools, sketchupModel, type CadState, type NativeNodeAction, type SketchupCapability } from "../builtin";
-import { nativeNodeTypes, nativeOriginal, nativeResource } from "../native-resource";
+import { nativeNodeTypes, nativeOriginal, nativeResource, nativeSourceDxf } from "../native-resource";
 import type { Capability } from "../runtime/contracts";
 import type { CanvasNodeContentProps, CanvasNodeContext, CanvasNodeDefinition, PluginContext } from "../types";
 import { Button } from "./button";
@@ -83,12 +83,13 @@ export function registerNativeNode(ctx: PluginContext, kind: keyof typeof native
             } },
         } }));
     }
-    for (const image of [true, false]) {
-        const label = image ? "导出效果图" : "导出工程文件";
-        releases.push(ctx.extensions.contribute(nodeTools, { id: `${ctx.id}:${image ? "png" : "file"}`, value: {
+    for (const [id, label] of [["png", "导出效果图"], ["file", "导出工程文件"], ["dxf", "导出原始 DXF"]]) {
+        if (id === "dxf" && kind !== "cad") continue;
+        const image = id === "png";
+        releases.push(ctx.extensions.contribute(nodeTools, { id: `${ctx.id}:${id}`, value: {
             resolve(view) {
                 if (view.node.type !== type) return null;
-                const original = nativeOriginal(view.node);
+                const original = id === "dxf" ? nativeSourceDxf(view.node) : nativeOriginal(view.node);
                 const key = image ? view.node.metadata?.storageKey : original?.storageKey;
                 if (!key) return null;
                 return { title: label, label, icon: image ? <ImageDown /> : <Download />, async run() {
