@@ -29,6 +29,8 @@ const instructions = "你是无限画布助手。先用 canvas_get_state 读取�
 
 type AgentMessageOptions = { queued?: import("@workbench/stores/use-agent-queue").Queued; saved?(): Promise<void>; resumeGoal?: boolean; images?: AgentChatImage[]; compact?: boolean; submission?: ChatSubmission; signal?: AbortSignal; onSaved?: (state: "current" | "advanced" | "previous") => void; onSaveError?: (error: unknown) => void };
 
+const stopAfterDelegation = (output: unknown) => (output as { stopDelegation?: boolean })?.stopDelegation === true;
+
 export function createChatSubmission(projectId: string, prompt: string, images?: AgentChatImage[], reservedThread?: string, previous?: ChatSubmission): ChatSubmission {
     const selected = useAgentChatStore.getState().activeThreadIds[projectId];
     return {
@@ -175,6 +177,7 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
         failureMessage = "本次回复未完成，请稍后重试，或在渠道设置中检查模型与调用方式。";
         const project = options.compact ? undefined : await projectContext(`canvas:${projectId}`,
             { agent: "画布助手", canvasId: projectId, threadId }, items.findLast(item => item.role === "user")?.text ?? "", signal);
+        let stoppedByDelegation = false;
         const waitingForCad = new Set<string>();
         const canvasTools = () => createCanvasTools(projectId, signal, waitingForCad, delivery);
         let tools = { ...await canvasTools(), ...project?.tools, ...delivery?.tools };
@@ -186,6 +189,8 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
             capability: "text",
             config: requestConfig,
             tools,
+            stopAfterTool: stopAfterDelegation,
+            stopWhen: ({ steps }) => steps.at(-1)?.toolResults.some(({ output }) => stopAfterDelegation(output)) ?? false,
             prepareAgentTools: async (activeTools) => {
                 const refreshed = await canvasTools();
                 for (const name of Object.keys(activeTools)) if (name.startsWith("plugin_")) delete activeTools[name];
@@ -249,6 +254,7 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
                     items = [...items, { id, role: "tool", text: event.toolName === "web_search" ? "正在联网搜索" : "正在操作画布", toolName: event.toolName, toolInput: persistentToolInput(event.toolName, event.input), status: "running" }];
                     run.update({ liveItems: items });
                 } else if (event.type === "tool-result") {
+                    if (stopAfterDelegation(event.output)) stoppedByDelegation = true;
                     const failed = (event.output as { ok: boolean }).ok === false;
                     const search = event.toolName === "web_search";
                     const text = failed
@@ -278,9 +284,9 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
         const tool = toolItemIds.size ? items.findLast(item => item.role === "tool") : undefined;
         const outcome = (tool?.toolOutput as { result?: { status?: string } })?.result?.status;
         if (waitingForCad.size || outcome === "paused") run.outcome = "paused";
-        endRound(tool?.status === "failed" ? "failed" : outcome === "paused" || run.goalOutcome ? "paused" : "done");
+        endRound(stoppedByDelegation || tool?.status === "failed" ? "failed" : outcome === "paused" || run.goalOutcome ? "paused" : "done");
         history.updateThread(threadId, { items, messages: [...messages], contextMessages: [...contextMessages], contextTokens });
-        return true;
+        return !stoppedByDelegation;
     } catch (error) {
         const modelError = toModelError(error);
         if (modelError instanceof ModelExecutionError && (modelError.code !== "MODEL_FAILED" || modelError.detail)) failureMessage = modelError.message;

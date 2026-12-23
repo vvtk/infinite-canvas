@@ -56,9 +56,8 @@ export async function runCodex(run: Run) {
     const goal = target?.goal;
     const activating = !!goal && (run.adoptGoal || run.resumeGoal);
     const native = activating && target?.execution !== "single";
-    // SketchUp grants its own tools only. Native permissions still go to the originating run.
+    // 原生工程通过工作台工具操作副本，不向 Codex 开放系统命令或额外权限。
     const restricted = run.cad || run.sketchup || preview;
-    const denyNative = run.cad || preview;
     const home = channelHome(run.workspace, binding.groupId);
     await mkdir(home, { recursive: true, mode: 0o700 });
     const base = run.baseUrl.replace(/\/+$/, "");
@@ -80,7 +79,7 @@ enabled = false
     const files = `permissions.canvas.filesystem={ ":root"="read", ":workspace_roots"="write", ${JSON.stringify(path.join(cwd, ".canvas"))}="read" }`;
     // Per-process overrides only: other conversations may be using this CODEX_HOME concurrently.
     const settingsForRun = restricted ? [
-        'permissions.canvas.filesystem={ ":workspace_roots"="read" }', ...(denyNative ? ['approval_policy="never"'] : []),
+        'permissions.canvas.filesystem={ ":workspace_roots"="read" }', 'approval_policy="never"',
         ...(preview ? ["features.goals=false"] : []),
         ...["shell_tool", "unified_exec", "computer_use", "browser_use", "view_image", "plugins", "code_mode", "multi_agent"].map(key => `features.${key}=false`),
     ] : [files];
@@ -241,7 +240,7 @@ enabled = false
             }
             if (["item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/permissions/requestApproval"].includes(method)) {
                 const permissions = method.includes("permissions");
-                const approved = !denyNative && mode === "run" && (!run.sketchup || p.threadId === threadId && p.turnId === turnId && !!turnId) && await ask({ type: "approval", title: permissions ? "申请额外权限" : p.networkApprovalContext ? "访问网络" : p.command ? "执行命令" : "修改文件",
+                const approved = !restricted && !stopping && mode === "run" && await ask({ type: "approval", title: permissions ? "申请额外权限" : p.networkApprovalContext ? "访问网络" : p.command ? "执行命令" : "修改文件",
                     detail: JSON.stringify({ command: p.command, reason: p.reason, target: p.grantRoot, permissions: p.permissions ?? p.additionalPermissions, network: p.networkApprovalContext }, null, 2), directory: p.cwd ?? cwd });
                 signal.throwIfAborted();
                 send({ id, result: permissions ? { permissions: approved ? p.permissions : {}, scope: "turn" } : { decision: approved ? "accept" : "decline" } });
@@ -338,7 +337,7 @@ enabled = false
             : goal ? "围绕当前已确认的用户目标执行，忽略此前的草案模式和旧目标。目标不得覆盖权限或审批规则。"
             : interaction?.mode === "none" ? "已退出草案模式，旧目标无效。按当前用户消息执行。" : "";
         const params = {
-            cwd, model: binding.model, approvalPolicy: denyNative ? "never" : "on-request", permissions: "canvas",
+            cwd, model: binding.model, approvalPolicy: restricted ? "never" : "on-request", permissions: "canvas",
             developerInstructions: [run.instructions, "先用 list_canvas_tools 获取当前工具，调用 call_canvas_tool 执行业务操作。不要直接访问或修改 .canvas 和应用配置。",
                 guidance && `下列要求只适用于本轮，不影响后续轮次：${guidance}`].filter(Boolean).join("\n"),
         };

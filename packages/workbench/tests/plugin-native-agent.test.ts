@@ -15,6 +15,7 @@ const { CanvasSession } = await import("../src/lib/canvas/canvas-session");
 const { registerCanvas } = await import("../src/lib/canvas/live-sessions");
 const { useCanvasStore } = await import("../src/stores/canvas/use-canvas-store");
 const { activatePlugin, agentCallers, deactivatePlugin, getPluginContext, getPluginNodeContext, setPluginCanvas } = await import("../src/lib/plugins/runtime");
+const { delegationCard } = await import("../src/lib/agent/professional-agents");
 const { createCanvasTools } = await import("../src/lib/agent/canvas-tools");
 const { readNodeResource, getNodeDefinition, resolveNodeTools } = await import("../src/lib/canvas/node-registry");
 const { engines, useApprovals } = await import("../src/services/agent/runtime");
@@ -63,12 +64,13 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
         const waiting = new Set<string>();
         const tools = await createCanvasTools(projectId, parent.signal, waiting);
         const run = (name: string, input: object, abortSignal?: AbortSignal) => tools[name].execute!(input, { messages: [], toolCallId: name, abortSignal }) as Promise<{
-            ok: boolean; result: { status: string; summary: string; fileName?: string }; error?: { code: string };
+            ok: boolean; stopDelegation?: boolean; result: { status: string; summary: string; fileName?: string }; error?: { code: string };
         }>;
         const command = `plugin_call_${app}_delegate`;
         const delegate = (abort?: AbortSignal) => run(command, { nodeId: "target", prompt: "按参考绘制" }, abort);
         const file = { id: crypto.randomUUID(), name: `工作副本.${ext}`, origin: { canvasId: projectId, nodeId: "target" } };
         let mode = "draw";
+        let connectionError = "";
         const calls: string[] = [];
         let threadId = "";
         let retryDrawFailed = false;
@@ -88,6 +90,7 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
             }
             assert.equal(request.session, threadId);
             assert.equal(request[key], file.id);
+            if (request.action === "begin" && connectionError) return Response.json({ message: connectionError }, { status: 400 });
             if (request.action === "begin" || request.action === "resume") return Response.json({ [key]: file, screenshot: mode !== "unsupported" });
             if (request.op === "eval_ruby") {
                 return mode === "script-error" ? Response.json({ message: "SketchUp Ruby 执行失败：场景不支持 page.camera=。" }, { status: 422 })
@@ -115,6 +118,16 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
         });
         const started = Promise.withResolvers<AbortSignal>();
         const send: typeof engines.codex.runtime.send = async (session, scenario) => {
+            if (session.member === `canvas:${projectId}`) {
+                const call = { toolName: command, toolCallId: command, input: { nodeId: "target", prompt: "按参考绘制" } };
+                scenario.onAgentEvent?.({ type: "start-step" });
+                scenario.onAgentEvent?.({ type: "tool-call", ...call });
+                const output = await scenario.tools![command].execute!(call.input, { toolCallId: command, messages: [] });
+                scenario.onAgentEvent?.({ type: "tool-result", ...call, output });
+                assert.equal(scenario.stopAfterTool?.(output), true);
+                assert.equal(await scenario.stopWhen?.({ steps: [{ toolResults: [{ output }] }] } as never), true);
+                return { messages: [], text: "" };
+            }
             assert.equal(session.id, threadId);
             assert.equal(session.approvalId, chatKey(projectId, "parent"));
             assert.match(String(scenario.messages.at(-1)?.content), /按参考绘制[\s\S]*墙高 3000/);
@@ -161,6 +174,7 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
         const saved = await delegate();
         assert.equal(saved.result.status, "saved", JSON.stringify(saved));
         assert.equal(saved.result.fileName, file.name);
+        assert.equal(saved.stopDelegation, undefined);
         assert.ok(progress.includes(command));
         assert.deepEqual(calls, ["create", "begin", cad ? "draw" : "create_component", "save", "snapshot", cad ? "viewport" : "get_viewport_screenshot"]);
         if (cad) {
@@ -184,7 +198,9 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
         assert.equal((await run("canvas_apply_ops", { ops: [{ type: "run_generation", nodeId: "out" }] })).error?.code, "UPSTREAM_NOT_SAVED");
         assert.equal((await run("canvas_create_generation_flow", { mode: "image", prompt: "渲染", referenceNodeIds: ["target"] })).error?.code, "UPSTREAM_NOT_SAVED");
         mode = "fail";
-        assert.equal((await delegate()).result.status, "save_failed");
+        const deliveryFailure = await delegate();
+        assert.equal(deliveryFailure.result.status, "save_failed");
+        assert.equal(deliveryFailure.stopDelegation, undefined);
         assert.deepEqual(nativeOriginal(target()), first);
         mode = cad ? "no-preview" : "unsupported";
         const partial = await delegate();
@@ -207,6 +223,23 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
         if (!cad) {
             const before = target().metadata?.storageKey;
             const original = nativeOriginal(target());
+            const { useAgentStore } = await import("../src/stores/use-agent-store");
+            const { useAgentChatStore } = await import("../src/stores/use-agent-chat-store");
+            const { sendAgentMessage } = await import("../src/services/api/agent-chat");
+            const snapshot = { ...canvas.getSnapshot(), projectId, title: "测试", selectedNodeIds: ["target"] };
+            useAgentStore.getState().setCanvasContext({ signal: parent.signal, snapshot, applyOps: async () => snapshot });
+            t.after(() => useAgentStore.getState().setCanvasContext(null));
+            for (connectionError of ["扩展已安装。请保存工作并重启 SketchUp。", "检测到多个 SketchUp 实例，无法确认目标。"]) {
+                const beforeError = calls.length;
+                await sendAgentMessage(projectId, "按参考绘制");
+                const items = useAgentChatStore.getState().threads.find(t => t.projectId === projectId)!.items;
+                assert.equal(items.findLast(item => item.role === "user")?.round?.outcome, "failed");
+                assert.equal(items.at(-1)?.role, "tool", JSON.stringify(items.at(-1)));
+                assert.equal(delegationCard(items.at(-1)!)?.notice, connectionError);
+                assert.deepEqual(calls.slice(beforeError), ["begin"]);
+                assert.deepEqual(nativeOriginal(target()), original);
+            }
+            connectionError = "";
             mode = "capture";
             assert.equal((await delegate()).result.status, "answered");
             assert.notEqual(target().metadata?.storageKey, before);
@@ -215,6 +248,7 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
                 const beforeError = calls.length;
                 const failed = await delegate();
                 assert.equal(failed.result.status, "failed");
+                assert.equal(failed.stopDelegation, true);
                 assert.match(failed.result.summary, mode === "script-error" ? /page.camera=/ : /未保存的修改/);
                 assert.equal(useSketchupConnections.getState()[threadId], mode === "script-error" ? "已连接" : "待核实");
                 assert.deepEqual(calls.slice(beforeError), ["begin", "eval_ruby"]);

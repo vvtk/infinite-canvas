@@ -33,6 +33,7 @@ export function delegationInstructions(tools: Record<string, unknown>) {
         "先读取选中项、参考图和连线。canvas_get_state 的 pluginNodeTypes 是可创建类型，nodes 是已有实例，按 type 而非标题识别。不要把步骤文本当作插件节点，也不要删除说明或让用户手动建节点、打开编辑器或重复上传。",
         '新任务在 canvas_apply_ops 中用 {"type":"add_node","nodeType":"完整插件类型","referenceNodeIds":["上游节点ID"]} 自动建节点并连线，保留旧版。修改或继续使用明确指定的原节点，缺线用 connect_nodes 补齐。等写入成功后用 createdNodeIds 中的真实 ID 委派。',
         "指定原生节点、本机软件、DWG 或 SKP 时使用对应原生工具，不可改用 CADCraft 或查看器。未绑定时自动新建。原生工程文件留在本机，预览不是原件，不保证跨软件直接转换。仅收到 saved 才能接入下游，预览失败时不得声称已有新效果图。",
+        "原生 SketchUp 只通过节点委派操作绑定的工作副本。需要重启扩展、存在多个实例或操作待核实时，说明原因并停止。不得用终端或桌面控制启动、关闭或切换 SketchUp，不得直接改写 SKP 或另建工程绕过失败。",
         "传 nodeId 和完整 prompt，交代目标、参考依据、已知尺寸、约束、验收和交付。只将相关资料连入节点。使用 CADCraft 和 SketchUp 查看器先绘图再建模时，先委派 CAD，收到 saved 和 DXF 文件名后才创建 SU 节点并连接该 CAD 节点，再委派 SU 读取原件建模。已有 DXF 直接接入 SU。该组合默认保存 DXF、GLB 及节点预览，不自动下载。",
         "先做有依据的部分。缺少定标、墙高等关键数据时在主对话集中追问，不编造尺寸。子 Agent 的继续或重试操作由你代为执行，不让用户切到插件编辑器。paused 等待用户补充后在原节点传 resume=true，save_failed 重试交付也传 resume=true。answered 仅表示已答复，未登记计划的追问补齐信息后在原节点正常委派。",
         "按实际回执汇报，只有 saved 表示保存成功。草稿、仅下载、暂停、失败或中断都不能启动依赖未保存成果的下一阶段。保留已有成果，核实状态后再行动，不重复生成。",
@@ -45,13 +46,14 @@ const results: Record<NodeAgentResult["status"], string> = {
 };
 
 export function delegationCard(item: Pick<AgentChatItem, "toolName" | "toolInput" | "toolOutput" | "status">) {
-    const result = (item.toolOutput as { result?: NodeAgentResult } | undefined)?.result;
+    const output = item.toolOutput as { result?: NodeAgentResult; error?: { message?: string }; stopDelegation?: boolean } | undefined;
+    const result = output?.result;
     const agent = agents.find(entry => entry.tool === item.toolName);
     if (agent) {
         const status = result?.status;
         const label = status ? results[status] : item.status === "running" ? "正在执行" : "执行未完成";
         return { title: `${agent.name} 子 Agent · ${label}${status === "saved" && result?.fileName ? ` ${result.fileName}` : ""}`, paused: status === "paused",
-            notice: status === "paused" || status === "save_failed" ? result?.summary : undefined };
+            notice: status === "paused" || status === "save_failed" || output?.stopDelegation ? result?.summary ?? output?.error?.message : undefined };
     }
     if (item.toolName !== "canvas_apply_ops") return;
     const ops = (item.toolInput as { ops?: { type: string; nodeType?: string; referenceNodeIds?: string[] }[] } | undefined)?.ops;
