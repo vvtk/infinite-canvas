@@ -29,6 +29,7 @@ export function startCadRound(run: AgentRun, connection: NativeFileTools, saved:
         signal.throwIfAborted();
         if (failure) return { ok: false, stop: true, error: failure.message };
         if (!connection.current) return { ok: false, error: "尚未指定工作副本，请先单独调用 prepare_working_file 并等待成功。" };
+        const operationId = action.op === "inspect" || action.op === "zoom" ? undefined : crypto.randomUUID();
         let approved = false;
         const drawing = connection.current.file.id;
         try {
@@ -36,13 +37,13 @@ export function startCadRound(run: AgentRun, connection: NativeFileTools, saved:
                 if (attempt > 1) await connection.reconnect(attempt);
                 const active = connection.current;
                 if (!active || active.file.id !== drawing) throw new LocalAgentError("AutoCAD 工作副本不匹配");
-                const reply = await active.lease.request("tool", { drawing, ...action, attempt });
+                const reply = await active.lease.request("tool", { drawing, ...action, attempt, operationId });
                 if (!("approval" in reply) || !reply.approval) return reply;
                 if (!approved) {
                     approved = await requestApproval({ id: approvalId, source: "AutoCAD" }, reply.approval, signal);
                     if (!approved) throw new LocalAgentError("已拒绝 AutoCAD 操作，本轮已停止。请检查此前对副本的修改。");
                 }
-                return active.lease.request("confirm", { drawing, approval: reply.approval.id, attempt });
+                return active.lease.request("confirm", { drawing, approval: reply.approval.id, attempt, operationId });
             });
             try {
                 if (action.op === "save") {

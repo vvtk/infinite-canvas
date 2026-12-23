@@ -113,6 +113,11 @@ def active():
     return lisp(full_name).strip('"')
 
 
+def preflight(target):
+    if identity(active()) != identity(target):
+        raise RuntimeError('switched')
+
+
 def checked(target, code, timeout=60):
     current = active()
     if identity(current) != identity(target):

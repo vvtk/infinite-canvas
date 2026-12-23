@@ -80,7 +80,7 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
         let connectionError = "";
         const calls: string[] = [];
         let threadId = "";
-        let retryDrawFailed = false;
+        let retryDrawId: string | undefined;
         let unavailable = 0;
         let failCapture = false;
         t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
@@ -109,8 +109,13 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
                 return mode === "script-error" ? Response.json({ message: "SketchUp Ruby 执行失败：场景不支持 page.camera=。" }, { status: 422 })
                     : Response.json({ code: "pending", message: "待核实：请核实未保存的修改后重新连接。" }, { status: 400 });
             }
-            if (mode === "retry" && request.op === "draw" && !retryDrawFailed) {
-                retryDrawFailed = true;
+            if (mode === "retry" && request.op === "draw") {
+                assert.ok(request.operationId);
+                if (retryDrawId) {
+                    assert.equal(request.operationId, retryDrawId);
+                    return Response.json({});
+                }
+                retryDrawId = request.operationId;
                 return Response.json({ message: "模拟 AutoCAD 忙", code: "busy", retryable: true, outcome: "not_started" }, { status: 400 });
             }
             if (request.action === "snapshot") {
@@ -235,6 +240,13 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
         assert.equal(deliveryFailure.result.status, "save_failed");
         assert.equal(deliveryFailure.stopDelegation, undefined);
         assert.deepEqual(nativeOriginal(target()), first);
+        const recovery = calls.length;
+        mode = "draw";
+        failCapture = true;
+        const redelivery = await run(command, { nodeId: "target", prompt: "仅补交附件", resume: true });
+        assert.equal(redelivery.result.status, "saved", JSON.stringify(redelivery));
+        const viewport = cad ? "viewport" : "get_viewport_screenshot";
+        assert.deepEqual(calls.slice(recovery), ["begin", "snapshot", viewport, "begin", viewport]);
         mode = cad ? "no-preview" : "unsupported";
         const partial = await delegate();
         assert.equal(partial.result.status, "saved");
@@ -388,4 +400,42 @@ test("AutoCAD 审批操作重连后沿用授权并重新确认", async () => {
     assert.equal((await rejected as { stop: boolean }).stop, true);
     assert.equal(confirmCalls, 2);
     assert.equal(reconnects, 1);
+});
+
+test("原生插件宿主按副本核实写入，回执丢失不重放，未开始才补发", async t => {
+    const { mkdtemp, mkdir, writeFile, rm } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { nativePending, NativeError } = await import("../../server/src/native-operation");
+    const root = await mkdtemp(join(tmpdir(), "native-host-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const store = nativePending(root, "file", "session");
+    let writes = 0;
+    const write = async () => ++writes;
+    const verify = async () => 128;
+    const lost = new NativeError("断线", "connection", true);
+    const id = crypto.randomUUID();
+    const input = { code: "script" };
+    await store.perform(id, "native", input, write, verify);
+    const restarted = nativePending(root, "file", "session");
+    assert.deepEqual(await restarted.perform(id, "native", input, write, verify), { value: 1, bytes: 128 });
+    await assert.rejects(restarted.perform(id, "native", {}, write, verify), { code: "invalid" });
+    const next = crypto.randomUUID();
+    await assert.rejects(store.perform(next, "save", {}, async () => { throw new NativeError("忙", "busy", true, true); }, verify));
+    assert.equal(await store.read(), null);
+    await restarted.perform(next, "save", {}, write, verify);
+    assert.equal(writes, 2);
+    const bridge = crypto.randomUUID();
+    await assert.rejects(store.perform(bridge, "draw", {}, async ticket => {
+        await mkdir(join(root, "acks"));
+        await writeFile(join(root, "acks", `${ticket}.json`), JSON.stringify({ outcome: "completed", value: "handle" }));
+        throw lost;
+    }, verify), { code: "receipt" });
+    assert.equal((await restarted.perform(bridge, "draw", {}, write, verify)).value, "handle");
+    const partial = crypto.randomUUID();
+    await assert.rejects(store.perform(partial, "eval_ruby", input, async () => { throw lost; }, verify), { code: "pending" });
+    assert.equal((await restarted.read())?.operation, "eval_ruby");
+    assert.equal(await nativePending(root, "other", "session").read(), null);
+    await assert.rejects(restarted.perform(partial, "eval_ruby", input, write, verify), { code: "pending" });
+    assert.equal(writes, 2);
 });

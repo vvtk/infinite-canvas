@@ -6,9 +6,9 @@ import { createNodeAgentQueue, nativeNodeTypes, nativeOriginal, upstreamAttachme
 import type { SketchupCapability, CadState } from "@infinite-canvas/plugin-sdk/builtin";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { LocalAgentError } from "@workbench/services/agent/local";
-import { readAgentThreads, useThreads, type CreateAgentThread } from "@workbench/services/create/agent-logs";
+import { readAgentThreads, saveAgentThread, useThreads, type CreateAgentThread } from "@workbench/services/create/agent-logs";
 import { connectNativeFile } from "@workbench/services/create/native-file";
-import { refreshNativePreview } from "@workbench/services/create/native-node";
+import { refreshNativePreview, saveNativeNode } from "@workbench/services/create/native-node";
 import { createDrawing, drawingAction, useCadConnections } from "@workbench/services/create/autocad";
 import { agentRun, chatKey, createKey, openCreationThread, useAgentRuns } from "@workbench/stores/use-agent-runs";
 import { loadProjects, ownerOf } from "@workbench/stores/use-creative-project-store";
@@ -86,6 +86,24 @@ export function nativeNodeRunner(canvas: CanvasSession, kind: Kind): NodeAgentRu
             active.throwIfAborted();
             const node = current();
             if (!node) return { status: "failed", summary: "目标原生节点已移除。" };
+            const threadToDeliver = drawingThread(canvas.projectId, nodeId, kind);
+            const savedKey = kind === "cad" ? "cadSaved" : "sketchupSaved";
+            const saved = threadToDeliver?.[savedKey];
+            if (resume && threadToDeliver && saved?.pendingDelivery) {
+                const connection = await connectNativeFile(threadToDeliver, active);
+                try {
+                    const warning = await saveNativeNode(kind, connection, active);
+                    const latest = drawingThread(canvas.projectId, nodeId, kind);
+                    if (latest?.id !== threadToDeliver.id || latest[savedKey]?.at !== saved.at) throw new LocalAgentError("工作副本已变更");
+                    const next = { ...latest, [savedKey]: { ...saved, pendingDelivery: undefined } };
+                    await saveAgentThread(next);
+                    useThreads.setState(s => ({ threads: s.threads.map(t => t.id === next.id ? next : t) }));
+                    return { status: "saved", fileName: connection.file.name, summary: warning || "已补交工程附件" };
+                } catch {
+                    active.throwIfAborted();
+                    return { status: "save_failed", summary: "工程附件仍未交付，请检查存储状态。" };
+                } finally { connection.lease.close(); }
+            }
             const graph = canvas.getSnapshot();
             const upstream = getAgentReferenceNodes(canvasNeighbors(graph, nodeId, "upstream", "connection"), graph.nodes, nodeId, graph.connections);
             const missing = upstream.find(n => (n.type === nativeNodeTypes.cad || n.type === nativeNodeTypes.sketchup) && !nativeOriginal(n));
@@ -104,7 +122,7 @@ export function nativeNodeRunner(canvas: CanvasSession, kind: Kind): NodeAgentRu
                 id: crypto.randomUUID(), name: a.name, type: a.mimeType, storageKey: a.storageKey, url: a.url,
             }));
             const texts = upstream.flatMap(n => n.type === "text" && n.metadata?.content ? [{ id: n.id, title: n.title, text: n.metadata.content }] : []);
-            const task = (resume ? "继续上次任务，先核实当前状态。若仅交付失败，只重试保存，不重复修改。\n" : "") + prompt + formatAgentTextReferences(texts);
+            const task = (resume ? "继续上次任务，先核实当前状态。不得重复已完成或结果不明的修改。\n" : "") + prompt + formatAgentTextReferences(texts);
             const approvalId = parent?.startsWith("delegate:") ? chatKey(canvas.projectId, parent.slice("delegate:".length)) : undefined;
             const { runCreateTurn } = await import("@workbench/pages/create/use-create-agent");
             active.throwIfAborted();

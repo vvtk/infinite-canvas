@@ -15,7 +15,7 @@ module InfiniteCanvasSketchup
         return { ok: true, value: { pid: Process.pid, instance: INSTANCE, guard: 6, version: Core::Compat::SERVER_VERSION,
                                     major: Sketchup.version.to_i, screenshot: Sketchup::View.method_defined?(:write_image) } }
       end
-      return { error: 'switched' } unless data.delete('instance') == INSTANCE
+      return { error: 'switched', not_started: true } unless data.delete('instance') == INSTANCE
       if data['launched'] && (op == 'new' || op == 'open')
         # The command line already opened the copy. Never switch files or clear a changed model.
         return { error: 'switched' } unless same_model?(model, target)
@@ -43,8 +43,8 @@ module InfiniteCanvasSketchup
           model = Sketchup.active_model
         end
       end
-      return { error: 'switched' } unless same_model?(model, target)
-      return { error: 'save' } unless File.writable?(target)
+      return { error: 'switched', not_started: true } unless same_model?(model, target)
+      return { error: 'save', not_started: true } unless File.writable?(target)
       case op
       when 'open', 'new'
         if op == 'new'
@@ -55,7 +55,7 @@ module InfiniteCanvasSketchup
         @bound_model = model
         value = true
       else
-        return { error: 'switched' } unless @bound_model.equal?(model)
+        return { error: 'switched', not_started: true } unless @bound_model.equal?(model)
         if op == 'save'
           return { error: 'save' } unless model.save && !model.modified?
           value = true
@@ -73,6 +73,14 @@ module InfiniteCanvasSketchup
         end
       end
       return { error: 'switched' } unless Sketchup.active_model.equal?(model) && same_model?(model, target)
+      # Persist before the socket reply: the stdio bridge may already be gone.
+      ticket = params['ticket']
+      if ticket.is_a?(String) && ticket.match?(/\A[0-9a-f-]{36}\z/)
+        folder = File.join(ENV['USERPROFILE'] || Dir.home, '.infinite-canvas', 'sketchup', 'acks')
+        path = File.join(folder, ticket + '.json')
+        File.open(path + '.ruby', 'wb', 0600) { |file| file.write(JSON.generate(outcome: 'completed', value: value)) }
+        File.rename(path + '.ruby', path)
+      end
       { ok: true, value: value }
     rescue Core::StructuredError => error
       # eval_ruby wraps the script exception. Never return its source, paths or backtrace.

@@ -5,7 +5,7 @@ import { liveCanvas } from "@workbench/lib/canvas/live-sessions";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import { imageBlobDimensions, saveImageBlob } from "../image-storage";
 import { LocalAgentError } from "../agent/local";
-import type { connectNativeFile } from "./native-file";
+import { connectNativeFile, nativeRetry } from "./native-file";
 
 type Connection = Awaited<ReturnType<typeof connectNativeFile>>;
 type Kind = keyof typeof nativeNodeTypes;
@@ -29,14 +29,27 @@ async function patchNode(kind: Kind, file: Connection["file"], metadata: CanvasN
     }
 }
 
+// 工程附件和预览分别恢复；此处绝不重发 save 或建模操作。
+function readOutput(connection: Connection, signal: AbortSignal, action: "snapshot" | "viewport" | "tool", args: object) {
+    return nativeRetry(signal, async attempt => {
+        if (attempt > 1) {
+            connection.lease.close();
+            const next = await connectNativeFile(connection.bound, signal, undefined, attempt);
+            connection.lease = next.lease;
+            connection.screenshot = next.screenshot;
+        }
+        return connection.lease.request(action, { ...args, attempt });
+    });
+}
+
 export async function refreshNativePreview(kind: Kind, connection: Connection, signal: AbortSignal, png?: string) {
-    const { file, lease } = connection;
+    const { file } = connection;
     if (!file.origin) return;
     const unsupported = kind === "sketchup" && !connection.screenshot;
     try {
-        if (!png && kind === "cad") png = (await lease.request("viewport", { drawing: file.id })).value as string;
+        if (!png && kind === "cad") png = (await readOutput(connection, signal, "viewport", { drawing: file.id })).value as string;
         if (!png && kind === "sketchup" && !unsupported) {
-            const reply = await lease.request("tool", { model: file.id, op: "get_viewport_screenshot", input: { view_preset: "current" } });
+            const reply = await readOutput(connection, signal, "tool", { model: file.id, op: "get_viewport_screenshot", input: { view_preset: "current" } });
             png = (reply.value as { png_base64?: string })?.png_base64;
         }
         if (!png?.startsWith("iVBORw0KGgo")) throw Error("未取得视口");
@@ -54,10 +67,10 @@ export async function refreshNativePreview(kind: Kind, connection: Connection, s
 }
 
 export async function saveNativeNode(kind: Kind, connection: Connection, signal: AbortSignal) {
-    const { file, lease } = connection;
+    const { file } = connection;
     if (!file.origin) return;
     const cad = kind === "cad";
-    const snapshot = await lease.request("snapshot", cad ? { drawing: file.id } : { model: file.id });
+    const snapshot = await readOutput(connection, signal, "snapshot", cad ? { drawing: file.id } : { model: file.id });
     const { storageKey } = snapshot;
     const dxf = cad && "dxf" in snapshot ? snapshot.dxf : undefined;
     if (!storageKey) throw new LocalAgentError("工作副本已保存，但未取得工程附件");

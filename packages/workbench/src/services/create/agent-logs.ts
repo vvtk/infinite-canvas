@@ -18,8 +18,8 @@ export type CreateAgentItem = { artifacts?: import("@infinite-canvas/shared/agen
 export const useThreads = create<{ threads: CreateAgentThread[] }>(() => ({ threads: [] }));
 export type CreateAgentThread = NativeFileSession & {
     origin?: import("@infinite-canvas/shared/agent-runtime").AgentBranchOrigin;
-    sketchupSaved?: { bytes: number; at: number };
-    cadSaved?: { bytes: number; at: number };
+    sketchupSaved?: { bytes: number; at: number; pendingDelivery?: boolean };
+    cadSaved?: { bytes: number; at: number; pendingDelivery?: boolean };
     binding?: import("@infinite-canvas/shared/agent-runtime").AgentSessionBinding;
     id: string;
     title: string;

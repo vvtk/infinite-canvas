@@ -45,13 +45,13 @@ export class SketchupClient {
             throw new SketchupError("SketchUp 未就绪，请检查启动窗口，确认已启用「无限画布 SketchUp」扩展并重启软件。", "connection", true);
         }
     }
-    async call(op: string, target: string, data: unknown, signal: AbortSignal) {
+    async call(op: string, target: string, data: unknown, signal: AbortSignal, ticket?: string) {
         const client = this.client;
-        if (!client) throw new SketchupError("SketchUp 已断开，请重新连接", "connection", true);
+        if (!client) throw new SketchupError("SketchUp 已断开，请重新连接", "connection", true, true);
         const timeout = op === "ready" ? 120_000 : ["open", "new", "save"].includes(op) ? 300_000 : 60_000;
         try {
             signal.throwIfAborted();
-            const result = await client.callTool({ name: "canvas_sketchup", arguments: { op, target, data: op === "ready" ? data : { ...data as object, instance: this.instance } } }, undefined, { signal, timeout });
+            const result = await client.callTool({ name: "canvas_sketchup", arguments: { op, target, ticket, data: op === "ready" ? data : { ...data as object, instance: this.instance } } }, undefined, { signal, timeout });
             const first = Array.isArray(result.content) && result.content[0];
             if (result.isError || first?.type !== "text") throw new SketchupError(failures.operation);
             const reply = JSON.parse(first.text);
@@ -64,7 +64,7 @@ export class SketchupClient {
                 if (reply.modified !== false) throw new SketchupError(`${rubyError}请核实未保存的修改后重新连接。`);
                 return { rubyError };
             }
-            if (reply?.ok !== true) throw new SketchupError(failures[reply?.error] ?? failures.operation, Object.hasOwn(failures, reply?.error) ? reply.error : "operation", ["connection", "busy"].includes(reply?.error));
+            if (reply?.ok !== true) throw new SketchupError(failures[reply?.error] ?? failures.operation, Object.hasOwn(failures, reply?.error) ? reply.error : "operation", ["connection", "busy"].includes(reply?.error), reply?.not_started === true);
             return reply.value;
         } catch (error) {
             await this.close(!signal.aborted || signal.reason?.name === "TimeoutError");

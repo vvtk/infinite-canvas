@@ -16,6 +16,7 @@ import { sketchupRoot, SketchupError } from "./install.js";
 import { connectSketchup, windowsTemplate } from "./desktop.js";
 
 const request = z.object({
+    operationId: z.string().uuid().optional(),
     attempt: z.number().int().min(1).max(3).optional(),
     targetSession: z.string().uuid().optional(),
     action: z.enum(["fork", "create", "prepare", "resume", "begin", "tool", "snapshot", "reveal", "export"]),
@@ -101,7 +102,7 @@ export function mountSketchup(app: Express, storage: FsStorage) {
         const parsed = request.safeParse(req.body);
         const owner = current;
         if (!parsed.success || !owner || owner.busy || owner.id !== parsed.data.lease || owner.session !== parsed.data.session) return void res.sendStatus(403);
-        const { action, session, model, origin, blank, op, input } = parsed.data;
+        const { action, operationId, session, model, origin, blank, op, input } = parsed.data;
         const signal = AbortSignal.any([requestSignal(res), owner.signal]);
         let release!: () => void;
         let uncertain = false;
@@ -227,13 +228,20 @@ export function mountSketchup(app: Express, storage: FsStorage) {
             const dispatch = async (operation: string, data: unknown) => {
                 await recheck();
                 if (operation !== "new") await checkSkp(target);
-                const write = operation !== "open" && !sketchupReadOnly.has(operation as SketchupOperation);
-                if (write) { await barrier.start(operation); uncertain = true; }
-                const value = await client.call(operation, target, data, signal);
-                await recheck();
-                const bytes = await checkSkp(target);
-                signal.throwIfAborted();
-                if (write) { await barrier.clear(); uncertain = false; }
+                const dispatchTool = (ticket?: string) => client.call(operation, target, data, signal, ticket);
+                const verifyFile = async () => {
+                    await recheck();
+                    const bytes = await checkSkp(target);
+                    signal.throwIfAborted();
+                    return operation === "save" ? bytes : undefined;
+                };
+                if (action === "tool" && !sketchupReadOnly.has(operation as SketchupOperation)) {
+                    return barrier.perform(operationId, operation, data, dispatchTool, verifyFile);
+                }
+                if (operation === "new") { await barrier.start(operation); uncertain = true; }
+                const value = await dispatchTool();
+                const bytes = await verifyFile();
+                if (operation === "new") { await barrier.clear(); uncertain = false; }
                 return { value, bytes };
             };
             if (action === "tool") {
@@ -241,7 +249,8 @@ export function mountSketchup(app: Express, storage: FsStorage) {
                 const data = sketchupInputs[op as SketchupOperation].parse(input);
                 const result = await dispatch(op, data);
                 // 脚本明确报错且模型无未保存修改，仍须通过 dispatch 的副本复核才能解除阻断。
-                if (op === "eval_ruby" && result.value?.rubyError) return void res.status(422).json({ message: result.value.rubyError });
+                const ruby = result.value as { rubyError?: string } | undefined;
+                if (op === "eval_ruby" && ruby?.rubyError) return void res.status(422).json({ message: ruby.rubyError, code: "script", stage: "tool", retryable: false });
                 return void res.json({ value: result.value, bytes: op === "save" ? result.bytes : undefined });
             }
             let templateDigest: string | undefined;
@@ -271,7 +280,7 @@ export function mountSketchup(app: Express, storage: FsStorage) {
             const info: SketchupModel = { id, name, origin: node };
             if (creating) await writeDiskJson(mapping(id), { ...info, project, session, relative: relative(cwd, target) });
             owner.model = id;
-            if (pending && action === "resume") await barrier.clear();
+            if (!creating) await barrier.clear();
             if (legacy) await writeDiskJson(legacyFile, null);
             active = { path: target, pid: ready.pid };
             res.json({ model: info, screenshot: ready.screenshot === true });

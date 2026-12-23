@@ -5,13 +5,16 @@ import tempfile
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).parent.parent))
+from native_receipt import acknowledge
+
 sys.path[:0] = [str(Path(__file__).parent), sys.argv[1]]
 import server
 
 if sys.platform == 'win32':
-    from windows import execute
+    from windows import execute, check as preflight
 else:
-    from mac import execute
+    from mac import execute, preflight
 
 
 def viewport(target):
@@ -23,17 +26,25 @@ def viewport(target):
 
 
 @server.mcp.tool()
-async def canvas_cad(op: str, target: str, input: dict) -> str:
+async def canvas_cad(op: str, target: str, input: dict, ticket: str = "") -> str:
     # Keep COM proxies on the MCP event-loop thread. The host serializes all calls.
+    started = False
     try:
+        if ticket:
+            preflight(Path(target))
+            acknowledge(ticket, 'unknown')
+        started = True
         value = viewport(Path(target)) if op == 'viewport' else execute(op, Path(target), input)
+        acknowledge(ticket, 'completed', value or '')
         return json.dumps({'ok': True, 'value': value or ''}, ensure_ascii=False)
     except Exception as exc:
+        if not started:
+            acknowledge(ticket, 'not_started')
         # Only stable error codes leave the service, not file paths or upstream tracebacks.
         code = str(exc)
         if code not in ('missing', 'ambiguous', 'permission', 'switched', 'busy', 'save'):
             code = 'operation'
-        return json.dumps({'ok': False, 'error': code})
+        return json.dumps({'ok': False, 'error': code, 'not_started': not started})
 
 
 if '--check' not in sys.argv:

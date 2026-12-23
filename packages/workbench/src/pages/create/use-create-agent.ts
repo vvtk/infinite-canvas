@@ -219,18 +219,22 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
                 });
                 const saved = async (bytes?: number) => {
                     delivered = undefined;
-                    latest = { ...latest, [fileMode === "cad" ? "cadSaved" : "sketchupSaved"]: bytes ? { bytes, at: Date.now() } : undefined };
-                    commit(latest, true);
+                    const key = fileMode === "cad" ? "cadSaved" : "sketchupSaved";
+                    const savedAt = Date.now();
+                    latest = { ...latest, [key]: bytes ? { bytes, at: savedAt, pendingDelivery: !!connection.current?.file.origin } : undefined };
+                    await commit(latest, true);
                     if (!bytes || !connection.current?.file.origin) return;
                     try {
                         const warning = await saveNativeNode(fileMode, connection.current, signal);
+                        latest = { ...latest, [key]: { bytes, at: savedAt } };
+                        await commit(latest, true);
                         delivered = connection.current.file.name;
                         previewWarning = warning;
                         if (warning) update([...latest.items, { id: nanoid(), role: "notice", text: warning, createdAt: Date.now() }]);
                     } catch {
                         signal.throwIfAborted();
                         deliveryFailed = true;
-                        throw new LocalAgentError("工作副本已保存，但画布工程附件写入失败，请检查后重新保存。");
+                        throw new LocalAgentError("工作副本已保存，但画布工程附件写入失败。继续委派时仅重试交付。");
                     }
                 };
                 nativeRound = fileMode === "cad" ? startCadRound(run, connection, saved, approvalId) : startSketchupRound(run, connection, saved, async (png, name) => {

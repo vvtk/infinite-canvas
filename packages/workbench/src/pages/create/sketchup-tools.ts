@@ -45,7 +45,7 @@ export function startSketchupRound(run: AgentRun, connection: NativeFileTools, s
         signal.throwIfAborted();
         if (failure) return { ok: false, stop: true, error: failure.message };
         if (!connection.current) return { ok: false, error: "尚未指定工作副本，请先单独调用 prepare_working_file 并等待成功。" };
-        const { lease, file: model, screenshot: canCapture } = connection.current;
+        const { file: model, screenshot: canCapture } = connection.current;
         if (op === "get_viewport_screenshot" && !canCapture) return { ok: false, error: "当前 SketchUp 版本不支持视口截图。" };
         let exportName: string | undefined;
         if (op === "get_viewport_screenshot") {
@@ -57,10 +57,12 @@ export function startSketchupRound(run: AgentRun, connection: NativeFileTools, s
         }
         try {
             if (!sketchupReadOnly.has(op) && op !== "save" && !dirty) { dirty = true; await saved(); }
-            const reply = sketchupReadOnly.has(op) ? await nativeRetry(signal, async attempt => {
+            const operationId = sketchupReadOnly.has(op) ? undefined : crypto.randomUUID();
+            const reply = await nativeRetry(signal, async attempt => {
                 if (attempt > 1) await connection.reconnect(attempt);
-                return connection.current!.lease.request("tool", { model: model.id, op, input, attempt });
-            }) : await lease.request("tool", { model: model.id, op, input });
+                if (connection.current?.file.id !== model.id) throw new LocalAgentError("SketchUp 工作副本不匹配");
+                return connection.current.lease.request("tool", { model: model.id, op, input, attempt, operationId });
+            });
             if (op === "save") {
                 if (!reply.bytes) throw new LocalAgentError("未确认 SKP 保存结果");
                 dirty = false;

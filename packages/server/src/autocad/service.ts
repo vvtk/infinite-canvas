@@ -15,6 +15,7 @@ import { AutoCadMissing, CadClient } from "./client.js";
 import { cadRoot, CadError } from "./install.js";
 
 const request = z.object({
+    operationId: z.string().uuid().optional(),
     attempt: z.number().int().min(1).max(3).optional(),
     targetSession: z.string().uuid().optional(),
     action: z.enum(["fork", "create", "prepare", "resume", "begin", "tool", "confirm", "snapshot", "viewport", "reveal", "export"]),
@@ -61,7 +62,7 @@ async function checkDwg(path: string) {
 /** 仅挂在桌面凭证中间件之后。流连接持有整轮文件锁，刷新/退出/停止释放，不能跨会话借用。 */
 export function mountAutoCad(app: Express, storage: FsStorage) {
     const cad = new CadClient();
-    type Owner = { id: string; session: string; signal: AbortSignal; busy?: Promise<void>; drawing?: string; pending?: { id: string; target: string; tool: CadAction } };
+    type Owner = { id: string; session: string; signal: AbortSignal; busy?: Promise<void>; drawing?: string; pending?: { id: string; target: string; tool: CadAction; operationId: string } };
     let current: Owner | undefined;
     let queue = Promise.resolve();
     const mapping = (id: string) => join(storage.directory, "private", "autocad", `${id}.json`);
@@ -97,11 +98,10 @@ export function mountAutoCad(app: Express, storage: FsStorage) {
         const parsed = request.safeParse(req.body);
         const owner = current;
         if (!parsed.success || !owner || owner.busy || owner.id !== parsed.data.lease || owner.session !== parsed.data.session) return void res.sendStatus(403);
-        const { action, session, drawing, origin, blank, op, input } = parsed.data;
+        const { action, operationId, session, drawing, origin, blank, op, input } = parsed.data;
         const signal = AbortSignal.any([requestSignal(res), owner.signal]);
         let release!: () => void;
         owner.busy = new Promise<void>(resolve => { release = resolve; });
-        let uncertain = false;
         try {
             if (owner.pending && action !== "confirm") throw unavailable();
             const creating = action === "create" || action === "prepare";
@@ -241,25 +241,31 @@ export function mountAutoCad(app: Express, storage: FsStorage) {
                 if (action === "confirm") {
                     const pending = owner.pending;
                     owner.pending = undefined;
-                    if (!pending || pending.id !== parsed.data.approval || pending.target !== target) throw unavailable();
+                    if (!pending || pending.id !== parsed.data.approval || pending.target !== target || pending.operationId !== operationId) throw unavailable();
                     tool = pending.tool;
                 } else {
                     if (owner.pending || !op || !Object.hasOwn(cadInputs, op)) throw unavailable();
                     tool = { op, input: cadInputs[op as CadOperation].parse(input) } as CadAction;
                     const approval = cadApproval(tool);
                     if (approval) {
-                        owner.pending = { id: randomUUID(), target, tool };
+                        if (!operationId) throw unavailable();
+                        const { completed } = await barrier.lookup(operationId, tool.op, tool.input);
+                        if (completed) return void res.json(completed);
+                        owner.pending = { id: randomUUID(), target, tool, operationId };
                         return void res.json({ approval: { ...approval, id: owner.pending.id, directory: name } });
                     }
                 }
                 await recheck(); await verified(target);
                 const write = tool.op !== "inspect" && tool.op !== "zoom";
-                if (write) { await barrier.start(tool.op); uncertain = true; }
-                const value = await cad.call(tool.op, target, tool.op === "edit" ? tool.input.change : tool.input, signal);
-                const bytes = tool.op === "save" ? await checkDwg(target) : undefined;
-                await recheck();
-                if (write) { await barrier.clear(); uncertain = false; }
-                return void res.json({ value, bytes });
+                const dispatch = (ticket?: string) => cad.call(tool.op, target, tool.op === "edit" ? tool.input.change : tool.input, signal, ticket);
+                const verify = async () => {
+                    await recheck();
+                    return tool.op === "save" ? checkDwg(target) : undefined;
+                };
+                if (write) return void res.json(await barrier.perform(operationId, tool.op, tool.input, dispatch, verify));
+                const value = await dispatch();
+                await verify();
+                return void res.json({ value });
             }
             if (!creating) await checkDwg(target);
             await cad.mcp.connect(signal, () => cad.connect(() => ask(signal, "install"), signal));
@@ -281,11 +287,11 @@ export function mountAutoCad(app: Express, storage: FsStorage) {
                 dxf: node && dxf && source ? { name: basename(source), storageKey: `file:${randomUUID()}` } : undefined,
             });
             owner.drawing = id;
-            if (unresolved && action === "resume") await barrier.clear();
+            if (!creating) await barrier.clear();
             res.json({ drawing: cadDrawing, note });
         } catch (error) {
             if (error instanceof AutoCadMissing && !signal.aborted) await ask(signal, "missing").catch(() => {});
-            res.status(400).json(nativeFailure(error, action, uncertain));
+            res.status(400).json(nativeFailure(error, action, false));
         } finally { owner.busy = undefined; release(); }
     });
 }

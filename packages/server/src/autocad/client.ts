@@ -43,16 +43,15 @@ export class CadClient {
             throw new CadError("AutoCAD 连接组件启动失败，请检查本机组件或重新安装", "connection", true);
         }
     }
-    async call(op: string, target: string, input: unknown, signal: AbortSignal) {
-        if (!this.client) throw new CadError("AutoCAD 已断开，请重新连接", "connection", true);
+    async call(op: string, target: string, input: unknown, signal: AbortSignal, ticket?: string) {
+        if (!this.client) throw new CadError("AutoCAD 已断开，请重新连接", "connection", true, true);
         try {
-            const result = await this.client.callTool({ name: "canvas_cad", arguments: { op, target, input } }, undefined, { signal, timeout: deadlines[op] ?? 60_000 });
+            const result = await this.client.callTool({ name: "canvas_cad", arguments: { op, target, ticket, input } }, undefined, { signal, timeout: deadlines[op] ?? 60_000 });
             const first = Array.isArray(result.content) && result.content[0];
             if (result.isError || first?.type !== "text") throw new CadError(failures.operation);
             const reply = JSON.parse(first.text);
             if (reply.error === "missing") throw new AutoCadMissing(failures.missing);
-            if (op === "viewport" && reply.error === "operation") return "";
-            if (!reply.ok) throw new CadError(failures[reply.error] ?? failures.operation, Object.hasOwn(failures, reply.error) ? reply.error : "operation", reply.error === "busy" || (reply.error === "operation" && ["launch", "open", "inspect"].includes(op)));
+            if (!reply.ok) throw new CadError(failures[reply.error] ?? failures.operation, Object.hasOwn(failures, reply.error) ? reply.error : "operation", reply.error === "busy" || (reply.error === "operation" && ["launch", "open", "inspect", "viewport", "zoom"].includes(op)), reply.not_started === true);
             return reply.value as string;
         } catch (error) {
             await this.close(!signal.aborted);

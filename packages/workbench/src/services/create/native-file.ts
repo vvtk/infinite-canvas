@@ -44,7 +44,7 @@ async function openNativeFile(thread: CreateAgentThread, signal: AbortSignal, bl
         if (!opened || file && opened.id !== file.id) throw new LocalAgentError("无法确认工作副本，请检查本机连接。");
         if (mode === "cad") cadConnected(id, true);
         else sketchupStatus(id, "已连接");
-        return { lease, file: opened, note: reply.note, screenshot: "screenshot" in reply && !!reply.screenshot };
+        return { lease, bound: file ? thread : { ...thread, [mode]: opened, pendingFile: undefined }, file: opened, note: reply.note, screenshot: "screenshot" in reply && !!reply.screenshot };
     } catch (error) {
         lease?.close();
         signal.throwIfAborted();
