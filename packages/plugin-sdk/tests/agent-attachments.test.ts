@@ -91,3 +91,22 @@ test("排除组内一项保留组连线与其他成员，草稿、整组 @、持
     const restored = applyOps(saved, [{ type: "connect_nodes", connection: { id: "restore", fromNodeId: image.id, toNodeId: target.id } }]);
     assert.deepEqual(getAgentReferenceNodes([group, image], restored.nodes, target.id, restored.connections).map(node => node.id), [kept.id, image.id]);
 });
+
+test("原生 AutoCAD 与 SketchUp 节点同时输出预览和工程附件", () => {
+    for (const [type, name, slot, key, mimeType] of [
+        ["autocad:drawing", "平面图.dwg", "autocad-drawing", "dwg", "image/png"],
+        ["sketchup:model", "模型.skp", "sketchup-model", "skp", "image/png"],
+    ] as const) {
+        const node = { id: type, type, title: type, metadata: {
+            mediaKind: "image", storageKey: `${key}-preview`, mimeType,
+            [type === "autocad:drawing" ? "autocadName" : "sketchupName"]: name,
+            [type === "autocad:drawing" ? "autocadSlot" : "sketchupSlot"]: slot,
+            attachments: [{ slot, storageKey: key }],
+        } } as ReadonlyCanvasNode;
+        const files = upstreamAttachments([node]);
+        assert.deepEqual(files.map(file => [file.name, file.storageKey, file.mimeType]), [
+            [name, key, type === "autocad:drawing" ? "application/acad" : "application/octet-stream"],
+            [`${type}.png`, `${key}-preview`, "image/png"],
+        ]);
+    }
+});

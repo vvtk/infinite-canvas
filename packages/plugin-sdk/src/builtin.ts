@@ -131,8 +131,11 @@ export const canvasViewportSchema = z.object({ x: z.number().finite(), y: z.numb
 export const canvasSnapshotSchema = z.custom<CanvasSnapshot>((value) => Boolean(value && typeof value.projectId === "string" && typeof value.revision === "number" && Array.isArray(value.nodes) && Array.isArray(value.connections) && Array.isArray(value.selection?.nodeIds) && (value.selection.connectionId === null || typeof value.selection.connectionId === "string") && typeof value.viewport?.x === "number" && typeof value.viewport.y === "number" && typeof value.viewport.k === "number" && typeof value.canUndo === "boolean" && typeof value.canRedo === "boolean"));
 const canvasTransactionSchema = z.object({ ops: z.array(canvasDocumentOpSchema), selection: canvasSelectionSchema.optional(), viewport: canvasViewportSchema.optional() }).strict();
 
+export type NativeNodeAction = "refresh" | "reconnect" | "reveal";
+const nativeAction = { input: z.object({ nodeId: id, action: z.enum(["refresh", "reconnect", "reveal"]) }).strict(), output: z.void() };
 export type { CadState };
 export type AutoCadCapability = {
+    action(input: { nodeId: string; action: NativeNodeAction }, context: CapabilityCallContext): Promise<void>;
     watch(input: { nodeId: string; update(state: CadState): void }, context: CapabilityCallContext): () => void;
     open(input: { nodeId: string; blank?: boolean }, context: CapabilityCallContext): Promise<void>;
 };
@@ -140,6 +143,7 @@ export type AutoCadCapability = {
 export const autoCadDrawing = defineCapability<AutoCadCapability>({
     id: "builtin:autocad-drawing", scope: "workspace",
     methods: {
+        action: nativeAction,
         watch: { input: z.object({ nodeId: id, update: callback }).strict(), output: callback },
         open: { input: z.object({ nodeId: id, blank: z.boolean().optional() }).strict(), output: z.void() },
     },
@@ -147,12 +151,14 @@ export const autoCadDrawing = defineCapability<AutoCadCapability>({
 
 export type { SketchupState };
 export type SketchupCapability = {
+    action(input: { nodeId: string; action: NativeNodeAction }, context: CapabilityCallContext): Promise<void>;
     watch(input: { nodeId: string; update(state: SketchupState): void }, context: CapabilityCallContext): () => void;
     open(input: { nodeId: string; blank?: boolean; activate?: boolean }, context: CapabilityCallContext): Promise<void>;
 };
 export const sketchupModel = defineCapability<SketchupCapability>({
     id: "builtin:sketchup-model", scope: "workspace",
     methods: {
+        action: nativeAction,
         watch: { input: z.object({ nodeId: id, update: callback }).strict(), output: callback },
         open: { input: z.object({ nodeId: id, blank: z.boolean().optional(), activate: z.boolean().optional() }).strict(), output: z.void() },
     },

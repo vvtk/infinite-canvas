@@ -1,6 +1,7 @@
+import { nativeOriginal } from "./native-resource";
 import type { CanvasDocumentOp, CanvasNodeContext, PluginContext, ReadonlyCanvasNode, RunTextAgentInput } from "./types";
 
-export const agentCanvasAttachmentAccept = "image/*,video/*,audio/*,.dxf,.skp,.glb";
+export const agentCanvasAttachmentAccept = "image/*,video/*,audio/*,.dwg,.dxf,.skp,.glb";
 
 export async function removeAgentReference(ctx: Pick<CanvasNodeContext, "node" | "getNode" | "getConnections" | "transact">, sourceNodeId: string) {
     const targetNodeId = ctx.node.id;
@@ -31,7 +32,7 @@ type AttachmentRecord = {
     images?: { name: string; storageKey: string }[];
 };
 
-const extensionMime: Record<string, string> = { ".dxf": "application/dxf", ".skp": "application/octet-stream", ".glb": "model/gltf-binary" };
+const extensionMime: Record<string, string> = { ".dwg": "application/acad", ".dxf": "application/dxf", ".skp": "application/octet-stream", ".glb": "model/gltf-binary" };
 
 export function attachmentMimeType(name: string, mimeType?: string) {
     const extension = name.toLowerCase().match(/\.[^.]+$/)?.[0] ?? "";
@@ -44,6 +45,15 @@ export function upstreamAttachments(nodes: readonly ReadonlyCanvasNode[]): Agent
         if (!metadata) return [];
         const source = { source: "upstream" as const, nodeId: node.id };
         const id = `upstream:${node.id}`;
+        if (node.type === "autocad:drawing" || node.type === "sketchup:model") {
+            const files: AgentAttachment[] = [];
+            const original = nativeOriginal(node);
+            if (original) files.push({ ...source, id, ...original, mimeType: attachmentMimeType(original.name) });
+            if (metadata.mediaKind === "image" && metadata.storageKey) {
+                files.push({ ...source, id: `${id}:media`, name: `${node.title}.png`, storageKey: metadata.storageKey, mimeType: "image/png" });
+            }
+            return files;
+        }
         const model = metadata.sketchupView as { slot?: string; name?: string } | undefined;
         const original = node.type === "sketchup-viewer:model" ? model
             : node.type === "cadcraft:drawing" ? { slot: metadata.cadSlot, name: metadata.cadName } : undefined;
