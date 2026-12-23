@@ -50,6 +50,7 @@ export class CadClient {
             if (result.isError || first?.type !== "text") throw new CadError(failures.operation);
             const reply = JSON.parse(first.text);
             if (reply.error === "missing") throw new AutoCadMissing(failures.missing);
+            if (op === "viewport" && reply.error === "operation") return "";
             if (!reply.ok) throw new CadError(failures[reply.error] ?? failures.operation);
             return reply.value as string;
         } catch (error) {

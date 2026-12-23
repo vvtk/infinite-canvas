@@ -5,7 +5,9 @@ import type { SketchupCapability, CadState } from "@infinite-canvas/plugin-sdk/b
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { LocalAgentError } from "@workbench/services/agent/local";
 import { readAgentThreads, useThreads, type CreateAgentThread } from "@workbench/services/create/agent-logs";
-import { createDrawing, useCadConnections } from "@workbench/services/create/autocad";
+import { connectNativeFile } from "@workbench/services/create/native-file";
+import { refreshNativePreview } from "@workbench/services/create/native-node";
+import { createDrawing, drawingAction, useCadConnections } from "@workbench/services/create/autocad";
 import { createKey, openCreationThread, useAgentRuns } from "@workbench/stores/use-agent-runs";
 import { loadProjects, ownerOf } from "@workbench/stores/use-creative-project-store";
 import type { CanvasSession } from "../canvas/canvas-session";
@@ -71,6 +73,26 @@ export function nativeFileMethods(resolve: (context: CapabilityCallContext) => C
             context.signal.addEventListener("abort", close, { once: true });
             void loadDrawings(canvas).then(refresh).catch(() => { if (!closed) update({ status: "读取失败，请重新打开" }); });
             return close;
+        },
+        async action({ nodeId, action }, context) {
+            const canvas = bound(context, nodeId);
+            try {
+                await loadDrawings(canvas);
+                bound(context, nodeId);
+                const thread = drawingThread(canvas.projectId, nodeId, kind);
+                if (!thread) throw new LocalAgentError("请先打开或新建工作副本");
+                if (action === "refresh") {
+                    const connection = await connectNativeFile(thread, context.signal);
+                    try {
+                        const warning = await refreshNativePreview(kind, connection, context.signal);
+                        if (warning) toast.error(warning);
+                    } finally { connection.lease.close(); }
+                } else {
+                    await (sketchup ? sketchupAction : drawingAction)(thread.id, thread[kind]!.id, action === "reconnect" ? "resume" : "reveal", context.signal);
+                }
+            } catch (error) {
+                if (!context.signal.aborted) toast.error(error instanceof LocalAgentError ? error.message : "工作副本操作失败，请检查连接");
+            }
         },
         async open({ nodeId, blank, activate }, context) {
             const canvas = bound(context, nodeId);

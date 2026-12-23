@@ -15,7 +15,7 @@ import { cadRoot, CadError } from "./install.js";
 
 const request = z.object({
     targetSession: z.string().uuid().optional(),
-    action: z.enum(["fork", "create", "prepare", "resume", "begin", "tool", "confirm", "reveal", "export"]),
+    action: z.enum(["fork", "create", "prepare", "resume", "begin", "tool", "confirm", "snapshot", "viewport", "reveal", "export"]),
     session: z.string().regex(/^[\w-]+$/), lease: z.string().uuid(), drawing: z.string().uuid().optional(),
     origin: cadOrigin.optional(), blank: z.boolean().optional(), op: z.string().optional(), input: z.unknown().optional(), approval: z.string().uuid().optional(),
 }).strict();
@@ -143,6 +143,23 @@ export function mountAutoCad(app: Express, storage: FsStorage) {
             if (!creating) {
                 if (relative(cwd, target) !== binding?.relative) throw unavailable();
                 await verified(target);
+            }
+            if (action === "snapshot" || action === "viewport") {
+                if (!drawing || owner.drawing !== drawing || interrupted || !node) throw unavailable();
+                await recheck();
+                await checkDwg(target);
+                if (action === "snapshot") {
+                    const storageKey = `file:${randomUUID()}`;
+                    await storage.saveAsset("media", storageKey, createReadStream(target, { signal }), "application/acad", session);
+                    await recheck();
+                    return void res.json({ storageKey });
+                }
+                const png = await cad.call("viewport", target, {}, signal);
+                const bytes = Buffer.from(png, "base64");
+                if (bytes.toString("hex", 0, 16) !== "89504e470d0a1a0a0000000d49484452" ||
+                    bytes.subarray(-12).toString("hex") !== "0000000049454e44ae426082") throw new CadError("AutoCAD 视口导出失败，请刷新预览。");
+                await recheck();
+                return void res.json({ value: png });
             }
             if (action === "fork") {
                 const destination = parsed.data.targetSession;

@@ -19,7 +19,7 @@ export const descriptions: Record<CadOperation, string> = {
     save: "保存当前工作副本并验证 DWG 文件。",
 };
 
-export function startCadRound(run: AgentRun, connection: NativeFileTools, saved: (bytes?: number) => void) {
+export function startCadRound(run: AgentRun, connection: NativeFileTools, saved: (bytes?: number) => void | Promise<void>) {
     const { threadId: session, controller: { signal } } = run;
     let dirty = false;
     let failure: Error | undefined;
@@ -39,8 +39,12 @@ export function startCadRound(run: AgentRun, connection: NativeFileTools, saved:
                 }
                 result = await lease.request("confirm", { drawing: drawing.id, approval: result.approval.id });
             }
-            if (action.op === "save" && result.bytes) { dirty = false; saved(result.bytes); }
-            else if (action.op !== "inspect" && action.op !== "zoom") { if (!dirty) saved(); dirty = true; }
+            if (action.op === "save") {
+                if (!result.bytes) throw new LocalAgentError("未确认 DWG 保存结果");
+                dirty = false;
+                await saved(result.bytes);
+            }
+            else if (action.op !== "inspect" && action.op !== "zoom") { if (!dirty) await saved(); dirty = true; }
             return { ok: true, value: result.value, bytes: result.bytes };
         } catch (error) {
             cadConnected(session, false);

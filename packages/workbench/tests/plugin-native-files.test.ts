@@ -31,7 +31,7 @@ for (const [kind, plugin, capability, type, format, title] of [
         host.register({ extensionPoints: [nodes] });
         const client = registry.createInstance({ id: pluginId, scope: new PluginScope() });
         const scope = { kind: "workspace" as const, workspaceId: "test", signal: client.signal };
-        const ctx = { scope, extensions: client.extensions, capabilities: client.capabilities } as PluginContext;
+        const ctx = { id: pluginId, scope, extensions: client.extensions, capabilities: client.capabilities } as PluginContext;
         return { host, client, ctx, scope: { ...scope, kind: "project" as const, projectId: "canvas" } };
     }
 
@@ -40,13 +40,13 @@ for (const [kind, plugin, capability, type, format, title] of [
         await plugin.setup!(ctx);
         assert.equal(client.extensions.query(nodes, scope).length, 0);
         const calls: unknown[] = [];
-        host.capabilities.provide(capability, { watch: () => () => {}, async open(input) { calls.push(input); } });
+        host.capabilities.provide(capability, { watch: () => () => {}, async action() {}, async open(input) { calls.push(input); } });
         const stop = await plugin.setup!(ctx);
         const node = client.extensions.query(nodes, scope)[0].value;
         assert.equal(node.type, type);
         assert.deepEqual(node.defaultSize, imageNodeDefaultSize);
         assert.deepEqual(node.defaultSize, { width: 400, height: 282 });
-        assert.equal(node.onDoubleClick!({ plugin: ctx, scope, node: { id: "copy", metadata: { drawing: "old" } } } as unknown as CanvasNodeContext), true);
+        assert.equal(node.onDoubleClick!({ plugin: ctx, scope, node: { id: "copy", type, metadata: { drawing: "old" } } } as unknown as CanvasNodeContext), true);
         assert.deepEqual(calls, [{ nodeId: "copy", blank: undefined, ...(kind === "sketchup" && { activate: undefined }) }]);
         if (stop) await stop();
         assert.equal(client.extensions.query(nodes, scope).length, 0);

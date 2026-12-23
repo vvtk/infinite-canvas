@@ -1,8 +1,7 @@
 import type { PluginContext } from "@infinite-canvas/plugin-sdk";
-import { autoCadDrawing, nodes, type AutoCadCapability } from "@infinite-canvas/plugin-sdk/builtin";
+import { registerNativeNode } from "@infinite-canvas/plugin-sdk/ui/native-node";
 import { drawing } from "./nodes/drawing";
 
 export function setup(ctx: PluginContext) {
-    if (!ctx.capabilities.get<AutoCadCapability>(autoCadDrawing, ctx.scope)) return;
-    return ctx.extensions.contribute(nodes, { id: drawing.type, value: drawing });
+    return registerNativeNode(ctx, "cad", drawing);
 }
