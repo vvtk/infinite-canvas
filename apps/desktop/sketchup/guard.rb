@@ -12,9 +12,10 @@ module InfiniteCanvasSketchup
       op, target, data = params.values_at('op', 'target', 'data')
       model = Sketchup.active_model
       if op == 'ready'
-        return { ok: true, value: { pid: Process.pid, instance: INSTANCE, guard: 5, version: Core::Compat::SERVER_VERSION,
+        return { ok: true, value: { pid: Process.pid, instance: INSTANCE, guard: 6, version: Core::Compat::SERVER_VERSION,
                                     major: Sketchup.version.to_i, screenshot: Sketchup::View.method_defined?(:write_image) } }
       end
+      return { error: 'switched' } unless data.delete('instance') == INSTANCE
       if data['launched'] && (op == 'new' || op == 'open')
         # The command line already opened the copy. Never switch files or clear a changed model.
         return { error: 'switched' } unless same_model?(model, target)
@@ -24,14 +25,9 @@ module InfiniteCanvasSketchup
           return { error: 'switched' } unless Digest::SHA256.file(target).hexdigest == data['templateDigest']
         end
       elsif op == 'open' || op == 'new'
-        if data['automatic']
-          previous = data['previous']
-          if previous
-            return { error: 'switched' } unless previous['instance'] == INSTANCE &&
-              @bound_model.equal?(model) && same_model?(model, previous['path'])
-          elsif model && !model.path.empty?
-            return { error: 'switched' }
-          end
+        # A restarted workbench may have no previous binding. Only adopt the exact active copy.
+        if data['automatic'] && !same_model?(model, target) && model && (!model.path.empty? || model.modified?)
+          return { error: 'switched' }
         end
         return { error: 'save' } if op == 'new' && File.exist?(target)
         unless same_model?(model, target)

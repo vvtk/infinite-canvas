@@ -2,6 +2,7 @@ import type { NativeFileTools } from "./native-file-tools";
 import { tool, zodSchema, type ToolSet } from "ai";
 import { artifactName } from "@infinite-canvas/shared/agent-artifact";
 import { sketchupInputs, sketchupReadOnly, type SketchupOperation } from "@infinite-canvas/shared/sketchup";
+import { nativeRetry } from "@workbench/services/create/native-file";
 import { sketchupStatus } from "@workbench/services/create/sketchup";
 import { LocalAgentError } from "@workbench/services/agent/local";
 import type { AgentRun } from "@workbench/stores/use-agent-runs";
@@ -56,7 +57,10 @@ export function startSketchupRound(run: AgentRun, connection: NativeFileTools, s
         }
         try {
             if (!sketchupReadOnly.has(op) && op !== "save" && !dirty) { dirty = true; await saved(); }
-            const reply = await lease.request("tool", { model: model.id, op, input });
+            const reply = sketchupReadOnly.has(op) ? await nativeRetry(signal, async attempt => {
+                if (attempt > 1) await connection.reconnect(attempt);
+                return connection.current!.lease.request("tool", { model: model.id, op, input, attempt });
+            }) : await lease.request("tool", { model: model.id, op, input });
             if (op === "save") {
                 if (!reply.bytes) throw new LocalAgentError("未确认 SKP 保存结果");
                 dirty = false;
@@ -77,7 +81,7 @@ export function startSketchupRound(run: AgentRun, connection: NativeFileTools, s
             }
             return { ok: true, value: reply.value, bytes: reply.bytes };
         } catch (error) {
-            if (!(op === "eval_ruby" && error instanceof LocalAgentError && error.status === 422)) sketchupStatus(session, "待核实");
+            if (!(op === "eval_ruby" && error instanceof LocalAgentError && error.status === 422)) sketchupStatus(session, error instanceof LocalAgentError && error.code === "pending" ? "待核实" : "连接异常");
             failure = error instanceof LocalAgentError ? error : new LocalAgentError("SketchUp 连接中断，请核实工作副本后重新连接。");
             return { ok: false, stop: true, error: failure.message };
         }

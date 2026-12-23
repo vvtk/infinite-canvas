@@ -5,11 +5,12 @@ import { basename, extname, join, relative } from "node:path";
 import { waitForLock } from "fs-native-extensions";
 import type { Express } from "express";
 import { z } from "zod";
-import { sketchupInputs, sketchupOrigin, type SketchupModel, type SketchupOperation } from "@infinite-canvas/shared/sketchup";
+import { sketchupInputs, sketchupReadOnly, sketchupOrigin, type SketchupModel, type SketchupOperation } from "@infinite-canvas/shared/sketchup";
 import type { NativeFileSession } from "@infinite-canvas/shared/agent-runtime";
 import type { FsStorage } from "../storage/fs-storage.js";
 import { readDiskJson, writeDiskJson } from "../storage/records.js";
 import { requestSignal } from "../server/request-signal.js";
+import { nativeFailure, nativePending, type Pending } from "../native-operation.js";
 import { SketchupClient } from "./client.js";
 import { sketchupRoot, SketchupError } from "./install.js";
 import { connectSketchup, windowsTemplate } from "./desktop.js";
@@ -63,9 +64,8 @@ export function mountSketchup(app: Express, storage: FsStorage) {
     const client = new SketchupClient();
     type Owner = { id: string; session: string; signal: AbortSignal; model?: string; busy?: Promise<void>; status: (text: string) => void };
     let current: Owner | undefined;
-    let active: { path: string; instance: string; pid: number } | undefined;
-    // Persist before dispatch: a lost process cannot turn an unknown result into permission to retry.
-    const barrier = join(sketchupRoot, "pending.json");
+    let active: { path: string; pid: number } | undefined;
+    const legacyFile = join(sketchupRoot, "pending.json");
     let queue = Promise.resolve();
     const mapping = (id: string) => join(storage.directory, "private", "sketchup", `${id}.json`);
     process.once("disconnect", () => { void client.close(); });
@@ -104,6 +104,7 @@ export function mountSketchup(app: Express, storage: FsStorage) {
         const { action, session, model, origin, blank, op, input } = parsed.data;
         const signal = AbortSignal.any([requestSignal(res), owner.signal]);
         let release!: () => void;
+        let uncertain = false;
         owner.busy = new Promise<void>(resolve => { release = resolve; });
         try {
             const creating = action === "create" || action === "prepare";
@@ -112,11 +113,6 @@ export function mountSketchup(app: Express, storage: FsStorage) {
             const binding = model ? await readDiskJson<Binding>(mapping(model)) : undefined;
             if (!creating && (!binding || binding.session !== session || binding.id !== model)) throw unavailable();
             const node = binding?.origin ?? origin;
-            const pending = await readDiskJson<{ session: string; name: string }>(barrier);
-            if (pending && action !== "reveal" && !(creating && blank)) {
-                if (action !== "resume" && !creating) throw new SketchupError("上次操作待核实，请检查模型并手动重新连接。");
-                if (!await ask<boolean>(signal, "verify", { name: pending.name, session: pending.session })) throw new SketchupError("操作待核实，未恢复写入。");
-            }
             const where = () => storage.projectOperation(async folders => {
                 const row = await storage.read<NativeFileSession>("agentRecords", session);
                 const location = await folders.workingDirectory(`session:${session}`);
@@ -154,6 +150,16 @@ export function mountSketchup(app: Express, storage: FsStorage) {
             if (!creating) {
                 if (relative(cwd, target) !== binding?.relative) throw unavailable();
                 await verified(target);
+            }
+            const barrier = nativePending(sketchupRoot, id, session);
+            const old = await readDiskJson<Pending>(legacyFile);
+            const legacy = old?.model === id && old.session === session ? old : undefined;
+            const pending = await barrier.read();
+            const verify = pending || legacy && legacy.operation !== "open" && !sketchupReadOnly.has(legacy.operation as SketchupOperation);
+            if (verify && action !== "reveal") {
+                if (action !== "resume" || !await ask<boolean>(signal, "verify", { name, session })) {
+                    throw new SketchupError("上次操作结果待核实，请检查模型并手动重新连接。", "pending");
+                }
             }
             if (action === "snapshot") {
                 if (!model || owner.model !== model || !node) throw unavailable();
@@ -221,15 +227,13 @@ export function mountSketchup(app: Express, storage: FsStorage) {
             const dispatch = async (operation: string, data: unknown) => {
                 await recheck();
                 if (operation !== "new") await checkSkp(target);
-                // 当前视口只读截图不改变模型，失败时不应阻断下一次刷新。其他操作仍须核实。
-                const view = data as { view_preset?: string; zoom_extents?: boolean };
-                const capture = operation === "get_viewport_screenshot" && (view.view_preset ?? "current") === "current" && !view.zoom_extents;
-                if (!capture) await writeDiskJson(barrier, { session, model: id, name, operation });
+                const write = operation !== "open" && !sketchupReadOnly.has(operation as SketchupOperation);
+                if (write) { await barrier.start(operation); uncertain = true; }
                 const value = await client.call(operation, target, data, signal);
                 await recheck();
                 const bytes = await checkSkp(target);
                 signal.throwIfAborted();
-                if (!capture) await writeDiskJson(barrier, null);
+                if (write) { await barrier.clear(); uncertain = false; }
                 return { value, bytes };
             };
             if (action === "tool") {
@@ -243,7 +247,6 @@ export function mountSketchup(app: Express, storage: FsStorage) {
             let templateDigest: string | undefined;
             const prepare = async (launchYear?: string) => {
                 await recheck();
-                if (launchYear && action === "begin" && active) throw new SketchupError("SketchUp 实例已退出，请手动重新连接工作副本。");
                 if (creating) {
                     const original = source ?? (launchYear ? await windowsTemplate(launchYear) : undefined);
                     if (relative(join(cwd, "SketchUp"), await realpath(join(cwd, "SketchUp")))) throw unavailable();
@@ -260,20 +263,20 @@ export function mountSketchup(app: Express, storage: FsStorage) {
                 return target;
             };
             const ready = await client.mcp.connect(signal, () =>
-                connectSketchup(client, (op, fields) => ask(signal, op, { ...fields, session }), signal, owner.status, prepare, active?.pid));
+                connectSketchup(client, (op, fields) => ask(signal, op, { ...fields, session }), signal, owner.status, prepare, active?.path === target ? active.pid : undefined));
             if (!ready.launched) await prepare();
             await dispatch(creating && blank ? "new" : "open", {
-                automatic: action === "begin", previous: active, launched: ready.launched, templateDigest,
+                automatic: action === "begin", launched: ready.launched, templateDigest,
             });
             const info: SketchupModel = { id, name, origin: node };
             if (creating) await writeDiskJson(mapping(id), { ...info, project, session, relative: relative(cwd, target) });
             owner.model = id;
-            active = { path: target, pid: ready.pid, instance: ready.instance };
+            if (pending && action === "resume") await barrier.clear();
+            if (legacy) await writeDiskJson(legacyFile, null);
+            active = { path: target, pid: ready.pid };
             res.json({ model: info, screenshot: ready.screenshot === true });
         } catch (error) {
-            const message = error instanceof SketchupError ? error.message : "无法操作本机模型，请检查工作目录、文件和连接状态。";
-            const pending = await readDiskJson(barrier).catch(() => true);
-            res.status(400).json({ message: pending ? `待核实：${message}` : message });
+            res.status(400).json(nativeFailure(error, action, uncertain));
         } finally { owner.busy = undefined; release(); }
     });
 }

@@ -17,7 +17,7 @@ type Installation = { file: string; year: string; pid?: number; welcome?: boolea
 type Dialog = <T>(action: string, fields?: Record<string, string>) => Promise<T>;
 const exists = (file: string) => access(file).then(() => true, () => false);
 
-const ambiguous = () => new SketchupError("检测到多个 SketchUp 实例，无法确认目标。请只保留需要连接的实例后重试。");
+const ambiguous = () => new SketchupError("检测到多个 SketchUp 实例，无法确认目标。请只保留需要连接的实例后重试。", "ambiguous");
 
 async function detect(selected: string | undefined, signal: AbortSignal, preferredPid?: number): Promise<Installation | undefined> {
     if (windows) {
@@ -121,7 +121,7 @@ export async function connectSketchup(client: SketchupClient, ask: Dialog, signa
         signal.throwIfAborted();
         await installExtension(plugins, source, assets);
         await writeDiskJson(installed, { source, guard });
-        if (app.pid) throw new SketchupError("扩展已安装。请保存工作并重启 SketchUp，按提示启用「无限画布 SketchUp」后重新连接。");
+        if (app.pid) throw new SketchupError("扩展已安装。请保存工作并重启 SketchUp，按提示启用「无限画布 SketchUp」后重新连接。", "extension");
     }
     await writeDiskJson(preferred, { file, year });
     if (app.welcome) throw new SketchupError("SketchUp 正停在欢迎页，请退出 SketchUp 后重试，或选择模板进入建模界面后重新连接。");
@@ -156,7 +156,7 @@ export async function connectSketchup(client: SketchupClient, ask: Dialog, signa
         try { await delay(250, undefined, { signal: startup }); }
         catch {
             signal.throwIfAborted();
-            throw new SketchupError("SketchUp 未加载连接扩展，请检查欢迎页、授权提示和「无限画布 SketchUp」扩展状态。");
+            throw new SketchupError("SketchUp 未加载连接扩展，请检查欢迎页、授权提示和「无限画布 SketchUp」扩展状态。", "extension");
         }
     }
     const ready = await client.connect(launch, pid, startup);

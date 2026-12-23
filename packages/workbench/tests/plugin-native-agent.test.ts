@@ -81,6 +81,7 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
         let threadId = "";
         let retryDrawFailed = false;
         let unavailable = 0;
+        let failCapture = false;
         t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
             const request = JSON.parse(String(init.body));
             if (url === `/api/agent/${app}/lock`) return new Response(new ReadableStream({ start(controller) {
@@ -105,7 +106,7 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
             if (request.action === "begin" || request.action === "resume") return Response.json({ [key]: file, screenshot: mode !== "unsupported" });
             if (request.op === "eval_ruby") {
                 return mode === "script-error" ? Response.json({ message: "SketchUp Ruby 执行失败：场景不支持 page.camera=。" }, { status: 422 })
-                    : Response.json({ message: "待核实：请核实未保存的修改后重新连接。" }, { status: 400 });
+                    : Response.json({ code: "pending", message: "待核实：请核实未保存的修改后重新连接。" }, { status: 400 });
             }
             if (mode === "retry" && request.op === "draw" && !retryDrawFailed) {
                 retryDrawFailed = true;
@@ -123,6 +124,10 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
             }
             if (request.action === "viewport" || request.op === "get_viewport_screenshot") {
                 if (!cad) assert.equal(request.input.export_name, undefined);
+                if (failCapture) {
+                    failCapture = false;
+                    return Response.json({ code: "connection", retryable: true }, { status: 503 });
+                }
                 if (mode === "no-preview") return Response.json({}, { status: 400 });
                 return Response.json({ value: cad ? png : { png_base64: png } });
             }
@@ -268,8 +273,11 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
             }
             connectionError = "";
             mode = "capture";
+            failCapture = true;
+            const captureStart = calls.length;
             assert.equal((await delegate()).result.status, "answered");
             assert.notEqual(target().metadata?.storageKey, before);
+            assert.deepEqual(calls.slice(captureStart), ["begin", "get_viewport_screenshot", "begin", "get_viewport_screenshot"]);
             assert.deepEqual(nativeOriginal(target()), original);
             mode = "export";
             const start = calls.length;

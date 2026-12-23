@@ -15,6 +15,7 @@ const failures: Record<string, string> = {
 };
 export class SketchupClient {
     private client?: Client;
+    private instance?: string;
     readonly mcp = nativeMcpStatus("sketchup", bridge);
     async connect(launch: Awaited<ReturnType<typeof runtime>>["launch"], pid: number, signal: AbortSignal) {
         await this.close();
@@ -32,24 +33,25 @@ export class SketchupClient {
         try {
             await client.connect(new StdioClientTransport({ ...launch, env, stderr: "ignore" }), { signal, timeout: 120_000 });
             const tools = await client.listTools({}, { signal, timeout: 120_000 });
-            if (!tools.tools.some(t => t.name === "canvas_sketchup")) throw new SketchupError(failures.authentication);
+            if (!tools.tools.some(t => t.name === "canvas_sketchup")) throw new SketchupError(failures.authentication, "extension");
             const ready = await this.call("ready", "", { pid }, signal);
-            if (ready.pid !== pid || typeof ready.instance !== "string" || !ready.instance || ready.version !== "0.5.0") throw new SketchupError(failures.authentication);
-            if (ready.guard !== 5) throw new SketchupError("请保存工作并重启 SketchUp，加载更新后的「无限画布 SketchUp」扩展。");
+            if (ready.pid !== pid || typeof ready.instance !== "string" || !ready.instance || ready.version !== "0.5.0") throw new SketchupError(failures.authentication, "extension");
+            if (ready.guard !== 6) throw new SketchupError("请保存工作并重启 SketchUp，加载更新后的「无限画布 SketchUp」扩展。", "extension");
+            this.instance = ready.instance;
             return ready;
         } catch (error) {
             await this.close(!signal.aborted || signal.reason?.name === "TimeoutError");
             if (error instanceof SketchupError) throw error;
-            throw new SketchupError("SketchUp 未就绪，请检查启动窗口，确认已启用「无限画布 SketchUp」扩展并重启软件。");
+            throw new SketchupError("SketchUp 未就绪，请检查启动窗口，确认已启用「无限画布 SketchUp」扩展并重启软件。", "connection", true);
         }
     }
     async call(op: string, target: string, data: unknown, signal: AbortSignal) {
         const client = this.client;
-        if (!client) throw new SketchupError("SketchUp 已断开，请重新连接");
+        if (!client) throw new SketchupError("SketchUp 已断开，请重新连接", "connection", true);
         const timeout = op === "ready" ? 120_000 : ["open", "new", "save"].includes(op) ? 300_000 : 60_000;
         try {
             signal.throwIfAborted();
-            const result = await client.callTool({ name: "canvas_sketchup", arguments: { op, target, data } }, undefined, { signal, timeout });
+            const result = await client.callTool({ name: "canvas_sketchup", arguments: { op, target, data: op === "ready" ? data : { ...data as object, instance: this.instance } } }, undefined, { signal, timeout });
             const first = Array.isArray(result.content) && result.content[0];
             if (result.isError || first?.type !== "text") throw new SketchupError(failures.operation);
             const reply = JSON.parse(first.text);
@@ -62,12 +64,12 @@ export class SketchupClient {
                 if (reply.modified !== false) throw new SketchupError(`${rubyError}请核实未保存的修改后重新连接。`);
                 return { rubyError };
             }
-            if (reply?.ok !== true) throw new SketchupError(failures[reply?.error] ?? failures.operation);
+            if (reply?.ok !== true) throw new SketchupError(failures[reply?.error] ?? failures.operation, Object.hasOwn(failures, reply?.error) ? reply.error : "operation", ["connection", "busy"].includes(reply?.error));
             return reply.value;
         } catch (error) {
             await this.close(!signal.aborted || signal.reason?.name === "TimeoutError");
             if (error instanceof SketchupError) throw error;
-            throw new SketchupError(op === "ready" ? "SketchUp 启动超时，请启用无限画布扩展、处理弹窗并重启软件。" : "SketchUp 操作超时或中断，请核实模型，不会自动重试。");
+            throw new SketchupError(op === "ready" ? "SketchUp 启动超时，请启用无限画布扩展、处理弹窗并重启软件。" : "SketchUp 操作超时或中断。", "connection", true);
         }
     }
     async close(failed = false) {

@@ -1,3 +1,4 @@
+import { NativeError } from "../native-operation.js";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
@@ -10,7 +11,7 @@ const repo = "zinin/sketchup-mcp2";
 const commit = "926205f9d0f329e815200002778f95977bcc14f9"; // v0.5.0
 const checksum = "cea06c160fd0bac4014030e4911ec7a619d1b0bfcbb20ed715e93a656e9bd2ed";
 export const sketchupRoot = join(homedir(), ".infinite-canvas", "sketchup");
-export class SketchupError extends Error {}
+export class SketchupError extends NativeError {}
 
 export async function bridge() {
     const assets = process.env.INFINITE_CANVAS_SKETCHUP;
