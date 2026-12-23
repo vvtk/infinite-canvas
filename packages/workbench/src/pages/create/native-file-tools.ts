@@ -25,6 +25,16 @@ export async function nativeFileTools(run: AgentRun, thread: CreateAgentThread, 
             return { ok: true, name: connection.file.name, note: connection.note, screenshot: connection.screenshot };
         } catch (error) { connection.lease.close(); throw error; }
     }
+    async function reconnect() {
+        const previous = current;
+        current = undefined;
+        previous?.lease.close();
+        run.status("排队中");
+        const connection = await connectNativeFile(thread, signal, undefined, true);
+        current = connection;
+        run.status("运行中");
+        return connection;
+    }
     if (!thread.pendingFile) await connect();
     else tools.prepare_working_file = tool({
         description: "为本对话准备唯一工作副本。blank 从零新建；pick 弹窗让用户选择已有文件。必须单独调用，成功后才能检查或编辑。",
@@ -42,6 +52,7 @@ export async function nativeFileTools(run: AgentRun, thread: CreateAgentThread, 
     });
     return {
         tools, get current() { return current; },
+        reconnect,
         close() { lifetime.abort(); current?.lease.close(); },
         check() { if (failure) throw failure; },
     };

@@ -17,7 +17,8 @@ const { useCanvasStore } = await import("../src/stores/canvas/use-canvas-store")
 const { activatePlugin, agentCallers, deactivatePlugin, getPluginContext, getPluginNodeContext, setPluginCanvas } = await import("../src/lib/plugins/runtime");
 const { createCanvasTools } = await import("../src/lib/agent/canvas-tools");
 const { readNodeResource, getNodeDefinition, resolveNodeTools } = await import("../src/lib/canvas/node-registry");
-const { engines } = await import("../src/services/agent/runtime");
+const { engines, useApprovals } = await import("../src/services/agent/runtime");
+const { startCadRound } = await import("../src/pages/create/cad-tools");
 const { setEngineOptions } = await import("../src/stores/use-agent-engine");
 const { chatKey } = await import("../src/stores/use-agent-runs");
 const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
@@ -69,6 +70,7 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
         let mode = "draw";
         const calls: string[] = [];
         let threadId = "";
+        let retryDrawFailed = false;
         t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
             const request = JSON.parse(String(init.body));
             if (url === `/api/agent/${app}/lock`) return new Response(new ReadableStream({ start(controller) {
@@ -85,7 +87,11 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
             }
             assert.equal(request.session, threadId);
             assert.equal(request[key], file.id);
-            if (request.action === "begin") return Response.json({ [key]: file, screenshot: mode !== "unsupported" });
+            if (request.action === "begin" || request.action === "resume") return Response.json({ [key]: file, screenshot: mode !== "unsupported" });
+            if (mode === "retry" && request.op === "draw" && !retryDrawFailed) {
+                retryDrawFailed = true;
+                return Response.json({ message: "模拟 AutoCAD 回执中断" }, { status: 400 });
+            }
             if (request.action === "snapshot") {
                 if (mode === "fail") return Response.json({}, { status: 400 });
                 const storageKey = `file:${crypto.randomUUID()}`;
@@ -149,6 +155,13 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
         assert.equal(saved.result.fileName, file.name);
         assert.ok(progress.includes(command));
         assert.deepEqual(calls, ["create", "begin", cad ? "draw" : "create_component", "save", "snapshot", cad ? "viewport" : "get_viewport_screenshot"]);
+        if (cad) {
+            mode = "retry";
+            const beforeRetry = calls.length;
+            const retried = await delegate();
+            assert.equal(retried.result.status, "saved", JSON.stringify(retried));
+            assert.deepEqual(calls.slice(beforeRetry), ["begin", "draw", "resume", "draw", "save", "snapshot", "viewport"]);
+        }
         const first = nativeOriginal(target())!;
         const preview = target().metadata!.storageKey!;
         assert.ok(await storage.images.getItem(preview));
@@ -206,4 +219,69 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
         assert.equal(parent.signal.aborted, false);
         assert.equal(calls.filter(action => action === "create").length, 1);
     });
+
 }
+
+test("AutoCAD 工具失败后最多自动重连重试 3 次", async () => {
+    const controller = new AbortController();
+    let calls = 0;
+    let reconnects = 0;
+    const createLease = () => ({ request: async () => { calls++; throw new Error("模拟连接中断"); }, close() {} });
+    let current = { lease: createLease(), file: { id: "drawing" } };
+    const connection = {
+        tools: {},
+        get current() { return current; },
+        async reconnect() { reconnects++; current = { lease: createLease(), file: { id: "drawing" } }; },
+        close() {},
+        check() {},
+    } as never;
+    const run = { threadId: "session", key: "session", controller } as never;
+    const round = startCadRound(run, connection, async () => {});
+    const result = await round.tools.autocad_inspect.execute!({}, { toolCallId: "inspect", messages: [] });
+    assert.equal((result as { stop?: boolean }).stop, true);
+    assert.equal(calls, 3);
+    assert.equal(reconnects, 2);
+});
+
+test("AutoCAD 审批操作重连后沿用授权并重新确认", async () => {
+    const controller = new AbortController();
+    let toolCalls = 0;
+    let confirmCalls = 0;
+    let reconnects = 0;
+    const createLease = () => ({
+        request: async (action: string) => {
+            if (action === "tool") {
+                toolCalls++;
+                return { approval: { id: "approval-" + toolCalls, title: "执行 AutoCAD 原生命令", detail: "(princ)", directory: "drawing.dwg" } };
+            }
+            confirmCalls++;
+            if (confirmCalls === 1) throw new Error("模拟审批回执中断");
+            return { value: "ok" };
+        },
+        close() {},
+    });
+    let current = { lease: createLease(), file: { id: "drawing" } };
+    const connection = {
+        tools: {},
+        get current() { return current; },
+        async reconnect() { reconnects++; current = { lease: createLease(), file: { id: "drawing" } }; },
+        close() {},
+        check() {},
+    } as never;
+    const run = { threadId: "session", key: "session", controller } as never;
+    const round = startCadRound(run, connection, async () => {});
+    const pending = round.tools.autocad_native.execute!({ kind: "command", code: "_.line\n0,0\n1,1\n" }, { toolCallId: "native", messages: [] });
+    let request;
+    for (let i = 0; i < 20 && !request; i++) {
+        request = useApprovals.getState().requests[0];
+        if (!request) await new Promise(resolve => setTimeout(resolve, 0));
+    }
+    assert.ok(request);
+    request.decide(true);
+    const result = await pending;
+    assert.equal((result as { ok: boolean }).ok, true);
+    assert.equal(toolCalls, 2);
+    assert.equal(confirmCalls, 2);
+    assert.equal(reconnects, 1);
+    assert.equal(useApprovals.getState().requests.length, 0);
+});

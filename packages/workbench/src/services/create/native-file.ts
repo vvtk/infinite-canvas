@@ -5,14 +5,14 @@ import { saveAgentThread, useThreads, type CreateAgentThread } from "./agent-log
 import { cadConnected, cadLease } from "./autocad";
 import { sketchupLease, sketchupStatus } from "./sketchup";
 
-export async function connectNativeFile(thread: CreateAgentThread, signal: AbortSignal, blank?: boolean) {
+export async function connectNativeFile(thread: CreateAgentThread, signal: AbortSignal, blank?: boolean, resume = false) {
     const { id, cad, sketchup } = thread;
     const mode = nativeFileMode(thread);
     const file = cad ?? sketchup;
     if (!mode || !!file !== (blank === undefined)) throw new LocalAgentError("请核对当前对话的工作副本。");
     const lease = await (mode === "cad" ? cadLease : sketchupLease)(id, signal);
     try {
-        const reply = file ? await lease.request("begin", cad ? { drawing: file.id } : { model: file.id })
+        const reply = file ? await lease.request(resume && mode === "cad" ? "resume" : "begin", cad ? { drawing: file.id } : { model: file.id })
             : await lease.request("prepare", { blank });
         signal.throwIfAborted();
         if (reply.cancelled) throw new LocalAgentError("已取消选择文件，本轮未创建工作副本。");
