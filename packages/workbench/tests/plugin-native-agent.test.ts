@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { nativeOriginal, upstreamAttachments, type CanvasNodeContext } from "@infinite-canvas/plugin-sdk";
 import type { CanvasDocument } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { imageNodeDefaultSize, nodeResourceSchema } from "@infinite-canvas/plugin-sdk/builtin";
@@ -42,6 +42,18 @@ Object.assign(globalThis, {
 await setEngineOptions({ engine: "codex" });
 await useCanvasStore.getState().load();
 
+const camera = { scene_name: "次卧", eye: [8500, 4050, 1400], target: [10150, 2120, 800], aspect_ratio: 16 / 9 };
+function mockReviewCanvas(t: TestContext) {
+    let id = "";
+    t.mock.method(globalThis, "createImageBitmap", async () => ({ width: 400, height: 225, close() {} }));
+    t.mock.method(document, "createElement", () => ({
+        getContext: () => ({ drawImage() {}, fillRect() {}, fillText(label: string) { id = label.slice(3); } }),
+        toBlob: (done: BlobCallback) => done(null),
+        toDataURL: () => `data:image/png;base64,${png}`,
+    }));
+    return () => id;
+}
+
 for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", "dwg"], ["sketchup", sketchup, "sketchup:model", "skp"]] as const) {
     test(`${app} 后台委派绑定副本，确认保存后输出工程附件与预览，失败不误用历史结果`, async t => {
         const cad = app === "autocad";
@@ -76,6 +88,8 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
         const command = `plugin_call_${app}_delegate`;
         const delegate = (abort?: AbortSignal) => run(command, { nodeId: "target", prompt: "按参考绘制" }, abort);
         const file = { id: crypto.randomUUID(), name: `工作副本.${ext}`, origin: { canvasId: projectId, nodeId: "target" } };
+        const readId = mockReviewCanvas(t);
+        const nativeId = crypto.randomUUID();
         let mode = "draw";
         let connectionError = "";
         const calls: string[] = [];
@@ -105,6 +119,15 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
             }
             if (request.action === "begin" && connectionError) return Response.json({ message: connectionError }, { status: 400 });
             if (request.action === "begin" || request.action === "resume") return Response.json({ [key]: file, screenshot: mode !== "unsupported" });
+            if (request.op === "preview_camera") {
+                assert.deepEqual(request.input, camera);
+                return Response.json({ value: { candidate_id: nativeId, scene_name: camera.scene_name, png_base64: png } });
+            }
+            if (request.op === "confirm_camera") {
+                assert.deepEqual(request.input, { candidate_id: nativeId });
+                assert.ok(request.operationId);
+                return Response.json({ bytes: 128, value: { scene_name: camera.scene_name } });
+            }
             if (request.op === "eval_ruby") {
                 return mode === "script-error" ? Response.json({ code: "script", message: "SketchUp Ruby 执行失败：场景不支持 page.camera=。" }, { status: 422 })
                     : Response.json({ code: "pending", message: "待核实：请核实未保存的修改后重新连接。" }, { status: 400 });
@@ -130,6 +153,11 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
             }
             if (request.action === "viewport" || request.op === "get_viewport_screenshot") {
                 if (!cad) assert.equal(request.input.export_name, undefined);
+                if (request.input?.scene_name) {
+                    assert.deepEqual(request.input, { scene_name: camera.scene_name, max_size: 1920 });
+                    if (mode === "frame-fail") return Response.json({ message: "图片交付中断" }, { status: 400 });
+                    return Response.json({ value: { png_base64: png, width: 1920, height: 1080 } });
+                }
                 if (failCapture) {
                     failCapture = false;
                     return Response.json({ code: "connection", retryable: true }, { status: 503 });
@@ -168,6 +196,25 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
             } else if (mode === "script-error" || mode === "pending") {
                 const result = await scenario.tools!.sketchup_eval_ruby.execute!({ code: "page.camera = cam" }, { toolCallId: "ruby", messages: [] });
                 assert.equal(!!(result as { stop?: boolean }).stop, mode === "pending");
+            } else if (mode === "framing" || mode === "frame-fail") {
+                const preview = scenario.tools!.sketchup_preview_camera;
+                const toolCallId = "shot";
+                const output = await preview.execute!(camera, { toolCallId, messages: [] });
+                assert.doesNotMatch(JSON.stringify(output), /png_base64|iVBOR|candidate_id/);
+                assert.ok(!JSON.stringify(output).includes(nativeId));
+                assert.match(readId(), /^\d{6}$/);
+                const rendered = await preview.toModelOutput!({ input: camera, output, toolCallId });
+                assert.deepEqual(rendered, { type: "content", value: [{ type: "file", mediaType: "image/png", data: { type: "data", data: png } }] });
+                const step = (attach: boolean) => JSON.stringify(scenario.mapAgentStepMessages!(scenario.messages, attach).at(-1));
+                assert.match(step(true), /当前 SketchUp 试拍（不是参考图）/);
+                assert.doesNotMatch(step(false), /试拍|"type":"file"/);
+                const result = await scenario.tools!.sketchup_confirm_camera.execute!({
+                    candidate_id: readId(), review: "床头与左窗完整，无遮挡", export_name: `${mode}.png`, max_size: 1920,
+                }, { toolCallId: "confirm", messages: [] }) as { ok: boolean; width?: number; stop?: boolean };
+                assert.equal(result.ok, mode === "framing");
+                if (result.ok) assert.equal(result.width, 1920);
+                else assert.equal(result.stop, true);
+                assert.doesNotMatch(step(true), /当前 SketchUp 试拍/);
             } else if (mode === "export") {
                 const capture = scenario.tools!.sketchup_get_viewport_screenshot;
                 for (const name of ["../bad.png", "bad.skp", ...filenames]) {
@@ -310,6 +357,24 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
             }
             assert.deepEqual(calls.slice(start), ["begin", ...filenames.map(() => "get_viewport_screenshot")]);
             assert.deepEqual(nativeOriginal(target()), original);
+            const count = canvas.getSnapshot().nodes.length;
+            for (mode of ["framing", "frame-fail"]) {
+                const start = calls.length;
+                const shot = await delegate();
+                assert.equal(shot.result.status, mode === "framing" ? "saved" : "save_failed", JSON.stringify(shot));
+                assert.deepEqual(calls.slice(start), ["begin", "preview_camera", "confirm_camera", "snapshot", "get_viewport_screenshot", "get_viewport_screenshot"]);
+                assert.equal(useApprovals.getState().requests.length, 0);
+            }
+            const savedCopy = nativeOriginal(target());
+            const resumeAt = calls.length;
+            mode = "resume";
+            const recovered = await run(command, { nodeId: "target", prompt: "补交次卧", resume: true });
+            assert.equal(recovered.result.status, "answered", JSON.stringify(recovered));
+            assert.deepEqual(calls.slice(resumeAt), ["begin", "get_viewport_screenshot"]);
+            assert.deepEqual(nativeOriginal(target()), savedCopy);
+            assert.equal(canvas.getSnapshot().nodes.length, count);
+            const attachments = await delivery.tools.artifact_list.execute!({}, { messages: [], toolCallId: "photos" }) as typeof list;
+            assert.deepEqual(attachments.files.map(item => item.name), [...filenames, "framing.png", "frame-fail.png"]);
             for (mode of ["script-error", "pending"]) {
                 const beforeError = calls.length;
                 const failed = await delegate();
@@ -338,6 +403,92 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
 
 }
 
+async function cameraRound(t: TestContext) {
+    const { startSketchupRound } = await import("../src/pages/create/sketchup-tools");
+    const controller = new AbortController();
+    const readId = mockReviewCanvas(t);
+    const calls: string[] = [];
+    const lease = { async request(_: string, { op, input }: { op: string; input: typeof camera }) {
+        calls.push(op);
+        if (op === "preview_camera") return { value: { scene_name: input.scene_name, candidate_id: crypto.randomUUID(), png_base64: input.scene_name === "坏图" ? "invalid" : png } };
+        return { value: { scene_name: camera.scene_name, png_base64: png }, bytes: 64 };
+    } };
+    const round = startSketchupRound({ controller, key: "shot", threadId: "shot" } as never,
+        { tools: {}, current: { file: { id: "model" }, screenshot: true, lease }, check() {} } as never,
+        () => { calls.push("saved"); }, () => { calls.push("delivered"); });
+    const invoke = (op: string, input: object) => round.tools[`sketchup_${op}`].execute!(input, { toolCallId: op, messages: [] }) as Promise<{
+        ok: boolean; attempt?: number; skipped?: boolean | string; stop?: boolean; error?: string;
+    }>;
+    const preview = (input: object = {}) => invoke("preview_camera", { ...camera, ...input });
+    const confirm = (input: object = {}) => invoke("confirm_camera", { candidate_id: readId(), review: "右侧仍有门框", export_name: "次卧.png", ...input });
+    return { round, calls, invoke, preview, confirm, readId, controller };
+}
+
+test("SketchUp 只接受最新试拍，拒绝并行确认、越过当前机位、重复写入和超限导出", async t => {
+    const { round, calls, invoke, preview, confirm, readId } = await cameraRound(t);
+    const [first, parallel] = await Promise.all([preview(), confirm()]);
+    assert.equal(first.attempt, 1);
+    assert.match(parallel.error!, /单独试拍/);
+    assert.equal(round.preview, png);
+    const output = await round.tools.sketchup_preview_camera.toModelOutput!({ toolCallId: "preview_camera", input: camera, output: first });
+    assert.equal(output.type, "json"); // 系统 Agent 只从下一步用户消息取图
+    const previous_id = readId();
+    assert.equal((await preview({ scene_name: "客厅" })).ok, false);
+    assert.equal((await invoke("eval_ruby", { code: "model.save" })).ok, false);
+    assert.equal((await confirm({ skip: true })).ok, false);
+    assert.equal((await preview({ previous_id, review: "靠左避开门框", eye: [8400, 4050, 1400] })).attempt, 2);
+    assert.equal((await confirm({ candidate_id: previous_id })).ok, false);
+    for (const max_size of [63, 4097]) assert.equal((await confirm({ max_size })).ok, false);
+    assert.deepEqual(calls, ["preview_camera", "preview_camera"]);
+    assert.equal((await confirm({ review: "门框已移出画面", max_size: 3840 })).ok, true);
+    assert.equal((await confirm()).ok, false);
+    assert.equal(round.preview, undefined);
+    await round.finish();
+    assert.deepEqual(calls.slice(2), ["confirm_camera", "saved", "get_viewport_screenshot", "delivered"]);
+});
+
+test("SketchUp 每机位含首次最多三次，参数错误与遮挡分别记录跳过原因，继续下一机位", async t => {
+    const { round, calls, preview, confirm, readId } = await cameraRound(t);
+    for (const attempt of [1, 2, 3]) {
+        const result = await preview({ scene_name: "主卧", eye: [0] });
+        assert.equal(result.skipped === true, attempt === 3);
+    }
+    assert.equal((await preview({ scene_name: "主卧" })).ok, false);
+    for (const attempt of [1, 2, 3]) {
+        assert.equal((await preview({ previous_id: readId(), review: "避开门框", eye: [8500 + attempt * 50, 4050, 1400] })).attempt, attempt);
+    }
+    assert.equal((await preview({ previous_id: readId(), review: "再试" })).ok, false);
+    assert.equal((await confirm({ skip: true })).skipped, "次卧");
+    assert.match(round.skipped[0], /主卧.*eye/);
+    assert.match(round.skipped[1], /次卧.*门框/);
+    assert.equal((await preview({ scene_name: "客厅" })).attempt, 1);
+    assert.deepEqual(calls, Array(4).fill("preview_camera"));
+    await assert.rejects(round.finish(), /支持图片输入/);
+});
+
+test("SketchUp 仅显式人工确认才请求审批，拒绝不落盘", async t => {
+    const { round, calls, preview, confirm } = await cameraRound(t);
+    await preview();
+    const pending = confirm({ manual_review: true });
+    await new Promise(resolve => setImmediate(resolve));
+    const request = useApprovals.getState().requests[0];
+    assert.equal(request.previewPng, png);
+    request.decide(false);
+    assert.equal((await pending).stop, true);
+    await assert.rejects(round.finish(), /已取消/);
+    assert.deepEqual(calls, ["preview_camera"]);
+});
+
+test("SketchUp 传图失败及用户停止后不再派发", async t => {
+    const { round, calls, preview, confirm, controller } = await cameraRound(t);
+    assert.equal((await preview({ scene_name: "坏图" })).stop, true);
+    assert.equal((await confirm()).stop, true);
+    await assert.rejects(round.finish(), /支持图片输入/);
+    controller.abort();
+    await assert.rejects(preview(), { name: "AbortError" });
+    assert.deepEqual(calls, ["preview_camera"]);
+});
+
 test("原生插件可修正明确的 Ruby 错误，取消后不进入下一次重连", async () => {
     const { startSketchupRound } = await import("../src/pages/create/sketchup-tools");
     const { nativeRetry } = await import("../src/services/create/native-file");
@@ -351,7 +502,7 @@ test("原生插件可修正明确的 Ruby 错误，取消后不进入下一次�
     const round = startSketchupRound({ controller, threadId: "ruby" } as never,
         { tools: {}, current: { file: { id: "model" }, lease }, check() {} } as never, () => {}, () => {});
     const invoke = (code: string) => round.tools.sketchup_eval_ruby.execute!({ code }, { toolCallId: code, messages: [] });
-    assert.deepEqual(await invoke("bad"), { ok: false, error: "参数错误" });
+    assert.partialDeepStrictEqual(await invoke("bad"), { ok: false, error: "参数错误", correctable: true });
     assert.equal((await invoke("corrected") as { ok: boolean }).ok, true);
     await round.finish();
     assert.deepEqual(calls, ["eval_ruby", "eval_ruby", "save"]);
