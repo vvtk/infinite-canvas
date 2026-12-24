@@ -1,3 +1,4 @@
+import { resolveImageMentions } from "@workbench/lib/image-reference-prompt";
 import { useEffect, useRef, useState, type UIEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -98,6 +99,10 @@ export default function HomePage() {
         const text = prompt.trim();
         if (!text || preparing) return;
         const agentMode = type === "agent" || type === "cad" || type === "sketchup";
+        if (agentMode) {
+            try { resolveImageMentions(text, references); }
+            catch (error) { toast.error((error as Error).message); return; }
+        }
         setPreparing(true);
         try {
             for (const item of references) await readReference(item, pageAbort());

@@ -1,3 +1,5 @@
+import { resolveImageMentions, restoreImageMentions } from "@workbench/lib/image-reference-prompt";
+import { toast } from "sonner";
 import { AgentApprovals } from "@workbench/components/agent/agent-approvals";
 import { createKey } from "@workbench/stores/use-agent-runs";
 import { NativeFilePicker, useDrawingAction } from "./cad-files";
@@ -169,7 +171,11 @@ export function CreateComposer({ queue, commands, engineLabel, nativeModel, nati
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5 sm:gap-2">
                     <ProjectPicker chooseRef={chooseProject} key={sessionId || "draft"} draft={projectId} member={sessionId ? `session:${sessionId}` : undefined} disabled={fileAction.busy || running || blocked || nativeFile && !!sessionId} onChange={onProjectChange} />
                     <Select disabled={fileAction.busy} value={type} onValueChange={value => {
-                        if (agentMode && value !== "cad" && value !== "sketchup" && value !== "agent") onPromptChange(displayReferences(prompt));
+                        const nextAgent = value === "cad" || value === "sketchup" || value === "agent";
+                        if (agentMode && !nextAgent) {
+                            try { onPromptChange(displayReferences(resolveImageMentions(prompt, references))); }
+                            catch (error) { toast.error((error as Error).message); return; }
+                        } else if (!agentMode && nextAgent) onPromptChange(restoreImageMentions(prompt, references));
                         onTypeChange(value as CreateMode);
                     }}>
                         <SelectTrigger aria-label="创作类型" className="h-8 shrink-0 rounded-lg border-0 bg-muted/50 shadow-none data-[state=open]:bg-accent [&[data-state=open]>.canvas-select-chevron]:rotate-180"><SelectValue /></SelectTrigger>

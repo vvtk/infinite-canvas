@@ -190,7 +190,7 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
                 options.references.forEach((reference, index) => {
                     const image = images.find((image) => referenceSource(image.reference) === referenceSource(reference));
                     const attachment = loaded[index];
-                    if (image && attachment) attachments.set(image.reference.id, attachment);
+                    if (image && attachment) attachments.set(image.reference.id, { ...attachment, name: `图片${index + 1} · ${attachment.name}` });
                     else missing.push(reference.name);
                 });
                 if (missing.length) {

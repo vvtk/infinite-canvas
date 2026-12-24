@@ -1,5 +1,7 @@
-import { referenceNodes, useSlashMenu, type SlashOptions } from "@workbench/components/agent/slash-menu";
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { formatConfigReference } from "@infinite-canvas/shared/canvas/config-references";
+import { CanvasPromptChipInput } from "@workbench/components/canvas/canvas-prompt-chip-input";
+import type { SlashOptions } from "@workbench/components/agent/slash-menu";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Maximize2, X } from "lucide-react";
 import { Dialog } from "radix-ui";
 
@@ -30,20 +32,6 @@ function imageMention(item: ReferenceImage, label: string) {
     return token;
 }
 
-function agentDraftNodes(value: string, images: ReferenceImage[]) {
-    const nodes = referenceNodes(value);
-    if (!images.length) return nodes;
-    // Rehydrate mixed drafts without searching inside tool or skill labels.
-    const mentions = new Map(images.map((item, index) => [`@${imageReferenceLabel(index)}`, item]));
-    return nodes.flatMap((node): Node[] => {
-        if (!(node instanceof Text)) return [node];
-        return node.data.split(/(@图片\d+)/).map(text => {
-            const item = mentions.get(text);
-            return item ? imageMention(item, text.slice(1)) : document.createTextNode(text);
-        });
-    });
-}
-
 export function CreationPromptEditor({ value, references, placeholder, onChange, onSubmit, slash, goalLine, expandedAction, expandedHeader, onCancelEdit, dialog = false }: {
     value: string;
     references: ReferenceImage[];
@@ -57,12 +45,72 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
     dialog?: boolean;
     slash?: SlashOptions;
 }) {
-    const { menu, handlers } = useSlashMenu(slash);
+    const [expanded, setExpanded] = useState(false);
+    const candidates = useMemo(() => references.map((item, index) => ({
+        id: item.id, nodeId: item.id, kind: "image" as const, active: true,
+        label: imageReferenceLabel(index), title: item.name, promptToken: formatConfigReference(item.id),
+        storageKey: item.storageKey, sourceUrl: item.url || item.dataUrl,
+    })), [references]);
+    return (
+        <div className="relative" data-agent-composer={dialog || undefined}>
+            {!expanded && goalLine}
+            {slash ? <CanvasPromptChipInput autoFocus={dialog} slash={slash} references={candidates} value={value}
+                ariaLabel="创作提示词" placeholder={placeholder} onChange={onChange} onSubmit={onSubmit}
+                className={cn("text-base leading-6", dialog ? "h-[52dvh] min-h-64 rounded-xl border p-4" : "max-h-48 min-h-24 rounded-lg py-1 pr-10")} />
+                : <GenerationInput {...{ value, references, dialog, expanded, placeholder, onChange, onSubmit }} />}
+            {dialog ? null : <>
+                <Button type="button" variant="ghost" size="icon-xs" className="absolute right-0 top-1 rounded-full text-muted-foreground" onClick={() => setExpanded(true)} aria-label="放大编辑" title="放大编辑">
+                    <Maximize2 className="size-4" />
+                </Button>
+                <Dialog.Root open={expanded} onOpenChange={setExpanded}>
+                    <Dialog.Portal>
+                        <Dialog.Overlay className="fixed inset-0 z-[1100] bg-black/45" />
+                        <Dialog.Content onEscapeKeyDown={event => {
+                            const status = document.activeElement?.closest<HTMLDialogElement>('dialog[open][aria-label="会话状态"]');
+                            if (status) { event.preventDefault(); status.close(); return; }
+                            if (event.isComposing || document.activeElement?.matches('[role="textbox"][aria-controls]')) { event.preventDefault(); return; }
+                            if (onCancelEdit) { event.preventDefault(); onCancelEdit(); }
+                        }} className="fixed left-1/2 top-1/2 z-[1100] w-[min(760px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-2xl border bg-card p-5 shadow-2xl" onOpenAutoFocus={(event) => event.preventDefault()}>
+                            <div className="flex items-center justify-between gap-2">
+                                <Dialog.Title className="mr-auto text-base font-semibold">编辑提示词</Dialog.Title>
+                                {expandedAction}
+                                <Dialog.Close asChild>
+                                    <Button type="button" variant="ghost" size="icon-sm" aria-label="关闭"><X className="size-4" /></Button>
+                                </Dialog.Close>
+                            </div>
+                            <Dialog.Description className="sr-only">在更大的输入框中编辑提示词，支持输入 @ 引用参考图。</Dialog.Description>
+                            {expandedHeader}
+                            {goalLine}
+                            <div className="mt-3">
+                                <CreationPromptEditor
+                                    dialog
+                                    onCancelEdit={onCancelEdit}
+                                    slash={slash && { ...slash, onSelect: parent => {
+                                        if (parent === "history") setExpanded(false);
+                                    } }}
+                                    value={value}
+                                    references={references}
+                                    placeholder={placeholder}
+                                    onChange={onChange}
+                                    onSubmit={() => {
+                                        if (onSubmit() !== false) setExpanded(false);
+                                    }}
+                                />
+                            </div>
+                        </Dialog.Content>
+                    </Dialog.Portal>
+                </Dialog.Root>
+            </>}
+        </div>
+    );
+}
+
+function GenerationInput({ value, references, dialog, expanded, placeholder, onChange, onSubmit }:
+    Pick<React.ComponentProps<typeof CreationPromptEditor>, "value" | "references" | "dialog" | "placeholder" | "onChange" | "onSubmit"> & { expanded: boolean }) {
     const editorRef = useRef<HTMLDivElement>(null);
     const composing = useRef(false);
     const [mention, setMention] = useState<MentionState | null>(null);
     const [activeIndex, setActiveIndex] = useState(0);
-    const [expanded, setExpanded] = useState(false);
     const images = references.filter((item) => item.type.startsWith("image/"));
     const options = mention
         ? images.map((item, index) => ({ item, label: imageReferenceLabel(index) }))
@@ -82,8 +130,7 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
             return;
         }
         if (promptValue(editor) === value) return;
-        if (slash) editor.replaceChildren(...agentDraftNodes(value, images));
-        else editor.textContent = value;
+        editor.textContent = value;
         const range = document.createRange();
         range.selectNodeContents(editor);
         range.collapse(false);
@@ -175,10 +222,7 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
         }
     };
 
-    return (
-        <div className="relative">
-            {!expanded && goalLine}
-            {!expanded && menu}
+    return <>
             {mention && options.length ? (
                 <div className="absolute bottom-full left-0 mb-2 max-h-52 w-72 overflow-y-auto rounded-xl border bg-popover p-1 text-popover-foreground shadow-lg">
                     {options.map(({ item, label }, index) => (
@@ -202,9 +246,7 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
                 </div>
             ) : null}
             <div
-                {...handlers}
                 ref={editorRef}
-                data-agent-composer={dialog || undefined}
                 role="textbox"
                 aria-multiline="true"
                 contentEditable
@@ -240,51 +282,7 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
                     updateMention();
                 }}
             />
-            {dialog ? null : <>
-                <Button type="button" variant="ghost" size="icon-xs" className="absolute right-0 top-1 rounded-full text-muted-foreground" onClick={() => setExpanded(true)} aria-label="放大编辑" title="放大编辑">
-                    <Maximize2 className="size-4" />
-                </Button>
-                <Dialog.Root open={expanded} onOpenChange={setExpanded}>
-                    <Dialog.Portal>
-                        <Dialog.Overlay className="fixed inset-0 z-[1100] bg-black/45" />
-                        <Dialog.Content onEscapeKeyDown={event => {
-                            const status = document.activeElement?.closest<HTMLDialogElement>('dialog[open][aria-label="会话状态"]');
-                            if (status) { event.preventDefault(); status.close(); return; }
-                            if (event.isComposing || document.activeElement?.matches('[role="textbox"][aria-controls]')) { event.preventDefault(); return; }
-                            if (onCancelEdit) { event.preventDefault(); onCancelEdit(); }
-                        }} className="fixed left-1/2 top-1/2 z-[1100] w-[min(760px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-2xl border bg-card p-5 shadow-2xl" onOpenAutoFocus={(event) => event.preventDefault()}>
-                            <div className="flex items-center justify-between gap-2">
-                                <Dialog.Title className="mr-auto text-base font-semibold">编辑提示词</Dialog.Title>
-                                {expandedAction}
-                                <Dialog.Close asChild>
-                                    <Button type="button" variant="ghost" size="icon-sm" aria-label="关闭"><X className="size-4" /></Button>
-                                </Dialog.Close>
-                            </div>
-                            <Dialog.Description className="sr-only">在更大的输入框中编辑提示词，支持输入 @ 引用参考图。</Dialog.Description>
-                            {expandedHeader}
-                            {goalLine}
-                            <div className="mt-3">
-                                <CreationPromptEditor
-                                    dialog
-                                    onCancelEdit={onCancelEdit}
-                                    slash={slash && { ...slash, onSelect: parent => {
-                                        if (parent === "history") setExpanded(false);
-                                    } }}
-                                    value={value}
-                                    references={references}
-                                    placeholder={placeholder}
-                                    onChange={onChange}
-                                    onSubmit={() => {
-                                        if (onSubmit() !== false) setExpanded(false);
-                                    }}
-                                />
-                            </div>
-                        </Dialog.Content>
-                    </Dialog.Portal>
-                </Dialog.Root>
-            </>}
-        </div>
-    );
+    </>;
 }
 
 /** 粘贴只保留纯文本，避免带入来源网页的字号、颜色、对齐和链接。 */
