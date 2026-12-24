@@ -31,7 +31,7 @@ import { createAgentSystemPrompt, createCreateAgentTools, isGenerationConfirmati
 import { collectCreateAgentImages, referenceSource } from "./create-agent-images";
 
 type SendOptions = { pendingFile?: CreateAgentThread["pendingFile"]; accepted?(): void; references: ReferenceImage[]; logs: CreateLog[]; model?: string };
-type RunOptions = SendOptions & { queued?: import("@workbench/stores/use-agent-queue").Queued; saved?(): Promise<void>; resumeGoal?: boolean; goalResult?: string; interaction?: CodexSessionMode; visible?: boolean; notice?: string };
+type RunOptions = SendOptions & { mentionDraft?: string; queued?: import("@workbench/stores/use-agent-queue").Queued; saved?(): Promise<void>; resumeGoal?: boolean; goalResult?: string; interaction?: CodexSessionMode; visible?: boolean; notice?: string };
 
 function sessionPrompt(thread: CreateAgentThread) {
     const mode = nativeFileMode(thread);
@@ -97,7 +97,7 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
         }
         const entry: CreateAgentItem = options.visible === false
             ? { id: nanoid(), role: "notice", text: options.notice || "继续执行后续步骤。", createdAt: Date.now() }
-            : { id: options.queued?.id ?? nanoid(), role: "user", text, createdAt: Date.now(), references: options.references };
+            : { id: options.queued?.id ?? nanoid(), role: "user", text, mentionDraft: options.mentionDraft, createdAt: Date.now(), references: options.references };
         entry.round = { startedAt: entry.createdAt };
         const items = [...(current?.items ?? []), entry];
         const message: ModelMessage = { role: "user", content: text };

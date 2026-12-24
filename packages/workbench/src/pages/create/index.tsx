@@ -1,4 +1,4 @@
-import { resolveImageMentions, restoreImageMentions } from "@workbench/lib/image-reference-prompt";
+import { resolveImageMentions } from "@workbench/lib/image-reference-prompt";
 import { sketchupPrompts, forkSketchupModel } from "@workbench/services/create/sketchup";
 import { getSessionSignal } from "@workbench/features/llmroam/session-context";
 import { useMessageQueue, queueChoice, checkImages, verifyQueue } from "@workbench/components/agent/use-message-queue";
@@ -423,12 +423,16 @@ export default function CreatePage() {
         if (activeSessionId !== id || !current || current.items.some(i => i.id === queued.id || i.role === "tool" && ["waiting", "generating"].includes(i.status))) throw new QueueBlocked("请先核对原任务及生成卡片。");
         verifyQueue(queued, bindingFor(current), current);
         await agent.send(id, queued.draft.text, { references: refs, logs, queued, saved,
+            mentionDraft: typeof queued.draft.mentionDraft === "string" ? queued.draft.mentionDraft : undefined,
             model: queued.selection.engine === "codex" ? queued.selection.model : undefined });
     }, {
         recorded: id => !!useThreads.getState().threads.find(t => t.id === activeSessionId)?.items.some(i => i.id === id && i.role === "user"),
         draft: { text: prompt, references },
-        snapshot: () => ({ text: resolveImageMentions(prompt, references), mentionDraft: prompt,
-            references: references.map(({ id, name, type, storageKey }) => ({ id, name, type, storageKey })) }),
+        snapshot() {
+            const text = resolveImageMentions(prompt, references);
+            return { text, mentionDraft: text !== prompt ? prompt : undefined,
+                references: references.map(({ id, name, type, storageKey }) => ({ id, name, type, storageKey })) };
+        },
         disabled: blocked || (!prompt.trim() && !references.length) || !!questions || !!proposal,
         restore(draft) { if (currentSession.current === activeSessionId) { setPrompt(typeof draft.mentionDraft === "string" ? draft.mentionDraft : draft.text); setReferences(draft.references as ReferenceImage[]); } },
         clear() {
@@ -467,7 +471,7 @@ export default function CreatePage() {
         if (agentMode) {
             touched.current = true;
             const sent = references;
-            void agent.send(activeSessionId, text, { pendingFile: fileMode, references: sent, logs: entries, interaction: codexMode?.interaction, model: nativeModel, accepted() {
+            void agent.send(activeSessionId, text, { mentionDraft: text !== prompt ? prompt : undefined, pendingFile: fileMode, references: sent, logs: entries, interaction: codexMode?.interaction, model: nativeModel, accepted() {
                 if (currentSession.current !== activeSessionId) return;
                 setPrompt(value => value === prompt ? "" : value);
                 setReferences(value => value === sent ? [] : value);
@@ -627,7 +631,7 @@ export default function CreatePage() {
                 const target = { id, cad, sketchup, pendingFile: agentThread.pendingFile, title: `${agentThread.title} · 分支`, createdAt: now, updatedAt: now, origin, ...branchHistory(items, agentThread.messages, binding, position === "before" ? user.round : undefined) };
                 await saveAgentThread(target);
                 useThreads.setState(s => ({ threads: [target, ...s.threads.filter(t => t.id !== id)] }));
-                branchDrafts.current.set(id, position === "before" ? { text: restoreImageMentions(user.text, user.references ?? []), references: user.references ?? [] } : { text: "", references: [] });
+                branchDrafts.current.set(id, position === "before" ? { text: user.mentionDraft ?? user.text, references: user.references ?? [] } : { text: "", references: [] });
                 if (currentSession.current !== agentThread.id || pageAbort().aborted) return;
                 openSession(id);
                 setType(nativeFileMode(target) ?? "agent");
@@ -816,7 +820,7 @@ export default function CreatePage() {
                             <BranchSource origin={agentThread?.origin} open={agent.threads.some(t => t.id === agentThread?.origin?.sourceSessionId) ? () => openSession(agentThread!.origin!.sourceSessionId) : undefined}/>
                             {agentThread ? (
                                 <CreateAgentConversation insert={agentMode ? text => setPrompt(value => value ? `${value}\n${text}` : text) : undefined} history={agentMode && !agentRunning ? history.actions : undefined} onRestore={prompt || references.length || missingSession ? undefined : item => {
-                                    setPrompt(restoreImageMentions(item.text, item.references ?? []));
+                                    setPrompt(item.mentionDraft ?? item.text);
                                     setReferences(item.references ?? []);
                                 }} thread={agentThread} logs={entries} actions={actions} running={agentRunning} agentMode={agentMode} compacting={agent.compacting} snapshot={snapshot} config={generationConfig} onChangeCard={changeGenerationCard} onConfirmGeneration={confirmAgentGeneration} onRejectGeneration={rejectAgentGeneration} />
                             ) : (

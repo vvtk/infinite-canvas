@@ -9,7 +9,7 @@ import { notifyCreateSessionsChanged } from "@workbench/lib/create-sessions-even
 import type { CreateSession } from "@workbench/services/create/logs";
 
 export type CreateAgentItem = { artifacts?: import("@infinite-canvas/shared/agent-artifact").AgentArtifact[]; round?: AgentRound; phase?: import("@infinite-canvas/shared/agent-runtime").AgentMessagePhase } & (
-    | { id: string; role: "user"; text: string; createdAt: number; references?: ReferenceImage[] }
+    | { id: string; role: "user"; text: string; mentionDraft?: string; createdAt: number; references?: ReferenceImage[] }
     | { id: string; role: "assistant"; text: string; references?: ReferenceImage[]; reasoning?: string; status: "running" | "done" | "failed"; usage?: AgentTokenUsage; createdAt: number }
     | { id: string; role: "tool"; goalCard?: boolean; resultNote?: string; toolName: string; input: unknown; output?: string; status: "running" | "waiting" | "generating" | "done" | "failed" | "rejected"; createdAt: number; logId?: string; references?: ReferenceImage[] }
     | { id: string; role: "notice"; questions?: import("@infinite-canvas/shared/agent-runtime").QuestionRecord; text: string; usage?: AgentTokenUsage; createdAt: number }

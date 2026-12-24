@@ -94,7 +94,7 @@ export function CreateAgentConversation({ insert, history, thread, logs, actions
                 ))}
             </ArtifactContext.Provider>
             {(thread.cad || thread.sketchupSaved) && !questions && !confirming && <NativeFileCard key={`native-file:${thread.id}`} thread={thread} running={running} />}
-            {onRestore && agentMode && !running && !pending && request?.role === "user" && request.round?.outcome === "failed" && displayReferences(request.text) !== request.text &&
+            {onRestore && agentMode && !running && !pending && request?.role === "user" && request.round?.outcome === "failed" && (request.mentionDraft || displayReferences(request.text) !== request.text) &&
                 <Button type="button" variant="ghost" size="xs" className="self-start" onClick={() => onRestore(request)}>恢复草稿重试</Button>}
             {!running && thread.binding?.engineId === "codex" && lastRound && !lastRound.endedAt &&
                 <p role="status" className="text-sm text-muted-foreground">上次任务已中断，请重新发送消息。</p>}
