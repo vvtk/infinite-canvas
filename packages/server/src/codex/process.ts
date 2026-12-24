@@ -1,3 +1,4 @@
+import { sketchupFramingPrompt } from "@infinite-canvas/shared/sketchup";
 import { nativeProgress } from "./progress.js";
 import { discoverSkills, selectedSkills, skillInputs } from "./skills.js";
 import { spawn } from "node:child_process";
@@ -420,6 +421,7 @@ enabled = false
                 if (goalStatus !== "active" && !inTurn) finish();
             } else {
                 // Some resumed threads retain the first developer message instead of the new one.
+                if (run.sketchup && binding.nativeThreadId && !preview) input.push({ type: "text", text: `当前 SketchUp 工具规则（替代旧取景及失败处理说明）：${sketchupFramingPrompt}` });
                 if (guidance && binding.nativeThreadId) input.push({ type: "text", text: guidance });
                 if (goal && activating) input.push({ type: "text", text: `当前目标：${goal}` });
                 const effort = run.effort === "auto" ? undefined : run.effort;

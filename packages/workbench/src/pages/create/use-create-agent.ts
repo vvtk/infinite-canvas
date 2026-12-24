@@ -152,7 +152,7 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
         const waitingIds: string[] = [];
         const toolItemIds = new Map<string, string>();
         let assistantId = "";
-        let nativeRound: Awaited<ReturnType<typeof startCadRound>> | undefined;
+        let nativeRound: ReturnType<typeof startCadRound> | ReturnType<typeof startSketchupRound> | undefined;
 
         try {
             await Promise.all([commit(thread, true), callScriptsReady, channelWrites.flush()]);
@@ -251,7 +251,7 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
                     if (source?.file.origin) await refreshNativePreview("sketchup", source, signal, png);
                     if (mode === "final") return;
                     attachments.set("sketchup-viewport", { name: "SketchUp 当前视口", part: { type: "file", mediaType: "image/png", data } });
-                });
+                }, approvalId, binding.engineId === "codex");
             }
             const result = await runAgent({
                 resumeGoal: options.resumeGoal, goalResult: options.goalResult,
@@ -267,15 +267,19 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
                 } : { ...project.tools, ...creation.tools, ...delivery.tools },
                 // Chat Completions 工具响应会转换为文字。图片放在当轮用户消息里，原件不写入消息历史。
                 mapAgentStepMessages: (messages, includeAttachments) => {
-                    if (!attachments.size && !missing.length) return messages;
+                    const preview = nativeRound && "preview" in nativeRound ? nativeRound.preview : undefined;
+                    if (!preview && !attachments.size && !missing.length) return messages;
                     const index = messages.findLastIndex((entry) => entry.role === "user");
                     if (index < 0) return messages;
                     const content = [{ type: "text" as const, text }];
                     if (includeAttachments && missing.length) content.push({ type: "text", text: `以下参考图没有读到原件：${missing.join("、")}。` });
                     return messages.map((entry, at) => at !== index ? entry : {
-                        role: "user", content: includeAttachments ? [...content, ...[...attachments.entries()].flatMap(([id, { name, part }]) => [
+                        role: "user", content: includeAttachments ? [...content, ...[...attachments.entries()].filter(([id]) => !preview || id !== "sketchup-viewport").flatMap(([id, { name, part }]) => [
                             { type: "text" as const, text: `参考图片 ${name}（ID: ${id}）` }, part,
-                        ])] : text,
+                        ]), ...preview ? [
+                            { type: "text" as const, text: "当前 SketchUp 试拍（不是参考图），请看图后决定，底部为候选 ID：" },
+                            { type: "file" as const, mediaType: "image/png", data: Uint8Array.from(atob(preview), c => c.charCodeAt(0)) },
+                        ] : []] : text,
                     });
                 },
                 stopAfterTool: nativeRound ? value => Boolean((value as { stop?: boolean })?.stop) : isGenerationConfirmation,
@@ -371,6 +375,11 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
             if (typeof result === "string" || !result.messages) throw new Error("TEXT_TOOLS_UNSUPPORTED");
             signal.throwIfAborted();
             await nativeRound?.finish();
+            if (nativeRound && "skipped" in nativeRound && nativeRound.skipped.length) {
+                const skipped = `未交付机位：${nativeRound.skipped.join("；")}`;
+                update([...latest.items, { id: nanoid(), role: "notice", text: skipped, createdAt: Date.now() }]);
+                previewWarning = [previewWarning, skipped].filter(Boolean).join(" · ");
+            }
             const lastUser = latest.items.findLastIndex((item) => item.role === "user");
             const responded = latest.items.slice(lastUser + 1).some((item) => item.role === "tool" || item.role === "assistant" && (item.text.trim() || item.references?.length));
             if (!responded) {
@@ -383,6 +392,7 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
             const aborted = signal.aborted;
             const modelError = toModelError(error);
             const message = aborted && fileMode === "sketchup" ? "已停止。请在 SketchUp 核实已发送的操作，不会自动重试。" : aborted && fileMode === "cad" ? "已停止。已发送的操作可能已执行，请在 AutoCAD 核实副本。" : aborted ? "已停止本次 Agent 运行，已完成的生成保留在记录中。"
+                : nativeRound && "preview" in nativeRound && nativeRound.preview && !(error instanceof LocalAgentError) ? `试拍图尚未确认，请核对模型是否支持图片输入和当前连接。${modelError instanceof Error ? modelError.message : ""}`
                 : error instanceof Error && error.message === "TEXT_TOOLS_UNSUPPORTED" ? "当前调用方式不支持工具调用，请在渠道设置中选择支持工具调用的文本模型或调用方式。"
                     : error instanceof Error && error.message === "TEXT_CONFIG_MISSING" ? "请先在渠道设置中选择可用的文本模型。"
                         : error instanceof Error && error.message === "CHAT_COMPACTION_FAILED" ? "上下文压缩没有完成，本次运行已停止。可稍后重试，或新建对话继续。"
@@ -413,7 +423,7 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
             if (failed || signal.aborted) return { status: deliveryFailed ? "save_failed" : "failed", summary: summary || "本轮未完成，请核实工作副本。" };
             const artifacts = latest.items.find(item => item.id === entry.id)?.artifacts;
             if (delivered) return { status: "saved", artifacts, fileName: delivered, summary: [summary || "工程文件已保存", previewWarning].filter(Boolean).join(" · ") };
-            return { status: "answered", artifacts, summary: summary || "本轮没有保存工程文件。" };
+            return { status: "answered", artifacts, summary: [summary || "本轮没有保存工程文件。", previewWarning].filter(Boolean).join(" · ") };
         }
 }
 

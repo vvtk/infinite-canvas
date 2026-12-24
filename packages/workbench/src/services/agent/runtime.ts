@@ -36,9 +36,9 @@ interface AgentRuntime {
     canResume?(binding: AgentSessionBinding, sessionId: string, signal: AbortSignal): Promise<boolean>;
     archive?(binding: AgentSessionBinding, sessionId: string): Promise<void>;
 }
-type Approval = AgentApproval & { session: string; source?: string; decide(allow: boolean): void };
+type Approval = AgentApproval & { previewPng?: string; session: string; source?: string; decide(allow: boolean): void };
 export const useApprovals = create<{ requests: Approval[] }>(() => ({ requests: [] }));
-export function requestApproval(session: Pick<Session, "id" | "approvalId" | "source">, event: AgentApproval, signal: AbortSignal) {
+export function requestApproval(session: Pick<Session, "id" | "approvalId" | "source">, event: AgentApproval & { previewPng?: string }, signal: AbortSignal) {
     return new Promise<boolean>(resolve => {
         signal.throwIfAborted();
         const key = session.approvalId ?? session.id;
