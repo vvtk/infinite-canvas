@@ -438,8 +438,9 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
         if (delegate) {
             const reply = latest.items.slice(items.length).findLast(item => item.role === "error" || (item.role === "assistant" && item.text.trim()));
             const summary = reply && "text" in reply ? reply.text : "";
-            if (failed || signal.aborted) return { status: deliveryFailed ? "save_failed" : "failed", summary: summary || "本轮未完成，请核实工作副本。" };
             const artifacts = latest.items.find(item => item.id === entry.id)?.artifacts;
+            // A later camera failure must not hide files already delivered in this turn.
+            if (failed || signal.aborted) return { status: deliveryFailed ? "save_failed" : "failed", artifacts, summary: summary || "本轮未完成，请核实工作副本。" };
             if (delivered) return { status: "saved", artifacts, fileName: delivered, summary: [summary || "工程文件已保存", previewWarning].filter(Boolean).join(" · ") };
             return { status: "answered", artifacts, summary: [summary || "本轮没有保存工程文件。", previewWarning].filter(Boolean).join(" · ") };
         }

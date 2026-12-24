@@ -97,7 +97,11 @@ export function startSketchupRound(run: AgentRun, connection: NativeFileTools, s
         try {
             const reply = await dispatch(op, input);
             signal.throwIfAborted();
-            if (op === "preview_camera") return await framing.receive(reply.value, callId!);
+            if (op === "preview_camera") {
+                const result = await framing.receive(reply.value, callId!);
+                signal.throwIfAborted();
+                return result;
+            }
             if (correctable?.op === op) correctable = undefined;
             if (!sketchupReadOnly.has(op) && op !== "save" && op !== "confirm_camera" && !dirty) { dirty = true; await saved(); }
             if (op === "save" || op === "confirm_camera") {
@@ -151,7 +155,6 @@ export function startSketchupRound(run: AgentRun, connection: NativeFileTools, s
     }
     const tools: ToolSet = connection.tools;
     for (const op of Object.keys(sketchupInputs) as SketchupOperation[]) {
-        if ((op === "preview_camera" || op === "confirm_camera" || op === "get_viewport_screenshot") && connection.current && !connection.current.screenshot) continue;
         tools[`sketchup_${op}`] = tool({
             description: sketchupDescriptions[op], inputSchema: zodSchema<unknown>(op === "get_viewport_screenshot" ? captureInput : op === "confirm_camera" ? confirmInput : op === "preview_camera" ? previewInput : sketchupInputs[op]),
             ...((op === "preview_camera" || op === "get_viewport_screenshot") && {

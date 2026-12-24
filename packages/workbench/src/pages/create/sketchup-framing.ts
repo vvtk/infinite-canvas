@@ -41,6 +41,7 @@ export const visionError = "未能核实最新试拍图，请检查截图连接�
 const invalid = (message: string) => ({ ok: false as const, error: message });
 export function framingSession() {
     const done = new Set<string>();
+    const issued = new Set<string>();
     const exports = new Set<string>();
     const skipped: string[] = [];
     let current: { name: string; attempt: number } | undefined;
@@ -81,9 +82,11 @@ export function framingSession() {
             return { ok: true as const, input: checked.data };
         },
         async receive(value: unknown, callId: string) {
-            const { png_base64, candidate_id, ...metadata } = value as { png_base64: string; candidate_id: string; scene_name: string };
+            const { png_base64, candidate_id, ...metadata } = (value ?? {}) as { png_base64: string; candidate_id: string; scene_name: string };
             if (!current || metadata.scene_name !== current.name || !candidate_id || !png_base64?.startsWith("iVBORw0KGgo")) throw new LocalAgentError(visionError);
-            const id = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, "0");
+            let id: string;
+            do { id = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, "0"); } while (issued.has(id));
+            issued.add(id);
             const image = await reviewImage(png_base64, id).catch(() => undefined);
             if (!image) throw new LocalAgentError(visionError);
             shot = { id, nativeId: candidate_id, png: png_base64, image, callId };
