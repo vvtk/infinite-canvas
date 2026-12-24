@@ -6,7 +6,12 @@ import { LocalAgentError } from "@workbench/services/agent/local";
 const pngName = artifactName.refine(name => /\.png$/i.test(name));
 const review = z.string().trim().min(1);
 export const captureInput = sketchupInputs.get_viewport_screenshot.extend({ export_name: pngName.optional() });
-export const previewInput = sketchupInputs.preview_camera.extend({ previous_id: z.string().optional(), review: review.optional() });
+// Count semantically invalid camera parameters as attempts too; validate strictly before dispatch.
+export const previewInput = sketchupInputs.preview_camera.extend({
+    eye: z.array(z.number()), target: z.array(z.number()), up: z.array(z.number()).optional(),
+    aspect_ratio: z.number().optional(), horizontal_fov: z.number().optional(), focal_length_mm: z.number().optional(), height_mm: z.number().optional(),
+    previous_id: z.string().optional(), review: review.optional(),
+});
 export const confirmInput = z.object({
     candidate_id: z.string(), review, skip: z.boolean().optional(), manual_review: z.boolean().optional(),
     export_name: pngName.optional(), max_size: captureInput.shape.max_size,
@@ -51,9 +56,9 @@ export function framingSession() {
         shot = undefined;
         if (current?.attempt === 3) {
             finish(error);
-            return { ok: false, skipped: true, error: `${error} 已用完三次试拍，请继续下一机位。` };
+            return { ok: false as const, skipped: true, error: `${error} 已用完三次试拍，请继续下一机位。` };
         }
-        return { ok: false, correctable: true, error, attempt: current?.attempt };
+        return { ok: false as const, correctable: true, error, attempt: current?.attempt };
     }
     return {
         get current() { return current; },
@@ -71,7 +76,9 @@ export function framingSession() {
             if (current.attempt === 3) return invalid("已试拍三次，请根据最新图片确认，仍不满意则用 skip=true 跳过。");
             shot = undefined;
             current.attempt++;
-            return { ok: true as const, input: { scene_name, ...camera } };
+            const checked = sketchupInputs.preview_camera.safeParse({ scene_name, ...camera });
+            if (!checked.success) return retry(`相机参数 ${checked.error.issues[0].path.join(".")} 无效，请修正后再试。`);
+            return { ok: true as const, input: checked.data };
         },
         async receive(value: unknown, callId: string) {
             const { png_base64, candidate_id, ...metadata } = value as { png_base64: string; candidate_id: string; scene_name: string };

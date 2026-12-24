@@ -24,7 +24,7 @@ import { createNodeAgentProgress, type AgentTokenUsage, type NodeAgentRun, type 
 import { toModelError } from "@infinite-canvas/model-runtime/execute";
 import type { FilePart, ModelMessage } from "ai";
 import type { ReferenceImage } from "@workbench/types/image";
-import { useThreads, agentTitle, deleteAgentThread, readAgentThreads, saveAgentThread, type CreateAgentItem, type CreateAgentThread } from "@workbench/services/create/agent-logs";
+import { useThreads, agentTitle, deleteAgentThread, readAgentThreads, saveAgentThread, type CameraExport, type CreateAgentItem, type CreateAgentThread } from "@workbench/services/create/agent-logs";
 import { imageBlobDimensions, readImageBlob } from "@workbench/services/image-storage";
 import type { CreateLog } from "@workbench/services/create/logs";
 import { createAgentSystemPrompt, createCreateAgentTools, isGenerationConfirmation, projectImagePrompt } from "./create-agent-tools";
@@ -40,7 +40,9 @@ function sessionPrompt(thread: CreateAgentThread) {
     const instruction = file
         ? `${file.origin ? "画布节点已指定" : "本对话已绑定"}工作副本，只操作此文件，不得新建或切换文件。`
         : `本对话尚未绑定文件。纯咨询直接回答，不要启动软件。需要操作文件时，先根据用户意图单独调用 prepare_working_file：从零绘制、建模或根据参考图片创作选 blank；查看、检查或修改已有图纸、模型选 pick，让用户在本机选择文件。意图不明先追问，不要求用户预先上传或新建。等待成功再操作，取消或失败立即停止，不能改用另一种方式。`;
-    return `${mode === "cad" ? cadPrompt : sketchupPrompt}\n${instruction}`;
+    const image = thread.sketchupSaved?.pendingImage;
+    const recovery = image ? `\n以下场景已保存，若要恢复交付仅调用 sketchup_get_viewport_screenshot，参数数据：${JSON.stringify(image)}。不要重复写入场景。` : "";
+    return `${mode === "cad" ? cadPrompt : sketchupPrompt}\n${instruction}${recovery}`;
 }
 
 function usageOf(usage: { inputTokens?: number; outputTokens?: number; outputTokenDetails?: { reasoningTokens?: number }; inputTokenDetails?: { cacheReadTokens?: number } }): AgentTokenUsage {
@@ -76,7 +78,7 @@ function commit(thread: CreateAgentThread, persist: boolean) {
     return write;
 }
 
-type Delegation = { threadId?: string; attachments: AgentAttachment[]; signal: AbortSignal; approvalId?: string; report?: Parameters<NodeAgentRun>[3] };
+type Delegation = { resume?: boolean; threadId?: string; attachments: AgentAttachment[]; signal: AbortSignal; approvalId?: string; report?: Parameters<NodeAgentRun>[3] };
 
 export async function runCreateTurn(sessionId: string, prompt: string, options: RunOptions,
     delegate?: Delegation, config = useConfigStore.getState().config, openConfigDialog?: (prompt?: boolean) => void): Promise<NodeAgentResult | undefined> {
@@ -217,16 +219,16 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
                     latest = bindNativeFile(latest, opened);
                     await commit(latest, true);
                 });
-                const saved = async (bytes?: number) => {
+                const saved = async (bytes?: number, pendingImage?: CameraExport) => {
                     delivered = undefined;
                     const key = fileMode === "cad" ? "cadSaved" : "sketchupSaved";
                     const savedAt = Date.now();
-                    latest = { ...latest, [key]: bytes ? { bytes, at: savedAt, pendingDelivery: !!connection.current?.file.origin } : undefined };
+                    latest = { ...latest, [key]: bytes ? { bytes, at: savedAt, pendingImage, pendingDelivery: !!connection.current?.file.origin } : undefined };
                     await commit(latest, true);
                     if (!bytes || !connection.current?.file.origin) return;
                     try {
                         const warning = await saveNativeNode(fileMode, connection.current, signal);
-                        latest = { ...latest, [key]: { bytes, at: savedAt } };
+                        latest = { ...latest, [key]: { bytes, at: savedAt, pendingImage } };
                         await commit(latest, true);
                         delivered = connection.current.file.name;
                         previewWarning = warning;
@@ -237,7 +239,7 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
                         throw Object.assign(new LocalAgentError("工作副本已保存，但画布工程附件写入失败。继续委派时仅重试交付。"), { code: "delivery" });
                     }
                 };
-                nativeRound = fileMode === "cad" ? startCadRound(run, connection, saved, approvalId) : startSketchupRound(run, connection, saved, async (png, name, mode) => {
+                nativeRound = fileMode === "cad" ? startCadRound(run, connection, saved, approvalId) : startSketchupRound(run, connection, saved, async (png, name, scene) => {
                     const source = connection.current;
                     const data = Uint8Array.from(atob(png), c => c.charCodeAt(0));
                     if (name) {
@@ -249,9 +251,24 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
                         delivery.accept([await saveArtifact(scope, entry.id, file, "preview")]);
                     }
                     if (source?.file.origin) await refreshNativePreview("sketchup", source, signal, png);
-                    if (mode === "final") return;
+                    if (name) {
+                        const receipt = latest.sketchupSaved;
+                        if (receipt?.pendingImage && receipt.pendingImage.scene_name === scene && receipt.pendingImage.export_name === name) {
+                            latest = { ...latest, sketchupSaved: { ...receipt, pendingImage: undefined } };
+                            await commit(latest, true);
+                        }
+                        return;
+                    }
                     attachments.set("sketchup-viewport", { name: "SketchUp 当前视口", part: { type: "file", mediaType: "image/png", data } });
                 }, approvalId, binding.engineId === "codex");
+                const pending = current?.sketchupSaved?.pendingImage;
+                if (delegate?.resume && pending && "redeliver" in nativeRound) {
+                    deliveryFailed = true;
+                    await nativeRound.redeliver(pending);
+                    const summary = `已补交 ${pending.export_name}，未重复修改场景。`;
+                    update([...latest.items, { id: nanoid(), role: "assistant", status: "done", text: summary, createdAt: Date.now() }]);
+                    return { status: "answered", summary, artifacts: latest.items.find(item => item.id === entry.id)?.artifacts };
+                }
             }
             const result = await runAgent({
                 resumeGoal: options.resumeGoal, goalResult: options.goalResult,
@@ -391,6 +408,7 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
             failed = true;
             const aborted = signal.aborted;
             const modelError = toModelError(error);
+            if (latest.sketchupSaved?.pendingImage) deliveryFailed = true;
             const message = aborted && fileMode === "sketchup" ? "已停止。请在 SketchUp 核实已发送的操作，不会自动重试。" : aborted && fileMode === "cad" ? "已停止。已发送的操作可能已执行，请在 AutoCAD 核实副本。" : aborted ? "已停止本次 Agent 运行，已完成的生成保留在记录中。"
                 : nativeRound && "preview" in nativeRound && nativeRound.preview && !(error instanceof LocalAgentError) ? `试拍图尚未确认，请核对模型是否支持图片输入和当前连接。${modelError instanceof Error ? modelError.message : ""}`
                 : error instanceof Error && error.message === "TEXT_TOOLS_UNSUPPORTED" ? "当前调用方式不支持工具调用，请在渠道设置中选择支持工具调用的文本模型或调用方式。"

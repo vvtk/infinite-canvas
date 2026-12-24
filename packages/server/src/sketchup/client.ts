@@ -72,8 +72,12 @@ export class SketchupClient {
                     : reply.kind === "NoMethodError" ? "调用了不存在的方法 (NoMethodError)"
                     : reply.kind === "SyntaxError" ? "语法错误 (SyntaxError)"
                     : reply.kind === "ArgumentError" ? "参数错误 (ArgumentError)" : "请检查脚本和模型状态";
-                const rubyError = `SketchUp Ruby 执行失败：${reason}。`;
-                if (reply.modified !== false) throw new SketchupError(`${rubyError}请核实未保存的修改后重新连接。`);
+                const line = Number.isSafeInteger(reply.line) && reply.line > 0 ? `第 ${reply.line} 行` : "";
+                const hint = reply.hint === "arity" ? "请检查方法的参数个数。"
+                    : reply.hint === "vector" ? "请传入向量；Vector3d 的 * 是叉积，不用于数乘。"
+                    : reply.hint === "point" ? "请检查三维点的坐标和单位。" : "";
+                const rubyError = `SketchUp Ruby 执行失败${line}：${reason}。${hint}`;
+                if (reply.modified !== false) throw new SketchupError(`${rubyError}请核实模型修改后重新连接。`);
                 return { rubyError };
             }
             if (reply?.ok !== true) {

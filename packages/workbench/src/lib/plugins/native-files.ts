@@ -98,7 +98,7 @@ export function nativeNodeRunner(canvas: CanvasSession, kind: Kind): NodeAgentRu
                     const next = { ...latest, [savedKey]: { ...saved, pendingDelivery: undefined } };
                     await saveAgentThread(next);
                     useThreads.setState(s => ({ threads: s.threads.map(t => t.id === next.id ? next : t) }));
-                    return { status: "saved", fileName: connection.file.name, summary: warning || "已补交工程附件" };
+                    if (!threadToDeliver.sketchupSaved?.pendingImage) return { status: "saved", fileName: connection.file.name, summary: warning || "已补交工程附件" };
                 } catch {
                     active.throwIfAborted();
                     return { status: "save_failed", summary: "工程附件仍未交付，请检查存储状态。" };
@@ -126,7 +126,7 @@ export function nativeNodeRunner(canvas: CanvasSession, kind: Kind): NodeAgentRu
             const approvalId = parent?.startsWith("delegate:") ? chatKey(canvas.projectId, parent.slice("delegate:".length)) : undefined;
             const { runCreateTurn } = await import("@workbench/pages/create/use-create-agent");
             active.throwIfAborted();
-            const result = await runCreateTurn(thread.id, task, { logs: [], references }, { signal: active, approvalId, report, attachments, threadId: parent });
+            const result = await runCreateTurn(thread.id, task, { logs: [], references }, { signal: active, approvalId, report, attachments, threadId: parent, resume });
             active.throwIfAborted();
             const updated = current();
             const original = updated && nativeOriginal(updated);

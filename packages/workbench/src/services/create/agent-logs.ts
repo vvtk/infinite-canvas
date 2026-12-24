@@ -16,9 +16,10 @@ export type CreateAgentItem = { artifacts?: import("@infinite-canvas/shared/agen
     | { id: string; role: "error"; text: string; createdAt: number });
 
 export const useThreads = create<{ threads: CreateAgentThread[] }>(() => ({ threads: [] }));
+export type CameraExport = { scene_name: string; export_name: string; max_size?: number };
 export type CreateAgentThread = NativeFileSession & {
     origin?: import("@infinite-canvas/shared/agent-runtime").AgentBranchOrigin;
-    sketchupSaved?: { bytes: number; at: number; pendingDelivery?: boolean };
+    sketchupSaved?: { bytes: number; at: number; pendingDelivery?: boolean; pendingImage?: CameraExport };
     cadSaved?: { bytes: number; at: number; pendingDelivery?: boolean };
     binding?: import("@infinite-canvas/shared/agent-runtime").AgentSessionBinding;
     id: string;

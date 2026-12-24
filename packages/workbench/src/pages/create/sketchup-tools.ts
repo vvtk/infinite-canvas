@@ -1,6 +1,7 @@
 import type { NativeFileTools } from "./native-file-tools";
 import { requestApproval } from "@workbench/services/agent/runtime";
 import { tool, zodSchema, type ToolSet } from "ai";
+import type { CameraExport } from "@workbench/services/create/agent-logs";
 import { captureInput, confirmInput, framingSession, previewInput, visionError } from "./sketchup-framing";
 import { sketchupFramingPrompt, sketchupInputs, sketchupReadOnly, type SketchupOperation } from "@infinite-canvas/shared/sketchup";
 import { nativeErrorStatus } from "@workbench/services/create/native-lease";
@@ -37,7 +38,7 @@ export const sketchupDescriptions: Record<SketchupOperation, string> = {
     save: "保存工作副本并验证 SKP 文件。",
 };
 
-export function startSketchupRound(run: AgentRun, connection: NativeFileTools, saved: (bytes?: number) => void | Promise<void>, screenshot: (png: string, name?: string, mode?: "final") => void | Promise<void>, approvalId = run.key, codex = false) {
+export function startSketchupRound(run: AgentRun, connection: NativeFileTools, saved: (bytes?: number, image?: CameraExport) => void | Promise<void>, screenshot: (png: string, name?: string, scene?: string) => void | Promise<void>, approvalId = run.key, codex = false) {
     const { threadId: session, controller: { signal } } = run;
     let dirty = false;
     let correctable: { op: string; error: LocalAgentError } | undefined;
@@ -102,18 +103,19 @@ export function startSketchupRound(run: AgentRun, connection: NativeFileTools, s
             if (op === "save" || op === "confirm_camera") {
                 if (!reply.bytes) throw new LocalAgentError("未确认 SKP 保存结果");
                 dirty = false;
-                if (op === "confirm_camera") framing.saved(exportName!);
-                await saved(reply.bytes);
+                if (op === "save") await saved(reply.bytes);
             }
             if (op === "confirm_camera") {
                 const scene = (reply.value as { scene_name?: string })?.scene_name;
-                if (!scene) throw new LocalAgentError("未确认保存的场景名称，请核实工作副本。");
+                if (!scene || scene !== framing.current?.name) throw new LocalAgentError("未确认保存的场景名称，请核实工作副本。");
+                framing.saved(exportName!);
+                await saved(reply.bytes, { scene_name: scene, max_size: maxSize, export_name: exportName! });
                 try {
                     const image = await dispatch("get_viewport_screenshot", { scene_name: scene, max_size: maxSize });
                     signal.throwIfAborted();
                     const { png_base64, width, height } = image.value as { png_base64: string; width: number; height: number };
                     if (!png_base64?.startsWith("iVBORw0KGgo")) throw Error();
-                    await screenshot(png_base64, exportName, "final");
+                    await screenshot(png_base64, exportName, scene);
                     return { ok: true, saved: scene, bytes: reply.bytes, exported: exportName, width, height };
                 } catch (error) {
                     signal.throwIfAborted();
@@ -125,7 +127,7 @@ export function startSketchupRound(run: AgentRun, connection: NativeFileTools, s
                 const { png_base64, ...metadata } = (reply.value ?? {}) as { png_base64?: string };
                 try {
                     if (!png_base64?.startsWith("iVBORw0KGgo")) throw Error("缺少 PNG");
-                    await screenshot(png_base64, exportName, exportName ? "final" : undefined);
+                    await screenshot(png_base64, exportName, (input as { scene_name?: string }).scene_name);
                 } catch {
                     signal.throwIfAborted();
                     failure = new LocalAgentError("未能读取或交付 SketchUp 视口 PNG，请检查视口和存储状态。");
@@ -140,7 +142,7 @@ export function startSketchupRound(run: AgentRun, connection: NativeFileTools, s
             if (error instanceof LocalAgentError && (error.code === "script" || error.code === "parameters")) {
                 if (op === "preview_camera" || op === "confirm_camera") return framing.retry(error.message);
                 correctable = { op, error };
-                return { ok: false, error: error.message };
+                return { ok: false, correctable: true, error: error.message, next: "请修正后重新调用，不要原样重发或结束任务。" };
             }
             if (!(error instanceof LocalAgentError && error.code === "delivery")) sketchupStatus(session, nativeErrorStatus(error));
             failure = error instanceof LocalAgentError ? error : new LocalAgentError("SketchUp 连接中断，请核实工作副本后重新连接。");
@@ -176,6 +178,10 @@ export function startSketchupRound(run: AgentRun, connection: NativeFileTools, s
     }
     return {
         tools, close: connection.close,
+        async redeliver(image: CameraExport) {
+            const result = await execute("get_viewport_screenshot", image);
+            if (!result.ok) throw new LocalAgentError("error" in result ? result.error : "机位图片补交失败。");
+        },
         get preview() { return framing.shot?.image; },
         get skipped() { return framing.skipped; },
         async finish() {

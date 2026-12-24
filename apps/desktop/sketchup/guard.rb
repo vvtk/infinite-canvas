@@ -91,6 +91,7 @@ module InfiniteCanvasSketchup
           end
         else
           @candidate = nil unless %w[get_model_info list_components get_component_info find_components get_selection list_layers].include?(op)
+          before_guid = model.guid if op == 'eval_ruby'
           value = super(op, data)
           value.delete('path') if op == 'get_model_info'
         end
@@ -113,13 +114,21 @@ module InfiniteCanvasSketchup
       { error: 'parameters', field: error.message, not_started: true }
     rescue Core::StructuredError => error
       # eval_ruby wraps the script exception. Never return its source, paths or backtrace.
-      return { error: 'image_size' } if error.message.include?('screenshot too large')
+      return { error: 'image_size' } if op != 'eval_ruby' && error.message.include?('screenshot too large')
       return { error: 'parameters' } if error.code == -32602 && op != 'eval_ruby'
       cause = error.cause
       return { error: 'operation' } unless op == 'eval_ruby' && cause
       return { error: 'switched' } unless Sketchup.active_model.equal?(model) && @bound_model.equal?(model) && same_model?(model, target)
       page_camera = cause.is_a?(NoMethodError) && cause.name == :camera= && cause.receiver.is_a?(Sketchup::Page)
-      { error: 'ruby', kind: page_camera ? 'page_camera' : cause.class.name, modified: model.modified? }
+      frame = cause.backtrace_locations&.find { |location| location.path == '(eval)' }
+      line = frame&.lineno || (cause.message[/\A\(eval\):(\d+):/, 1].to_i if cause.is_a?(SyntaxError))
+      hint = case cause.message
+             when /wrong number of arguments/ then 'arity'
+             when /Geom::Vector3d|Vector3d/i then 'vector'
+             when /Point3d/i then 'point'
+             end
+      { error: 'ruby', kind: page_camera ? 'page_camera' : cause.class.name, line: line, hint: hint,
+        modified: model.modified? || before_guid != model.guid }
     rescue StandardError, ScriptError, SystemStackError
       { error: 'operation' }
     end
