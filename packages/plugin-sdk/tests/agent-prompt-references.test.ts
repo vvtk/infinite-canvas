@@ -102,3 +102,32 @@ test("组引用自动展开文本、图片与原件，排除自身和组外节�
     assert.deepEqual([...after.keys()], [group.id, notes.id, drawing.id]);
     assert.throws(() => resolveAgentPrompt(sources.get(image.id)!.token, after, [], [], () => image.title), /已断开或素材已移除/);
 });
+
+test("@ 合并上游与附件栏，重复素材只发送一次，同名附件按身份解析", () => {
+    const cad = modelNode("source", "cadcraft:drawing", "底图", "首层.dxf");
+    const [original] = upstreamAttachments([cad]);
+    const duplicate = { ...original, source: "upload" as const, id: "copy" };
+    const image = { id: "a]1", name: "照片.png", mimeType: "image/png", source: "upload" as const, storageKey: "a", modelStorageKey: "preview-a" };
+    const other = { ...image, id: "b", storageKey: "b", modelStorageKey: "preview-b" };
+    const files = [original, duplicate, image, other];
+    const sources = buildAgentPromptSources([cad], [cad], targetId, [], undefined, files);
+    assert.equal(sources.size, 3);
+    assert.match(sources.get(cad.id)!.keywords!, /底图/);
+    const selected = [...sources.values()].find(source => source.image === image)!;
+    const draft = resolveAgentPrompt(`${selected.token} 和 ${selected.token}`, sources, files, [], () => undefined);
+    assert.equal(draft.text, "@照片.png（本轮附件2） 和 @照片.png（本轮附件2）");
+    assert.deepEqual(draft.attachments, [original, image, other]);
+    const removed = buildAgentPromptSources([], [], targetId, [], undefined, [other]);
+    assert.throws(() => resolveAgentPrompt(selected.token, removed, [other], [], () => undefined), /附件已移除/);
+});
+
+test("@ 可选择当前模型和复合节点单项原件，整节点与原件共同引用不重复", () => {
+    const model = { id: "current", source: "current" as const, name: "当前.skp", storageKey: "current-file", mimeType: "application/octet-stream" };
+    const node = { ...modelNode("multi", "cadcraft:drawing", "复合节点", "图纸.dxf"), type: "file",
+        metadata: { attachments: [{ slot: "立面.dxf", storageKey: "first" }, { slot: "建筑.glb", storageKey: "second" }] } };
+    const files = [model, ...upstreamAttachments([node])];
+    const sources = buildAgentPromptSources([node], [node], targetId, [], undefined, files);
+    const pick = (name: string) => [...sources.values()].find(source => source.title === name)!.token;
+    const draft = resolveAgentPrompt(`${pick("当前.skp")} ${pick("建筑.glb")} ${pick("复合节点")}`, sources, [], [], () => undefined);
+    assert.deepEqual(draft.attachments.map(a => a.storageKey), ["current-file", "second", "first"]);
+});

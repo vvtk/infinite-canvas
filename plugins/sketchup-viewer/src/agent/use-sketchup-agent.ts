@@ -81,7 +81,6 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
     const referenceNodes = useMemo(() => getAgentReferenceNodes(upstream, snapshot.nodes, ctx.node.id, snapshot.connections), [upstream, snapshot.nodes, snapshot.connections, ctx.node.id]);
     const textReferences = referenceNodes.flatMap(node => node.type === "text" && node.metadata?.content
         ? [{ id: node.id, title: node.title, text: node.metadata.content }] : []);
-    const promptSources = useMemo(() => buildAgentPromptSources(upstream, snapshot.nodes, ctx.node.id, snapshot.connections), [upstream, snapshot.nodes, snapshot.connections, ctx.node.id]);
     const defaultReferences = useMemo(() => {
         const model = savedModel(ctx.getNode(ctx.node.id) ?? undefined);
         const connectedAttachments = upstreamAttachments(referenceNodes);
@@ -93,10 +92,12 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         }, ...connectedAttachments];
     }, [ctx, snapshot.nodes, referenceNodes]);
     useEffect(() => setHiddenDefaults(current => retainAgentAttachmentVisibility(current, defaultReferences)), [defaultReferences]);
-    const references = [
+    const references = useMemo(() => [
         ...defaultReferences.filter(reference => !hiddenDefaults.has(attachmentDraftKey(reference))),
         ...uploads,
-    ];
+    ], [defaultReferences, hiddenDefaults, uploads]);
+    const promptSources = useMemo(() => buildAgentPromptSources(upstream, snapshot.nodes, ctx.node.id, snapshot.connections, hiddenDefaults, references),
+        [upstream, snapshot.nodes, snapshot.connections, ctx.node.id, hiddenDefaults, references]);
     const usage = useMemo(() => selection ? undefined : getAgentUsage(turns.flatMap(turn => turn.metrics?.usage ? [turn.metrics.usage] : [])), [!!selection, turns]);
     const latestMetrics = turns.findLast(turn => turn.metrics)?.metrics;
     const saved = options.inline?.agentRuns?.snapshot?.(history.selected);
@@ -469,7 +470,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         snapshot: () => resolveAgentPrompt(prompt.trim(), promptSources, references, textReferences, id => ctx.getNode(id)?.title),
         original: turn => ({ text: turn.prompt, attachments: savedAttachments(turn), textReferences: turn.textReferences ?? [] }),
         restore(draft) {
-            setPrompt(draft.text);
+            setPrompt(draft.mentionDraft ?? draft.text);
             setUploads(draft.attachments.filter(a => a.source === "upload"));
             setReferenceError(draft.attachments.some(a => a.nodeId && !ctx.getNode(a.nodeId)) ? "部分引用已失效，请重新选择后发送。" : "");
         },

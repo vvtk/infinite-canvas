@@ -151,7 +151,7 @@ export function InlineNodeEditor({ node, record, visible, host, theme, activate,
                             const value = input.snapshot();
                             if (!value) return null;
                             if (value.attachments.some(a => !a.modelStorageKey && !a.storageKey)) throw Error("请等待附件保存完成或重新选择引用。");
-                            return { text: value.text, textReferences: value.textReferences, attachments: value.attachments.map(({ url, ...file }) => file) };
+                            return { text: value.text, mentionDraft: input.draft.text, textReferences: value.textReferences, attachments: value.attachments.map(({ url, ...file }) => file) };
                     } });
                 },
                 async removeQueue(id) {

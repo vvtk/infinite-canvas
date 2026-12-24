@@ -873,6 +873,7 @@ export type AgentQueueControls = {
 };
 
 export type NodeQueueDraft = {
+    mentionDraft?: string;
     text: string; attachments: import("./agent-attachments").AgentAttachment[];
     textReferences: import("./agent-prompt-references").AgentTextReference[];
 };

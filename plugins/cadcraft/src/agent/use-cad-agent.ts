@@ -47,8 +47,8 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     const upstream = useMemo(() => ctx.getUpstream(), [ctx, snapshot.nodes, snapshot.connections]);
     const referenceNodes = useMemo(() => getAgentReferenceNodes(upstream, snapshot.nodes, nodeId, snapshot.connections), [upstream, snapshot.nodes, snapshot.connections, nodeId]);
     const defaults = useMemo(() => upstreamAttachments(referenceNodes), [referenceNodes]);
-    const attachments = [...defaults, ...uploads];
-    const promptSources = useMemo(() => buildAgentPromptSources(upstream, snapshot.nodes, nodeId, snapshot.connections), [upstream, snapshot.nodes, snapshot.connections, nodeId]);
+    const attachments = useMemo(() => [...defaults, ...uploads], [defaults, uploads]);
+    const promptSources = useMemo(() => buildAgentPromptSources(upstream, snapshot.nodes, nodeId, snapshot.connections, undefined, attachments), [upstream, snapshot.nodes, snapshot.connections, nodeId, attachments]);
     const textReferences = referenceNodes.flatMap(node => node.type === "text" && node.metadata?.content
         ? [{ id: node.id, title: node.title, text: node.metadata.content }]
         : []);
@@ -288,7 +288,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         snapshot: () => resolveAgentPrompt(prompt.trim(), promptSources, attachments, textReferences, id => ctx.getNode(id)?.title),
         original: turn => ({ text: turn.prompt, attachments: savedAttachments(turn), textReferences: turn.textReferences ?? [] }),
         restore(draft) {
-            setPrompt(draft.text);
+            setPrompt(draft.mentionDraft ?? draft.text);
             setUploads(draft.attachments.filter(a => a.source === "upload"));
             setReferenceError(draft.attachments.some(a => a.nodeId && !ctx.getNode(a.nodeId)) ? "部分引用已失效，请重新选择后发送。" : "");
         },

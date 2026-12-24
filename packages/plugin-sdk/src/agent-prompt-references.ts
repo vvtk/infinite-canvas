@@ -10,12 +10,13 @@ export type AgentPromptReference = {
     id: string;
     title: string;
     subtitle?: string;
+    keywords?: string;
     token: string;
     kind: "image" | "text" | "video" | "audio" | "file" | "group";
     image?: AgentAttachment;
 };
 
-type PromptSource = AgentPromptReference & { attachments: AgentAttachment[]; texts: AgentTextReference[] };
+type PromptSource = AgentPromptReference & { fileOnly?: boolean; attachments: AgentAttachment[]; texts: AgentTextReference[] };
 export type AgentAttachmentVisibility = ReadonlyMap<string, "sent" | "removed">;
 
 export function markAgentAttachments(state: AgentAttachmentVisibility, attachments: readonly AgentAttachment[], mark: "sent" | "removed") {
@@ -35,7 +36,16 @@ export function retainAgentAttachmentVisibility(state: AgentAttachmentVisibility
     return next.size === state.size ? state : next;
 }
 
-export function buildAgentPromptSources(upstream: readonly ReadonlyCanvasNode[], nodes: readonly ReadonlyCanvasNode[], nodeId: string, connections: readonly ReadonlyCanvasConnection[] = [], visibility?: AgentAttachmentVisibility) {
+function materialKey(file: AgentAttachment) {
+    return file.storageKey || file.url || file.id;
+}
+
+function mediaKind(file?: AgentAttachment) {
+    const kind = file?.mimeType.split("/")[0];
+    return kind === "image" || kind === "video" || kind === "audio" ? kind : "file";
+}
+
+export function buildAgentPromptSources(upstream: readonly ReadonlyCanvasNode[], nodes: readonly ReadonlyCanvasNode[], nodeId: string, connections: readonly ReadonlyCanvasConnection[] = [], visibility?: AgentAttachmentVisibility, draftFiles: readonly AgentAttachment[] = []) {
     const read = (node: ReadonlyCanvasNode) => {
         const attachments = upstreamAttachments([node]).filter(file => visibility?.get(attachmentDraftKey(file)) !== "removed");
         const content = node.type === "text" ? node.metadata?.content : undefined;
@@ -53,12 +63,12 @@ export function buildAgentPromptSources(upstream: readonly ReadonlyCanvasNode[],
         const attachments = materials.flatMap(material => material.attachments);
         const texts = materials.flatMap(material => material.texts);
         if (!attachments.length && !texts.length) continue;
-        const media = attachments[0]?.mimeType.split("/")[0];
-        const kind = group ? "group" : texts.length ? "text" : media === "image" || media === "video" || media === "audio" ? media : "file";
+        const kind = group ? "group" : texts.length ? "text" : mediaKind(attachments[0]);
         const modelFileName = kind === "file" && (node.type === "cadcraft:drawing" || node.type === "sketchup-viewer:model")
             ? attachments[0]?.name : undefined;
         const source: PromptSource = {
             id: node.id, title: modelFileName || node.title || attachments[0]?.name || node.id, token: formatConfigReference(node.id), kind,
+            keywords: [node.title, ...attachments.map(file => file.name)].join(" "),
             subtitle: group ? [...new Set([...attachments.map(file => file.name), ...texts.map(item => item.title)])].join("、") : modelFileName ? "" : undefined,
             image: kind === "image" ? attachments[0] : undefined, attachments, texts,
         };
@@ -77,11 +87,31 @@ export function buildAgentPromptSources(upstream: readonly ReadonlyCanvasNode[],
             source.subtitle = !nodeTitle ? source.id : titleCounts.get(nodeTitle) === 1 ? nodeTitle : `${nodeTitle} · ${source.id}`;
         }
     }
+    // 单素材节点已经代表该附件；多附件节点仍允许分别指定原件和预览。
+    const represented = new Set([...sources.values()].flatMap(source =>
+        source.kind !== "group" && source.attachments.length === 1 ? [materialKey(source.attachments[0])] : []));
+    for (const file of draftFiles) {
+        const key = materialKey(file);
+        if (represented.has(key) || visibility?.get(attachmentDraftKey(file)) === "removed") continue;
+        represented.add(key);
+        let id = `attachment:${file.id}`;
+        while (sources.has(id)) id = `attachment:${id}`;
+        const kind = mediaKind(file);
+        sources.set(id, {
+            id, token: formatConfigReference(id), title: file.name, kind, fileOnly: true,
+            image: kind === "image" ? file : undefined, attachments: [file], texts: [],
+        });
+    }
     return sources;
 }
 
 export function resolveAgentPrompt(prompt: string, sources: ReadonlyMap<string, PromptSource>, attachments: readonly AgentAttachment[], texts: readonly AgentTextReference[], titleFor: (id: string) => string | undefined) {
-    const files = new Map(attachments.map(file => [file.id, file]));
+    const files = new Map<string, AgentAttachment>();
+    const add = (file: AgentAttachment) => {
+        const key = materialKey(file);
+        if (!files.has(key)) files.set(key, file);
+    };
+    attachments.forEach(add);
     const textReferences = new Map(texts.map(text => [text.id, text]));
     let text = "";
     for (const token of parseComposerTokens(prompt)) {
@@ -90,11 +120,17 @@ export function resolveAgentPrompt(prompt: string, sources: ReadonlyMap<string, 
             continue;
         }
         const source = sources.get(token.nodeId);
+        if (!source && token.nodeId.startsWith("attachment:")) throw new Error("引用的附件已移除，请调整引用后再发送。");
         if (!source) throw new Error(`引用「${titleFor(token.nodeId) || token.nodeId}」已断开或素材已移除，请调整引用后再发送。`);
-        for (const file of source.attachments) files.set(file.id, file);
+        source.attachments.forEach(add);
         for (const item of source.texts) textReferences.set(item.id, item);
         text += `@${source.title}`;
-        if (source.subtitle) text += `（节点 ID：${source.id}）`;
+        if (source.fileOnly) {
+            const index = [...files.keys()].indexOf(materialKey(source.attachments[0]));
+            text += `（本轮附件${index + 1}）`;
+        } else if (source.subtitle || [...sources.values()].some(other => other !== source && other.title === source.title)) {
+            text += `（节点 ID：${source.id}）`;
+        }
         if (source.kind === "group") {
             const names = new Set([...source.attachments.map(file => file.name), ...source.texts.map(item => item.title)]);
             text += `（${[...names].join("、")}）`;
