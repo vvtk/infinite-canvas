@@ -16,6 +16,12 @@ const failures: Record<string, string> = {
     version: "当前 SketchUp 版本不支持此操作。",
     operation: "SketchUp 未确认操作完成，请核实模型。",
 };
+const cameraErrors: Record<string, string> = {
+    scene: "请核对场景名：更新时指定已有场景，新建时不能重名。",
+    direction: "相机位置与目标点不能重合，上方向不能为零或平行于视线。",
+    lens: "请核对水平视场角、等效焦距、画幅或正交高度，不要混用镜头参数。",
+    camera: "请检查相机坐标及参数，当前视口不支持此机位。",
+};
 export class SketchupClient {
     private client?: Client;
     private instance?: string;
@@ -39,7 +45,7 @@ export class SketchupClient {
             if (!tools.tools.some(t => t.name === "canvas_sketchup")) throw new SketchupError(failures.authentication, "extension");
             const ready = await this.call("ready", "", { pid }, signal);
             if (ready.pid !== pid || typeof ready.instance !== "string" || !ready.instance || ready.version !== "0.5.0") throw new SketchupError(failures.authentication, "extension");
-            if (ready.guard !== 6) throw new SketchupError("请保存工作并重启 SketchUp，加载更新后的「无限画布 SketchUp」扩展。", "extension");
+            if (ready.guard !== 7) throw new SketchupError("请保存工作并重启 SketchUp，加载更新后的「无限画布 SketchUp」扩展。", "extension");
             this.instance = ready.instance;
             return ready;
         } catch (error) {
@@ -70,6 +76,9 @@ export class SketchupClient {
             }
             if (reply?.ok !== true) {
                 const code = Object.hasOwn(failures, reply?.error) ? reply.error : "operation";
+                if (code === "parameters" && Object.hasOwn(cameraErrors, reply.field)) {
+                    throw new SketchupError(cameraErrors[reply.field], code, false, reply.not_started === true);
+                }
                 const transient = code === "connection" || code === "busy" || code === "operation" && canRepeat;
                 throw new SketchupError(failures[code], code, transient, reply?.not_started === true);
             }

@@ -13,6 +13,8 @@ export const sketchupPrompt = `你是 SketchUp 原生建模助手，使用中文
 导出底图时，逐个机位使用 sketchup_get_viewport_screenshot，传不同的 export_name（如 scene01.png）。已有场景用 model.active_view.camera = page.camera 同步取景后截 current，不用异步场景切换。PNG 由工作台自动登记，核对回执，不要另写文件。仅查看时省略 export_name。
 默认毫米，结构化工具使用世界坐标和角度。先使用结构化工具，再用 sketchup_eval_ruby 补充复杂建模（长度用 .mm，角度用 .degrees）。墙体、楼板、门窗、楼梯、家具等按组件、群组、标签和材质组织。脚本只操作当前模型，使用可撤销事务；不得切换文件、访问其他文件、网络或外部程序，不使用异步脚本。更新已有场景相机时，先设置 model.active_view.camera = camera，再调用 page.update(PAGE_USE_CAMERA) 并检查返回值，不要给 page.camera 赋值。截图只用工作台提供的视口工具，不用 Ruby 写图片文件。每次修改后检查回执、尺寸和模型状态。平台自动核实同一副本，含首次最多尝试 3 次，仅确认未执行才补发，已完成复用回执。明确的参数或 Ruby 方法、语法错误可修正后调用；收到停止、待核实提示或结果不明时立即停止，不得自行重发。修改完成后调用 sketchup_save，收到保存回执才能说已保存。`;
 export const sketchupDescriptions: Record<SketchupOperation, string> = {
+    list_scenes: "读取当前相机和已有场景的名称、相机、视场角及画幅。坐标单位毫米。",
+    preview_camera: "单独试拍一个机位（400px），不保存。scene_name 为机位名，更新已有场景须传 update_scene=true。eye、target 是毫米坐标，up 默认 Z 轴；eye_height_mm 覆盖眼高，level=true 保持水平。aspect_ratio 为宽/高，默认 16:9。透视传 horizontal_fov 角度或 focal_length_mm 等效焦距，正交传 perspective=false 与 height_mm。",
     get_model_info: "查看当前模型单位、实体、边界框、图层及编辑上下文。",
     list_components: "分页列出群组和组件，recursive 可递归查询。",
     get_component_info: "按实体 ID 查询组件尺寸和位姿。",
@@ -48,7 +50,7 @@ export function startSketchupRound(run: AgentRun, connection: NativeFileTools, s
         if (failure) return { ok: false, stop: true, error: failure.message };
         if (!connection.current) return { ok: false, error: "尚未指定工作副本，请先单独调用 prepare_working_file 并等待成功。" };
         const { file: model, screenshot: canCapture } = connection.current;
-        if (op === "get_viewport_screenshot" && !canCapture) return { ok: false, error: "当前 SketchUp 版本不支持视口截图。" };
+        if ((op === "preview_camera" || op === "get_viewport_screenshot") && !canCapture) return { ok: false, error: "当前 SketchUp 版本不支持视口截图。" };
         let exportName: string | undefined;
         if (op === "get_viewport_screenshot") {
             const parsed = captureInput.safeParse(input);
@@ -71,11 +73,11 @@ export function startSketchupRound(run: AgentRun, connection: NativeFileTools, s
                 dirty = false;
                 await saved(reply.bytes);
             }
-            if (op === "get_viewport_screenshot") {
+            if (op === "get_viewport_screenshot" || op === "preview_camera") {
                 const { png_base64, ...metadata } = (reply.value ?? {}) as { png_base64?: string };
                 try {
                     if (!png_base64?.startsWith("iVBORw0KGgo")) throw Error("缺少 PNG");
-                    await screenshot(png_base64, exportName);
+                    if (op !== "preview_camera") await screenshot(png_base64, exportName);
                 } catch {
                     signal.throwIfAborted();
                     failure = new LocalAgentError("未能读取或交付 SketchUp 视口 PNG，请检查视口和存储状态。");
@@ -98,10 +100,10 @@ export function startSketchupRound(run: AgentRun, connection: NativeFileTools, s
     }
     const tools: ToolSet = connection.tools;
     for (const op of Object.keys(sketchupInputs) as SketchupOperation[]) {
-        if (op === "get_viewport_screenshot" && connection.current && !connection.current.screenshot) continue;
+        if ((op === "preview_camera" || op === "get_viewport_screenshot") && connection.current && !connection.current.screenshot) continue;
         tools[`sketchup_${op}`] = tool({
             description: sketchupDescriptions[op], inputSchema: zodSchema<unknown>(op === "get_viewport_screenshot" ? captureInput : sketchupInputs[op]),
-            ...(op === "get_viewport_screenshot" && {
+            ...((op === "preview_camera" || op === "get_viewport_screenshot") && {
                 toModelOutput: ({ output, toolCallId }: { output: unknown; toolCallId: string }) => {
                     const png = captures.get(toolCallId);
                     if (!png) return { type: "json" as const, value: output as never };

@@ -11,6 +11,12 @@ const size = z.number().finite().positive();
 const page = { limit: z.number().int().positive().optional(), offset: z.number().int().nonnegative().optional() };
 // Use upstream wire names. File lifecycle and instance selection are host-only.
 export const sketchupInputs = {
+    list_scenes: z.object({}).strict(),
+    preview_camera: z.object({
+        scene_name: name, update_scene: z.boolean().optional(), eye: vector, target: vector, up: vector.optional(),
+        eye_height_mm: z.number().finite().optional(), level: z.boolean().optional(), aspect_ratio: size.optional(),
+        perspective: z.boolean().optional(), horizontal_fov: size.lt(180).optional(), focal_length_mm: size.optional(), height_mm: size.optional(),
+    }).strict(),
     get_model_info: z.object({}).strict(),
     list_components: z.object({ recursive: z.boolean().optional(), ...page }).strict(),
     get_component_info: z.object({ id }).strict(),
@@ -31,4 +37,4 @@ export const sketchupInputs = {
     save: z.object({}).strict(),
 };
 export type SketchupOperation = keyof typeof sketchupInputs;
-export const sketchupReadOnly = new Set<SketchupOperation>(["get_model_info", "list_components", "get_component_info", "find_components", "get_selection", "list_layers", "get_viewport_screenshot"]);
+export const sketchupReadOnly = new Set<SketchupOperation>(["list_scenes", "preview_camera", "get_model_info", "list_components", "get_component_info", "find_components", "get_selection", "list_layers", "get_viewport_screenshot"]);

@@ -75,7 +75,14 @@ export async function installExtension(plugins: string, source: string, assets: 
         if (path === "main.rb") {
             const end = code.indexOf("  # Hydrate Config");
             if (end < 0) throw new SketchupError("SketchUp 扩展入口与固定版本不匹配");
-            code = code.slice(0, end) + "end\n" + await readFile(join(assets, "guard.rb"), "utf8");
+            code = code.slice(0, end) + "end\n" + await readFile(join(assets, "camera.rb"), "utf8") + "\n" + await readFile(join(assets, "guard.rb"), "utf8");
+        } else if (path.replaceAll("\\", "/") === "handlers/view.rb") {
+            // Upstream scales the window, even when a camera has a fixed image frame.
+            const scale = "scale = max_size.to_f / [vw, vh].max";
+            if (!code.includes(scale)) throw new SketchupError("SketchUp 截图组件与固定版本不匹配");
+            code = code.replace(scale, `ratio = view.camera.aspect_ratio
+        vw = vh * ratio if view_preset == 'current' && ratio > 0
+        ${scale}`);
         }
         await mkdir(dirname(join(root, path)), { recursive: true });
         await writeFile(join(root, path), code);
@@ -115,7 +122,9 @@ export async function connectSketchup(client: SketchupClient, ask: Dialog, signa
     }
     const { source, assets, launch } = await runtime(confirm, signal);
     const previous = await readDiskJson<{ source: string; guard: string }>(installed);
-    const guard = createHash("sha256").update(await readFile(join(assets, "guard.rb"))).update(await readFile(join(assets, "ic_sketchup.rb"))).digest("hex");
+    const hash = createHash("sha256");
+    for (const file of ["camera.rb", "guard.rb", "ic_sketchup.rb"]) hash.update(await readFile(join(assets, file)));
+    const guard = hash.digest("hex");
     if (previous?.source !== source || previous.guard !== guard || !await exists(join(plugins, "ic_sketchup.rb")) || !await exists(join(plugins, "ic_sketchup/main.rb"))) {
         if (!await confirm()) throw new SketchupError("已取消安装 SketchUp 扩展", "cancelled");
         signal.throwIfAborted();

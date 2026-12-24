@@ -1,6 +1,8 @@
 # Loaded after the upstream handlers, in a namespace private to this extension.
 module InfiniteCanvasSketchup
   module Guard
+    include CameraTools
+
     def same_model?(model, target)
       return false unless model && !model.path.empty? && File.file?(target)
       File.identical?(model.path, target) && !File.symlink?(target) && File.stat(target).nlink == 1
@@ -12,7 +14,7 @@ module InfiniteCanvasSketchup
       op, target, data = params.values_at('op', 'target', 'data')
       model = Sketchup.active_model
       if op == 'ready'
-        return { ok: true, value: { pid: Process.pid, instance: INSTANCE, guard: 6, version: Core::Compat::SERVER_VERSION,
+        return { ok: true, value: { pid: Process.pid, instance: INSTANCE, guard: 7, version: Core::Compat::SERVER_VERSION,
                                     major: Sketchup.version.to_i, screenshot: Sketchup::View.method_defined?(:write_image) } }
       end
       return { error: 'switched', not_started: true } unless data.delete('instance') == INSTANCE
@@ -52,11 +54,20 @@ module InfiniteCanvasSketchup
           return { error: 'switched' } unless Sketchup.active_model.equal?(model) && same_model?(model, target)
           return { error: 'save' } unless model.entities.length.zero? && model.save && !model.modified?
         end
+        @candidate = nil
         @bound_model = model
         value = true
       else
         return { error: 'switched', not_started: true } unless @bound_model.equal?(model)
-        if op == 'save'
+        if op == 'list_scenes'
+          value = { 'current' => camera_info(model.active_view.camera),
+                    'scenes' => model.pages.map { |p| { 'name' => p.name, 'camera' => p.use_camera? ? camera_info(p.camera) : nil } } }
+        elsif op == 'preview_camera'
+          @candidate = nil
+          return { error: 'busy' } if model.modified?
+          return { error: 'version' } unless model.active_view.respond_to?(:write_image)
+          value = preview_camera(model, data) { |options| super('get_viewport_screenshot', options) }
+        elsif op == 'save'
           return { error: 'save' } unless model.save && !model.modified?
           value = true
         elsif op == 'get_viewport_screenshot'
@@ -87,6 +98,8 @@ module InfiniteCanvasSketchup
         end
       end
       { ok: true, value: value }
+    rescue CameraInput => error
+      { error: 'parameters', field: error.message, not_started: true }
     rescue Core::StructuredError => error
       # eval_ruby wraps the script exception. Never return its source, paths or backtrace.
       return { error: 'parameters' } if error.code == -32602 && op != 'eval_ruby'
