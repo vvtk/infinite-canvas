@@ -6,6 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import express from "express";
 import { mountAutoCad } from "../autocad/service.js";
+import { prepareSketchupExtension } from "../sketchup/desktop.js";
 import { mountSketchup } from "../sketchup/service.js";
 import { NativeError } from "../native-operation.js";
 import { readDiskJson, writeDiskJson } from "../storage/records.js";
@@ -85,3 +86,38 @@ for (const cad of [true, false]) {
         assert.doesNotMatch(log, /private-script|private-layer|copy\.(dwg|skp)/);
     });
 }
+
+test("SketchUp 原生插件只在首次安装、权限变更或授权失效时询问", async t => {
+    const dir = await mkdtemp(join(tmpdir(), "sketchup-extension-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const plugins = join(dir, "Plugins"), receipt = join(dir, "extension-2025.json");
+    const upstream = join(dir, "mcp_for_sketchup/mcp_for_sketchup");
+    await mkdir(upstream, { recursive: true });
+    await writeFile(join(upstream, "main.rb"), "module MCPforSketchUp\n  # Hydrate Config");
+    for (const file of ["camera.rb", "guard.rb", "ic_sketchup.rb", "LICENSE", "NOTICE"]) await writeFile(join(dir, file), file);
+    let prompts = 0;
+    const prepare = (allow: boolean, installRuntime = false) => prepareSketchupExtension(plugins, receipt,
+        async () => { prompts++; return allow; }, new AbortController().signal, () => {}, async confirm => {
+            if (installRuntime) assert.equal(await confirm(), true);
+            return { source: dir, assets: dir, launch: { command: "", args: [], cwd: dir } };
+        });
+    await assert.rejects(prepare(false), /已取消/);
+    assert.equal(await readDiskJson(receipt), null);
+    assert.equal((await prepare(true, true)).updated, true);
+    assert.equal(prompts, 2); // 首次安装运行时和扩展共用一次确认。
+    const first = await readDiskJson<{ source: string; guard: string }>(receipt);
+    assert.ok(first);
+    await writeDiskJson(receipt, { source: first.source, guard: first.guard });
+    await writeFile(join(dir, "camera.rb"), "new camera");
+    assert.equal((await prepare(false, true)).updated, true);
+    assert.match(await readFile(join(plugins, "ic_sketchup/main.rb"), "utf8"), /new camera/);
+    assert.equal((await prepare(false)).updated, false);
+    assert.equal(prompts, 2);
+    const current = await readDiskJson<Record<string, unknown>>(receipt);
+    await writeDiskJson(receipt, { ...current, permissionVersion: 0 });
+    await assert.rejects(prepare(false), /已取消/);
+    await writeDiskJson(receipt, current);
+    await rm(join(plugins, "ic_sketchup.rb"));
+    await assert.rejects(prepare(false), /已取消/);
+    assert.equal(prompts, 4);
+});

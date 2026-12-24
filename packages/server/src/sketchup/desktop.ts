@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
+import { z } from "zod";
 import { readDiskJson, writeDiskJson } from "../storage/records.js";
 import { SketchupError, runtime, sketchupRoot } from "./install.js";
 import type { SketchupClient } from "./client.js";
@@ -101,6 +102,40 @@ export async function windowsTemplate(year: string) {
     return template;
 }
 
+// 权限扩大时同步更新安装提示并提升此版本。初版成功安装的回执已明确授权任意 Ruby。
+const permissionVersion = 1;
+const extensionReceipt = z.object({
+    source: z.string().min(1), guard: z.string().regex(/^[a-f0-9]{64}$/), permissionVersion: z.number().default(1),
+});
+
+export async function prepareSketchupExtension(plugins: string, installed: string, approve: () => Promise<boolean>,
+    signal: AbortSignal, status: (text: string) => void, load = runtime) {
+    const previous = extensionReceipt.safeParse(await readDiskJson(installed)).data;
+    const root = join(plugins, "ic_sketchup");
+    const marker = await readDiskJson<{ owner: string }>(join(root, "infinite-canvas.json"));
+    const authorized = previous?.permissionVersion === permissionVersion &&
+        marker?.owner === "infinite-canvas" && await exists(join(plugins, "ic_sketchup.rb")) && await exists(join(root, "main.rb"));
+    let confirmed = authorized;
+    async function confirm() {
+        signal.throwIfAborted();
+        if (!confirmed) confirmed = await approve();
+        signal.throwIfAborted();
+        if (confirmed) status("安装组件中");
+        return confirmed;
+    }
+    const { source, assets, launch } = await load(confirm, signal);
+    const hash = createHash("sha256");
+    for (const file of ["camera.rb", "guard.rb", "ic_sketchup.rb"]) hash.update(await readFile(join(assets, file)));
+    const guard = hash.digest("hex");
+    const updated = !authorized || previous?.source !== source || previous.guard !== guard;
+    if (updated) {
+        if (!await confirm()) throw new SketchupError("已取消安装 SketchUp 扩展", "cancelled");
+        await installExtension(plugins, source, assets);
+        await writeDiskJson(installed, { source, guard, permissionVersion });
+    }
+    return { launch, updated };
+}
+
 export async function connectSketchup(client: SketchupClient, ask: Dialog, signal: AbortSignal, status: (text: string) => void,
     prepareLaunch: (year: string) => Promise<string>, preferredPid?: number) {
     const saved = await readDiskJson<Installation>(preferred);
@@ -114,24 +149,8 @@ export async function connectSketchup(client: SketchupClient, ask: Dialog, signa
     const base = windows ? process.env.APPDATA! : join(homedir(), "Library/Application Support");
     const plugins = join(base, windows ? "SketchUp" : "", `SketchUp ${year}`, "SketchUp/Plugins");
     const installed = join(sketchupRoot, `extension-${year}.json`);
-    let confirmed = false;
-    async function confirm() {
-        if (!confirmed) confirmed = await ask<boolean>("install", { name: year });
-        if (confirmed) status("安装组件中");
-        return confirmed;
-    }
-    const { source, assets, launch } = await runtime(confirm, signal);
-    const previous = await readDiskJson<{ source: string; guard: string }>(installed);
-    const hash = createHash("sha256");
-    for (const file of ["camera.rb", "guard.rb", "ic_sketchup.rb"]) hash.update(await readFile(join(assets, file)));
-    const guard = hash.digest("hex");
-    if (previous?.source !== source || previous.guard !== guard || !await exists(join(plugins, "ic_sketchup.rb")) || !await exists(join(plugins, "ic_sketchup/main.rb"))) {
-        if (!await confirm()) throw new SketchupError("已取消安装 SketchUp 扩展", "cancelled");
-        signal.throwIfAborted();
-        await installExtension(plugins, source, assets);
-        await writeDiskJson(installed, { source, guard });
-        if (app.pid) throw new SketchupError("扩展已安装。请保存工作并重启 SketchUp，按提示启用「无限画布 SketchUp」后重新连接。", "extension");
-    }
+    const { launch, updated } = await prepareSketchupExtension(plugins, installed, () => ask<boolean>("install", { name: year }), signal, status);
+    if (updated && app.pid) throw new SketchupError("扩展已安装。请保存工作并重启 SketchUp，按提示启用「无限画布 SketchUp」后重新连接。", "extension");
     await writeDiskJson(preferred, { file, year });
     if (app.welcome) throw new SketchupError("SketchUp 正停在欢迎页，请退出 SketchUp 后重试，或选择模板进入建模界面后重新连接。");
     const startupFile = windows && !app.pid ? await prepareLaunch(year) : undefined;
