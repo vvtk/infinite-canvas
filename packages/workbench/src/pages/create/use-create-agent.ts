@@ -285,7 +285,9 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
                 // Chat Completions 工具响应会转换为文字。图片放在当轮用户消息里，原件不写入消息历史。
                 mapAgentStepMessages: (messages, includeAttachments) => {
                     const preview = nativeRound && "preview" in nativeRound ? nativeRound.preview : undefined;
-                    if (!preview && !attachments.size && !missing.length) return messages;
+                    // Agent Loop feeds the previous prepared messages back into the next step.
+                    // Rebuild even without references so a confirmed or skipped shot disappears.
+                    if (fileMode !== "sketchup" && !attachments.size && !missing.length) return messages;
                     const index = messages.findLastIndex((entry) => entry.role === "user");
                     if (index < 0) return messages;
                     const content = [{ type: "text" as const, text }];

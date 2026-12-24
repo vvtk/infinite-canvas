@@ -436,6 +436,56 @@ test("SketchUp 不支持截图时明确停止而不派发相机操作", async t 
     assert.deepEqual(calls, []);
 });
 
+test("SketchUp 系统 Agent 的实际请求仅携带最新试拍，调整再确认后移除图片", async t => {
+    const { initializeModels } = await import("../src/services/api/models/runtime");
+    const { initializeNetwork } = await import("../src/services/network/runtime");
+    const { useThreads } = await import("../src/services/create/agent-logs");
+    const { runCreateTurn } = await import("../src/pages/create/use-create-agent");
+    const { defaultConfig } = await import("../src/stores/use-config-store");
+    const readId = mockReviewCanvas(t);
+    const id = crypto.randomUUID(), model = { id: crypto.randomUUID(), name: "取景.skp" };
+    const previous = useThreads.getState().threads;
+    useThreads.setState({ threads: [{ id, sketchup: model, title: model.name, createdAt: 1, updatedAt: 1, items: [], messages: [], binding: { engineId: "system", textModel: "group::writer" } }] });
+    t.after(() => useThreads.setState({ threads: previous }));
+    const ops: string[] = [];
+    t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+        if (url === "/api/agent/sketchup/lock") return new Response(new ReadableStream({ start(c) {
+            c.enqueue(new TextEncoder().encode("lease\n"));
+            init.signal?.addEventListener("abort", () => c.close(), { once: true });
+        } }));
+        assert.equal(url, "/api/agent/sketchup");
+        const { op, action } = JSON.parse(String(init.body));
+        ops.push(op ?? action);
+        if (action === "begin") return Response.json({ model, screenshot: true });
+        if (op === "preview_camera") return Response.json({ value: { scene_name: camera.scene_name, candidate_id: crypto.randomUUID(), png_base64: png } });
+        if (op === "confirm_camera") return Response.json({ value: { scene_name: camera.scene_name }, bytes: 128 });
+        return Response.json({ value: { png_base64: png } });
+    });
+    const unused = async () => { throw Error("不应调用生成工具"); };
+    const requests: string[] = [];
+    initializeNetwork({ kind: "server", url: url => url });
+    initializeModels({ generateText: unused, generateImages: unused, generateAudio: unused, createVideoTask: unused, queryVideoTask: unused, searchWeb: unused,
+        async fetchText(_, _protocol, _url, init) {
+            const step = requests.length;
+            requests.push(String(init!.body));
+            const input = step === 0 ? camera : step === 1 ? { ...camera, eye: [8400, 4050, 1400], previous_id: readId(), review: "向左避开门框" }
+                : { candidate_id: readId(), review: "床头不再被挡", export_name: "次卧.png" };
+            const name = step < 2 ? "sketchup_preview_camera" : "sketchup_confirm_camera";
+            const delta = step < 3 ? { tool_calls: [{ index: 0, id: `call-${step}`, type: "function", function: { name, arguments: JSON.stringify(input) } }] } : { content: "次卧已交付" };
+            const chunk = (delta: object, finish_reason: string | null) => `data: ${JSON.stringify({ id: `step-${step}`, object: "chat.completion.chunk", created: 1, model: "writer", choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+            return new Response(chunk(delta, null) + chunk({}, step < 3 ? "tool_calls" : "stop") + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
+        },
+    });
+    const result = await runCreateTurn(id, "调整次卧取景", { logs: [], references: [] }, { signal: new AbortController().signal, attachments: [] }, {
+        ...defaultConfig, textModel: "group::writer", channels: [{ id: "channel", name: "测试", baseUrl: "https://model.invalid",
+            groups: [{ id: "group", name: "测试", apiKey: "", hasApiKey: true, models: [{ name: "writer", capability: "text", scriptId: "openai-chat-text" }] }] }],
+    });
+    assert.equal(result?.artifacts?.[0].name, "次卧.png", JSON.stringify(result));
+    assert.deepEqual(ops, ["begin", "preview_camera", "preview_camera", "confirm_camera", "get_viewport_screenshot"]);
+    assert.deepEqual(requests.map(body => body.split(`data:image/png;base64,${png}`).length - 1), [0, 1, 1, 0]);
+    assert.doesNotMatch(JSON.stringify(useThreads.getState().threads[0].messages), /iVBOR|sketchup_preview_camera/);
+});
+
 test("SketchUp 试拍通过 Codex 动态工具的 inputImage 返回，文本中不包含图片和候选编号", async t => {
     const { round, controller, readId } = await cameraRound(t, true);
     let stream: ReadableStreamDefaultController<Uint8Array>;
