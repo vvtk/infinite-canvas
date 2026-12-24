@@ -17,6 +17,7 @@ export const sketchupInputs = {
         eye_height_mm: z.number().finite().optional(), level: z.boolean().optional(), aspect_ratio: size.optional(),
         perspective: z.boolean().optional(), horizontal_fov: size.lt(180).optional(), focal_length_mm: size.optional(), height_mm: size.optional(),
     }).strict(),
+    confirm_camera: z.object({ candidate_id: z.string().uuid() }).strict(),
     get_model_info: z.object({}).strict(),
     list_components: z.object({ recursive: z.boolean().optional(), ...page }).strict(),
     get_component_info: z.object({ id }).strict(),
@@ -32,7 +33,7 @@ export const sketchupInputs = {
     chamfer_edges: z.object({ entity_id: id, distance: size }).strict(),
     fillet_edges: z.object({ entity_id: id, radius: size, segments: z.number().int().positive().optional() }).strict(),
     create_mortise_tenon: z.object({ mortise_id: id, tenon_id: id, width: size, height: size, depth: size }).strict(),
-    get_viewport_screenshot: z.object({ view_preset: z.enum(["current", "front", "back", "left", "right", "top", "bottom", "iso"]).optional(), zoom_extents: z.boolean().optional() }).strict(),
+    get_viewport_screenshot: z.object({ scene_name: name.optional(), max_size: z.number().int().min(64).max(4096).optional(), view_preset: z.enum(["current", "front", "back", "left", "right", "top", "bottom", "iso"]).optional(), zoom_extents: z.boolean().optional() }).strict(),
     eval_ruby: z.object({ code: z.string().min(1) }).strict(),
     save: z.object({}).strict(),
 };

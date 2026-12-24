@@ -13,10 +13,12 @@ const failures: Record<string, string> = {
     busy: "SketchUp 有未保存的修改或正忙，请先在软件中处理。",
     save: "无法确认 SKP 已保存，请检查模型和写入权限。",
     template: "无法读取 SketchUp 默认模板，请在软件中选择可用的模型模板。",
+    image_size: "PNG 超过 32 MiB，请减小导出尺寸，不会自动降级。",
     version: "当前 SketchUp 版本不支持此操作。",
     operation: "SketchUp 未确认操作完成，请核实模型。",
 };
 const cameraErrors: Record<string, string> = {
+    stale: "试拍已失效，模型、视口或场景可能已改变，请重新核实并试拍。",
     scene: "请核对场景名：更新时指定已有场景，新建时不能重名。",
     direction: "相机位置与目标点不能重合，上方向不能为零或平行于视线。",
     lens: "请核对水平视场角、等效焦距、画幅或正交高度，不要混用镜头参数。",
@@ -57,7 +59,7 @@ export class SketchupClient {
     async call(op: string, target: string, data: unknown, signal: AbortSignal, ticket?: string) {
         const client = this.client;
         if (!client) throw new SketchupError("SketchUp 已断开，请重新连接", "connection", true, true);
-        const timeout = op === "ready" ? 120_000 : ["open", "new", "save"].includes(op) ? 300_000 : 60_000;
+        const timeout = op === "ready" ? 120_000 : ["open", "new", "save", "confirm_camera"].includes(op) ? 300_000 : 60_000;
         try {
             signal.throwIfAborted();
             const result = await client.callTool({ name: "canvas_sketchup", arguments: { op, target, ticket, data: op === "ready" ? data : { ...data as object, instance: this.instance } } }, undefined, { signal, timeout });

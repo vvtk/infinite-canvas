@@ -240,7 +240,7 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
                     await recheck();
                     const bytes = await checkSkp(target);
                     signal.throwIfAborted();
-                    return operation === "save" ? bytes : undefined;
+                    return operation === "save" || operation === "confirm_camera" ? bytes : undefined;
                 };
                 if (action === "tool" && !sketchupReadOnly.has(operation as SketchupOperation)) {
                     return barrier.perform(operationId, operation, data, dispatchTool, verifyFile);
@@ -258,7 +258,7 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
                 // 脚本明确报错且模型无未保存修改，仍须通过 dispatch 的副本复核才能解除阻断。
                 const ruby = result.value as { rubyError?: string } | undefined;
                 if (op === "eval_ruby" && ruby?.rubyError) throw new SketchupError(ruby.rubyError, "script");
-                return void res.json({ value: result.value, bytes: op === "save" ? result.bytes : undefined });
+                return void res.json({ value: result.value, bytes: result.bytes });
             }
             let templateDigest: string | undefined;
             const prepare = async (launchYear?: string) => {

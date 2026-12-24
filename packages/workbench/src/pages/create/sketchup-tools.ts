@@ -1,4 +1,5 @@
 import type { NativeFileTools } from "./native-file-tools";
+import { z } from "zod";
 import { tool, zodSchema, type ToolSet } from "ai";
 import { artifactName } from "@infinite-canvas/shared/agent-artifact";
 import { sketchupInputs, sketchupReadOnly, type SketchupOperation } from "@infinite-canvas/shared/sketchup";
@@ -30,15 +31,20 @@ export const sketchupDescriptions: Record<SketchupOperation, string> = {
     chamfer_edges: "对实体特征边倒角，距离为毫米。",
     fillet_edges: "对实体直线特征边倒圆角，半径为毫米。",
     create_mortise_tenon: "根据两个实体创建榫卯，宽高深为毫米。",
-    get_viewport_screenshot: "获取视口截图并更新绑定节点预览，支持预设角度和全图缩放。传 export_name（纯文件名，.png）可独立交付当前视角底图。",
+    confirm_camera: "仅在看过最新试拍后确认。传 candidate_id、具体视觉判断 review、唯一 PNG 文件名 export_name 和可选长边 max_size。自动写入场景、保存 SKP 并交付图片。",
+    get_viewport_screenshot: "独立截图，已有场景可用 scene_name 按相机补交，不重复保存。长边 max_size 默认 800，范围 64–4096。export_name 为 PNG 文件名。",
     eval_ruby: "执行当前工作副本的同步 Ruby 建模脚本，用于线面拉伸、复制阵列、标签、材质、相机及场景等。返回简短核验结果。",
     save: "保存工作副本并验证 SKP 文件。",
 };
 
 // 交付文件名只在工作台使用，不传给 SketchUp 或用作磁盘路径。
-const captureInput = sketchupInputs.get_viewport_screenshot.extend({ export_name: artifactName.refine(name => /\.png$/i.test(name)).optional() });
+const pngName = artifactName.refine(name => /\.png$/i.test(name));
+const captureInput = sketchupInputs.get_viewport_screenshot.extend({ export_name: pngName.optional() });
+const confirmInput = sketchupInputs.confirm_camera.extend({
+    export_name: pngName, max_size: captureInput.shape.max_size, review: z.string().trim().min(1),
+});
 
-export function startSketchupRound(run: AgentRun, connection: NativeFileTools, saved: (bytes?: number) => void | Promise<void>, screenshot: (png: string, name?: string) => void | Promise<void>) {
+export function startSketchupRound(run: AgentRun, connection: NativeFileTools, saved: (bytes?: number) => void | Promise<void>, screenshot: (png: string, name?: string, mode?: "final" | "preview") => void | Promise<void>) {
     const { threadId: session, controller: { signal } } = run;
     let dirty = false;
     let correctable: { op: string; error: LocalAgentError } | undefined;
@@ -50,40 +56,68 @@ export function startSketchupRound(run: AgentRun, connection: NativeFileTools, s
         if (failure) return { ok: false, stop: true, error: failure.message };
         if (!connection.current) return { ok: false, error: "尚未指定工作副本，请先单独调用 prepare_working_file 并等待成功。" };
         const { file: model, screenshot: canCapture } = connection.current;
-        if ((op === "preview_camera" || op === "get_viewport_screenshot") && !canCapture) return { ok: false, error: "当前 SketchUp 版本不支持视口截图。" };
+        if ((op === "preview_camera" || op === "confirm_camera" || op === "get_viewport_screenshot") && !canCapture) return { ok: false, error: "当前 SketchUp 版本不支持视口截图。" };
         let exportName: string | undefined;
+        let maxSize: number | undefined;
+        if (op === "confirm_camera") {
+            const parsed = confirmInput.safeParse(input);
+            if (!parsed.success) return { ok: false, error: "请核对候选标识、看图结论、PNG 文件名和长边（64–4096）。" };
+            exportName = parsed.data.export_name;
+            maxSize = parsed.data.max_size;
+            input = { candidate_id: parsed.data.candidate_id };
+        }
         if (op === "get_viewport_screenshot") {
             const parsed = captureInput.safeParse(input);
-            if (!parsed.success) return { ok: false, error: "请核对视角参数，导出名称只能是 PNG 文件名。" };
+            if (!parsed.success) return { ok: false, error: "请核对视角参数、长边（64–4096），导出名称只能是 PNG 文件名。" };
             const { export_name, ...view } = parsed.data;
             exportName = export_name;
             input = view;
         }
-        try {
+        const dispatch = (op: SketchupOperation, input: unknown) => {
             const operationId = sketchupReadOnly.has(op) ? undefined : crypto.randomUUID();
-            const reply = await nativeRetry(signal, async attempt => {
+            return nativeRetry(signal, async attempt => {
                 if (attempt > 1) await connection.reconnect(attempt);
                 if (connection.current?.file.id !== model.id) throw new LocalAgentError("SketchUp 工作副本不匹配");
                 return connection.current.lease.request("tool", { model: model.id, op, input, attempt, operationId });
             });
+        };
+        try {
+            const reply = await dispatch(op, input);
+            signal.throwIfAborted();
             if (correctable?.op === op) correctable = undefined;
-            if (!sketchupReadOnly.has(op) && op !== "save" && !dirty) { dirty = true; await saved(); }
-            if (op === "save") {
+            if (!sketchupReadOnly.has(op) && op !== "save" && op !== "confirm_camera" && !dirty) { dirty = true; await saved(); }
+            if (op === "save" || op === "confirm_camera") {
                 if (!reply.bytes) throw new LocalAgentError("未确认 SKP 保存结果");
                 dirty = false;
                 await saved(reply.bytes);
+            }
+            if (op === "confirm_camera") {
+                const scene = (reply.value as { scene_name?: string })?.scene_name;
+                if (!scene) throw new LocalAgentError("未确认保存的场景名称，请核实工作副本。");
+                try {
+                    const image = await dispatch("get_viewport_screenshot", { scene_name: scene, max_size: maxSize });
+                    signal.throwIfAborted();
+                    const { png_base64, width, height } = image.value as { png_base64: string; width: number; height: number };
+                    if (!png_base64?.startsWith("iVBORw0KGgo")) throw Error();
+                    await screenshot(png_base64, exportName, "final");
+                    return { ok: true, saved: scene, bytes: reply.bytes, exported: exportName, width, height };
+                } catch (error) {
+                    signal.throwIfAborted();
+                    const reason = error instanceof LocalAgentError ? error.message : "图片读取或存储失败。";
+                    throw Object.assign(new LocalAgentError(`场景「${scene}」及 SKP 已保存，${exportName} 未确认交付。${reason}请仅用 scene_name 补交图片，不要重建场景。`), { code: "delivery" });
+                }
             }
             if (op === "get_viewport_screenshot" || op === "preview_camera") {
                 const { png_base64, ...metadata } = (reply.value ?? {}) as { png_base64?: string };
                 try {
                     if (!png_base64?.startsWith("iVBORw0KGgo")) throw Error("缺少 PNG");
-                    if (op !== "preview_camera") await screenshot(png_base64, exportName);
+                    if (op !== "preview_camera") await screenshot(png_base64, exportName, exportName ? "final" : undefined);
                 } catch {
                     signal.throwIfAborted();
                     failure = new LocalAgentError("未能读取或交付 SketchUp 视口 PNG，请检查视口和存储状态。");
                     return { ok: false, stop: true, error: failure.message };
                 }
-                if (callId) captures.set(callId, png_base64);
+                if (callId && !exportName) captures.set(callId, png_base64);
                 return { ok: true, value: metadata, exported: exportName };
             }
             return { ok: true, value: reply.value, bytes: reply.bytes };
@@ -100,9 +134,9 @@ export function startSketchupRound(run: AgentRun, connection: NativeFileTools, s
     }
     const tools: ToolSet = connection.tools;
     for (const op of Object.keys(sketchupInputs) as SketchupOperation[]) {
-        if ((op === "preview_camera" || op === "get_viewport_screenshot") && connection.current && !connection.current.screenshot) continue;
+        if ((op === "preview_camera" || op === "confirm_camera" || op === "get_viewport_screenshot") && connection.current && !connection.current.screenshot) continue;
         tools[`sketchup_${op}`] = tool({
-            description: sketchupDescriptions[op], inputSchema: zodSchema<unknown>(op === "get_viewport_screenshot" ? captureInput : sketchupInputs[op]),
+            description: sketchupDescriptions[op], inputSchema: zodSchema<unknown>(op === "get_viewport_screenshot" ? captureInput : op === "confirm_camera" ? confirmInput : sketchupInputs[op]),
             ...((op === "preview_camera" || op === "get_viewport_screenshot") && {
                 toModelOutput: ({ output, toolCallId }: { output: unknown; toolCallId: string }) => {
                     const png = captures.get(toolCallId);

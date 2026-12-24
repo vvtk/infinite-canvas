@@ -31,7 +31,7 @@ async def canvas_sketchup(op: str, target: str, data: dict, ticket: str = "") ->
             connection = SketchUpConnection('127.0.0.1', instance['port'], 120, token=token)
         if not connection:
             return json.dumps({'error': 'connection', 'not_started': True})
-        connection.timeout = 300 if op in ('open', 'new', 'save') else 120 if op == 'ready' else 60
+        connection.timeout = 300 if op in ('open', 'new', 'save', 'confirm_camera') else 120 if op == 'ready' else 60
         await connection.ensure_connected()
         acknowledge(ticket, 'unknown')
         started = True

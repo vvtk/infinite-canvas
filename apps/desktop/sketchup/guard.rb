@@ -67,6 +67,10 @@ module InfiniteCanvasSketchup
           return { error: 'busy' } if model.modified?
           return { error: 'version' } unless model.active_view.respond_to?(:write_image)
           value = preview_camera(model, data) { |options| super('get_viewport_screenshot', options) }
+        elsif op == 'confirm_camera'
+          value = confirm_camera(model, data['candidate_id'])
+          return { error: 'switched' } unless Sketchup.active_model.equal?(model) && same_model?(model, target)
+          return { error: 'save' } unless model.save && !model.modified?
         elsif op == 'save'
           return { error: 'save' } unless model.save && !model.modified?
           value = true
@@ -76,10 +80,17 @@ module InfiniteCanvasSketchup
           return { error: 'busy' } unless model.active_view.camera
           preset = data.fetch('view_preset', 'current')
           zoom = data.fetch('zoom_extents', false)
-          # A current-view capture must not replace the user's camera with a partial copy.
-          value = super(op, { 'max_size' => 800, 'style' => 'default', 'view_preset' => preset,
-                              'zoom_extents' => zoom, 'restore_view' => preset != 'current' || zoom })
+          size = data.fetch('max_size', 800)
+          if data['scene_name']
+            page = model.pages.find { |p| p.name == data['scene_name'] }
+            raise CameraInput, 'scene' unless page && page.use_camera? && preset == 'current' && !zoom
+            value = with_camera(model.active_view, page.camera) { super(op, current_image(size)) }
+          else
+            value = super(op, current_image(size).merge('view_preset' => preset, 'zoom_extents' => zoom,
+                                                        'restore_view' => preset != 'current' || zoom))
+          end
         else
+          @candidate = nil unless %w[get_model_info list_components get_component_info find_components get_selection list_layers].include?(op)
           value = super(op, data)
           value.delete('path') if op == 'get_model_info'
         end
@@ -102,6 +113,7 @@ module InfiniteCanvasSketchup
       { error: 'parameters', field: error.message, not_started: true }
     rescue Core::StructuredError => error
       # eval_ruby wraps the script exception. Never return its source, paths or backtrace.
+      return { error: 'image_size' } if error.message.include?('screenshot too large')
       return { error: 'parameters' } if error.code == -32602 && op != 'eval_ruby'
       cause = error.cause
       return { error: 'operation' } unless op == 'eval_ruby' && cause

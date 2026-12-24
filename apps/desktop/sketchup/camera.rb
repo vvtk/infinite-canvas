@@ -40,9 +40,22 @@ module InfiniteCanvasSketchup
       raise CameraInput, 'camera'
     end
 
+    # View#camera is a live handle. Assigning a new camera mutates it in SketchUp 2025.
+    def copy_camera(source)
+      raise CameraInput, 'camera' if source.is_2d?
+      copy = Sketchup::Camera.new(source.eye, source.target, source.up, source.perspective?)
+      copy.aspect_ratio = source.aspect_ratio
+      if source.perspective?
+        copy.image_width = source.image_width if source.image_width > 0
+        copy.fov = source.fov
+      else
+        copy.height = source.height
+      end
+      copy
+    end
+
     def with_camera(view, camera)
-      original = view.camera
-      raise CameraInput, 'camera' if original.is_2d?
+      original = copy_camera(view.camera)
       begin
         view.camera = camera
         yield
@@ -62,11 +75,38 @@ module InfiniteCanvasSketchup
       raise CameraInput, 'scene' unless !!page == data.fetch('update_scene', false)
       camera = build_camera(data)
       view = model.active_view
-      original = camera_info(view.camera)
       result = with_camera(view, camera) { yield current_image(400) }
       id = SecureRandom.uuid
-      @candidate = { id: id, name: name, page: page, camera: camera, original: original, guid: model.guid }
+      @candidate = { id: id, name: name, page: page, camera: camera, original: camera_info(view.camera), guid: model.guid }
       result.merge('candidate_id' => id, 'camera' => camera_info(camera), 'scene_name' => name)
+    end
+
+    # Only commit the camera that was actually rendered, never a replacement supplied by the caller.
+    def confirm_camera(model, id)
+      shot = @candidate
+      view = model.active_view
+      raise CameraInput, 'stale' unless shot && shot[:id] == id
+      @candidate = nil
+      page = model.pages.find { |p| p.name == shot[:name] }
+      raise CameraInput, 'stale' unless page == shot[:page] && shot[:guid] == model.guid &&
+                                       !model.modified? && camera_info(view.camera) == shot[:original]
+      original = copy_camera(view.camera)
+      model.start_operation('保存取景相机', true)
+      begin
+        view.camera = shot[:camera]
+        if page
+          raise 'update' unless page.update(PAGE_USE_CAMERA)
+        else
+          page = model.pages.add(shot[:name], PAGE_USE_CAMERA)
+        end
+        raise 'camera' unless page && page.name == shot[:name] && page.use_camera?
+        raise 'commit' unless model.commit_operation
+      rescue StandardError
+        model.abort_operation
+        view.camera = original
+        raise
+      end
+      { 'scene_name' => page.name, 'camera' => camera_info(page.camera) }
     end
   end
 end

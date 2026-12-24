@@ -237,7 +237,7 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
                         throw Object.assign(new LocalAgentError("工作副本已保存，但画布工程附件写入失败。继续委派时仅重试交付。"), { code: "delivery" });
                     }
                 };
-                nativeRound = fileMode === "cad" ? startCadRound(run, connection, saved, approvalId) : startSketchupRound(run, connection, saved, async (png, name) => {
+                nativeRound = fileMode === "cad" ? startCadRound(run, connection, saved, approvalId) : startSketchupRound(run, connection, saved, async (png, name, mode) => {
                     const source = connection.current;
                     const data = Uint8Array.from(atob(png), c => c.charCodeAt(0));
                     if (name) {
@@ -249,6 +249,7 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
                         delivery.accept([await saveArtifact(scope, entry.id, file, "preview")]);
                     }
                     if (source?.file.origin) await refreshNativePreview("sketchup", source, signal, png);
+                    if (mode === "final") return;
                     attachments.set("sketchup-viewport", { name: "SketchUp 当前视口", part: { type: "file", mediaType: "image/png", data } });
                 });
             }
