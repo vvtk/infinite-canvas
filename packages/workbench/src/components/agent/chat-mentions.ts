@@ -1,4 +1,4 @@
-import { getAgentReferenceNodes, upstreamAttachments, type AgentPromptReference, type ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
+import { agentTextReferences, getAgentReferenceNodes, upstreamAttachments, type AgentPromptReference, type ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
 import { formatConfigReference, parseComposerTokens } from "@infinite-canvas/shared/canvas/config-references";
 import { readImageBlob, saveImageBlob } from "@workbench/services/image-storage";
 import type { AgentChatImage, AgentChatItem } from "@workbench/stores/use-agent-chat-store";
@@ -81,10 +81,9 @@ export function chatMentions(nodes: readonly ReadonlyCanvasNode[], uploads: Agen
                 }
                 imageNumbers.push(positions.get(key)!);
             }
-            const primaryText = node.metadata?.texts?.find(text => text.id === (node.metadata?.primaryTextId ?? node.metadata?.texts?.[0]?.id));
             details.push({ nodeId: node.id, title: node.title, type: node.type, groupId: node.metadata?.groupId,
                 label: selected.has(node.id) ? byToken.get(formatConfigReference(`canvas:${node.id}`))?.label : undefined,
-                text: node.type === "text" ? primaryText?.content ?? node.metadata?.content : undefined,
+                text: agentTextReferences(node)[0]?.text,
                 files: files.map(file => file.name), imageNumbers });
         }
         signal.throwIfAborted();

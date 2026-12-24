@@ -18,6 +18,8 @@ export async function removeAgentReference(ctx: Pick<CanvasNodeContext, "node" |
 
 export type AgentAttachment = {
     id: string;
+    // 回合存档会分配工具读取 ID，草稿引用仍绑定原上传项。
+    mentionId?: string;
     name: string;
     mimeType: string;
     storageKey?: string;

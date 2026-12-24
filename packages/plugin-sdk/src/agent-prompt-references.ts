@@ -37,7 +37,7 @@ export function retainAgentAttachmentVisibility(state: AgentAttachmentVisibility
 }
 
 function materialKey(file: AgentAttachment) {
-    return file.storageKey || file.url || file.id;
+    return file.storageKey || file.modelStorageKey || file.url || file.id;
 }
 
 function mediaKind(file?: AgentAttachment) {
@@ -45,12 +45,18 @@ function mediaKind(file?: AgentAttachment) {
     return kind === "image" || kind === "video" || kind === "audio" ? kind : "file";
 }
 
+export function agentTextReferences(node: ReadonlyCanvasNode): AgentTextReference[] {
+    if (node.type !== "text") return [];
+    const meta = node.metadata;
+    const primary = meta?.texts?.find(item => item.id === (meta.primaryTextId ?? meta.texts?.[0]?.id));
+    const text = primary?.content ?? meta?.content;
+    return text?.trim() ? [{ id: node.id, title: node.title, text }] : [];
+}
+
 export function buildAgentPromptSources(upstream: readonly ReadonlyCanvasNode[], nodes: readonly ReadonlyCanvasNode[], nodeId: string, connections: readonly ReadonlyCanvasConnection[] = [], visibility?: AgentAttachmentVisibility, draftFiles: readonly AgentAttachment[] = []) {
     const read = (node: ReadonlyCanvasNode) => {
         const attachments = upstreamAttachments([node]).filter(file => visibility?.get(attachmentDraftKey(file)) !== "removed");
-        const content = node.type === "text" ? node.metadata?.content : undefined;
-        const texts = typeof content === "string" && content.trim() ? [{ id: node.id, title: node.title, text: content }] : [];
-        return { attachments, texts };
+        return { attachments, texts: agentTextReferences(node) };
     };
     const sources = new Map<string, PromptSource>();
     const modelFiles = new Map<string, { source: PromptSource; nodeTitle: string }[]>();
@@ -94,7 +100,7 @@ export function buildAgentPromptSources(upstream: readonly ReadonlyCanvasNode[],
         const key = materialKey(file);
         if (represented.has(key) || visibility?.get(attachmentDraftKey(file)) === "removed") continue;
         represented.add(key);
-        let id = `attachment:${file.id}`;
+        let id = `attachment:${file.mentionId ?? file.id}`;
         while (sources.has(id)) id = `attachment:${id}`;
         const kind = mediaKind(file);
         sources.set(id, {
@@ -136,9 +142,9 @@ export function resolveAgentPrompt(prompt: string, sources: ReadonlyMap<string, 
             text += `（${[...names].join("、")}）`;
         }
     }
-    return { text, attachments: [...files.values()], textReferences: [...textReferences.values()] };
+    return { text, ...(text !== prompt && { mentionDraft: prompt }), attachments: [...files.values()], textReferences: [...textReferences.values()] };
 }
 
 export function formatAgentTextReferences(texts: readonly AgentTextReference[] = []) {
-    return texts.length ? `\n参考文本：${JSON.stringify(texts.map(({ title, text }) => ({ title, text })))}` : "";
+    return texts.length ? `\n参考文本：${JSON.stringify(texts)}` : "";
 }

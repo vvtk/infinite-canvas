@@ -124,7 +124,10 @@ export function useNodeAgentThreads<Turn extends { id: string; parts?: unknown[]
                 return {
                     prepare: run?.prepare,
                     consumeDraft(interaction: CodexSessionMode | undefined, consume: () => void) {
-                        if (proposalMode(interaction) !== "goal" || !run?.onProposalAccepted) return consume();
+                        if (proposalMode(interaction) !== "goal" || !run?.onProposalAccepted) {
+                            if ((current.current?.activeId ?? draft.current) === id) consume();
+                            return;
+                        }
                         run.onProposalAccepted(() => {
                             if ((current.current?.activeId ?? draft.current) === id && !active.aborted) consume();
                         });
@@ -276,10 +279,12 @@ export function useNodeConversation<T extends { id: string; prompt: string; roun
         }
     }
     return { queue: id.startsWith("delegate:") ? undefined : queue, actions, last,
-        restore(id: string | null) {
-            const draft = id && drafts.current.get(id);
+        restore(next: string | null) {
+            if (next === id) return true;
+            if (history.lookup(id)) drafts.current.set(id, input.draft);
+            const draft = next && drafts.current.get(next);
             if (!draft) return false;
-            drafts.current.delete(id!);
+            drafts.current.delete(next!);
             input.restore(draft);
             return true;
         },

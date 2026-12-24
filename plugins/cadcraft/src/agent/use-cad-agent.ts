@@ -2,7 +2,7 @@ import { toolDescriptions } from "./tool-descriptions";
 import { useNodeAgentSession } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
 import { useNodeConversation, useNodeAgentThreads } from "@infinite-canvas/plugin-sdk/ui/node-agent-threads";
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { withConversation, type NodeDispatch, createNodeAgentProgress, agentCanvasAttachmentAccept, attachmentImageReferences, removeAgentReference, buildAgentPromptSources, formatAgentTextReferences, formatAttachmentContext, resolveAgentPrompt, getAgentReferenceNodes, agentDisplaySnapshot, getAgentUsage, historicalFileAttachments, savedAttachments, upstreamAttachments, type AgentAttachment, type AgentTextReference, type CanvasInlinePanel, type NodeAgentRun, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult } from "@infinite-canvas/plugin-sdk";
+import { withConversation, type NodeDispatch, createNodeAgentProgress, agentCanvasAttachmentAccept, attachmentImageReferences, removeAgentReference, agentTextReferences, buildAgentPromptSources, formatAgentTextReferences, formatAttachmentContext, resolveAgentPrompt, getAgentReferenceNodes, agentDisplaySnapshot, getAgentUsage, historicalFileAttachments, savedAttachments, upstreamAttachments, type AgentAttachment, type AgentTextReference, type CanvasInlinePanel, type NodeAgentRun, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult } from "@infinite-canvas/plugin-sdk";
 import { network as networkCapability } from "@infinite-canvas/plugin-sdk/builtin";
 import { errorText } from "../editor/protocol";
 import { savedCad } from "../nodes/drawing";
@@ -49,9 +49,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     const defaults = useMemo(() => upstreamAttachments(referenceNodes), [referenceNodes]);
     const attachments = useMemo(() => [...defaults, ...uploads], [defaults, uploads]);
     const promptSources = useMemo(() => buildAgentPromptSources(upstream, snapshot.nodes, nodeId, snapshot.connections, undefined, attachments), [upstream, snapshot.nodes, snapshot.connections, nodeId, attachments]);
-    const textReferences = referenceNodes.flatMap(node => node.type === "text" && node.metadata?.content
-        ? [{ id: node.id, title: node.title, text: node.metadata.content }]
-        : []);
+    const textReferences = referenceNodes.flatMap(agentTextReferences);
     const materialNetwork = ctx.plugin.capabilities.get(networkCapability, ctx.plugin.scope);
     const materialLibrary = materialNetwork ? createMaterialLibrary(materialNetwork) : undefined;
     const agentSession = useNodeAgentSession(ctx, history, options.inline);
@@ -131,6 +129,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         const run = slot.begin(controller, active, delegated, true, dispatch?.id);
         let outcome: "已完成" | "失败" | "待确认" = "失败";
         const entry: Turn = { id: dispatch?.id ?? crypto.randomUUID(), prompt: resume ? text ? `继续任务：${text}` : "继续任务" : text, delegated };
+        if ("mentionDraft" in draft) entry.mentionDraft = draft.mentionDraft;
         const sent = snapshotAttachments(entry.id, draft.attachments);
         if (sent.length) entry.attachments = sent;
         if (draft.textReferences.length) entry.textReferences = draft.textReferences;
@@ -163,7 +162,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
             if (resume) attempt.textReferences = [...new Map([...attempt.textReferences, ...draft.textReferences].map(ref => [ref.id, ref])).values()];
             const instruction = resume ? `原始任务：${attempt.text}\n继续已登记计划，先用 cad_inspect 读取步骤和最新版本。${attempt.supplements.length ? `\n用户补充：${JSON.stringify(attempt.supplements)}` : ""}` : text;
             const contextTokens = storedContext?.model === draft.selectedModel ? storedContext?.tokens : undefined;
-            const material = attempt.textReferences.map(({ title, text }) => ({ title, text }));
+            const material = attempt.textReferences;
             const message = material.length ? `参考文本：${JSON.stringify(material)}\n用户任务：${instruction}` : instruction;
             const result = await runCadTask({
                 prompt: message + formatAttachmentContext("本轮附件", sent)
@@ -273,7 +272,8 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
                 URL.revokeObjectURL(image.url);
                 if (signal.aborted) return;
                 if (!image.storageKey) throw new Error("参考图片未保存");
-                setUploads(list => [...list, { id: crypto.randomUUID(), name: file.name, mimeType: file.type, modelStorageKey: image.storageKey, source: "upload" }]);
+                const id = crypto.randomUUID();
+                setUploads(list => [...list, { id, mentionId: id, name: file.name, mimeType: file.type, modelStorageKey: image.storageKey, source: "upload" }]);
             }
         } catch (error) { if (!signal.aborted) setReferenceError(errorText(error)); }
         finally {
@@ -286,7 +286,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         model: selectedModel, session, disabled: uploading || !session || agentSession.saving || !prompt.trim() || !!session.missing,
         draft: { text: prompt, attachments: attachments, textReferences },
         snapshot: () => resolveAgentPrompt(prompt.trim(), promptSources, attachments, textReferences, id => ctx.getNode(id)?.title),
-        original: turn => ({ text: turn.prompt, attachments: savedAttachments(turn), textReferences: turn.textReferences ?? [] }),
+        original: turn => ({ text: turn.prompt, mentionDraft: turn.mentionDraft, attachments: savedAttachments(turn), textReferences: turn.textReferences ?? [] }),
         restore(draft) {
             setPrompt(draft.mentionDraft ?? draft.text);
             setUploads(draft.attachments.filter(a => a.source === "upload"));
@@ -311,7 +311,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         restoreDraft(turn: Turn) {
             if (running.current || prompt || uploads.length || uploading) return;
             setUploads(savedAttachments(turn).filter(item => item.source === "upload"));
-            setPrompt(turn.prompt);
+            setPrompt(turn.mentionDraft ?? turn.prompt);
             setReferenceError("");
         },
         models, model, selectedModel, setModel: (value: string) => { setSettingsError(""); setModel(value); }, prompt, setPrompt(value: string) { setPrompt(value); setReferenceError(""); }, promptReferences: [...promptSources.values()],

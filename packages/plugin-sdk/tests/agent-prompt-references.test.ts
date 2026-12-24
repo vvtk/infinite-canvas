@@ -131,3 +131,19 @@ test("@ 可选择当前模型和复合节点单项原件，整节点与原件共
     const draft = resolveAgentPrompt(`${pick("当前.skp")} ${pick("建筑.glb")} ${pick("复合节点")}`, sources, [], [], () => undefined);
     assert.deepEqual(draft.attachments.map(a => a.storageKey), ["current-file", "second", "first"]);
 });
+
+test("历史回合重新编号后恢复上传引用，文本引用读取当前主结果", () => {
+    const file = { id: "upload-x", mentionId: "draft-x", source: "upload" as const, name: "照片.png", modelStorageKey: "image-x", mimeType: "image/png" };
+    const note: ReadonlyCanvasNode = { id: "note", title: "说明", type: "text", width: 400, height: 282, position: { x: 0, y: 0 },
+        metadata: { content: "旧正文", primaryTextId: "second", texts: [{ id: "second", status: "success", content: "新正文" }] } };
+    const sources = buildAgentPromptSources([note], [note], targetId, [], undefined, [file]);
+    const prompt = [...sources.values()].map(s => s.token).join(" ");
+    const draft = resolveAgentPrompt(prompt, sources, [file], [], () => undefined);
+    assert.equal(draft.mentionDraft, prompt);
+    const saved = savedAttachments({ attachments: [{ ...file, id: "turn:1" }] });
+    const restored = buildAgentPromptSources([note], [note], targetId, [], undefined, saved);
+    const retry = resolveAgentPrompt(draft.mentionDraft!, restored, saved, [], () => undefined);
+    assert.equal(retry.text, draft.text);
+    assert.deepEqual(retry.attachments, saved);
+    assert.equal(retry.textReferences[0].text, "新正文");
+});

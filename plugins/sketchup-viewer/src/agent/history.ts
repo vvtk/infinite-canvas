@@ -3,7 +3,7 @@ import type { AgentPart, AgentRound, AgentAttachment, AgentTextReference, RunTex
 export type SketchupTurnAttachment = Omit<AgentAttachment, "id" | "source"> & Partial<Pick<AgentAttachment, "id" | "source">>;
 export type SketchupTurn = { artifacts?: RunTextAgentResult["artifacts"];
     id: string;
-    prompt: string;
+    prompt: string; mentionDraft?: string;
     images?: Array<{ name: string; storageKey: string }>;
     attachments?: SketchupTurnAttachment[];
     textReferences?: AgentTextReference[];

@@ -104,7 +104,7 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
                             insert={text => agent.setPrompt(agent.prompt ? `${agent.prompt}\n${text}` : text)}/>
                         <NodeAgentTurn scope={agent.artifactScope} artifacts={turn.artifacts} round={turn.round} parts={parts ?? turn.tools?.map(call => ({ kind: "tool" as const, call }))} labels={toolLabels}
                             running={turn.id === agent.liveTurn?.id && !turn.round?.endedAt} summary={turn.result?.summary} />
-                        {turn.error && !turn.delegated && !canDeliver && displayReferences(turn.prompt) !== turn.prompt && !agent.prompt && !agent.attachments.some(item => item.source === "upload") &&
+                        {turn.error && !turn.delegated && !canDeliver && (turn.mentionDraft || displayReferences(turn.prompt) !== turn.prompt) && !agent.prompt && !agent.attachments.some(item => item.source === "upload") &&
                             <Button type="button" size="xs" variant="ghost" disabled={busy || agent.history.saving || agent.uploading || agent.missingSession} onClick={() => agent.restoreDraft(turn)}>恢复草稿重试</Button>}
                         {turn.error && <p className="m-0 wrap-anywhere px-1 text-destructive" role="alert">{turn.error}</p>}
                     </div>;
