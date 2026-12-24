@@ -7,7 +7,11 @@ import { displayReferences } from "@infinite-canvas/shared/agent-references";
 import { toolLabels } from "@workbench/lib/agent/tool-labels";
 import { useGoalMenu } from "./use-goal-menu";
 import { useCodexMode } from "./use-codex-mode";
-import { useSlashMenu } from "./slash-menu";
+import type { SlashOptions } from "./slash-menu";
+import { CanvasPromptChipInput } from "@workbench/components/canvas/canvas-prompt-chip-input";
+import { liveCanvas } from "@workbench/lib/canvas/live-sessions";
+import { chatDraft, chatMentions } from "./chat-mentions";
+import { toast } from "sonner";
 import { agentCommands, modelControls } from "./slash-commands";
 import { ArtifactContext, ArtifactList } from "@workbench/components/agent/agent-files";
 import { CodexQuestions, QuestionWaiting } from "./codex-questions";
@@ -25,7 +29,7 @@ import { useMatch } from "react-router-dom";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { nanoid } from "nanoid";
-import { AgentComposer, AgentEmptyChat, AgentPrompt, AgentSend, AgentUsageBar, useAgentStatus, AgentNativeProgress, agentComposerModel, agentComposerToolbar } from "@infinite-canvas/plugin-sdk/ui/agent-panel";
+import { AgentComposer, AgentEmptyChat, AgentSend, AgentUsageBar, useAgentStatus, AgentNativeProgress, agentComposerModel, agentComposerToolbar } from "@infinite-canvas/plugin-sdk/ui/agent-panel";
 import { ModelPickerControl } from "@infinite-canvas/plugin-sdk/ui/model-picker";
 import { Upload } from "lucide-react";
 import { Conversation, ConversationContent, ConversationScrollButton } from "@workbench/components/ai-elements/conversation";
@@ -71,14 +75,21 @@ export function AgentChat() {
     const panelOpen = useAgentStore(state => state.panelOpen && state.activeTab === "chat");
     useVisibleAgent(panelOpen ? key : undefined);
     const { images, adding, error: imageError, addImages, removeImage, restoreImages, capture } = useAgentImages(projectId, threadId, draftThread);
+    const nodes = useAgentStore(state => state.canvasContext?.snapshot.projectId === projectId ? state.canvasContext.snapshot.nodes : undefined);
+    const mentions = useMemo(() => chatMentions(nodes ?? [], images), [nodes, images]);
+    const preparing = useRef(false);
     const fileRef = useRef<HTMLInputElement>(null);
     const activeImagePreview = useRef<(() => void) | null>(null);
     const [prompt, setPrompt] = useState("");
     const editedPrompt = useRef("");
+    editedPrompt.current = prompt;
     const transferred = useRef<{ text: string; images: typeof images } | undefined>(undefined);
     const drafts = useRef(new Map<string, { text: string; images: typeof images }>());
     const latest = useRef({ text: prompt, images });
-    latest.current = { text: prompt, images };
+    const previousKey = useRef(key);
+    useLayoutEffect(() => {
+        if (previousKey.current === key) latest.current = { text: prompt, images };
+    }, [key, prompt, images]);
     const pending = useRef<ChatSubmission | undefined>(undefined);
     const [notice, setNotice] = useState<{ threadId?: string; text: string }>();
     const saveError = notice?.threadId === draftThread ? notice?.text : undefined;
@@ -115,14 +126,30 @@ export function AgentChat() {
         pending.current = undefined;
         setNotice((current) => current?.threadId === draftThread ? current : undefined);
         setDraftBinding(undefined);
+        if (!transferred.current && previousKey.current !== key && (latest.current.text || latest.current.images.length)) {
+            drafts.current.set(previousKey.current, latest.current);
+        }
+        previousKey.current = key;
         transferred.current ??= drafts.current.get(key);
         drafts.current.delete(key);
-        setPrompt(transferred.current?.text ?? "");
+        latest.current = transferred.current ?? { text: "", images: [] };
+        setPrompt(latest.current.text);
         if (transferred.current) restoreImages(transferred.current.images);
         transferred.current = undefined;
     }, [projectId, draftThread]);
 
     const batch = capture();
+    const snapshotDraft = async () => {
+        if (!batch || batch.signal.aborted) throw Error("当前对话已切换。");
+        const draft = await mentions.snapshot(prompt, batch.signal);
+        const current = useAgentStore.getState().canvasContext?.snapshot;
+        if (draft.mentions?.nodeIds.length && (current?.projectId !== projectId || current.nodes !== nodes &&
+            draft.mentions.nodeIds.some(id => current.nodes.find(node => node.id === id) !== nodes?.find(node => node.id === id)))) {
+            throw Error("引用的画布节点已更改，请核对后重新发送。");
+        }
+        if (latest.current.text !== prompt || latest.current.images !== images) throw Error("草稿已更改，请核对后重新发送。");
+        return draft;
+    };
     const queue = useMessageQueue(key, { surface: "canvas", sessionId: draftThread, canvasId: projectId, projectId: ownerOf(`canvas:${projectId}`)?.id },
         queueChoice(engineBinding, model, live?.nextMode?.mode === "none" ? undefined : live?.nextMode?.mode), async (queued, saved) => {
             const source = useAgentChatStore.getState().threads.find(t => t.projectId === projectId && t.id === draftThread);
@@ -130,28 +157,45 @@ export function AgentChat() {
             const images = queued.draft.images as typeof source.items[number]["images"];
             await checkImages(images ?? []);
             verifyQueue(queued, bindingFor(source));
-            await sendAgentMessage(projectId, queued.draft.text, { images, queued, saved });
+            const refs = queued.draft.mentions as AgentChatItem["mentions"];
+            const currentNodes = liveCanvas(projectId)?.getSnapshot().nodes;
+            if (refs?.nodeIds.some(id => !currentNodes?.some(node => node.id === id))) throw Error("引用的画布节点已移除，请编辑后继续。");
+            const submission = createChatSubmission(projectId, queued.draft.text, images, draftThread, undefined, refs);
+            await sendAgentMessage(projectId, queued.draft.text, { images, queued, saved, submission });
         }, {
             recorded: id => !!useAgentChatStore.getState().threads.find(t => t.projectId === projectId && t.id === draftThread)?.items.some(i => i.id === id && i.role === "user"),
             draft: { text: prompt, images }, disabled: threadLocked || adding || saving || !ready,
-            restore(draft) { setPrompt(draft.text); restoreImages(draft.images as typeof images); },
+            snapshot: snapshotDraft,
+            steerText: draft => [draft.text, (draft.mentions as AgentChatItem["mentions"])?.context].filter(Boolean).join("\n"),
+            restore(draft) {
+                const value = chatDraft(draft as Pick<AgentChatItem, "text" | "images" | "mentions">);
+                setPrompt(value.text);
+                restoreImages(value.images);
+            },
             clear() { if (batch && !batch.signal.aborted) { batch.received(); setPrompt(value => value === prompt ? "" : value); } },
         });
     const { statusDialog, openStatus } = useAgentStatus(key, withConversation(snapshot, queue, thread?.origin), theme);
     const queueSend = busy || !!queue.items.length;
-    const send = () => {
+    const send = async () => {
         if (queueSend) return queue.submit();
         const history = useAgentChatStore.getState();
         if ((!prompt && !images.length) || busy || adding || !ready || agentRun(key) || history.receiving.has(threadId) || history.deletions.has(threadId) || history.activeThreadIds[projectId] !== threadId) return;
-        const batch = capture();
-        if (!batch) return;
+        if (!batch || preparing.current) return;
+        preparing.current = true;
+        let draft: Awaited<ReturnType<typeof snapshotDraft>>;
+        try { draft = await snapshotDraft(); }
+        catch (error) { if (!batch.signal.aborted) toast.error((error as Error).message); return; }
+        finally { preparing.current = false; }
+        if (batch.signal.aborted || agentRun(key) || useAgentChatStore.getState().activeThreadIds[projectId] !== threadId) return;
         const previous = pending.current;
-        const unchanged = previous?.item.text === prompt && previous.item.images?.length === images.length && images.every((image, index) => image.storageKey === previous.item.images![index].storageKey);
-        const submission = unchanged ? previous : createChatSubmission(projectId, prompt, images, draftThread, previous);
+        const unchanged = previous?.item.text === draft.text && previous.item.mentions?.draft === draft.mentions?.draft &&
+            previous.item.mentions?.context === draft.mentions?.context && previous.item.images?.length === draft.images.length &&
+            draft.images.every((image, index) => image.storageKey === previous.item.images![index].storageKey);
+        const submission = unchanged ? previous : createChatSubmission(projectId, draft.text, draft.images, draftThread, previous, draft.mentions);
         if (!thread && !submission.write) submission.codexBinding = codex;
         pending.current = submission;
         setNotice(undefined);
-        void sendAgentMessage(projectId, prompt, { images, submission, signal: batch.signal, onSaved(state) {
+        void sendAgentMessage(projectId, draft.text, { images: draft.images, submission, signal: batch.signal, onSaved(state) {
             if (batch.signal.aborted || pending.current !== submission) return;
             pending.current = undefined;
             if (state === "previous") {
@@ -199,13 +243,13 @@ export function AgentChat() {
                 const store = useAgentChatStore.getState();
                 if (store.activeThreadIds[projectId] !== thread.id || batch?.signal.aborted) return;
                 drafts.current.set(key, latest.current);
-                transferred.current = position === "before" ? { text: user.text, images: user.images ?? [] } : { text: "", images: [] };
+                transferred.current = position === "before" ? chatDraft(user) : { text: "", images: [] };
                 store.selectThread(projectId, id);
             },
         });
     });
     const compact = !settingsDisabled && threadId && items?.some(i => i.role === "user") ? () => void sendAgentMessage(projectId, "", { compact: true }) : undefined;
-    const slash = useSlashMenu({ theme, textarea: { value: prompt, change: value => { editedPrompt.current = value; setPrompt(value); } }, scope: { canvasId: projectId, groupId: codex?.groupId, model }, items: () => agentCommands({
+    const slash: SlashOptions = { theme, scope: { canvasId: projectId, groupId: codex?.groupId, model }, items: () => agentCommands({
         ...modelControls(config, codex?.model ?? model, !!settingsDisabled,
             codex ? model => updateCodex({ model }) : thread?.items.length ? undefined : model => updateConfig("textModel", model),
             codex ? { models: nativeModelsFor(engineState, codex), effort: codex.effort as ReasoningEffort, update: effort => updateCodex({ effort }) } : undefined),
@@ -217,7 +261,7 @@ export function AgentChat() {
             useAgentChatStore.getState().createThread(projectId);
         } : undefined,
         compact,
-    }) });
+    }) };
 
     const renderItem = (item: AgentChatItem) => {
         const card = item.role === "tool" ? delegationCard(item) : undefined;
@@ -237,8 +281,8 @@ export function AgentChat() {
                 {item.images?.length ? <AgentChatImages key={`${projectId}:${threadId}`} images={item.images} activePreview={activeImagePreview} /> : null}
                 {item.text ? <MessageContent className="whitespace-pre-wrap break-words leading-7">{displayReferences(item.text)}</MessageContent> : null}
                 <Supplements insert={text => setPrompt(value => value ? `${value}\n${text}` : text)} items={item.round?.supplements ?? (localRun?.roundId === item.id && !item.round?.endedAt ? live?.supplements : undefined)}/>
-                {item.round?.outcome === "failed" && displayReferences(item.text) !== item.text && !busy && !hasDraft && !missingSession &&
-                    <Button type="button" size="xs" variant="ghost" onClick={() => { restoreImages(item.images ?? []); setPrompt(item.text); }}>恢复草稿重试</Button>}
+                {item.round?.outcome === "failed" && (item.mentions || displayReferences(item.text) !== item.text) && !busy && !hasDraft && !missingSession &&
+                    <Button type="button" size="xs" variant="ghost" onClick={() => { const draft = chatDraft(item); restoreImages(draft.images); setPrompt(draft.text); }}>恢复草稿重试</Button>}
             </Message>
         ) : item.role === "error" || item.role === "notice" ? (
             <div key={item.id} className="text-sm leading-6" style={{ color: theme.node.muted }}>
@@ -292,8 +336,9 @@ export function AgentChat() {
                     <QueueBar queue={queue} theme={theme}/>
                     {goalLine}
                     {images.length ? <AgentChatImages key={`${projectId}:${threadId}`} images={images} activePreview={activeImagePreview} onRemove={removeImage} removeDisabled={saving} /> : null}
-                    {slash.menu}
-                    <AgentPrompt {...slash.handlers} readOnly={threadLocked || saving} value={displayReferences(prompt)} onChange={slash.onTextChange} onSend={send} />
+                    <CanvasPromptChipInput key={`prompt:${draftThread}`} slash={slash} references={mentions.candidates} readOnly={threadLocked || saving}
+                        ariaLabel="聊天内容" placeholder="告诉我你想做什么，按 @ 引用节点或附件…" className="agent-chat-input w-full rounded-xl"
+                        value={prompt} onChange={value => { editedPrompt.current = value; setPrompt(value); }} onSubmit={send} />
                     <div key={draftThread} className={`${agentComposerToolbar} -mx-1`}>
                         <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(event) => { void addImages(Array.from(event.target.files!)); event.target.value = ""; }} />
                         <Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label="添加参考图" title="添加参考图，也可粘贴或拖入" disabled={saving || threadLocked || adding || !ready || storageError} onClick={() => fileRef.current?.click()}><Upload className="size-4" /></Button>

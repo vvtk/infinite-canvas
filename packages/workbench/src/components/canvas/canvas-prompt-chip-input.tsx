@@ -16,6 +16,7 @@ import { getImagePreviewRevision, loadImagePreview, previewUrlFor, subscribeImag
 export type PromptChipReference = Omit<CanvasResourceReference, "kind" | "signal"> & {
     signal?: AbortSignal;
     keywords?: string;
+    hidden?: boolean;
     kind: CanvasResourceReference["kind"] | "group" | "file";
     imageUrl?: string;
     unavailable?: boolean;
@@ -71,7 +72,7 @@ export function CanvasPromptChipInput({ slash, value, references, onChange, onSu
         if (imagePreview && !references.some((reference) => reference.active && reference.id === imagePreview.source.id && reference.storageKey === imagePreview.source.storageKey && reference.sourceUrl === imagePreview.source.url && reference.signal === imagePreview.source.signal)) imagePreview.close();
     }, [references, imagePreview]);
 
-    const activeReferences = useMemo(() => references.filter((item) => item.active), [references]);
+    const activeReferences = useMemo(() => references.filter((item) => item.active && !item.hidden), [references]);
     const referenceByToken = useMemo(() => new Map(references.filter(item => item.active || item.unavailable).map((item) => [item.promptToken ?? item.label, item])), [references]);
     // Agent 草稿只识别带身份的引用，普通生成节点仍按原有标签解析。
     const agent = !!slash;

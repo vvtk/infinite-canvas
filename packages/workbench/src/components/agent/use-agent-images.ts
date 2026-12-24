@@ -1,3 +1,4 @@
+import { nanoid } from "nanoid";
 import { useLayoutEffect, useMemo, useState } from "react";
 import { imageBlobDimensions, saveImageBlob } from "@workbench/services/image-storage";
 import { holdChatDraft, useAgentChatStore, type AgentChatImage } from "@workbench/stores/use-agent-chat-store";
@@ -37,7 +38,7 @@ export function useAgentImages(projectId: string, threadId?: string, draftThread
             for (const file of inputs) {
                 const { width, height } = await imageBlobDimensions(file, signal);
                 signal.throwIfAborted();
-                const image = { storageKey: await saveImageBlob(file), name: file.name, width, height, bytes: file.size, mimeType: file.type };
+                const image = { mentionId: nanoid(), storageKey: await saveImageBlob(file), name: file.name, width, height, bytes: file.size, mimeType: file.type };
                 signal.throwIfAborted();
                 draft.images.push(image);
                 setImages((current) => [...current, image]);
@@ -54,7 +55,7 @@ export function useAgentImages(projectId: string, threadId?: string, draftThread
     function restoreImages(images: AgentChatImage[]) {
         const draft = view.draft;
         if (!draft || draft.adding) return;
-        draft.images = [...images];
+        draft.images = images.map(image => image.mentionId ? image : { ...image, mentionId: nanoid() });
         setImages(draft.images);
     }
 

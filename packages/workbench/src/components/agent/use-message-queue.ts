@@ -31,7 +31,7 @@ export function verifyQueue(item: Queued, binding: AgentSessionBinding, thread?:
     }
 }
 export function useMessageQueue(key: string, target: AgentQueueTarget, selection: AgentQueueSelection, sender: QueueSender,
-    compose: { steerText?(draft: Queued["draft"]): string; recorded?(id: string): boolean; snapshot?(): Queued["draft"] | null; draft: Queued["draft"]; restore(draft: Queued["draft"]): void; clear(): void; disabled?: boolean }) {
+    compose: { steerText?(draft: Queued["draft"]): string; recorded?(id: string): boolean; snapshot?(): Queued["draft"] | Promise<Queued["draft"]> | null; draft: Queued["draft"]; restore(draft: Queued["draft"]): void; clear(): void; disabled?: boolean }) {
     const queue = messageQueue(key);
     const state = useAgentQueues(s => s[key]) ?? queue.state;
     const live = useAgentRuns(s => s.live[key]);
@@ -74,7 +74,8 @@ export function useMessageQueue(key: string, target: AgentQueueTarget, selection
         if (busy.current || compose.disabled || queue.state.editing !== state.editing) return;
         busy.current = true;
         try {
-            const draft = compose.snapshot ? compose.snapshot() : compose.draft;
+            const draft = compose.snapshot ? await compose.snapshot() : compose.draft;
+            if (queue.state.editing !== state.editing) return;
             if (!draft) throw Error("请核对输入和附件是否可用。");
             const files = draft.attachments as import("@infinite-canvas/plugin-sdk").AgentAttachment[] | undefined;
             const images = (draft.images ?? draft.references ?? files?.filter(f => f.mimeType.startsWith("image/")).map(f => ({ storageKey: f.modelStorageKey ?? f.storageKey })) ?? []) as { storageKey?: string }[];

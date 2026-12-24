@@ -31,14 +31,15 @@ type AgentMessageOptions = { queued?: import("@workbench/stores/use-agent-queue"
 
 const stopAfterDelegation = (output: unknown) => (output as { stopDelegation?: boolean })?.stopDelegation === true;
 
-export function createChatSubmission(projectId: string, prompt: string, images?: AgentChatImage[], reservedThread?: string, previous?: ChatSubmission): ChatSubmission {
+export function createChatSubmission(projectId: string, prompt: string, images?: AgentChatImage[], reservedThread?: string, previous?: ChatSubmission, mentions?: AgentChatItem["mentions"]): ChatSubmission {
     const selected = useAgentChatStore.getState().activeThreadIds[projectId];
     return {
-        projectId, selected, threadId: selected ?? reservedThread ?? nanoid(), item: { id: previous?.item.id ?? nanoid(), role: "user", text: prompt, round: { startedAt: Date.now() }, images: images?.map((image) => ({ ...image })) },
+        projectId, selected, threadId: selected ?? reservedThread ?? nanoid(), item: { id: previous?.item.id ?? nanoid(), role: "user", text: prompt, mentions, round: { startedAt: Date.now() }, images: images?.map((image) => ({ ...image })) },
         previous: previous?.item, base: previous?.write?.before,
-        message: { role: "user", content: images?.length ? [
-            { type: "text", text: formatChatImagePrompt(prompt, images) },
-            ...images.map((image) => ({ type: "file" as const, data: image.storageKey, mediaType: image.mimeType })),
+        message: { role: "user", content: images?.length || mentions?.context ? [
+            { type: "text", text: images?.length ? formatChatImagePrompt(prompt, images) : prompt },
+            ...(mentions?.context ? [{ type: "text" as const, text: mentions.context }] : []),
+            ...(images ?? []).map((image) => ({ type: "file" as const, data: image.storageKey, mediaType: image.mimeType })),
         ] : prompt },
     };
 }
