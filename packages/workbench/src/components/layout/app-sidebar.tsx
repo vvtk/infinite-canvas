@@ -132,7 +132,7 @@ function AppSidebarContent({ items, collapsed, folded }: Pick<PluginLayoutProps,
             setDeleteTarget(null);
         } catch (error) {
             console.error("[sidebar] remove session", error);
-            toast.error("对话未能删除，请重试。", workbenchMessageOptions.error);
+            toast.error("对话或消息队列未能删除，请稍后重试。", workbenchMessageOptions.error);
         } finally {
             setBusy(false);
         }
@@ -215,7 +215,7 @@ function AppSidebarContent({ items, collapsed, folded }: Pick<PluginLayoutProps,
             <Dialog.Overlay className="fixed inset-0 z-[1100] bg-black/45" />
             <Dialog.Content className="fixed left-1/2 top-1/2 z-[1100] w-[min(420px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 rounded-xl border bg-popover p-5 text-popover-foreground shadow-xl outline-none">
                 <Dialog.Title className="text-base font-semibold">删除对话？</Dialog.Title>
-                <Dialog.Description className="mt-2 text-sm text-muted-foreground">{`“${deleteTarget?.title || "新对话"}”及其中的全部记录将被永久删除，此操作无法撤销。`}</Dialog.Description>
+                <Dialog.Description className="mt-2 text-sm text-muted-foreground">{`“${deleteTarget?.title || "新对话"}”及其中的全部记录、未发送和待核对的消息将被永久删除，此操作无法撤销。`}</Dialog.Description>
                 <footer className="mt-5 flex justify-end gap-2">
                     <Button type="button" variant="outline" disabled={busy} onClick={() => setDeleteTarget(null)}>取消</Button>
                     <Button type="button" variant="destructive" disabled={busy} onClick={() => void confirmRemove()}>{busy ? "删除中…" : "确认删除"}</Button>

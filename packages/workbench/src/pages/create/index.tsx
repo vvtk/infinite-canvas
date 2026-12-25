@@ -6,7 +6,7 @@ import { QueueBlocked, messageQueue } from "@workbench/stores/use-agent-queue";
 import { cadPrompts, forkDrawing } from "@workbench/services/create/autocad";
 import { withConversation } from "@infinite-canvas/plugin-sdk";
 import { useChatSnapshot } from "@workbench/components/agent/use-chat-snapshot";
-import { nativeModelLabel } from "@workbench/services/agent/runtime";
+import { archiveAgent, nativeModelLabel } from "@workbench/services/agent/runtime";
 import { useMissingSession } from "@workbench/components/agent/use-native-session";
 import { CodexConfirmation } from "@workbench/components/agent/codex-confirmation";
 import { CodexQuestions } from "@workbench/components/agent/codex-questions";
@@ -36,7 +36,8 @@ import { useReferenceImages } from "@workbench/hooks/use-reference-images";
 import { useReferencePaste } from "@workbench/hooks/use-reference-paste";
 import { useCreateGeneration } from "./use-create-generation";
 import { isRuntimeOptionKey, type RuntimeOptions } from "./create-runtime-config";
-import { GenerationRecordDeletion, readGenerationRecords, submittingRecords } from "@workbench/services/generation-records";
+import { deleteCreateSession } from "@workbench/services/create/sessions";
+import { readGenerationRecords, submittingRecords } from "@workbench/services/generation-records";
 import { storage } from "@workbench/services/storage/runtime";
 import { readImageBlob } from "@workbench/services/image-storage";
 import { readMediaBlob } from "@workbench/services/file-storage";
@@ -48,7 +49,7 @@ import { useCodexMode } from "@workbench/components/agent/use-codex-mode";
 import { takeCreateDraft } from "@workbench/services/create/draft";
 import type { ReferenceImage } from "@workbench/types/image";
 import { greeting } from "@workbench/lib/greeting";
-import { createSessionId, createSessions, mergeSessions, sessionIdOf, sessionLogs, type AudioLog, type CreateKind, type CreateLog, type CreateMode, type ImageLog, type VideoLog } from "@workbench/services/create/logs";
+import { createSessionId, createSessions, mergeSessions, sessionLogs, type AudioLog, type CreateKind, type CreateLog, type CreateMode, type ImageLog, type VideoLog } from "@workbench/services/create/logs";
 import { BranchSource } from "@infinite-canvas/plugin-sdk/ui/agent-queue";
 import { branchActions, branchHistory, createBranch } from "@workbench/services/agent/branch";
 import { useThreads, saveAgentThread, agentSession, type CreateAgentItem } from "@workbench/services/create/agent-logs";
@@ -639,25 +640,18 @@ export default function CreatePage() {
         });
     });
     const deleteSession = async (id: string) => {
-        if (useProjectRuns.getState()[`session:${id}`]) { toast.error("请先停止当前任务"); return; }
-        const targets = logs.filter((log) => sessionIdOf(log) === id);
+        if (useProjectRuns.getState()[`session:${id}`]) { toast.error("请先停止当前任务"); return false; }
+        const binding = useThreads.getState().threads.find(thread => thread.id === id)?.binding;
         try {
-            const pending = messageQueue(createKey(id));
-            await pending.load();
-            if (pending.state.items.length && !window.confirm("删除会话将同时删除未发送消息，确定继续？")) return;
-            await pending.clear();
-            for (const kind of ["image", "video", "audio"] as const) {
-                const ids = targets.filter((log) => log.kind === kind).map((log) => log.id);
-                if (ids.length) await new GenerationRecordDeletion(kind, ids).remove(pageAbort());
-            }
-            remove(targets.map((log) => log.id));
-            await agent.remove(id);
-            if (ownerOf(`session:${id}`)) await assignProject(`session:${id}`);
-            if (currentSession.current === id) createSession();
+            await deleteCreateSession(id);
+            archiveAgent(id, binding);
+            if (!pageAbort().aborted && currentSession.current === id) createSession();
             branchDrafts.current.delete(id);
+            return true;
         } catch (error) {
             console.error("[create] delete session", error);
-            toast.error("创作记录暂时无法删除，请稍后重试。", workbenchMessageOptions.error);
+            toast.error("对话或消息队列未能删除，请稍后重试。", workbenchMessageOptions.error);
+            return false;
         }
     };
 
@@ -839,7 +833,7 @@ export default function CreatePage() {
                 </>}
             </section>
             <GenerationWorkspaceSheet title="创作记录" open={historyOpen} onOpenChange={setHistoryOpen} height="min(736px, 100dvh)">
-                <CreateHistory sessions={sessions} activeId={activeSessionId} onSelect={(id) => { openSession(id); setHistoryOpen(false); }} onCreate={() => { createSession(); setHistoryOpen(false); }} onDelete={(id) => void deleteSession(id)} className="border-r-0 p-0" />
+                <CreateHistory sessions={sessions} activeId={activeSessionId} onSelect={(id) => { openSession(id); setHistoryOpen(false); }} onCreate={() => { createSession(); setHistoryOpen(false); }} onDelete={deleteSession} className="border-r-0 p-0" />
             </GenerationWorkspaceSheet>
             <PromptSelectDialog open={promptDialogOpen} onOpenChange={setPromptDialogOpen} onSelect={setPrompt} />
             <AssetPickerModal creativeProjectId={creativeProjectId} open={assetPickerOpen} parentSignal={pageSignal.current.signal} onInsert={insertPickedAsset} onClose={() => setAssetPickerOpen(false)} />

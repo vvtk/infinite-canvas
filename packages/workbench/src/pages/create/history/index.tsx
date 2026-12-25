@@ -39,9 +39,13 @@ export default function CreateHistoryPage() {
         const ids = deleteIds;
         setRemoving(true);
         try {
-            await removeSessions(ids);
-            setSelectedIds((current) => current.filter((id) => !ids.includes(id)));
-            setDeleteIds([]);
+            const failed = await removeSessions(ids);
+            setSelectedIds((current) => current.filter((id) => !ids.includes(id) || failed.includes(id)));
+            setDeleteIds(failed);
+            if (failed.length) {
+                toast.error(`有 ${failed.length} 条对话未能删除，请确认任务已结束、消息队列可用后重试。`, workbenchMessageOptions.error);
+                return;
+            }
             toast.success(ids.length > 1 ? `已删除 ${ids.length} 条对话` : "对话已删除", workbenchMessageOptions.success);
         } catch (error) {
             console.error("[create-history] remove", error);
@@ -74,7 +78,7 @@ export default function CreateHistoryPage() {
                 <Dialog.Overlay className="fixed inset-0 z-[1100] bg-black/45" />
                 <Dialog.Content className="fixed left-1/2 top-1/2 z-[1100] w-[min(420px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 rounded-xl border bg-popover p-5 text-popover-foreground shadow-xl outline-none">
                     <Dialog.Title className="text-base font-semibold">删除对话？</Dialog.Title>
-                    <Dialog.Description className="mt-2 text-sm text-muted-foreground">{deleteIds.length > 1 ? `将删除 ${deleteIds.length} 条对话及其中的全部记录，此操作无法撤销。` : `“${target?.title || "新对话"}”及其中的全部记录将被永久删除，此操作无法撤销。`}</Dialog.Description>
+                    <Dialog.Description className="mt-2 text-sm text-muted-foreground">{deleteIds.length > 1 ? `${deleteIds.length} 条对话` : `“${target?.title || "新对话"}”`}及其中的全部记录、未发送和待核对的消息将被永久删除，此操作无法撤销。</Dialog.Description>
                     <footer className="mt-5 flex justify-end gap-2">
                         <Button type="button" variant="outline" disabled={removing} onClick={closeDelete}>取消</Button>
                         <Button type="button" variant="destructive" disabled={removing} aria-busy={removing} onClick={() => void confirmRemove()}>{removing ? "删除中…" : "确认删除"}</Button>

@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { getSessionSignal } from "@workbench/features/llmroam/session-context";
 import { subscribeCreateSessionsChanged } from "@workbench/lib/create-sessions-events";
 import { readGenerationRecords } from "@workbench/services/generation-records";
 import { deleteCreateSession, renameCreateSession } from "@workbench/services/create/sessions";
@@ -14,7 +15,7 @@ type CreateSessionStore = {
     refresh: () => Promise<void>;
     renameSession: (id: string, title: string) => Promise<void>;
     removeSession: (id: string) => Promise<void>;
-    removeSessions: (ids: string[]) => Promise<void>;
+    removeSessions: (ids: string[]) => Promise<string[]>;
 };
 
 let loading: Promise<void> | undefined;
@@ -82,16 +83,18 @@ export const useCreateSessionStore = create<CreateSessionStore>((set) => ({
         await useCreateSessionStore.getState().refresh();
     },
     async removeSessions(ids) {
-        let failed = false;
+        const signal = getSessionSignal();
+        const failed: string[] = [];
         for (const id of ids) {
+            signal.throwIfAborted();
             try {
                 await deleteCreateSession(id);
             } catch (error) {
                 console.error("[create-sessions] remove", id, error);
-                failed = true;
+                failed.push(id);
             }
         }
         await useCreateSessionStore.getState().refresh();
-        if (failed) throw new Error("CREATE_SESSION_DELETE_FAILED");
+        return failed;
     },
 }));

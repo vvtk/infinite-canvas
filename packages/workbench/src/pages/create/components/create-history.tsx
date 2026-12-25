@@ -12,11 +12,12 @@ export function CreateHistory({ sessions, activeId, onSelect, onCreate, onDelete
     activeId: string;
     onSelect: (id: string) => void;
     onCreate: () => void;
-    onDelete: (id: string) => void;
+    onDelete: (id: string) => Promise<boolean>;
     className?: string;
 }) {
     const statuses = useAgentRuns(state => state.statuses);
     const [deleteId, setDeleteId] = useState<string | null>(null);
+    const [removing, setRemoving] = useState(false);
     const trigger = useRef<HTMLButtonElement | null>(null);
     const target = sessions.find((session) => session.id === deleteId);
 
@@ -64,7 +65,7 @@ export function CreateHistory({ sessions, activeId, onSelect, onCreate, onDelete
                     ))}
                 </div>
             </aside>
-            <Dialog.Root open={Boolean(deleteId)} onOpenChange={(open) => { if (!open) setDeleteId(null); }}>
+            <Dialog.Root open={Boolean(deleteId)} onOpenChange={(open) => { if (!open && !removing) setDeleteId(null); }}>
                 <Dialog.Portal>
                     <Dialog.Overlay className="fixed inset-0 z-[1100] bg-black/45" />
                     <Dialog.Content
@@ -74,15 +75,17 @@ export function CreateHistory({ sessions, activeId, onSelect, onCreate, onDelete
                             if (trigger.current?.isConnected) trigger.current.focus({ preventScroll: true });
                         }}
                     >
-                        <Dialog.Close aria-label="关闭" className="absolute right-3 top-3 grid size-8 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-accent-foreground"><X className="size-4" /></Dialog.Close>
-                        <Dialog.Title className="text-base font-semibold">删除创作记录？</Dialog.Title>
-                        <Dialog.Description className="mt-2 text-sm text-muted-foreground">{`“${target?.title || "新对话"}”及其中的全部生成记录将被永久删除，此操作无法撤销。`}</Dialog.Description>
+                        <Dialog.Close disabled={removing} aria-label="关闭" className="absolute right-3 top-3 grid size-8 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-accent-foreground"><X className="size-4" /></Dialog.Close>
+                        <Dialog.Title className="text-base font-semibold">删除对话？</Dialog.Title>
+                        <Dialog.Description className="mt-2 text-sm text-muted-foreground">{`“${target?.title || "新对话"}”及其中的全部记录、未发送和待核对的消息将被永久删除，此操作无法撤销。`}</Dialog.Description>
                         <footer className="mt-5 flex justify-end gap-2">
-                            <Dialog.Close asChild><Button type="button" variant="outline">取消</Button></Dialog.Close>
-                            <Button type="button" variant="destructive" onClick={() => {
-                                if (deleteId) onDelete(deleteId);
-                                setDeleteId(null);
-                            }}>确认删除</Button>
+                            <Dialog.Close asChild><Button type="button" variant="outline" disabled={removing}>取消</Button></Dialog.Close>
+                            <Button type="button" variant="destructive" disabled={removing} aria-busy={removing} onClick={async () => {
+                                if (!deleteId || removing) return;
+                                setRemoving(true);
+                                try { if (await onDelete(deleteId)) setDeleteId(null); }
+                                finally { setRemoving(false); }
+                            }}>{removing ? "删除中…" : "确认删除"}</Button>
                         </footer>
                     </Dialog.Content>
                 </Dialog.Portal>

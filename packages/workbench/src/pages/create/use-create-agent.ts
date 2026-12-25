@@ -9,7 +9,7 @@ import { toast } from "sonner";
 import { prepareReferences, referenceScope } from "@workbench/services/agent/references";
 import { artifactTools, deliveryInstruction, saveArtifact } from "@workbench/services/agent/artifacts";
 import { bindingFor, sessionModel } from "@workbench/stores/use-agent-engine";
-import { engines, runAgent, archiveAgent } from "@workbench/services/agent/runtime";
+import { engines, runAgent } from "@workbench/services/agent/runtime";
 import { LocalAgentError } from "@workbench/services/agent/local";
 import { projectContext } from "@workbench/lib/agent/project-tools";
 import { persistentMessages, persistentToolInput, temporaryTool } from "@workbench/services/api/agent-context";
@@ -24,7 +24,7 @@ import { createNodeAgentProgress, type AgentTokenUsage, type NodeAgentRun, type 
 import { toModelError } from "@infinite-canvas/model-runtime/execute";
 import type { FilePart, ModelMessage } from "ai";
 import type { ReferenceImage } from "@workbench/types/image";
-import { useThreads, agentTitle, deleteAgentThread, readAgentThreads, saveAgentThread, type CameraExport, type CreateAgentItem, type CreateAgentThread } from "@workbench/services/create/agent-logs";
+import { useThreads, agentTitle, readAgentThreads, saveAgentThread, type CameraExport, type CreateAgentItem, type CreateAgentThread } from "@workbench/services/create/agent-logs";
 import { imageBlobDimensions, readImageBlob } from "@workbench/services/image-storage";
 import type { CreateLog } from "@workbench/services/create/logs";
 import { createAgentSystemPrompt, createCreateAgentTools, isGenerationConfirmation, projectImagePrompt } from "./create-agent-tools";
@@ -558,15 +558,8 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
         await commit(updated, true);
     }, [commit]);
 
-    const remove = useCallback(async (sessionId: string) => {
-        if (agentRun(createKey(sessionId))) throw new Error("请先停止当前任务");
-        const removed = useThreads.getState().threads.find(t => t.id === sessionId);
-        useThreads.setState(s => ({ threads: s.threads.filter(item => item.id !== sessionId) }));
-        try { await deleteAgentThread(sessionId); archiveAgent(sessionId, removed?.binding); } catch (error) { console.error("[create-agent] delete thread", error); }
-    }, []);
-
     return {
         threads, ready: historyState !== "loading", historyError: historyState === "failed",
-        running, compacting, compact, send, continueGeneration, stop, remove, patchItem, setModel, setEffort, setInteraction,
+        running, compacting, compact, send, continueGeneration, stop, patchItem, setModel, setEffort, setInteraction,
     };
 }

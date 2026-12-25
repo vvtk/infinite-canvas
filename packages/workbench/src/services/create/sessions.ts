@@ -1,4 +1,7 @@
 import { assignProject, ownerOf, useProjectRuns } from "@workbench/stores/use-creative-project-store";
+import { getSessionSignal } from "@workbench/features/llmroam/session-context";
+import { createKey } from "@workbench/stores/use-agent-runs";
+import { withQueueDeletion } from "@workbench/stores/use-agent-queue";
 import { storage } from "@workbench/services/storage/runtime";
 import { GenerationRecordDeletion, renameGenerationRecord } from "@workbench/services/generation-records";
 import { notifyCreateSessionsChanged } from "@workbench/lib/create-sessions-events";
@@ -40,12 +43,19 @@ export async function renameCreateSession(id: string, title: string) {
 
 export async function deleteCreateSession(id: string) {
     if (useProjectRuns.getState()[`session:${id}`]) throw new Error("请先停止当前任务");
-    const records = await readRecords(id);
-    for (const kind of ["image", "video", "audio"] as const) {
-        const ids = records.filter((item) => item.kind === kind).map((item) => item.record.id);
-        if (ids.length) await new GenerationRecordDeletion(kind, ids).remove(new AbortController().signal);
-    }
-    await deleteAgentThread(id);
-    if (ownerOf(`session:${id}`)) await assignProject(`session:${id}`);
-    notifyCreateSessionsChanged();
+    const signal = getSessionSignal();
+    await withQueueDeletion({ key: createKey(id) }, async clear => {
+        const records = await readRecords(id);
+        if (useProjectRuns.getState()[`session:${id}`]) throw new Error("请先停止当前任务");
+        await clear();
+        for (const kind of ["image", "video", "audio"] as const) {
+            const ids = records.filter((item) => item.kind === kind).map((item) => item.record.id);
+            if (ids.length) await new GenerationRecordDeletion(kind, ids).remove(signal);
+        }
+        signal.throwIfAborted();
+        await deleteAgentThread(id);
+        signal.throwIfAborted();
+        if (ownerOf(`session:${id}`)) await assignProject(`session:${id}`);
+        notifyCreateSessionsChanged();
+    });
 }
