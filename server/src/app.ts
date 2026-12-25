@@ -5,6 +5,7 @@ import { ZodError } from "zod";
 import type { Config } from "./config.js";
 import { authService } from "./auth.js";
 import { recordRoutes } from "./records.js";
+import { feedbackRoutes } from "./feedback.js";
 import { mediaRoutes } from "./media.js";
 import { libraryRoutes } from "./library.js";
 import { adminRoutes } from "./admin.js";
@@ -27,6 +28,7 @@ export async function createApp(config: Config, pool: Pool) {
         reply.code(status).send({ message: status >= 500 ? "服务暂时不可用，请稍后重试" : error instanceof ZodError ? "请求参数无效或超出限制" : (error as Error).message, code: status < 500 ? (error as {code?:string}).code : undefined });
     });
     const { requireSession, requireAdmin, requireSuperAdmin } = authService(app, pool, config);
+    feedbackRoutes(app, pool, requireSession);
     await systemChannelRoutes(app, pool, requireSuperAdmin, requireSession);
     const {reschedule} = await libraryRoutes(app,pool,config,requireAdmin);
     adminRoutes(app,pool,config,requireAdmin,requireSuperAdmin,requireSession,reschedule);
