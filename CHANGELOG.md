@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v1.0.49 - 2026-12-25
+
 + [修复] Windows SketchUp 2026 自动发现补充内部一级目录路径，修复未启动时找不到真实 SketchUp.exe。
 + [调整] SketchUp MCP 安装记录下载、校验、Python、MCP 检查和扩展安装阶段，失败时保留脱敏诊断日志。
 + [修复] Codex 线程系统错误保留 HTTP 状态、服务端说明和追踪 ID，区分 503 暂不可用与 403 权限拒绝。
