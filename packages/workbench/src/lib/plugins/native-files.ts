@@ -1,3 +1,4 @@
+import { holdNodeTask } from "../canvas/node-agents";
 import { readMediaBlob } from "@workbench/services/file-storage";
 import { canvasNeighbors } from "../canvas/graph-index";
 import { createSketchupModel, sketchupAction, useSketchupConnections } from "@workbench/services/create/sketchup";
@@ -45,7 +46,9 @@ function enqueue(canvas: CanvasSession, nodeId: string, signal: AbortSignal) {
     queues.set(canvas, entries);
     const queue = entries.get(nodeId) ?? createNodeAgentQueue();
     entries.set(nodeId, queue);
-    return queue(signal);
+    const release = holdNodeTask(canvas.projectId, nodeId);
+    const ticket = queue(signal);
+    return { ...ticket, release() { ticket.release(); release(); } };
 }
 
 async function ensureThread(canvas: CanvasSession, nodeId: string, kind: Kind, blank: boolean, signal: AbortSignal) {
@@ -181,6 +184,7 @@ export function nativeFileMethods(resolve: (context: CapabilityCallContext) => C
         },
         async action({ nodeId, action }, context) {
             const canvas = bound(context, nodeId);
+            const release = holdNodeTask(canvas.projectId, nodeId);
             try {
                 await loadDrawings(canvas);
                 bound(context, nodeId);
@@ -197,7 +201,7 @@ export function nativeFileMethods(resolve: (context: CapabilityCallContext) => C
                 }
             } catch (error) {
                 if (!context.signal.aborted) toast.error(error instanceof LocalAgentError ? error.message : "工作副本操作失败，请检查连接");
-            }
+            } finally { release(); }
         },
         async open({ nodeId, blank, activate }, context) {
             const canvas = bound(context, nodeId);

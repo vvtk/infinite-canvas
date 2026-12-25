@@ -6,7 +6,7 @@ import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { Hand, LocateFixed, MousePointer2, Palette, Puzzle, Redo2, Trash2, Undo2, Upload } from "lucide-react";
 import type { PluginMenu, PluginMenuItem } from "@infinite-canvas/plugin-sdk";
 import { canvasDeleteNodes, canvasFocusNode, canvasRedo, canvasUndo, commands, menus, panels } from "@infinite-canvas/plugin-sdk/builtin";
-import { PluginError } from "@infinite-canvas/shared/plugins";
+import { getPluginErrorMessage, PluginError } from "@infinite-canvas/shared/plugins";
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
 import type { CanvasViewController } from "@workbench/lib/canvas/canvas-view";
 import { getNodePluginId, listNodeDefinitions } from "@workbench/lib/canvas/node-registry";
@@ -41,7 +41,7 @@ export function registerCanvasToolbar(session: CanvasSession, view: CanvasViewCo
             const failed = (error: unknown, text: string) => {
                 console.error("[canvas] toolbar", error);
                 if (session.signal.aborted || view.scope.signal.aborted || ctx.signal.aborted || canvas.signal.aborted || error instanceof PluginError && ["PLUGIN_INACTIVE", "PLUGIN_SCOPE_CLOSED", "PLUGIN_PROJECT_CHANGED"].includes(error.code)) return;
-                reportError(text);
+                reportError(error instanceof PluginError && error.code === "PLUGIN_CHAT_BUSY" ? getPluginErrorMessage(error) : text);
             };
             const defaults: PluginMenuItem[] = [
                 { id: "builtin:tool", type: "action", title: tool === "select" ? "选择" : "移动", active: true, icon: tool === "select" ? <MousePointer2 /> : <Hand />, run: () => view.setTool(view.getSnapshot().tool === "select" ? "pan" : "select") },

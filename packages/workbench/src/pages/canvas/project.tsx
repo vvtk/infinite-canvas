@@ -45,6 +45,7 @@ import { ownerOf } from "@workbench/stores/use-creative-project-store";
 import { useCanvasStore, type CanvasProject } from "@workbench/stores/canvas/use-canvas-store";
 import { useCanvasProjectActions } from "@workbench/hooks/use-canvas-project-actions";
 import { restoreWebImageWrites } from "@workbench/lib/canvas/web-image-writes";
+import { NodeAgents } from "@workbench/lib/canvas/node-agents";
 import { CanvasSession, type CanvasSessionSnapshot } from "@workbench/lib/canvas/canvas-session";
 import { nodeOpenPanel, canvasApply, canvasUndo, canvasRedo, canvasSelect, canvasViewport, canvasFocusNode, canvasDeleteNodes, canvasGroupNodes, canvasUngroupNodes, commands, nodePreviewImage, canvasImportMedia, canvasInsertAsset } from "@infinite-canvas/plugin-sdk/builtin";
 import type { CommandContext, PluginCommand } from "@infinite-canvas/plugin-sdk";
@@ -146,7 +147,7 @@ export default function CanvasPage() {
             const restored = { ...current, nodes };
             const changed = nodes.some((node, i) => node !== current.nodes[i]);
             if (changed) useCanvasStore.getState().updateProject(projectId, { nodes });
-            const session = new CanvasSession({ project: restored, store: useCanvasStore.getState() });
+            const session = new CanvasSession({ project: restored, nodeAgents: new NodeAgents(projectId), store: useCanvasStore.getState() });
             if (changed && recovered !== current.nodes) void session.flush().then(() => {
                 registerChangedCanvasAssets(projectId, current.nodes, recovered, "生成");
             }).catch((error) => console.error("画布图片恢复保存失败", error));

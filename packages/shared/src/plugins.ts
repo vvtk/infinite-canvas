@@ -143,6 +143,11 @@ export function readPluginPackage(value: unknown): PluginPackage {
 }
 
 export function getPluginErrorMessage(error: unknown) {
+    if (error instanceof PluginError && error.code === "PLUGIN_CHAT_BUSY") {
+        if (error.cause === "delete") return "所选节点有任务正在执行，请先停止任务后再删除。";
+        if (error.cause === "undo") return "所选节点有任务正在执行，请先停止任务后再撤销。";
+        if (error.cause === "redo") return "所选节点有任务正在执行，请先停止任务后再重做。";
+    }
     if (error instanceof PluginError && error.code === "PLUGIN_OPERATION_FAILED" && error.cause instanceof ModelExecutionError) return error.cause.message;
     if (error instanceof ModelExecutionError) return error.message;
     return error instanceof PluginError ? pluginErrorMessages[error.code] : pluginErrorMessages.PLUGIN_OPERATION_FAILED;

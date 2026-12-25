@@ -12,7 +12,7 @@ import type { CanvasProject, CanvasSaveReceipt, CanvasStore } from "@workbench/s
 export type CanvasSessionSnapshot = CanvasGraph & { projectId: string; revision: number; selection: { nodeIds: string[]; connectionId: string | null }; viewport: CanvasViewport; canUndo: boolean; canRedo: boolean };
 type History = { past: CanvasGraph[]; future: CanvasGraph[] };
 type TransactionOptions = CanvasTransactionOptions & { source: CanvasChangeSource };
-type SessionOptions = { project: Pick<CanvasProject, "id" | "nodes" | "connections" | "viewport">; store: Pick<CanvasStore, "openProject" | "updateProject" | "flush" | "subscribeSaves">; signal?: AbortSignal; tutorial?: boolean };
+type SessionOptions = { nodeAgents?: import("./node-agents").NodeAgents; project: Pick<CanvasProject, "id" | "nodes" | "connections" | "viewport">; store: Pick<CanvasStore, "openProject" | "updateProject" | "flush" | "subscribeSaves">; signal?: AbortSignal; tutorial?: boolean };
 const selectionSchema = z.object({ nodeIds: z.array(z.string()), connectionId: z.string().nullable() }).strict();
 const viewportSchema = z.object({ x: z.number().finite(), y: z.number().finite(), k: z.number().finite().positive() }).strict();
 
@@ -150,6 +150,7 @@ export class CanvasSession implements PublicCanvasSession {
         const nextHistory = changed ? { past: history ? [...this.history.past.slice(-49), this.document] : this.history.past, future: [] } : this.history;
         const document = readonlySnapshot(graph) as CanvasGraph;
         const snapshot = readonlySnapshot({ ...visualGraph, projectId: this.projectId, revision: before.revision + Number(changed), selection, viewport, canUndo: nextHistory.past.length > 0, canRedo: nextHistory.future.length > 0 }) as CanvasSessionSnapshot;
+        if (changed) this.options.nodeAgents?.beforeChange(this.document, document, "delete", removedNodeIds);
         if (changed) this.preview = undefined;
         this.document = document;
         this.history = readonlySnapshot(nextHistory) as History;
@@ -233,7 +234,7 @@ export class CanvasSession implements PublicCanvasSession {
         if (!historyGraph) return this.snapshot;
         const target = readonlySnapshot(historyGraph) as CanvasGraph;
         const next = direction === "past" ? { past: this.history.past.slice(0, -1), future: [...this.history.future, this.document] } : { past: [...this.history.past.slice(-49), this.document], future: this.history.future.slice(0, -1) };
-        this.history = next;
+        this.options.nodeAgents?.beforeChange(this.document, target, direction === "past" ? "undo" : "redo");
         const before = this.snapshot;
         this.preview = undefined;
         this.document = target;

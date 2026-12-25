@@ -7,7 +7,7 @@ import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { Home, Images, Redo2, Undo2 } from "lucide-react";
 import type { PluginMenuItem } from "@infinite-canvas/plugin-sdk";
 import { canvasUndo, canvasRedo, menus } from "@infinite-canvas/plugin-sdk/builtin";
-import { PluginError } from "@infinite-canvas/shared/plugins";
+import { getPluginErrorMessage, PluginError } from "@infinite-canvas/shared/plugins";
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
 
@@ -25,7 +25,7 @@ export function registerCanvasProjectMenu(session: CanvasSession, navigate: Navi
                 const report = (error: unknown, text: string) => {
                     console.error("[canvas] project menu", error);
                     if (!active || ctx.signal.aborted || canvas.signal.aborted || session.signal.aborted || error instanceof PluginError && ["PLUGIN_INACTIVE", "PLUGIN_SCOPE_CLOSED", "PLUGIN_PROJECT_CHANGED"].includes(error.code)) return;
-                    feedback.error(text, workbenchMessageOptions.error);
+                    feedback.error(error instanceof PluginError && error.code === "PLUGIN_CHAT_BUSY" ? getPluginErrorMessage(error) : text, workbenchMessageOptions.error);
                 };
                 const defaults: PluginMenuItem[] = [
                     { id: "builtin:home", type: "action", icon: <Home />, title: "主页", run: () => navigate("/") },

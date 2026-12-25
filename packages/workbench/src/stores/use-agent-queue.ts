@@ -29,6 +29,13 @@ subscribe(() => {
 export function isQueueDeleting(key: string) {
     return deleting.has(queueScope(key));
 }
+export function queueBusy(key: string) { return queues.get(key)?.busy ?? false; }
+export function nodeQueueBusy(canvasId: string, ids: Set<string>) {
+    for (const [key, queue] of queues) {
+        if (queue.scope === `canvas:${canvasId}` && queue.busy && ids.has(JSON.parse(key)[1])) return true;
+    }
+    return false;
+}
 export function messageQueue(key: string) {
     let queue = queues.get(key);
     if (!queue) queues.set(key, queue = createQueue(key));
@@ -100,7 +107,7 @@ function createQueue(key: string) {
     }
     function assertIdle() {
         check();
-        if (running || draining || state.items.some(item => item.state === "dispatching")) throw Error("请先等待当前任务结束。");
+        if (queue.busy) throw Error("请先等待当前任务结束。");
     }
     function patch(change: Partial<Queue>) {
         check();
@@ -178,7 +185,9 @@ function createQueue(key: string) {
         }
     }
     const queue = {
-        scope, load, assertIdle, get state() { return state; },
+        scope, load, assertIdle,
+        get busy(): boolean { return running || draining || state.items.some(item => item.state === "dispatching"); },
+        get state() { return state; },
         start() {
             running = true; waiting = false;
             if (loaded && !state.items.length && !draining) patch({ paused: false, reason: undefined, choice: undefined });

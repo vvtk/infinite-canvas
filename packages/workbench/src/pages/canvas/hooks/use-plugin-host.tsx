@@ -2,6 +2,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore, ty
 import { Dialog } from "radix-ui";
 import { PluginBoundary } from "@workbench/components/plugins/plugin-contributions";
 import { usePluginViewScope } from "@workbench/hooks/use-plugin-view-scope";
+import { holdNodeTask } from "@workbench/lib/canvas/node-agents";
 import { canvasNeighbors } from "@workbench/lib/canvas/graph-index";
 import { buildNodeContext } from "@workbench/lib/canvas/plugin-node-context";
 import { getNodeDefinition, getNodePluginId, resolveNodeTools } from "@workbench/lib/canvas/node-registry";
@@ -73,11 +74,13 @@ export function usePluginHost({ session, nodesById, onMinimizeInline, theme, dia
     }), [session, setDialogNodeId, isGenerating, expandedNodeIds, setExpandedNodeIds]);
     const inline = useMemo(() => createInlineNodeSessions(session.signal), [session]);
     useLayoutEffect(() => {
-        inlineAgentHosts.set(session.signal, (input, signal, threadId, report) => {
+        inlineAgentHosts.set(session.signal, async (input, signal, threadId, report) => {
             const node = session.getSnapshot().nodes.find(item => item.id === input.nodeId);
             const definition = node && getNodeDefinition(node.type);
             if (!definition?.inlinePanel || !definition.Panel) throw new Error("节点不支持后台委派");
-            return inline.delegate(definition, input, signal, threadId, report);
+            const release = holdNodeTask(session.projectId, input.nodeId);
+            try { return await inline.delegate(definition, input, signal, threadId, report); }
+            finally { release(); }
         });
         return () => { inlineAgentHosts.delete(session.signal); };
     }, [inline, session]);
