@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { readStartupTheme, windowBackgroundColor } from './theme.mjs';
 
 const labels = {
-    service: '正在启动本地服务…', workspace: '正在加载工作区…', projects: '正在加载项目…',
+    service: '正在启动本地服务…', preflight: '正在准备 AutoCAD / SketchUp 连接组件…', 'preflight-failed': '连接组件准备未完成，正在继续启动…', workspace: '正在加载工作区…', projects: '正在加载项目…',
     plugins: '正在加载插件…', rendering: '正在准备工作台…',
 };
 

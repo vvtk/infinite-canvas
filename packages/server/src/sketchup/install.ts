@@ -28,7 +28,7 @@ export async function bridge() {
     return { files, launch, source, assets, marker, version, requirements };
 }
 
-export async function runtime(confirm: () => Promise<boolean>, signal: AbortSignal) {
+async function ensureRuntime(confirm: () => Promise<boolean>, signal: AbortSignal) {
     const { files, launch, source, assets, marker, version, requirements } = await bridge();
     if (!await bridgeInstalled(files).catch(() => false)) {
         const { cwd, command: python, args } = launch;
@@ -43,4 +43,12 @@ export async function runtime(confirm: () => Promise<boolean>, signal: AbortSign
         }
     }
     return { launch, source, assets };
+}
+
+export function prepare(signal: AbortSignal) {
+    return ensureRuntime(async () => true, signal);
+}
+
+export function runtime(confirm: () => Promise<boolean>, signal: AbortSignal) {
+    return ensureRuntime(confirm, signal);
 }

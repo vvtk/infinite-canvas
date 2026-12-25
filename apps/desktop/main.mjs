@@ -196,6 +196,8 @@ function startDesktop() {
         if (message.type === "native-mcp" && Object.hasOwn(nativeMcp, message.mode)) {
             nativeMcp[message.mode] = message.state;
             sendNativeMcp();
+        } else if (message.type === "desktop-preflight" && startup) {
+            startup(message.state === "failed" ? "preflight-failed" : "preflight");
         } else if ((message.type === "cad-dialog" || message.type === "sketchup-dialog") && window && !startup) {
             const show = message.type === "cad-dialog" ? cadDialog : sketchupDialog;
             void show(window, message).catch(() => null).then(value => {

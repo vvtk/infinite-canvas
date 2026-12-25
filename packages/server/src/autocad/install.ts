@@ -31,7 +31,7 @@ export async function bridge() {
     return { files: [marker, python, join(source, "server.py")], launch, marker, version, requirements };
 }
 
-export async function runtime(confirm: () => Promise<boolean>, signal: AbortSignal) {
+async function ensureRuntime(confirm: () => Promise<boolean>, signal: AbortSignal) {
     const { files, launch, marker, version, requirements } = await bridge();
     if (await bridgeInstalled(files).catch(() => false)) return launch;
     const { cwd, command: python } = launch;
@@ -49,4 +49,12 @@ export async function runtime(confirm: () => Promise<boolean>, signal: AbortSign
         const detail = code ? `（${String(code)}）` : error instanceof Error ? `：${error.message}` : "";
         throw new CadError(`AutoCAD 连接组件安装未完成${detail}，请检查 GitHub、PyPI 网络及磁盘空间后重试`);
     }
+}
+
+export function prepare(signal: AbortSignal) {
+    return ensureRuntime(async () => true, signal);
+}
+
+export function runtime(confirm: () => Promise<boolean>, signal: AbortSignal) {
+    return ensureRuntime(confirm, signal);
 }

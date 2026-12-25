@@ -9,8 +9,8 @@ import { CanvasSession } from "./canvas/session.js";
 import { createCanvasHttpApp, mountEventSockets } from "./server/http.js";
 import { createStaticWeb } from "./server/web.js";
 import type { ServerConfig } from "./config.js";
-import { logger } from "./utils/logger.js";
 import { ensureDesktopDefaultPlugins } from "./plugins/desktop-defaults.js";
+import { prepareDesktopNativeBridges } from "./native-preflight.js";
 
 export type WebHost = { middleware: RequestHandler; close: () => Promise<void> };
 export type LocalWeb = { directory: string } | { create: (http: Server) => Promise<WebHost> };
@@ -49,6 +49,13 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
         await tasks.ready;
         const middleware = "directory" in options.web ? createStaticWeb(options.web.directory) : (web = await options.web.create(http)).middleware;
         const session = new CanvasSession();
+        const desktopPreflight = Boolean(options.desktopPluginStateFile && !options.skipThirdPartyPlugins);
+        if (desktopPreflight) {
+            process.send?.({ type: "desktop-preflight", state: "starting" });
+            const pluginsReady = await ensureDesktopDefaultPlugins(plugins, options.desktopPluginStateFile!);
+            const nativeReady = await prepareDesktopNativeBridges();
+            process.send?.({ type: "desktop-preflight", state: pluginsReady && nativeReady ? "ready" : "failed" });
+        }
         const app = createCanvasHttpApp(config, session, { storage, web: middleware, plugins, tasks });
         stopAgents = app.locals.stopAgents;
         http.on("request", app);
@@ -58,7 +65,6 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
             http.listen(options.port, "127.0.0.1", () => { http.off("error", reject); resolve(); });
         });
         config.url = `http://127.0.0.1:${(http.address() as { port: number }).port}`;
-        if (options.desktopPluginStateFile && !options.skipThirdPartyPlugins) void ensureDesktopDefaultPlugins(plugins, options.desktopPluginStateFile);
     } catch (error) {
         try { await close(); } finally { throw error; }
     }

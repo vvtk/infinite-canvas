@@ -58,3 +58,18 @@ test("单个桌面默认插件安装失败不会阻止另一个插件完成，�
     await ensureDesktopDefaultPlugins(second.adapter, stateFile);
     assert.deepEqual(second.calls.map(({ name }) => name), ["canvas-plugin-autocad"]);
 });
+
+
+test("插件目录缺失时会忽略旧状态并重新补装", async (t) => {
+    const directory = await mkdtemp(path.join(tmpdir(), "canvas-desktop-defaults-missing-"));
+    const stateFile = path.join(directory, "desktop-plugins.json");
+    const records: InstalledPlugin[] = [];
+    const first = manager(records);
+    t.after(() => rm(directory, { recursive: true, force: true }));
+
+    await ensureDesktopDefaultPlugins(first.adapter, stateFile);
+    records.splice(0);
+    const second = manager(records);
+    await ensureDesktopDefaultPlugins(second.adapter, stateFile);
+    assert.deepEqual(second.calls.map(({ name }) => name), ["canvas-plugin-autocad", "canvas-plugin-sketchup"]);
+});

@@ -24,8 +24,9 @@ async function writeState(file: string, installed: Set<string>) {
     await writeFile(file, JSON.stringify({ installed: [...installed] }), { mode: 0o600 });
 }
 
-/** 桌面端首次启动的官方插件准备；失败只影响本次准备，不阻塞工作台启动。 */
+/** 桌面端官方插件准备；失败只影响本次准备，不阻塞工作台启动。 */
 export async function ensureDesktopDefaultPlugins(manager: Pick<PluginAdapter, "list" | "install">, stateFile: string) {
+    let ready = true;
     try {
         const installed = await manager.list();
         const prepared = await readState(stateFile);
@@ -35,7 +36,6 @@ export async function ensureDesktopDefaultPlugins(manager: Pick<PluginAdapter, "
         };
 
         for (const plugin of defaults) {
-            if (prepared.has(plugin.id)) continue;
             if (installed.some((record) => record.package.name === plugin.name || record.package.infiniteCanvas.id === plugin.id)) {
                 await markPrepared(plugin.id);
                 continue;
@@ -44,10 +44,13 @@ export async function ensureDesktopDefaultPlugins(manager: Pick<PluginAdapter, "
                 await manager.install({ name: plugin.name, version: "latest", host: VERSION });
                 await markPrepared(plugin.id);
             } catch (error) {
+                ready = false;
                 console.error(`[plugins] 桌面默认插件 ${plugin.name} 自动安装失败`, error);
             }
         }
     } catch (error) {
+        ready = false;
         console.error("[plugins] 桌面默认插件初始化失败", error);
     }
+    return ready;
 }
