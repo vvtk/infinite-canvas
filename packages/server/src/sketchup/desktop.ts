@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import { z } from "zod";
 import { readDiskJson, writeDiskJson } from "../storage/records.js";
 import { SketchupError, runtime, sketchupRoot } from "./install.js";
+import { bridgeErrorDetails, recordBridgeDiagnostic } from "../python-bridge.js";
 import type { SketchupClient } from "./client.js";
 
 const run = promisify(execFile);
@@ -130,7 +131,14 @@ export async function prepareSketchupExtension(plugins: string, installed: strin
     const updated = !authorized || previous?.source !== source || previous.guard !== guard;
     if (updated) {
         if (!await confirm()) throw new SketchupError("已取消安装 SketchUp 扩展", "cancelled");
-        await installExtension(plugins, source, assets);
+        try {
+            await recordBridgeDiagnostic(launch.cwd, "extension-install-start");
+            await installExtension(plugins, source, assets);
+            await recordBridgeDiagnostic(launch.cwd, "extension-install-complete");
+        } catch (error) {
+            await recordBridgeDiagnostic(launch.cwd, "extension-install-failed", bridgeErrorDetails(error));
+            throw error;
+        }
         await writeDiskJson(installed, { source, guard, permissionVersion });
     }
     return { launch, updated };

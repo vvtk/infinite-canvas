@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import type { NativeMcpSnapshot, NativeMcpState } from "@infinite-canvas/shared/agent-runtime";
-import { access, mkdir, writeFile } from "node:fs/promises";
+import { access, appendFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
@@ -23,6 +23,34 @@ export function bridgeInstalled(files: string[]) {
         if (error.code === "ENOENT") return false;
         throw error;
     });
+}
+
+function safeMessage(value: unknown) {
+    return String(value ?? "")
+        .replace(/Bearer\s+\S+/gi, "Bearer [REDACTED]")
+        .replace(/(authorization|api[-_ ]?key|token|password)\s*[:=]\s*\S+/gi, "$1=[REDACTED]")
+        .replace(/data:[^,\s]+,[^\s]+/gi, "[DATA URL]")
+        .slice(0, 500);
+}
+
+export function bridgeErrorDetails(error: unknown) {
+    const value = error && typeof error === "object" ? error as Record<string, unknown> : {};
+    const cause = value.cause && typeof value.cause === "object" ? value.cause as Record<string, unknown> : {};
+    const pick = (key: string) => value[key] ?? cause[key];
+    return {
+        name: error instanceof Error ? error.name : "Error",
+        message: safeMessage(error instanceof Error ? error.message : error),
+        code: pick("code") == null ? undefined : String(pick("code")),
+        status: pick("status") == null ? undefined : Number(pick("status")),
+        exitCode: pick("exitCode") == null ? undefined : Number(pick("exitCode")),
+    };
+}
+
+export async function recordBridgeDiagnostic(cwd: string, phase: string, details: Record<string, unknown> = {}) {
+    try {
+        await mkdir(cwd, { recursive: true, mode: 0o700 });
+        await appendFile(join(cwd, "install-diagnostics.log"), JSON.stringify({ time: new Date().toISOString(), phase, ...details }) + "\n", { encoding: "utf8", mode: 0o600 });
+    } catch { /* Diagnostics must not change installation behavior. */ }
 }
 
 // 只检查当前版本所需文件。启动检查不能覆盖随后到达的连接事件。
@@ -63,34 +91,78 @@ export async function installPythonBridge(params: {
 }) {
     const { cwd, python, requirements, repo, commit, checksum, signal, failure } = params;
     const [archive, uvDigest] = uvPlatform();
+    const labels: Record<string, string> = {
+        "download-uv": "UV 下载",
+        "download-source": "SketchUp MCP 源码下载",
+        "python-install": "Python 安装",
+        "venv-create": "Python 虚拟环境创建",
+        "dependency-sync": "Python 依赖同步",
+    };
+    const fail = (phase: string, message: string) => failure(`${labels[phase] ?? phase}失败：${message}`);
     await mkdir(cwd, { recursive: true, mode: 0o700 });
+    await recordBridgeDiagnostic(cwd, "install-start", { repo, commit });
     const env: NodeJS.ProcessEnv = { ...process.env, UV_PYTHON_INSTALL_DIR: join(cwd, "python"), UV_CACHE_DIR: join(cwd, "cache") };
     for (const key of Object.keys(env)) if (/^(UV_|PIP_|PYTHON)/i.test(key) && !["UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR"].includes(key)) delete env[key];
     const options = { signal, cwd, env, windowsHide: true };
-    async function extract(url: string, name: string, digest: string) {
+    async function extract(url: string, name: string, digest: string, phase: string) {
+        const host = new URL(url).hostname;
+        await recordBridgeDiagnostic(cwd, `${phase}-start`, { host, file: name });
         let res: Response;
         try {
             res = await fetch(url, { signal });
         } catch (error) {
-            const cause = error && typeof error === "object" && "cause" in error ? error.cause : undefined;
-            const code = cause && typeof cause === "object" && "code" in cause ? cause.code : undefined;
-            if (code === "ENOTFOUND" || code === "EAI_AGAIN") throw failure(`组件下载失败：无法解析 ${new URL(url).hostname}（${code}），请检查 DNS 或代理设置`);
-            if (code === "ECONNREFUSED" || code === "ETIMEDOUT") throw failure(`组件下载失败：无法连接 ${new URL(url).hostname}（${code}），请检查网络或代理设置`);
-            throw failure(`组件下载失败：${error instanceof Error ? error.message : String(error)}`);
+            const details = bridgeErrorDetails(error);
+            await recordBridgeDiagnostic(cwd, `${phase}-failed`, { host, ...details });
+            if (details.code === "ENOTFOUND" || details.code === "EAI_AGAIN") throw fail(phase, `无法解析 ${host}（${details.code}），请检查 DNS 或代理设置`);
+            if (details.code === "ECONNREFUSED" || details.code === "ETIMEDOUT") throw fail(phase, `无法连接 ${host}（${details.code}），请检查网络或代理设置`);
+            throw fail(phase, details.message || "网络请求失败");
         }
-        if (!res.ok) throw failure(`组件下载失败 HTTP ${res.status}，请检查网络后重试`);
-        const bytes = Buffer.from(await res.arrayBuffer());
-        if (createHash("sha256").update(bytes).digest("hex") !== digest) throw failure("组件校验失败，未运行");
-        await writeFile(join(cwd, name), bytes);
-        const tar = windows ? join(process.env.SystemRoot!, "System32", "tar.exe") : "/usr/bin/tar";
-        await run(tar, ["-xf", name], options);
+        if (!res.ok) {
+            await recordBridgeDiagnostic(cwd, `${phase}-failed`, { host, status: res.status });
+            throw fail(phase, `HTTP ${res.status}，请检查网络后重试`);
+        }
+        let bytes: Buffer;
+        try {
+            bytes = Buffer.from(await res.arrayBuffer());
+        } catch (error) {
+            const details = bridgeErrorDetails(error);
+            await recordBridgeDiagnostic(cwd, `${phase}-failed`, { host, ...details });
+            throw fail(phase, details.message || "响应读取失败");
+        }
+        const actual = createHash("sha256").update(bytes).digest("hex");
+        if (actual !== digest) {
+            await recordBridgeDiagnostic(cwd, `${phase}-failed`, { host, reason: "checksum", expected: digest, actual });
+            throw fail(phase, "组件校验失败，未运行");
+        }
+        try {
+            await writeFile(join(cwd, name), bytes);
+            const tar = windows ? join(process.env.SystemRoot!, "System32", "tar.exe") : "/usr/bin/tar";
+            await run(tar, ["-xf", name], options);
+        } catch (error) {
+            const details = bridgeErrorDetails(error);
+            await recordBridgeDiagnostic(cwd, `${phase}-failed`, { host, ...details });
+            throw fail(phase, `解压失败${details.code ? `（${details.code}）` : ""}`);
+        }
+        await recordBridgeDiagnostic(cwd, `${phase}-complete`, { host, file: name });
     }
-    await extract(`https://github.com/astral-sh/uv/releases/download/0.11.16/uv-${archive}`, archive, uvDigest);
-    await extract(`https://codeload.github.com/${repo}/zip/${commit}`, "source.zip", checksum);
+    await extract(`https://github.com/astral-sh/uv/releases/download/0.11.16/uv-${archive}`, archive, uvDigest, "download-uv");
+    await extract(`https://codeload.github.com/${repo}/zip/${commit}`, "source.zip", checksum, "download-source");
     const uv = join(cwd, windows ? "uv.exe" : `uv-${archive.replace(".tar.gz", "")}/uv`);
     const execute = (...args: string[]) => run(uv, ["--no-config", "--quiet", ...args], options);
-    await execute("python", "install", "3.12.13", "--no-bin");
-    await execute("venv", "--clear", "--managed-python", "--python", "3.12.13", "env");
-    await execute("pip", "sync", "--python", python, "--require-hashes", "--only-binary", ":all:", requirements);
+    async function step(phase: string, ...args: string[]) {
+        await recordBridgeDiagnostic(cwd, `${phase}-start`);
+        try {
+            await execute(...args);
+            await recordBridgeDiagnostic(cwd, `${phase}-complete`);
+        } catch (error) {
+            const details = bridgeErrorDetails(error);
+            await recordBridgeDiagnostic(cwd, `${phase}-failed`, details);
+            throw fail(phase, details.code ? `（${details.code}）` : details.message || "命令执行失败");
+        }
+    }
+    await step("python-install", "python", "install", "3.12.13", "--no-bin");
+    await step("venv-create", "venv", "--clear", "--managed-python", "--python", "3.12.13", "env");
+    await step("dependency-sync", "pip", "sync", "--python", python, "--require-hashes", "--only-binary", ":all:", requirements);
+    await recordBridgeDiagnostic(cwd, "install-complete");
     return options;
 }

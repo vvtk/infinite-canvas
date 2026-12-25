@@ -5,7 +5,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { bridgeInstalled, installPythonBridge, uvPlatform } from "../python-bridge.js";
+import { bridgeInstalled, bridgeErrorDetails, installPythonBridge, recordBridgeDiagnostic, uvPlatform } from "../python-bridge.js";
 
 const repo = "zinin/sketchup-mcp2";
 const commit = "926205f9d0f329e815200002778f95977bcc14f9"; // v0.5.0
@@ -35,11 +35,22 @@ async function ensureRuntime(confirm: () => Promise<boolean>, signal: AbortSigna
         if (!await confirm()) throw new SketchupError("已取消安装 SketchUp 连接组件", "cancelled");
         try {
             const options = await installPythonBridge({ cwd, python, requirements, repo, commit, checksum, signal, failure: message => new SketchupError(message) });
-            await promisify(execFile)(python, [...args, "--check"], options);
+            await recordBridgeDiagnostic(cwd, "mcp-check-start");
+            try {
+                await promisify(execFile)(python, [...args, "--check"], options);
+                await recordBridgeDiagnostic(cwd, "mcp-check-complete");
+            } catch (error) {
+                const details = bridgeErrorDetails(error);
+                await recordBridgeDiagnostic(cwd, "mcp-check-failed", details);
+                throw new SketchupError(`MCP 检查失败${details.code ? `（${details.code}）` : ""}`);
+            }
             await writeFile(marker, version);
+            await recordBridgeDiagnostic(cwd, "ready-written", { marker });
         } catch (error) {
             if (error instanceof SketchupError) throw error;
-            throw new SketchupError("SketchUp 组件安装未完成，请检查 GitHub、PyPI 网络及磁盘空间");
+            const details = bridgeErrorDetails(error);
+            await recordBridgeDiagnostic(cwd, "install-failed", details);
+            throw new SketchupError(`SketchUp 组件安装未完成${details.code ? `（${details.code}）` : ""}，请查看 install-diagnostics.log`);
         }
     }
     return { launch, source, assets };
