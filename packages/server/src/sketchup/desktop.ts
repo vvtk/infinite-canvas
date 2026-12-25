@@ -30,8 +30,8 @@ if ($running.Count -gt 1) {
     if ($running.Count -ne 1) { Write-Output 'ambiguous'; exit }
 }
 $paths = @($running.Path) + @($env:IC_SKETCHUP_PATH)
-$paths += @(Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'SketchUp*' -and $_.InstallLocation } | ForEach-Object { Join-Path $_.InstallLocation SketchUp.exe })
-$paths += @(Get-Item "$env:ProgramFiles\\SketchUp\\SketchUp *\\SketchUp.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | ForEach-Object FullName)
+$paths += @(Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'SketchUp*' -and $_.InstallLocation } | ForEach-Object { Join-Path $_.InstallLocation SketchUp.exe; Join-Path $_.InstallLocation 'SketchUp\\SketchUp.exe' })
+$paths += @(Get-Item "$env:ProgramFiles\\SketchUp\\SketchUp *\\SketchUp.exe","$env:ProgramFiles\\SketchUp\\SketchUp *\\SketchUp\\SketchUp.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | ForEach-Object FullName)
 foreach($path in $paths) {
     if(!$path -or !(Test-Path -LiteralPath $path -PathType Leaf)) { continue }
     $app = Get-Item -LiteralPath $path
