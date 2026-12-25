@@ -236,7 +236,7 @@ export function CanvasProjectsTab({ ctx }: ComponentProps<PluginCanvasSideTab["C
             <input aria-label="画布名称" autoFocus value={editing?.title ?? ""} disabled={pending} onChange={(event) => setEditing((value) => value && ({ ...value, title: event.target.value }))} onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) void saveTitle(); }} className="my-3 w-full rounded border bg-transparent px-3 py-2 text-sm outline-none focus-visible:ring-1" style={{ borderColor: theme.toolbar.border }} />
             <footer className="flex justify-end gap-2"><Button variant="ghost" disabled={pending} onClick={() => setEditing(null)}>取消</Button><Button variant="ghost" disabled={pending || !editing?.title.trim()} onClick={() => void saveTitle()}>保存</Button></footer>
         </CanvasDialog>
-        <CanvasDialog title="删除画布？" description="节点、连线和聊天记录将一起移除。正在进行的聊天将停止，画布助手和节点中未发送、待核对的消息也会一起删除。" open={Boolean(deleteId)} onClose={() => { if (!busy.current) setDeleteId(null); }}>
+        <CanvasDialog title="删除画布？" description="节点、连线和聊天记录将一起移除。正在进行的画布聊天将停止，画布助手和普通节点中未发送、待核对的消息会一起删除；原生 AutoCAD、SketchUp 创作对话及工作副本会保留并暂停。" open={Boolean(deleteId)} onClose={() => { if (!busy.current) setDeleteId(null); }}>
             <footer className="mt-3 flex justify-end gap-2"><Button data-cancel variant="ghost" disabled={pending} onClick={() => setDeleteId(null)}>取消</Button><Button variant="destructive" disabled={pending} aria-busy={pending} onClick={() => void remove()}>删除</Button></footer>
         </CanvasDialog>
     </div>;

@@ -2,7 +2,7 @@ import { useCallback, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import type { ScopeBinding } from "@infinite-canvas/plugin-sdk/runtime";
-import { PluginError } from "@infinite-canvas/shared/plugins";
+import { getPluginErrorMessage, PluginError } from "@infinite-canvas/shared/plugins";
 import { createProject as createCanvasProject, deleteProjects as deleteCanvasProjects, renameProject as renameCanvasProject } from "@workbench/lib/canvas/project-actions";
 import { assignProject } from "@workbench/stores/use-creative-project-store";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
@@ -16,7 +16,7 @@ export function useCanvasProjectActions(viewKey: string, parentSignal?: AbortSig
     const [creatingScope, setCreatingScope] = useState<ScopeBinding | null>(null);
     const reportFailure = useCallback((error: unknown, binding: ScopeBinding, text: string) => {
         console.error("[canvas] project action", error);
-        if (!binding.signal.aborted && !(error instanceof PluginError && ["PLUGIN_INACTIVE", "PLUGIN_SCOPE_CLOSED", "PLUGIN_PROJECT_CHANGED"].includes(error.code))) toast.error(text, workbenchMessageOptions.error);
+        if (!binding.signal.aborted && !(error instanceof PluginError && ["PLUGIN_INACTIVE", "PLUGIN_SCOPE_CLOSED", "PLUGIN_PROJECT_CHANGED"].includes(error.code))) toast.error(error instanceof PluginError && error.code === "PLUGIN_CHAT_BUSY" ? getPluginErrorMessage(error) : text, workbenchMessageOptions.error);
     }, []);
     const createProject = useCallback(async (title: string, creativeProjectId?: string) => {
         if (!scope || scope.signal.aborted || pending.current?.scope === scope) return null;
