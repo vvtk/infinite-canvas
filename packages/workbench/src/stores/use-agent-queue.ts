@@ -152,7 +152,7 @@ function createQueue(key: string) {
     const storageKey = prefix + JSON.stringify([owner.userId, key]);
     let sender: QueueSender | undefined;
     let generation = 0;
-    let detached = restoredNodes.get(canvasId)?.has(nodeId) ? restoredReason : undefined;
+    let detached = nodeRemoved(canvasId, nodeId) ? removedReason : restoredNodes.get(canvasId)?.has(nodeId) ? restoredReason : undefined;
     let running = false, draining = false, waiting = false, loaded = false;
     let state: Queue = { items: [], paused: false };
     let writes = Promise.resolve();

@@ -75,7 +75,6 @@ export function nativeNodeRunner(canvas: CanvasSession, kind: Kind): NodeAgentRu
             active.throwIfAborted();
             if (!current()) return { status: "failed", summary: "原画布节点已移除，待发送消息已暂停。" };
             if (nativeNodePaused(canvas.projectId, nodeId)) return { status: "paused", summary: "原画布节点已移除，待发送消息已暂停。" };
-            if (nativeNodePaused(canvas.projectId, nodeId)) throw new LocalAgentError("原画布节点已移除，待发送消息已暂停。");
             await loadDrawings(canvas);
             const bound = drawingThread(canvas.projectId, nodeId, kind);
             const running = bound && agentRun(createKey(bound.id));
