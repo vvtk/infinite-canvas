@@ -9,6 +9,24 @@ import { clearRemovedNodeQueues, releaseNodeHistory, nodeQueueBusy, nodeRemoved,
 import { agentRun, canvasRuns, createKey } from "@workbench/stores/use-agent-runs";
 
 // 委派等待面板就绪、原生任务等待执行票据时，可能尚未创建 AgentRun。
+const pausedNative = new Map<string, Set<string>>();
+export function nativeNodePaused(canvasId: string, nodeId: string) { return pausedNative.get(canvasId)?.has(nodeId) ?? false; }
+export function assertNativeCanvasIdle(canvasId: string) {
+    const threads = useThreads.getState().threads.filter(thread => (thread.cad?.origin ?? thread.sketchup?.origin)?.canvasId === canvasId);
+    if (threads.some(thread => !!agentRun(createKey(thread.id)))) throw new PluginError("PLUGIN_CHAT_BUSY", { cause: "delete" });
+}
+export function pauseNativeCanvas(canvasId: string) {
+    const ids = new Set(useThreads.getState().threads.flatMap(thread => {
+        const origin = thread.cad?.origin ?? thread.sketchup?.origin;
+        return origin?.canvasId === canvasId ? [origin.nodeId] : [];
+    }));
+    if (ids.size) pausedNative.set(canvasId, ids);
+}
+function setNativePaused(canvasId: string, ids: Set<string>, paused: boolean) {
+    const current = pausedNative.get(canvasId) ?? new Set<string>();
+    for (const id of ids) paused ? current.add(id) : current.delete(id);
+    if (current.size) pausedNative.set(canvasId, current); else pausedNative.delete(canvasId);
+}
 const tasks = new Set<{ canvasId: string; nodeId: string; account: AbortSignal }>();
 export function holdNodeTask(canvasId: string, nodeId: string) {
     if (nodeRemoved(canvasId, nodeId)) throw new PluginError("PLUGIN_NOT_FOUND");
@@ -170,5 +188,7 @@ export class NodeAgents {
         void this.schedule(() => this.persist());
         setNodeRemoved(id, removed, true);
         setNodeRemoved(id, restored, false);
+        setNativePaused(id, removed, true);
+        setNativePaused(id, restored, false);
     }
 }

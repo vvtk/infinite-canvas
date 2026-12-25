@@ -4,6 +4,7 @@ import { nativeFileTools } from "./native-file-tools";
 import { bindNativeFile } from "@workbench/services/create/native-file";
 import { sketchupPrompt, startSketchupRound } from "./sketchup-tools";
 import { roundSelection, visibleMessages } from "@workbench/services/agent/branch";
+import { nativeNodePaused } from "@workbench/lib/canvas/node-agents";
 import { nativeFileMode, proposalMode, type CodexSessionMode } from "@infinite-canvas/shared/agent-runtime";
 import { toast } from "sonner";
 import { prepareReferences, referenceScope } from "@workbench/services/agent/references";
@@ -85,6 +86,8 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
         const text = prompt.trim() + (delegate ? formatAttachmentContext("节点与上游附件（工程原件仅在本机，不能把预览当作原件）", delegate.attachments) : "");
         if ((!text && !(options.queued && options.references.length)) || agentRun(createKey(sessionId))) return;
         const current = useThreads.getState().threads.find((item) => item.id === sessionId);
+        const origin = current?.cad?.origin ?? current?.sketchup?.origin;
+        if (origin && nativeNodePaused(origin.canvasId, origin.nodeId)) return { status: "paused", summary: "原画布节点已移除，待发送消息已暂停。" };
         const interaction = current?.binding?.engineId === "codex" ? current.binding.interaction : undefined;
         if (delegate && (!current || !(current.cad || current.sketchup) || interaction && interaction.mode !== "none")) {
             return { status: "failed", summary: "请先核实工作副本或结束创作会话中的计划和目标。" };

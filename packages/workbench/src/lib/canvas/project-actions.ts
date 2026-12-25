@@ -3,7 +3,7 @@ import { PluginError } from "@infinite-canvas/shared/plugins";
 import { getSessionSignal } from "@workbench/features/llmroam/session-context";
 import { withQueueDeletion } from "@workbench/stores/use-agent-queue";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
-import { deleteNodeMarkers, waitNodeWrites } from "./node-agents";
+import { assertNativeCanvasIdle, deleteNodeMarkers, pauseNativeCanvas, waitNodeWrites } from "./node-agents";
 
 const deletions = new Map<string, Promise<void>>();
 
@@ -11,6 +11,7 @@ function deleteProject(projectId: string) {
     const pending = deletions.get(projectId);
     if (pending) return pending;
     const store = useCanvasStore.getState();
+    assertNativeCanvasIdle(projectId);
     store.beginProjectDeletion([projectId]);
     const signal = getSessionSignal();
     const deletion = withQueueDeletion({ canvasId: projectId }, async clear => {
@@ -21,6 +22,8 @@ function deleteProject(projectId: string) {
         signal.throwIfAborted();
         await stopAgentMessage([projectId]);
         signal.throwIfAborted();
+        // 原生创作会话独立保存，不随画布聊天一起删除；其交付由来源校验阻止。
+        pauseNativeCanvas(projectId);
         await useAgentChatStore.getState().flush(projectId);
         await waitNodeWrites(projectId);
         signal.throwIfAborted();
