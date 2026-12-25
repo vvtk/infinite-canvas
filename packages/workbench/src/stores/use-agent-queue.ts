@@ -11,11 +11,19 @@ type Queue = { choice?: AgentQueueSelection; editChoice?: AgentQueueSelection; i
 export const useAgentQueues = create<Record<string, Queue | undefined>>(() => ({}));
 export const branching = new Set<string>();
 const queues = new Map<string, ReturnType<typeof createQueue>>();
+const deleting = new Set<string>();
+const records = () => storage.workspacePreferences ?? storage.state;
+const prefix = "agent-queue:";
+// runKey 的第一项是画布 ID，创作会话则用完整的 runKey 隔离。
+function queueScope(key: string) {
+    const [canvasId] = JSON.parse(key);
+    return canvasId == null ? key : `canvas:${canvasId}`;
+}
 let account = getSession().key;
 subscribe(() => {
     if (account === getSession().key) return;
     account = getSession().key;
-    queues.clear(); branching.clear();
+    queues.clear(); branching.clear(); deleting.clear();
     useAgentQueues.setState({}, true);
 });
 export function messageQueue(key: string) {
@@ -23,16 +31,73 @@ export function messageQueue(key: string) {
     if (!queue) queues.set(key, queue = createQueue(key));
     return queue;
 }
+export async function withQueueDeletion(target: { key: string } | { canvasId: string }, remove: (clear: () => Promise<void>) => Promise<void>) {
+    const owner = getSession(), signal = getSessionSignal();
+    signal.throwIfAborted();
+    const scope = "key" in target ? target.key : `canvas:${target.canvasId}`;
+    if (deleting.has(scope)) throw Error("正在删除，请稍后重试。");
+    deleting.add(scope);
+    try {
+        await remove(async () => {
+            signal.throwIfAborted();
+            if ("key" in target) messageQueue(target.key);
+            else {
+                // 未打开过的节点会话不会出现在画布助手历史或内存队列中。
+                await records().iterate<unknown, void>((_, name) => {
+                    if (!name.startsWith(prefix) || signal.aborted) return;
+                    try {
+                        const [userId, key] = JSON.parse(name.slice(prefix.length));
+                        if (userId === owner.userId && queueScope(key) === scope) messageQueue(key);
+                    } catch {
+                        // 非法键无法归属到当前画布，不能误删。
+                    }
+                });
+            }
+            signal.throwIfAborted();
+            const targets = [...queues.values()].filter(queue => queue.scope === scope);
+            await Promise.all(targets.map(queue => queue.load()));
+            for (const queue of targets) queue.assertIdle();
+            for (const queue of targets) await queue.clear();
+            signal.throwIfAborted();
+        });
+        signal.throwIfAborted();
+        const state = { ...useAgentQueues.getState() };
+        for (const [key, queue] of queues) {
+            if (queue.scope !== scope) continue;
+            queues.delete(key);
+            delete state[key];
+        }
+        useAgentQueues.setState(state, true);
+    } catch (error) {
+        if (!signal.aborted) {
+            for (const queue of queues.values()) {
+                if (queue.scope === scope && queue.state.items.length) queue.pause("删除未完成，请核对后继续。");
+            }
+        }
+        throw error;
+    } finally {
+        if (owner.key === account) deleting.delete(scope);
+    }
+}
 function createQueue(key: string) {
     const owner = getSession(), signal = getSessionSignal();
-    const records = () => storage.workspacePreferences ?? storage.state;
-    const storageKey = `agent-queue:${JSON.stringify([owner.userId, key])}`;
+    const scope = queueScope(key);
+    const storageKey = prefix + JSON.stringify([owner.userId, key]);
     let sender: QueueSender | undefined;
     let running = false, draining = false, waiting = false, loaded = false;
     let state: Queue = { items: [], paused: false };
     let writes = Promise.resolve();
     function check() {
         if (signal.aborted || owner.key !== getSession().key) throw Error("账号已切换，请重新打开对话。");
+        if (queues.get(key) !== queue) throw Error("原对话已删除。");
+    }
+    function checkWritable() {
+        check();
+        if (deleting.has(scope)) throw Error("正在删除，无法发送消息。");
+    }
+    function assertIdle() {
+        check();
+        if (running || draining || state.items.some(item => item.state === "dispatching")) throw Error("请先等待当前任务结束。");
     }
     function patch(change: Partial<Queue>) {
         check();
@@ -71,7 +136,7 @@ function createQueue(key: string) {
     async function drain() {
         await writes;
         if (!state.items.length) sender = undefined;
-        if (signal.aborted || draining || running || waiting || state.paused || state.editing || !sender) return;
+        if (signal.aborted || deleting.has(scope) || draining || running || waiting || state.paused || state.editing || !sender) return;
         const head = state.items[0];
         if (!head || head.state !== "queued") return;
         const send = sender;
@@ -83,7 +148,7 @@ function createQueue(key: string) {
                 return [{ ...head, state: "dispatching" }, ...items.slice(1)];
             });
             if (state.items[0]?.id !== head.id || state.items[0].state !== "dispatching") return;
-            if (state.paused || running || waiting || state.editing) {
+            if (deleting.has(scope) || state.paused || running || waiting || state.editing) {
                 await change(items => [head, ...items.slice(1)]);
                 return;
             }
@@ -109,9 +174,10 @@ function createQueue(key: string) {
             if (!signal.aborted && accepted && !state.paused) void drain();
         }
     }
-    return {
-        load, get state() { return state; },
+    const queue = {
+        scope, load, assertIdle, get state() { return state; },
         start() {
+            checkWritable();
             running = true; waiting = false;
             if (loaded && !state.items.length && !draining) patch({ paused: false, reason: undefined, choice: undefined });
         },
@@ -124,6 +190,7 @@ function createQueue(key: string) {
             if (!waiting) void drain();
         },
         async add(target: AgentQueueTarget, selection: AgentQueueSelection, draft: Queued["draft"], send: QueueSender) {
+            checkWritable();
             const now = Date.now();
             const item: Queued = structuredClone({ id: crypto.randomUUID(), createdAt: now, updatedAt: now, target, selection, draft, state: "queued" });
             await change(items => [...items, item]);
@@ -133,6 +200,7 @@ function createQueue(key: string) {
         },
         pause,
         resume(send: QueueSender) {
+            checkWritable();
             if (waiting) throw Error("请先处理当前任务的确认或目标。");
             if (state.items[0]?.state !== "queued") throw Error("请先处理队首消息。");
             sender = send;
@@ -147,6 +215,7 @@ function createQueue(key: string) {
             if (!editing) void drain();
         },
         async replace(id: string, draft?: Queued["draft"], selection?: AgentQueueSelection) {
+            checkWritable();
             await change(items => {
                 const old = items.find(m => m.id === id);
                 if (!old || old.state === "dispatching" || draft && old.state === "unconfirmed") throw Error("当前消息不可编辑。");
@@ -159,12 +228,14 @@ function createQueue(key: string) {
         },
         async clear() {
             pause();
-            await change(items => {
-                if (running || items.some(item => item.state === "dispatching")) throw Error("请先等待当前任务结束。");
-                return [];
+            await serialize(async () => {
+                assertIdle();
+                if (state.items.length) await records().removeItem(storageKey);
+                sender = undefined;
+                waiting = false;
+                patch({ items: [], paused: false, reason: undefined, editing: undefined, choice: undefined, editChoice: undefined, expanded: false });
             });
-            sender = undefined;
-            patch({ editing: undefined, choice: undefined, editChoice: undefined });
         },
     };
+    return queue;
 }
