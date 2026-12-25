@@ -23,7 +23,7 @@ function deleteProject(projectId: string) {
         await stopAgentMessage([projectId]);
         signal.throwIfAborted();
         // 原生创作会话独立保存，不随画布聊天一起删除；其交付由来源校验阻止。
-        pauseNativeCanvas(projectId);
+        await pauseNativeCanvas(projectId);
         await useAgentChatStore.getState().flush(projectId);
         await waitNodeWrites(projectId);
         signal.throwIfAborted();

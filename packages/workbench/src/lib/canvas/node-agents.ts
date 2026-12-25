@@ -4,7 +4,7 @@ import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import type { CanvasDocument, CanvasGraph } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { getSession, getSessionSignal } from "@workbench/features/llmroam/session-context";
-import { useThreads } from "@workbench/services/create/agent-logs";
+import { readAgentThreads, useThreads } from "@workbench/services/create/agent-logs";
 import { clearRemovedNodeQueues, releaseNodeHistory, nodeQueueBusy, nodeRemoved, queueBusy, setNodeRemoved } from "@workbench/stores/use-agent-queue";
 import { agentRun, canvasRuns, createKey } from "@workbench/stores/use-agent-runs";
 
@@ -15,8 +15,13 @@ export function assertNativeCanvasIdle(canvasId: string) {
     const threads = useThreads.getState().threads.filter(thread => (thread.cad?.origin ?? thread.sketchup?.origin)?.canvasId === canvasId);
     if (threads.some(thread => !!agentRun(createKey(thread.id)))) throw new PluginError("PLUGIN_CHAT_BUSY", { cause: "delete" });
 }
-export function pauseNativeCanvas(canvasId: string) {
-    const ids = new Set(useThreads.getState().threads.flatMap(thread => {
+export async function pauseNativeCanvas(canvasId: string) {
+    const loaded = await readAgentThreads(getSessionSignal());
+    const current = useThreads.getState().threads;
+    const known = new Set(current.map(thread => thread.id));
+    const added = loaded.filter(thread => !known.has(thread.id));
+    if (added.length) useThreads.setState({ threads: [...current, ...added] });
+    const ids = new Set([...current, ...added].flatMap(thread => {
         const origin = thread.cad?.origin ?? thread.sketchup?.origin;
         return origin?.canvasId === canvasId ? [origin.nodeId] : [];
     }));
@@ -88,6 +93,11 @@ export class NodeAgents {
         return this.schedule(async () => {
             const entries = await preferences().getItem<[string, string][]>(this.key) ?? [];
             this.signal.throwIfAborted();
+            const loaded = await readAgentThreads(this.signal);
+            const currentThreads = useThreads.getState().threads;
+            const known = new Set(currentThreads.map(thread => thread.id));
+            const added = loaded.filter(thread => !known.has(thread.id));
+            if (added.length) useThreads.setState({ threads: [...currentThreads, ...added] });
             if (!Array.isArray(entries) || entries.some(row => !Array.isArray(row) || row.length !== 2 || row.some(v => typeof v !== "string"))) throw Error();
             this.pending = new Map(entries);
             this.ready = true;
@@ -101,14 +111,15 @@ export class NodeAgents {
             this.signal.throwIfAborted();
             const current = useCanvasStore.getState().openProject(this.canvasId);
             if (!current || saved?.id !== this.canvasId) throw Error();
-            const restored = new Set<string>();
+            const restored = new Set<string>(), missing = new Set<string>();
             for (const [id, type] of entries) {
                 const node = current.nodes.find(n => n.id === id);
                 const stored = saved.nodes.find(n => n.id === id);
                 if (node?.type !== stored?.type || node && node.type !== type) throw Error();
-                if (node) restored.add(id);
+                if (node) restored.add(id); else missing.add(id);
             }
             setNodeRemoved(this.canvasId, restored, false);
+            setNativePaused(this.canvasId, missing, true);
             await this.settle(saved, []);
         });
     }
