@@ -273,6 +273,8 @@ export class CanvasSession implements PublicCanvasSession {
         if (this.signal.aborted) return;
         if (receipt.commit?.sessionId !== this.id) return;
         const { revision, source } = receipt.commit;
+        if (receipt.status === "failed") this.options.nodeAgents?.saveFailed();
+        else if (revision === this.snapshot.revision && receipt.snapshot) this.options.nodeAgents?.saved(receipt.snapshot, this.history);
         if (receipt.status === "failed") this.announce(() => this.emit("document.saveFailed", { projectId: this.projectId, revision, source, code: receipt.code }));
         else if (revision > this.savedRevision) {
             this.savedRevision = revision;
@@ -296,6 +298,7 @@ export class CanvasSession implements PublicCanvasSession {
         this.listeners.clear();
         this.events.clear();
         this.notifications = [];
-        return this.closing = this.options.store.flush(this.projectId).then(() => { this.unsubscribeSaves(); }).catch((error) => { this.closing = undefined; throw error; });
+        const flush = this.options.store.flush(this.projectId);
+        return this.closing = Promise.all([flush, this.options.nodeAgents?.close(flush)]).then(() => { this.unsubscribeSaves(); }).catch((error) => { this.closing = undefined; throw error; });
     }
 }

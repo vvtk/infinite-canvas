@@ -142,12 +142,13 @@ export default function CanvasPage() {
         }
         const controller = new AbortController();
         let close: (() => void) | undefined;
+        const nodeAgents = new NodeAgents(projectId);
         const open = (current: CanvasProject, recovered = current.nodes) => {
             const nodes = resetInterruptedGeneration(recovered, projectId, Boolean(models.tasks));
             const restored = { ...current, nodes };
             const changed = nodes.some((node, i) => node !== current.nodes[i]);
             if (changed) useCanvasStore.getState().updateProject(projectId, { nodes });
-            const session = new CanvasSession({ project: restored, nodeAgents: new NodeAgents(projectId), store: useCanvasStore.getState() });
+            const session = new CanvasSession({ project: restored, nodeAgents, store: useCanvasStore.getState() });
             if (changed && recovered !== current.nodes) void session.flush().then(() => {
                 registerChangedCanvasAssets(projectId, current.nodes, recovered, "生成");
             }).catch((error) => console.error("画布图片恢复保存失败", error));
@@ -175,11 +176,14 @@ export default function CanvasPage() {
                 current = latest;
             }
         };
-        if (!models.tasks && project.nodes.some((node) => node.metadata?.webImageWrites?.length)) {
-            void recover(project).catch((error) => {
-                if (!controller.signal.aborted) console.error("画布图片恢复失败", error);
-            });
-        } else open(project);
+        void nodeAgents.recover().then(() => {
+            const current = useCanvasStore.getState().openProject(projectId);
+            if (controller.signal.aborted || nodeAgents.signal.aborted || !current) return;
+            if (!models.tasks && current.nodes.some(node => node.metadata?.webImageWrites?.length)) return recover(current);
+            open(current);
+        }).catch(error => {
+            if (!controller.signal.aborted) console.error("画布恢复失败", error);
+        });
         return () => { controller.abort(); close?.(); };
     }, [deletionStatus, exists, hydrated, navigate, projectId, reloadVersion]);
     if (deletionStatus) return (

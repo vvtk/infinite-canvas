@@ -3,6 +3,7 @@ import { PluginError } from "@infinite-canvas/shared/plugins";
 import { getSessionSignal } from "@workbench/features/llmroam/session-context";
 import { withQueueDeletion } from "@workbench/stores/use-agent-queue";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
+import { deleteNodeMarkers, waitNodeWrites } from "./node-agents";
 
 const deletions = new Map<string, Promise<void>>();
 
@@ -21,8 +22,12 @@ function deleteProject(projectId: string) {
         await stopAgentMessage([projectId]);
         signal.throwIfAborted();
         await useAgentChatStore.getState().flush(projectId);
+        await waitNodeWrites(projectId);
+        signal.throwIfAborted();
         await clear();
         await useAgentChatStore.getState().deleteProjectThreads([projectId]);
+        signal.throwIfAborted();
+        await deleteNodeMarkers(projectId);
         signal.throwIfAborted();
         await store.deleteProjects([projectId]);
         signal.throwIfAborted();

@@ -64,43 +64,75 @@ export function messageQueue(key: string) {
     if (!queue) queues.set(key, queue = createQueue(key));
     return queue;
 }
+function evict(matches: (key: string) => boolean) {
+    const state = { ...useAgentQueues.getState() };
+    for (const key of queues.keys()) {
+        if (!matches(key)) continue;
+        queues.delete(key);
+        delete state[key];
+    }
+    useAgentQueues.setState(state, true);
+}
+
+async function clearMatching(matches: (key: string) => boolean, singleKey?: string) {
+    const owner = getSession(), signal = getSessionSignal();
+    signal.throwIfAborted();
+    if (singleKey) messageQueue(singleKey);
+    else {
+        // 未打开过的节点会话不会出现在画布助手历史或内存队列中。
+        await records().iterate<unknown, void>((_, name) => {
+            if (!name.startsWith(prefix) || signal.aborted) return;
+            try {
+                const [userId, key] = JSON.parse(name.slice(prefix.length));
+                if (userId === owner.userId && matches(key)) messageQueue(key);
+            } catch {
+                // 非法键无法归属到当前画布，不能误删。
+            }
+        });
+    }
+    signal.throwIfAborted();
+    const targets = [...queues].filter(([key]) => matches(key));
+    await Promise.all(targets.map(([, queue]) => queue.load()));
+    for (const [key, queue] of targets) {
+        queue.assertIdle();
+        for (const { target } of queue.state.items) {
+            if (JSON.stringify([target.canvasId, target.nodeId, target.sessionId]) !== key) throw Error("无法确认消息归属。");
+        }
+    }
+    for (const [, queue] of targets) await queue.clear();
+    signal.throwIfAborted();
+}
+
+export async function clearRemovedNodeQueues(canvasId: string, ids: Set<string>) {
+    const signal = getSessionSignal();
+    const matches = (key: string) => {
+        const [canvas, node] = JSON.parse(key);
+        return canvas === canvasId && ids.has(node) && nodeRemoved(canvas, node);
+    };
+    await clearMatching(matches);
+    signal.throwIfAborted();
+    evict(matches);
+    for (const id of ids) removedNodes.get(canvasId)?.delete(id);
+    if (!removedNodes.get(canvasId)?.size) removedNodes.delete(canvasId);
+}
+
+export function releaseNodeHistory(canvasId: string) { restoredNodes.delete(canvasId); }
+
 export async function withQueueDeletion(target: { key: string } | { canvasId: string }, remove: (clear: () => Promise<void>) => Promise<void>) {
     const owner = getSession(), signal = getSessionSignal();
     signal.throwIfAborted();
     const scope = "key" in target ? target.key : `canvas:${target.canvasId}`;
+    const matches = (key: string) => queueScope(key) === scope;
     if (deleting.has(scope)) throw Error("正在删除，请稍后重试。");
     deleting.add(scope);
     try {
-        await remove(async () => {
-            signal.throwIfAborted();
-            if ("key" in target) messageQueue(target.key);
-            else {
-                // 未打开过的节点会话不会出现在画布助手历史或内存队列中。
-                await records().iterate<unknown, void>((_, name) => {
-                    if (!name.startsWith(prefix) || signal.aborted) return;
-                    try {
-                        const [userId, key] = JSON.parse(name.slice(prefix.length));
-                        if (userId === owner.userId && queueScope(key) === scope) messageQueue(key);
-                    } catch {
-                        // 非法键无法归属到当前画布，不能误删。
-                    }
-                });
-            }
-            signal.throwIfAborted();
-            const targets = [...queues.values()].filter(queue => queue.scope === scope);
-            await Promise.all(targets.map(queue => queue.load()));
-            for (const queue of targets) queue.assertIdle();
-            for (const queue of targets) await queue.clear();
-            signal.throwIfAborted();
-        });
+        await remove(() => clearMatching(matches, "key" in target ? target.key : undefined));
         signal.throwIfAborted();
-        const state = { ...useAgentQueues.getState() };
-        for (const [key, queue] of queues) {
-            if (queue.scope !== scope) continue;
-            queues.delete(key);
-            delete state[key];
+        evict(matches);
+        if ("canvasId" in target) {
+            removedNodes.delete(target.canvasId);
+            releaseNodeHistory(target.canvasId);
         }
-        useAgentQueues.setState(state, true);
     } catch (error) {
         if (!signal.aborted) {
             for (const queue of queues.values()) {
