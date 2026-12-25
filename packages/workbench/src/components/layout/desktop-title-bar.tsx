@@ -14,11 +14,13 @@ import { useCreateSessionStore } from "@workbench/stores/use-create-session-stor
 import { ownerOf, useCreativeProjects } from "@workbench/stores/use-creative-project-store";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 
+import { DesktopFeedback } from "./desktop-feedback";
 import { DesktopUpdate, type UpdateState } from "./desktop-update";
 
 declare global {
     interface Window {
         canvasDesktop?: {
+            platform: string; arch: string;
             startup(phase: "projects" | "plugins" | "rendering" | "ready" | "failed"): void;
             update(action: "check" | "recheck" | "skip" | "close" | "download" | "cancel" | "install" | "show"): void;
             onUpdate(callback: (state: UpdateState) => void): () => void;
@@ -30,6 +32,7 @@ declare global {
             syncTheme(theme: { mode: "light" | "dark"; background: string; foreground: string; muted: string; accent: string; accentText: string }): void;
             tray?: {
                 recent(entries: { kind: "canvas" | "session"; id: string; label: string }[]): void;
+                onFeedback(callback: () => void): () => void;
                 onNavigate(callback: (path: string) => void): () => void;
             };
             titleBar(action: "hide" | "theme" | "fullscreen" | "close" | "edit", value?: string): void;
@@ -54,6 +57,7 @@ export function DesktopTitleBar({ canvas, collapsed, onToggle }: { canvas: boole
     const sidebarLabel = expanded ? "收起侧栏" : "展开侧栏";
     const { scope, createProject, creating } = useCanvasProjectActions("desktop-title-bar");
     const helpTrigger = useRef<HTMLButtonElement>(null);
+    const [feedbackOpen, setFeedbackOpen] = useState(false);
     const [aboutOpen, setAboutOpen] = useState(false);
     const previousFocus = useRef<HTMLElement | null>(null);
     const custom = appearance && !appearance.useDefaultColors ? appearance : null;
@@ -86,6 +90,7 @@ export function DesktopTitleBar({ canvas, collapsed, onToggle }: { canvas: boole
         };
         syncRecent();
         const stop = [
+            tray.onFeedback(() => setFeedbackOpen(true)),
             tray.onNavigate(path => void navigate(path)),
             useCanvasStore.subscribe((next, prev) => { if (next.projects !== prev.projects) syncRecent(); }),
             useCreateSessionStore.subscribe(syncRecent), useCreativeProjects.subscribe(syncRecent),
@@ -116,6 +121,7 @@ export function DesktopTitleBar({ canvas, collapsed, onToggle }: { canvas: boole
         ],
         帮助: [
             { label: "使用文档", run: () => toast.info("使用文档开发中", workbenchMessageOptions.info) },
+            { label: "需求反馈", run: () => setFeedbackOpen(true) },
             "separator",
             { label: "检测更新…", run: () => window.canvasDesktop!.update("check") },
             { label: "关于无限画布", run: () => setAboutOpen(true) },
@@ -143,6 +149,7 @@ export function DesktopTitleBar({ canvas, collapsed, onToggle }: { canvas: boole
                     </Menubar.Portal>
                 </Menubar.Menu>)}
             </Menubar.Root>
+            {feedbackOpen && <DesktopFeedback onClose={() => setFeedbackOpen(false)} returnFocus={() => helpTrigger.current?.focus()} />}
             <DesktopUpdate returnFocus={() => helpTrigger.current?.focus()} />
             <Dialog open={aboutOpen} onOpenChange={setAboutOpen}>
                 <DialogContent className="justify-items-center gap-2 py-8 sm:max-w-xs [-webkit-app-region:no-drag]"

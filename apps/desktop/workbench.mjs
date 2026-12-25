@@ -1,4 +1,4 @@
-import { app, dialog, Menu, shell, Tray } from "electron";
+import { app, Menu, Tray } from "electron";
 import { join } from "node:path";
 
 export function showWorkbench(window, activate = true) {
@@ -36,8 +36,9 @@ export function createWorkbenchTray(window, local) {
             ...(updateItem ? [updateItem, { type: "separator" }] : []),
             item("新建对话", "/create"),
             item("新建画布", "/canvas?mode=new"),
-            { label: "意见反馈", click: () => {
-                void shell.openExternal("https://github.com/vvtk/infinite-canvas#联系方式").catch(() => dialog.showErrorBox("无法打开链接", "请在项目主页查看联系方式。"));
+            { label: "需求反馈", click: () => {
+                show();
+                if (local(contents.getURL())) contents.send("canvas:tray-feedback");
             } },
             { type: "separator" },
             window.isVisible() && !window.isMinimized() ? { label: "隐藏到托盘", click: () => window.hide() } : { label: "显示工作台", click: show },

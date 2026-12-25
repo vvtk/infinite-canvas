@@ -3,12 +3,18 @@ if (process.isMainFrame) window.addEventListener("error", event => {
     if (event.target instanceof HTMLScriptElement && event.target.type === "module") ipcRenderer.send("canvas:startup", "failed");
 }, true);
 if (process.isMainFrame) contextBridge.exposeInMainWorld("canvasDesktop", {
+    platform: process.platform, arch: process.arch,
     startup: phase => ipcRenderer.send("canvas:startup", phase),
     autocad: (process.platform === "win32" && process.arch === "x64") || (process.platform === "darwin" && ["x64", "arm64"].includes(process.arch)),
     sketchup: (process.platform === "win32" && process.arch === "x64") || (process.platform === "darwin" && ["x64", "arm64"].includes(process.arch)),
     selectFolder: () => ipcRenderer.invoke("canvas:select-folder"),
     tray: process.platform === "win32" ? {
         recent: entries => ipcRenderer.send("canvas:tray-recent", entries),
+        onFeedback(callback) {
+            const listener = () => callback();
+            ipcRenderer.on("canvas:tray-feedback", listener);
+            return () => { ipcRenderer.off("canvas:tray-feedback", listener); };
+        },
         onNavigate(callback) {
             const listener = (_, path) => callback(path);
             ipcRenderer.on("canvas:tray-navigate", listener);
