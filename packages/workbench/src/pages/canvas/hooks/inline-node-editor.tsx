@@ -119,7 +119,7 @@ export function InlineNodeEditor({ node, record, visible, host, theme, activate,
                     return useMessageQueue(runKey(target(id)), { surface: "node", canvasId: projectId, nodeId: node.id, pluginId,
                         sessionId: id, projectId: ownerOf(`canvas:${projectId}`)?.id }, selection, async (item, saved) => {
                         const current = await bindings.getItem<AgentSessionBinding>(bindingKey(id));
-                        if (ctx.scope.signal.aborted || !current || !ctx.getNode(node.id) || item.target.sessionId !== id || item.target.nodeId !== node.id ||
+                        if (ctx.scope.signal.aborted || !current || ctx.getNode(node.id)?.type !== node.type || item.target.surface !== "node" || item.target.sessionId !== id || item.target.nodeId !== node.id ||
                             item.target.canvasId !== projectId || item.target.pluginId !== pluginId) throw Error("请返回原项目核对节点和对话。");
                         verifyQueue(item, current);
                         const message = item.draft as NodeQueueDraft;

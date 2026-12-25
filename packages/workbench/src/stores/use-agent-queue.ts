@@ -12,6 +12,10 @@ export const useAgentQueues = create<Record<string, Queue | undefined>>(() => ({
 export const branching = new Set<string>();
 const queues = new Map<string, ReturnType<typeof createQueue>>();
 const deleting = new Set<string>();
+const removedNodes = new Map<string, Set<string>>();
+const restoredNodes = new Map<string, Set<string>>();
+const removedReason = "原画布节点已移除，待发送消息已暂停。";
+const restoredReason = "节点已恢复，请核对待发送消息后继续。";
 const records = () => storage.workspacePreferences ?? storage.state;
 const prefix = "agent-queue:";
 // runKey 的第一项是画布 ID，创作会话则用完整的 runKey 隔离。
@@ -23,11 +27,30 @@ let account = getSession().key;
 subscribe(() => {
     if (account === getSession().key) return;
     account = getSession().key;
-    queues.clear(); branching.clear(); deleting.clear();
+    queues.clear(); branching.clear(); deleting.clear(); removedNodes.clear(); restoredNodes.clear();
     useAgentQueues.setState({}, true);
 });
 export function isQueueDeleting(key: string) {
     return deleting.has(queueScope(key));
+}
+export function nodeRemoved(canvasId: string, nodeId: string) {
+    return removedNodes.get(canvasId)?.has(nodeId) ?? false;
+}
+export function setNodeRemoved(canvasId: string, ids: Set<string>, removed: boolean) {
+    if (!ids.size) return;
+    const blocked = removedNodes.get(canvasId) ?? new Set<string>();
+    const restored = restoredNodes.get(canvasId) ?? new Set<string>();
+    for (const id of ids) {
+        if (removed) { blocked.add(id); restored.delete(id); }
+        else { blocked.delete(id); restored.add(id); }
+    }
+    if (restored.size) restoredNodes.set(canvasId, restored);
+    else restoredNodes.delete(canvasId);
+    if (blocked.size) removedNodes.set(canvasId, blocked);
+    else removedNodes.delete(canvasId);
+    for (const [key, queue] of queues) {
+        if (queue.scope === `canvas:${canvasId}` && ids.has(JSON.parse(key)[1])) queue.detach(removed ? removedReason : restoredReason);
+    }
 }
 export function queueBusy(key: string) { return queues.get(key)?.busy ?? false; }
 export function nodeQueueBusy(canvasId: string, ids: Set<string>) {
@@ -92,8 +115,12 @@ export async function withQueueDeletion(target: { key: string } | { canvasId: st
 function createQueue(key: string) {
     const owner = getSession(), signal = getSessionSignal();
     const scope = queueScope(key);
+    const [canvasId, nodeId] = JSON.parse(key);
+    const blocked = () => nodeRemoved(canvasId, nodeId);
     const storageKey = prefix + JSON.stringify([owner.userId, key]);
     let sender: QueueSender | undefined;
+    let generation = 0;
+    let detached = restoredNodes.get(canvasId)?.has(nodeId) ? restoredReason : undefined;
     let running = false, draining = false, waiting = false, loaded = false;
     let state: Queue = { items: [], paused: false };
     let writes = Promise.resolve();
@@ -104,6 +131,7 @@ function createQueue(key: string) {
     function checkWritable() {
         check();
         if (deleting.has(scope)) throw Error("正在删除，无法发送消息。");
+        if (blocked()) throw Error(removedReason);
     }
     function assertIdle() {
         check();
@@ -119,7 +147,7 @@ function createQueue(key: string) {
             check();
             if (!loaded) {
                 const items = await records().getItem<Queued[]>(storageKey) ?? [];
-                if (items.length) patch({ paused: true, reason: "已恢复未发送消息，请核对后继续。", items: items.map(item => item.state === "dispatching"
+                if (items.length) patch({ paused: true, reason: detached ?? "已恢复未发送消息，请核对后继续。", items: items.map(item => item.state === "dispatching"
                     ? { ...item, state: "unconfirmed", error: "上次提交结果待核对，请查看聊天记录后移除，不会自动重发。" } : item) });
                 loaded = true;
             }
@@ -146,7 +174,7 @@ function createQueue(key: string) {
     async function drain() {
         await writes;
         if (!state.items.length) sender = undefined;
-        if (signal.aborted || deleting.has(scope) || draining || running || waiting || state.paused || state.editing || !sender) return;
+        if (signal.aborted || deleting.has(scope) || blocked() || draining || running || waiting || state.paused || state.editing || !sender) return;
         const head = state.items[0];
         if (!head || head.state !== "queued") return;
         const send = sender;
@@ -158,7 +186,7 @@ function createQueue(key: string) {
                 return [{ ...head, state: "dispatching" }, ...items.slice(1)];
             });
             if (state.items[0]?.id !== head.id || state.items[0].state !== "dispatching") return;
-            if (deleting.has(scope) || state.paused || running || waiting || state.editing) {
+            if (deleting.has(scope) || blocked() || state.paused || running || waiting || state.editing) {
                 await change(items => [head, ...items.slice(1)]);
                 return;
             }
@@ -188,7 +216,14 @@ function createQueue(key: string) {
         scope, load, assertIdle,
         get busy(): boolean { return running || draining || state.items.some(item => item.state === "dispatching"); },
         get state() { return state; },
+        detach(reason: string) {
+            generation++;
+            sender = undefined;
+            detached = reason;
+            patch({ paused: !!state.items.length, reason, editing: undefined, editChoice: undefined });
+        },
         start() {
+            checkWritable();
             running = true; waiting = false;
             if (loaded && !state.items.length && !draining) patch({ paused: false, reason: undefined, choice: undefined });
         },
@@ -202,9 +237,12 @@ function createQueue(key: string) {
         },
         async add(target: AgentQueueTarget, selection: AgentQueueSelection, draft: Queued["draft"], send: QueueSender) {
             checkWritable();
+            const version = generation;
             const now = Date.now();
             const item: Queued = structuredClone({ id: crypto.randomUUID(), createdAt: now, updatedAt: now, target, selection, draft, state: "queued" });
             await change(items => [...items, item]);
+            // 入队写入可能跨过删除和撤销；保留消息，但不再绑定旧面板。
+            if (generation !== version) return pause(detached);
             if (state.choice === selection) patch({ choice: undefined });
             sender = send;
             void drain();
@@ -214,6 +252,7 @@ function createQueue(key: string) {
             checkWritable();
             if (waiting) throw Error("请先处理当前任务的确认或目标。");
             if (state.items[0]?.state !== "queued") throw Error("请先处理队首消息。");
+            detached = undefined;
             sender = send;
             patch({ paused: false, reason: undefined });
             void drain();
