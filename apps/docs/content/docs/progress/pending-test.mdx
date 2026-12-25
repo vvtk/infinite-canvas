@@ -5,6 +5,13 @@ description: 已实现、仍需人工确认的关键场景
 
 # 待测试
 
+## 其他电脑故障修复验收
+
+- Windows SketchUp 2026 未启动时连接，确认自动找到 `SketchUp\SketchUp.exe`，不再要求手动选择程序。
+- 在 UV 下载超时、源码下载失败、校验失败、Python 安装失败和 MCP 检查失败场景中，确认运行目录保留 `install-diagnostics.log`，包含阶段、主机、状态码或底层错误，且失败时没有错误生成 `ready`。
+- 在 SketchUp MCP 安装成功后，确认 `ready`、Python 虚拟环境、MCP 源码和无限画布扩展均存在，并继续完成连接和模型读取。
+- 模拟或实测 Codex HTTP 503、403，确认界面显示对应状态和可复制的追踪信息，私有 `agent-diagnostics.log` 不包含 API Key、Authorization、提示词或数据 URL。
+
 ## SketchUp MCP2 自动取景与出图
 
 首次安装「无限画布 SketchUp」扩展时需确认免审批执行 Ruby 的权限。同一台电脑、同一 SketchUp 年度版本的有效授权可用于同权限更新，不因新建会话或切换模型重复询问。更新时若 SketchUp 已启动，先保存工作再重启并启用扩展。安装授权与构图确认是两件事。

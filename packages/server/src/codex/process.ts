@@ -11,6 +11,8 @@ import { readDiskJson, writeDiskJson } from "../storage/records.js";
 import { version } from "./packages.js";
 import type { AgentFork, AgentSteerRequest, AgentSteerResult } from "@infinite-canvas/shared/agent-runtime";
 import { nativeGoalStatusSchema, type NativeGoalStatus, codexQuestionSchema, proposalMode, type CodexQuestion, type CodexBinding } from "@infinite-canvas/shared/agent-runtime";
+import { appendFile } from "node:fs/promises";
+import { codexSystemErrorMessage, parseCodexSystemError } from "./errors.js";
 
 export const digest = (id: string) => createHash("sha256").update(id).digest("hex");
 export type Run = {
@@ -48,6 +50,17 @@ export async function ownsThread(workspace: string, binding: CodexBinding, sessi
     if (!record || record.sessionId !== sessionId || record.groupId !== binding.groupId) return false;
     return !record.path || await stat(record.path).then(file => file.isFile(), () => false);
 }
+async function recordCodexSystemError(workspace: string, baseUrl: string, status: unknown) {
+    const error = parseCodexSystemError(status);
+    try {
+        const host = new URL(baseUrl).hostname;
+        const file = path.join(workspace, "private", "agent-diagnostics.log");
+        await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+        await appendFile(file, JSON.stringify({ time: new Date().toISOString(), event: "codex-system-error", host, ...error }) + "\n", { encoding: "utf8", mode: 0o600 });
+    } catch { /* Diagnostics must not change the agent result. */ }
+    return error;
+}
+
 export async function runCodex(run: Run) {
     const { binding, signal, cwd, mode, emit, ask } = run;
     if (binding.nativeThreadId && !await ownsThread(run.workspace, binding, run.sessionId!)) throw Error("本机缺少原生会话，请基于记录新建对话");
@@ -171,7 +184,9 @@ enabled = false
             throw Error("分支意外启动，已中止");
         }
         if (signal.aborted || (p?.threadId && p.threadId !== threadId)) return;
-        if (method === "thread/status/changed" && p.status.type === "systemError") return fail(Error("Codex 线程运行异常"));
+        if (method === "thread/status/changed" && p.status.type === "systemError") {
+            return void recordCodexSystemError(run.workspace, run.baseUrl, p.status).then(error => fail(Error(codexSystemErrorMessage(error))));
+        }
         if (native && method === "thread/goal/updated" && p.goal.objective === goal) return updateGoal(p.goal.status);
         if (native && method === "thread/goal/cleared" && turns) return updateGoal(null);
         if (method === "turn/started") {
