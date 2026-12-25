@@ -1,4 +1,4 @@
-import { branching, messageQueue } from "./use-agent-queue";
+import { branching, isQueueDeleting, messageQueue } from "./use-agent-queue";
 import type { AgentDispatchOutcome } from "@infinite-canvas/shared/agent-runtime";
 import type { PendingQuestionState } from "@workbench/components/agent/codex-questions";
 import type { AgentRuntimeSnapshot, CodexGoal, CodexSessionMode, QuestionRecord } from "@infinite-canvas/shared/agent-runtime";
@@ -82,6 +82,8 @@ export const canvasRuns = (id?: string) => Object.values(useAgentRuns.getState()
 
 export function startAgentRun(target: Target, title: string, controller = new AbortController()): AgentRun {
     const key = runKey(target);
+    // 委派任务没有自己的消息队列，也不能在删除期间重新启动。
+    if (isQueueDeleting(key)) throw Error("正在删除，无法启动任务。");
     if (branching.has(key)) throw Error("当前会话正在创建分支");
     if (agentRun(key)) throw new Error("当前会话正在运行");
     const queue = !target.delegated ? messageQueue(key) : undefined;

@@ -1,5 +1,7 @@
 import { assignProject, ownerOf } from "@workbench/stores/use-creative-project-store";
 import { PluginError } from "@infinite-canvas/shared/plugins";
+import { getSessionSignal } from "@workbench/features/llmroam/session-context";
+import { withQueueDeletion } from "@workbench/stores/use-agent-queue";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 
 const deletions = new Map<string, Promise<void>>();
@@ -9,25 +11,28 @@ function deleteProject(projectId: string) {
     if (pending) return pending;
     const store = useCanvasStore.getState();
     store.beginProjectDeletion([projectId]);
-    let deletion!: Promise<void>;
-    deletion = (async () => {
-        try {
-            const [{ stopAgentMessage }, { useAgentChatStore }] = await Promise.all([
-                import("@workbench/services/api/agent-chat"),
-                import("@workbench/stores/use-agent-chat-store"),
-            ]);
-            await stopAgentMessage([projectId]);
-            await useAgentChatStore.getState().flush(projectId);
-            await useAgentChatStore.getState().deleteProjectThreads([projectId]);
-            await store.deleteProjects([projectId]);
-            if (ownerOf(`canvas:${projectId}`)) await assignProject(`canvas:${projectId}`);
-        } catch (error) {
-            store.failProjectDeletion([projectId]);
-            throw error;
-        } finally {
-            if (deletions.get(projectId) === deletion) deletions.delete(projectId);
-        }
-    })();
+    const signal = getSessionSignal();
+    const deletion = withQueueDeletion({ canvasId: projectId }, async clear => {
+        const [{ stopAgentMessage }, { useAgentChatStore }] = await Promise.all([
+            import("@workbench/services/api/agent-chat"),
+            import("@workbench/stores/use-agent-chat-store"),
+        ]);
+        signal.throwIfAborted();
+        await stopAgentMessage([projectId]);
+        signal.throwIfAborted();
+        await useAgentChatStore.getState().flush(projectId);
+        await clear();
+        await useAgentChatStore.getState().deleteProjectThreads([projectId]);
+        signal.throwIfAborted();
+        await store.deleteProjects([projectId]);
+        signal.throwIfAborted();
+        if (ownerOf(`canvas:${projectId}`)) await assignProject(`canvas:${projectId}`);
+    }).catch(error => {
+        store.failProjectDeletion([projectId]);
+        throw error;
+    }).finally(() => {
+        if (deletions.get(projectId) === deletion) deletions.delete(projectId);
+    });
     deletions.set(projectId, deletion);
     return deletion;
 }

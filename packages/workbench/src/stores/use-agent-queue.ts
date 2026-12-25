@@ -26,6 +26,9 @@ subscribe(() => {
     queues.clear(); branching.clear(); deleting.clear();
     useAgentQueues.setState({}, true);
 });
+export function isQueueDeleting(key: string) {
+    return deleting.has(queueScope(key));
+}
 export function messageQueue(key: string) {
     let queue = queues.get(key);
     if (!queue) queues.set(key, queue = createQueue(key));
@@ -177,7 +180,6 @@ function createQueue(key: string) {
     const queue = {
         scope, load, assertIdle, get state() { return state; },
         start() {
-            checkWritable();
             running = true; waiting = false;
             if (loaded && !state.items.length && !draining) patch({ paused: false, reason: undefined, choice: undefined });
         },

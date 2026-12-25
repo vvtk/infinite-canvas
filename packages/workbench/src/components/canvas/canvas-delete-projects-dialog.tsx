@@ -37,7 +37,7 @@ export function CanvasDeleteProjectsDialog() {
                     </button>
                     <AlertDialog.Title className="mb-2 pr-8 text-base font-semibold leading-6">删除画布？</AlertDialog.Title>
                     <AlertDialog.Description className="text-sm text-stone-500">
-                        {failed ? "部分画布尚未删除完成，请重试。" : `将删除 ${ids.length} 个画布，节点、连线和聊天记录也会一起移除。正在进行的聊天将停止。`}
+                        {failed ? "部分画布尚未删除完成，请重试。" : `将删除 ${ids.length} 个画布及其节点、连线和聊天记录。正在进行的聊天将停止，画布助手和节点中未发送、待核对的消息也会一起删除。`}
                     </AlertDialog.Description>
                     <footer className="mt-3 flex justify-end gap-2">
                         <AlertDialog.Cancel asChild><Button variant="outline" aria-label={deleting || failed ? "关闭" : "取消"}>{deleting || failed ? "关 闭" : "取 消"}</Button></AlertDialog.Cancel>
