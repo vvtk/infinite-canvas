@@ -5,11 +5,12 @@ import type { FsStorage } from "../storage/fs-storage.js";
 import { agentSettingsKey } from "@infinite-canvas/shared/agent-runtime";
 import { desktopChannels, findChannelGroup } from "../models/channels.js";
 import { accountChannelPrefix } from "@infinite-canvas/shared/models";
+import { feedbackDiagnostics } from "./feedback-diagnostics.js";
 import { requestSignal } from "./request-signal.js";
 
 const site = "https://canvas.llmroam.com";
 const getPaths = /^\/api\/(?:auth\/session|sync\/changes|media\/[\w-]+\/(?:url|content)|account\/(?:overview|usage)|system-channel|library\/(?:settings|prompt-sources|media\/[\w-]+|(?:prompts|tutorials|assets|skills)(?:\/[\w-]+)?))$/;
-const postPaths = /^\/api\/(?:auth\/(?:logout|credentials|revoke-credentials)|ai-events|sync\/records|media\/(?:uploads|[\w-]+\/(?:complete|upload)))$/;
+const postPaths = /^\/api\/(?:auth\/(?:logout|credentials|revoke-credentials)|feedback|ai-events|sync\/records|media\/(?:uploads|[\w-]+\/(?:complete|upload)))$/;
 
 /** Only the Electron workbench receives the per-launch header. Never forward local request headers. */
 export function mountDesktopCloud(app: Express, storage: FsStorage) {
@@ -39,10 +40,23 @@ export function mountDesktopCloud(app: Express, storage: FsStorage) {
             if (groups.some(id => typeof id === "string" && id.startsWith(accountChannelPrefix)) && (!secret || req.get("x-canvas-desktop") !== secret)) return void res.sendStatus(403);
         }
         const showCredential = req.method === "POST" && path === "/api/agent/show-credential";
-        if (!showCredential && !(req.method === "GET" && getPaths.test(path) || req.method === "POST" && postPaths.test(path))) return next();
+        const diagnostics = req.method === "GET" && path === "/api/desktop/feedback/diagnostics";
+        if (!diagnostics && !showCredential && !(req.method === "GET" && getPaths.test(path) || req.method === "POST" && postPaths.test(path))) return next();
         if (!secret || req.get("x-canvas-desktop") !== secret || req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) return void res.sendStatus(403);
         res.setHeader("Cache-Control", "no-store");
+        if (diagnostics) {
+            if (req.originalUrl !== path) return void res.sendStatus(400);
+            const signal = requestSignal(res);
+            try { res.json(await feedbackDiagnostics(storage.directory, signal)); }
+            catch { if (!signal.aborted) res.status(500).json({ message: "诊断日志读取失败" }); }
+            return;
+        }
         const current = session;
+        if (path === "/api/feedback") {
+            const owner = desktopChannels.get(storage)?.userId;
+            if (!current || !owner) return void res.status(401).json({ message: "请先登录" });
+            if (req.get("x-canvas-account") !== encodeURIComponent(owner)) return void res.status(409).json({ message: "账号已变化，请重新确认反馈" });
+        }
         if (path.startsWith("/api/sync/") || path.startsWith("/api/media/")) {
             const owner = desktopChannels.get(storage)?.userId;
             if (!owner || req.get("x-canvas-account") !== encodeURIComponent(owner)) return void res.status(409).json({ message: "账号已变化，请重新同步" });
@@ -103,7 +117,7 @@ export function mountDesktopCloud(app: Express, storage: FsStorage) {
                 return void res.sendStatus(result.ok ? 204 : 502);
             }
             const url = new URL(site + path);
-            url.search = new URL(req.originalUrl, site).search;
+            if (path !== "/api/feedback") url.search = new URL(req.originalUrl, site).search;
             const response = await fetch(url, {
                 method: req.method, headers: { ...headers, "Content-Type": "application/json" },
                 body: req.method === "POST" ? JSON.stringify(req.body) : undefined, redirect: "error", signal,
@@ -119,6 +133,10 @@ export function mountDesktopCloud(app: Express, storage: FsStorage) {
             if (response.status === 401) {
                 expire();
                 return void res.status(401).json({ message: "登录已失效，请重新登录" });
+            }
+            if (path === "/api/feedback" && response.status === 413) {
+                await response.body?.cancel();
+                return void res.status(413).json({ message: "反馈附件过大，请减少截图后重试" });
             }
             const data = await response.json();
             signal.throwIfAborted();
