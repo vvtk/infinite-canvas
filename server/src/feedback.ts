@@ -3,11 +3,11 @@ import { isUtf8 } from "node:buffer";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
-import { feedbackLimits as limits, feedbackTypes, screenshotTypes } from "../../packages/shared/src/feedback.js";
+import { feedbackLimits as limits, feedbackStatuses, feedbackTypes, screenshotTypes } from "../../packages/shared/src/feedback.js";
 import type { Session } from "./auth.js";
 import { digest } from "./crypto.js";
 import { transaction } from "./db.js";
-import { fail } from "./management.js";
+import { audit, fail } from "./management.js";
 
 const text = z.string().trim().regex(/^[^\0]*$/);
 const submission = z.object({
@@ -58,6 +58,7 @@ function attachments(input: z.infer<typeof submission>) {
 function scheduleCleanup(app: FastifyInstance, pool: Pool) {
     let timer: NodeJS.Timeout | undefined;
     let stopped = false;
+    let failed = false;
     let pending: Promise<void> | undefined;
     async function clean() {
         clearTimeout(timer);
@@ -72,15 +73,21 @@ function scheduleCleanup(app: FastifyInstance, pool: Pool) {
     }
     function schedule() {
         if (stopped) return;
-        pending = (pending ?? Promise.resolve()).then(clean).catch(() => console.error("反馈附件到期清理失败"));
+        failed = false;
+        pending = (pending ?? Promise.resolve()).then(clean).catch(() => {
+            failed = true;
+            console.error("反馈附件到期清理失败");
+        });
     }
+    // 数据库暂时不可用时，下一次请求恢复调度；过期校验始终由读取 SQL 执行。
+    app.addHook("onRequest", async () => { if (failed) schedule(); });
     app.addHook("onReady", async () => { schedule(); await pending; });
     app.addHook("onClose", async () => { stopped = true; clearTimeout(timer); await pending; });
     return schedule;
 }
 
 type Guard = (request: FastifyRequest) => Promise<Session>;
-export function feedbackRoutes(app: FastifyInstance, pool: Pool, requireSession: Guard) {
+export function feedbackRoutes(app: FastifyInstance, pool: Pool, requireSession: Guard, requireAdmin: Guard) {
     const schedule = scheduleCleanup(app, pool);
     const owners = new WeakMap<FastifyRequest, string>();
     app.post("/api/feedback", {
@@ -113,5 +120,62 @@ export function feedbackRoutes(app: FastifyInstance, pool: Pool, requireSession:
         });
         if (files.length) schedule();
         return result;
+    });
+
+    const params = z.object({ id: z.uuid() });
+    const columns = `f.id, f.created_at AS "createdAt", f.user_id AS "userId",
+        COALESCE(NULLIF(u.profile->>'displayName',''), NULLIF(u.profile->>'username',''), f.user_id) AS "userName",
+        f.type, f.title, f.status, f.diagnostics`;
+    app.get("/api/admin/feedback", async request => {
+        await requireAdmin(request);
+        const filter = z.object({
+            type: z.enum(feedbackTypes).optional(), status: z.enum(feedbackStatuses).optional(),
+            page: z.coerce.number().int().positive().default(1), pageSize: z.coerce.number().int().positive().default(10),
+        }).parse(request.query);
+        const where = `WHERE ($1::text IS NULL OR f.type=$1) AND ($2::text IS NULL OR f.status=$2)`;
+        const values = [filter.type, filter.status];
+        const [list, count] = await Promise.all([
+            pool.query(`SELECT ${columns},
+                (SELECT count(*)::int FROM canvas_feedback_attachments a WHERE a.feedback_id=f.id AND a.mime <> 'text/plain') AS "imageCount",
+                EXISTS(SELECT 1 FROM canvas_feedback_attachments a WHERE a.feedback_id=f.id AND a.expires_at<=now()) AS expired
+                FROM canvas_feedback f JOIN canvas_users u ON u.id=f.user_id ${where}
+                ORDER BY f.created_at DESC, f.id DESC LIMIT $3 OFFSET $4`, [...values, filter.pageSize, (filter.page-1)*filter.pageSize]),
+            pool.query(`SELECT count(*)::int AS total FROM canvas_feedback f ${where}`, values),
+        ]);
+        return { items: list.rows, total: count.rows[0].total };
+    });
+    app.get("/api/admin/feedback/:id", async request => {
+        await requireAdmin(request);
+        const { id } = params.parse(request.params);
+        const item = (await pool.query(`SELECT ${columns}, f.description, f.contact, f.version, f.platform, f.arch
+            FROM canvas_feedback f JOIN canvas_users u ON u.id=f.user_id WHERE f.id=$1`, [id])).rows[0];
+        if (!item) fail(404, "反馈不存在");
+        const attachments = await pool.query(`SELECT id, mime, expires_at AS "expiresAt", expires_at<=now() OR content IS NULL AS expired
+            FROM canvas_feedback_attachments WHERE feedback_id=$1 ORDER BY position`, [id]);
+        return { ...item, attachments: attachments.rows };
+    });
+    app.get("/api/admin/feedback/:id/attachments/:attachmentId", async (request, reply) => {
+        await requireAdmin(request);
+        const { id, attachmentId } = params.extend({ attachmentId: z.uuid() }).parse(request.params);
+        const file = (await pool.query(`SELECT mime, content FROM canvas_feedback_attachments
+            WHERE feedback_id=$1 AND id=$2 AND expires_at>now() AND content IS NOT NULL`, [id, attachmentId])).rows[0];
+        if (!file) fail(404, "附件不存在或已过期");
+        if (file.mime === "text/plain" && (request.query as { preview?: string }).preview === "1") {
+            return { text: file.content.toString("utf8") };
+        }
+        return reply.header("Cross-Origin-Resource-Policy", "same-origin").header("Content-Security-Policy", "default-src 'none'; sandbox").type(file.mime).send(file.content);
+    });
+    app.patch("/api/admin/feedback/:id", async request => {
+        const actor = await requireAdmin(request);
+        const { id } = params.parse(request.params);
+        const { status } = z.object({ status: z.enum(feedbackStatuses) }).parse(request.body);
+        await transaction(pool, async db => {
+            const item = (await db.query("SELECT status FROM canvas_feedback WHERE id=$1 FOR UPDATE", [id])).rows[0];
+            if (!item) fail(404, "反馈不存在");
+            if (item.status === status) return;
+            await db.query("UPDATE canvas_feedback SET status=$2 WHERE id=$1", [id, status]);
+            await audit(db, actor.userId, "feedback.status", id, { from: item.status, to: status });
+        });
+        return { status };
     });
 }

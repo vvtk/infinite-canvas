@@ -2,6 +2,7 @@ import {NavLink,Navigate,Route,Routes} from "react-router-dom";
 import {cloudSessionKey,getCloudWeb,useCloudSession} from "../../services/cloud/runtime";
 import {LibraryPage,libraryNames} from "./library";
 import AdminLibraryPage from "./admin-library";
+import {FeedbackPage} from "./feedback";
 import {LogsPage} from "./logs";
 import {SettingsPage} from "./settings";
 import {SourcesPage} from "./sources";
@@ -27,6 +28,7 @@ export function CloudAdminFeature(site: UserLayoutSiteProps){
             <Route index element={<Navigate to="/admin/users" replace />} />
             <Route path="users" element={<UsersPage />} />
             <Route path="compute-logs" element={<LogsPage key="compute" />} />
+            <Route path="feedback" element={<FeedbackPage />} />
             <Route path="ai-logs" element={<LogsPage key="ai" details />} />
             {kinds.map(kind => <Route key={kind} path={kind} element={<AdminLibraryPage key={kind} kind={kind} />} />)}
             <Route path="sources" element={<SourcesPage />} />

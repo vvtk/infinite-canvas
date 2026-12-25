@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { NavLink, Navigate, Outlet, useLocation } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { BookOpen, FileText, HardDrive, Image, LoaderCircle, Menu, Rss, ScrollText, Settings2, Users, Workflow, Zap } from "lucide-react";
+import { BookOpen, FileText, HardDrive, Image, LoaderCircle, Menu, MessageSquareText, Rss, ScrollText, Settings2, Users, Workflow, Zap } from "lucide-react";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@workbench/components/ui/sheet";
@@ -13,6 +13,7 @@ import { isSuperAdminRole } from "../../../../shared/roles";
 
 const menus = [
     {path:"users",label:"用户管理",icon:Users},{path:"compute-logs",label:"算力日志",icon:Zap},
+    {path:"feedback",label:"需求反馈",icon:MessageSquareText},
     {path:"ai-logs",label:"AI 日志",icon:ScrollText},{path:"prompts",label:"提示词管理",icon:FileText},
     {path:"sources",label:"提示词来源",icon:Rss},
     {path:"tutorials",label:"教程中心管理",icon:BookOpen},{path:"skills",label:"Skill 管理",icon:Workflow},
