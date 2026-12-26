@@ -29,7 +29,7 @@ export function startCadRound(run: AgentRun, connection: NativeFileTools, saved:
     async function execute(action: CadAction) {
         signal.throwIfAborted();
         if (issues.cancelled) return { ok: false, stop: true, error: issues.cancelled };
-        const prepared = connection.current ?? await connection.ensure().catch(() => undefined);
+        const prepared = connection.current ?? await connection.ensure({ existing: action.op === "inspect" || action.op === "edit" || action.op === "zoom" || action.op === "save" }).catch(() => undefined);
         signal.throwIfAborted();
         if (!prepared) return connection.problem();
         const operationId = action.op === "inspect" || action.op === "zoom" ? undefined : crypto.randomUUID();

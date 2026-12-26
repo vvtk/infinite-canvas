@@ -73,6 +73,8 @@ def launch():
     if sum(1 for live, _, _ in candidates if live) > 1:
         raise RuntimeError('ambiguous')
     live, _, mac.BUNDLE = max(candidates)
+    if live and int(osa('tell application "System Events" to count (processes whose bundle identifier is "' + mac.BUNDLE + '")')) != 1:
+        raise RuntimeError('ambiguous')
     if not live:
         subprocess.run(['open', '-b', mac.BUNDLE], check=True)
     while osa('tell application "System Events" to return exists (first process whose bundle identifier is "' + mac.BUNDLE + '")') != 'true':

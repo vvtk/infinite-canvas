@@ -4,7 +4,7 @@ import { NativeError } from "./native-operation.js";
 import { readDiskJson, writeDiskJson } from "./storage/records.js";
 
 type Intent = { operationId?: string; source?: "auto" | "blank" | "pick"; existing?: boolean };
-type Preparation = { id: string; scope: string; source?: string | null; copied?: boolean; templateDigest?: string };
+type Preparation = { id: string; scope: string; source?: string | null; copied?: boolean; dxfKey?: string; templateDigest?: string };
 
 // 仅本机私有目录保存选取结果；重试不得重新根据前台文件选择目标。
 export async function nativePreparation(root: string, intent: Intent, context: object) {

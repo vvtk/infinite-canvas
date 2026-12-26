@@ -104,7 +104,13 @@ export function nativePending(root: string, model: string, session: string) {
             return { value: completed.value, bytes: bytes ?? completed.bytes };
         }
         const row: Receipt = { digest, ticket: randomUUID(), outcome: "unknown" };
-        const pending = (await entries()).filter(item => item.operationId !== operationId);
+        // 进入新的写入后，旧的已确认回执仅按原 ID 复用，不能把历史保存当成这次修改的保存。
+        const pending: Pending[] = [];
+        for (const item of await entries()) {
+            if (item.operationId === operationId) continue;
+            const previous = await readDiskJson<Receipt>(receipt(item.operationId));
+            if (!previous || previous.outcome === "unknown") pending.push(item);
+        }
         await writeDiskJson(receipt(operationId), row);
         await writeDiskJson(file, [...pending, { operation, operationId, resources: resources(operation, input) }]);
         try {

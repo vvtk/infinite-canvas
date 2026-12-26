@@ -37,7 +37,7 @@ module InfiniteCanvasSketchup
             # On Windows file_new can return before the active model changes.
             # Open a private copy instead; never clear the active untitled document.
             template = Sketchup.template
-            return { error: 'template' } unless template && File.file?(template)
+            return { error: 'template', not_started: true } unless template && File.file?(template)
             File.open(target, 'wbx') { |file| IO.copy_stream(template, file) }
           end
           return { error: 'switched' } unless Sketchup.open_file(target)
@@ -92,7 +92,10 @@ module InfiniteCanvasSketchup
           @candidate = nil unless %w[get_model_info list_components get_component_info find_components get_selection list_layers].include?(op)
           before_guid = model.guid if op == 'eval_ruby'
           value = super(op, data)
-          value.delete('path') if op == 'get_model_info'
+          if op == 'get_model_info'
+            value.delete('path')
+            value['modified'] = model.modified?
+          end
         end
       end
       return { error: 'switched' } unless Sketchup.active_model.equal?(model) && same_model?(model, target)
@@ -114,7 +117,7 @@ module InfiniteCanvasSketchup
     rescue Core::StructuredError => error
       # eval_ruby wraps the script exception. Never return its source, paths or backtrace.
       return { error: 'image_size' } if op != 'eval_ruby' && error.message.include?('screenshot too large')
-      return { error: 'parameters' } if error.code == -32602 && op != 'eval_ruby'
+      return { error: 'parameters', not_started: true } if error.code == -32602 && op != 'eval_ruby'
       cause = error.cause
       return { error: 'operation' } unless op == 'eval_ruby' && cause
       return { error: 'switched' } unless Sketchup.active_model.equal?(model) && @bound_model.equal?(model) && same_model?(model, target)

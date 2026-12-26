@@ -48,7 +48,7 @@ export function startSketchupRound(run: AgentRun, connection: NativeFileTools, s
     async function execute(op: SketchupOperation, input: unknown, callId?: string) {
         signal.throwIfAborted();
         if (issues.cancelled) return { ok: false, stop: true, error: issues.cancelled };
-        const prepared = connection.current ?? await connection.ensure().catch(() => undefined);
+        const prepared = connection.current ?? await connection.ensure({ existing: !["create_component", "create_layer", "eval_ruby"].includes(op) }).catch(() => undefined);
         signal.throwIfAborted();
         if (!prepared) return connection.problem();
         const { file: model, screenshot: canCapture } = prepared;

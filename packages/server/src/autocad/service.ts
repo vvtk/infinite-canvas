@@ -294,13 +294,15 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
             await recheck();
             const dxf = source && /\.dxf$/i.test(source) ? join(folder, `${id}.dxf`) : undefined;
             if (prep && !prep.row.copied) {
+                if (relative(join(cwd, "AutoCAD"), await realpath(join(cwd, "AutoCAD")))) throw unavailable();
                 owner.status("正在创建工作副本");
                 await mkdir(folder);
                 if (source) {
-                    await verified(source);
+                    if (dxf) await verified(source); else await checkDwg(source);
                     await copyFile(source, dxf || target, constants.COPYFILE_EXCL);
                     if (await fingerprint(source) !== await fingerprint(dxf || target)) throw unavailable();
                 }
+                if (node && dxf) prep.row.dxfKey = `file:${randomUUID()}`;
                 prep.row.copied = true;
                 await prep.save();
             }
@@ -315,7 +317,7 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
             const cadDrawing: CadDrawing = { id, name, origin: node };
             if (creating) await writeDiskJson(mapping(id), {
                 ...cadDrawing, project, session, relative: relative(cwd, target),
-                dxf: node && dxf && source ? { name: basename(source), storageKey: `file:${randomUUID()}` } : undefined,
+                dxf: node && dxf && source ? { name: basename(source), storageKey: prep!.row.dxfKey! } : undefined,
             });
             if (pending && !creating) {
                 owner.status("正在核对上次操作");

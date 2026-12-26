@@ -40,7 +40,7 @@ function sessionPrompt(thread: CreateAgentThread) {
     const file = thread.cad ?? thread.sketchup;
     const instruction = file
         ? `${file.origin ? "画布节点已指定" : "本对话已绑定"}工作副本，只操作此文件，不得新建或切换文件。`
-        : `纯知识咨询直接回答，不调用本机工具。操作前可用 prepare_working_file：默认 auto 复制当前文件，无文件新建；检查、修改现有文件用 auto 且 existing=true，无文件自动弹出选择器；明确从零新建用 blank，明确另选文件用 pick。无需用户预先绑定或连接。直接使用业务工具也会自动准备。取消后不要再次尝试。`;
+        : `纯知识咨询直接回答，不调用本机工具。操作前可用 prepare_working_file：默认 auto 复制当前文件，无文件新建；检查、修改现有文件用 auto 且 existing=true，无文件自动弹出选择器；明确从零新建用 blank，明确另选文件用 pick。无需用户预先绑定或连接。直接使用业务工具也会自动准备。绘制或建模前若先查询，请先用 auto 且 existing=false 准备，避免把查询当成检查已有文件。取消后不要再次尝试。`;
     const image = thread.sketchupSaved?.pendingImage;
     const recovery = image ? `\n以下场景已保存，若要恢复交付仅调用 sketchup_get_viewport_screenshot，参数数据：${JSON.stringify(image)}。不要重复写入场景。` : "";
     return `${mode === "cad" ? cadPrompt : sketchupPrompt}\n${instruction}${recovery}`;
