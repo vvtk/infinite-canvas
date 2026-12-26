@@ -5,6 +5,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { SketchupError, type runtime, bridge } from "./install.js";
 
 const failures: Record<string, string> = {
+    unsaved: "当前文件有未保存修改，请先保存，再在原对话继续。",
     permission: "SketchUp 工作副本不可写，请检查文件权限。",
     parameters: "SketchUp 参数无效，请核对实体、视角和工具参数。",
     authentication: "SketchUp 扩展认证或版本不匹配，请检查扩展并重启 SketchUp。",
@@ -47,7 +48,7 @@ export class SketchupClient {
             if (!tools.tools.some(t => t.name === "canvas_sketchup")) throw new SketchupError(failures.authentication, "extension");
             const ready = await this.call("ready", "", { pid }, signal);
             if (ready.pid !== pid || typeof ready.instance !== "string" || !ready.instance || ready.version !== "0.5.0") throw new SketchupError(failures.authentication, "extension");
-            if (ready.guard !== 7) throw new SketchupError("请保存工作并重启 SketchUp，加载更新后的「无限画布 SketchUp」扩展。", "extension");
+            if (ready.guard !== 8) throw new SketchupError("请保存工作并重启 SketchUp，加载更新后的「无限画布 SketchUp」扩展。", "extension");
             this.instance = ready.instance;
             return ready;
         } catch (error) {
@@ -64,7 +65,7 @@ export class SketchupClient {
             signal.throwIfAborted();
             const result = await client.callTool({ name: "canvas_sketchup", arguments: { op, target, ticket, data: op === "ready" ? data : { ...data as object, instance: this.instance } } }, undefined, { signal, timeout });
             const first = Array.isArray(result.content) && result.content[0];
-            const canRepeat = op === "open" || op === "ready" || sketchupReadOnly.has(op as SketchupOperation);
+            const canRepeat = op === "active" || op === "open" || op === "ready" || sketchupReadOnly.has(op as SketchupOperation);
             if (result.isError || first?.type !== "text") throw new SketchupError(failures.operation, "operation", canRepeat);
             const reply = JSON.parse(first.text);
             if (op === "eval_ruby" && reply?.error === "ruby") {

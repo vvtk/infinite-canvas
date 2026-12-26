@@ -1,4 +1,5 @@
 """macOS adapter for medjbilou/autocad-mac-mcp. Never approve AutoCAD dialogs on the user's behalf."""
+import json
 import plistlib
 import re
 import subprocess
@@ -129,15 +130,26 @@ def checked(target, code, timeout=60):
     return result
 
 
+def active_file():
+    if not documents():
+        return '{}'
+    current = active()
+    info = {'path': current if lisp('(getvar "DWGTITLED")') == '1' else '',
+            'modified': lisp('(getvar "DBMOD")') != '0', 'readOnly': lisp('(getvar "WRITESTAT")') != '1'}
+    if current != active():
+        raise RuntimeError('switched')
+    return json.dumps(info, ensure_ascii=False)
+
+
 def open_doc(target, data):
     global pending
-    if data.get('automatic') and documents():
-        if identity(active()) == identity(target):
+    if documents():
+        if not data.get('blank') and identity(active()) == identity(target):
             if lisp('(getvar "WRITESTAT")') != '1':
                 raise RuntimeError('switched')
             return ''
-        if lisp('(getvar "DWGTITLED")') != '0' or lisp('(getvar "DBMOD")') != '0':
-            raise RuntimeError('switched')
+        if lisp('(getvar "DBMOD")') != '0':
+            raise RuntimeError('unsaved')
     source = Path(data.get('dxf') or target)
     if data.get('blank'):
         before = documents()
@@ -232,6 +244,8 @@ def execute(op, target, data):
     global pending
     if op == 'launch':
         return launch()
+    if op == 'active':
+        return active_file()
     if op == 'open':
         return open_doc(target, data)
     if op == 'convert':

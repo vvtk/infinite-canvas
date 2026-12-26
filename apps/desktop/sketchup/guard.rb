@@ -14,10 +14,13 @@ module InfiniteCanvasSketchup
       op, target, data = params.values_at('op', 'target', 'data')
       model = Sketchup.active_model
       if op == 'ready'
-        return { ok: true, value: { pid: Process.pid, instance: INSTANCE, guard: 7, version: Core::Compat::SERVER_VERSION,
+        return { ok: true, value: { pid: Process.pid, instance: INSTANCE, guard: 8, version: Core::Compat::SERVER_VERSION,
                                     major: Sketchup.version.to_i, screenshot: Sketchup::View.method_defined?(:write_image) } }
       end
       return { error: 'switched', not_started: true } unless data.delete('instance') == INSTANCE
+      if op == 'active'
+        return { ok: true, value: { path: model&.path, modified: !!model&.modified? } }
+      end
       if data['launched'] && (op == 'new' || op == 'open')
         # The command line already opened the copy. Never switch files or clear a changed model.
         return { error: 'switched' } unless same_model?(model, target)
@@ -27,13 +30,9 @@ module InfiniteCanvasSketchup
           return { error: 'switched' } unless Digest::SHA256.file(target).hexdigest == data['templateDigest']
         end
       elsif op == 'open' || op == 'new'
-        # A restarted workbench may have no previous binding. Only adopt the exact active copy.
-        if data['automatic'] && !same_model?(model, target) && model && (!model.path.empty? || model.modified?)
-          return { error: 'switched' }
-        end
         return { error: 'save' } if op == 'new' && File.exist?(target)
         unless same_model?(model, target)
-          return { error: 'busy' } if model && model.modified?
+          return { error: 'unsaved', not_started: true } if model && model.modified?
           if op == 'new'
             # On Windows file_new can return before the active model changes.
             # Open a private copy instead; never clear the active untitled document.
@@ -54,7 +53,7 @@ module InfiniteCanvasSketchup
           return { error: 'switched' } unless Sketchup.active_model.equal?(model) && same_model?(model, target)
           return { error: 'save' } unless model.entities.length.zero? && model.save && !model.modified?
         end
-        @candidate = nil
+        @candidate = nil unless @bound_model.equal?(model)
         @bound_model = model
         value = true
       else

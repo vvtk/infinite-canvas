@@ -51,18 +51,29 @@ def launch():
     cad.application.Visible = True
 
 
+def active_file():
+    idle()
+    if not cad.application.Documents.Count:
+        return '{}'
+    doc = cad.application.ActiveDocument
+    info = {'path': doc.FullName if doc.Path else '', 'modified': (bool(doc.Path) and not doc.Saved) or bool(doc.GetVariable('DBMOD')),
+            'readOnly': bool(doc.ReadOnly)}
+    if cad.application.ActiveDocument._oleobj_ != doc._oleobj_:
+        raise RuntimeError('switched')
+    return json.dumps(info, ensure_ascii=False)
+
+
 def open_doc(target, data):
     global pending
     idle()
     app = cad.application
-    if data.get('automatic') and app.Documents.Count:
+    if app.Documents.Count:
         current = app.ActiveDocument
-        if same(current, target):
+        if not data.get('blank') and same(current, target):
             cad.document = check(target)
             return ''
-        # A clean, untitled startup document is not another working file.
-        if current.Path or current.GetVariable('DBMOD'):
-            raise RuntimeError('switched')
+        if (current.Path and not current.Saved) or current.GetVariable('DBMOD'):
+            raise RuntimeError('unsaved')
     source = Path(data.get('dxf') or target)
     if data.get('blank'):
         if not cad.new_drawing():
@@ -188,6 +199,8 @@ def execute(op, target, data):
     global pending
     if op == 'launch':
         return launch()
+    if op == 'active':
+        return active_file()
     if op == 'open':
         return open_doc(target, data)
     if op == 'convert':

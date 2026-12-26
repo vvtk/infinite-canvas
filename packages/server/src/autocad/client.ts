@@ -7,6 +7,7 @@ const deadlines: Record<string, number> = { launch: 120_000, open: 300_000, conv
 const failures: Record<string, string> = {
     ambiguous: "检测到多个 AutoCAD 实例，请只保留需要连接的实例。",
     missing: "未检测到可自动化的 AutoCAD，请从 Autodesk 安装并激活完整版后重试。",
+    unsaved: "当前文件有未保存修改，请先保存，再在原对话继续。",
     permission: process.platform === "win32" ? "请检查 AutoCAD 自动化和工作副本的读写权限。" : "请在 macOS 隐私与安全性中允许辅助功能和自动化，确认 AutoCAD 的脚本加载授权后重新连接。",
     switched: "活动图纸已改变或无法核实，请检查工作副本后重新连接。",
     busy: "AutoCAD 正忙或有待处理的对话框，请先回到软件检查，再重新连接。",
@@ -48,7 +49,7 @@ export class CadClient {
         try {
             const result = await this.client.callTool({ name: "canvas_cad", arguments: { op, target, ticket, input } }, undefined, { signal, timeout: deadlines[op] ?? 60_000 });
             const first = Array.isArray(result.content) && result.content[0];
-            const canRepeat = ["launch", "open", "inspect", "viewport", "zoom"].includes(op);
+            const canRepeat = ["launch", "active", "open", "inspect", "viewport", "zoom"].includes(op);
             if (result.isError || first?.type !== "text") throw new CadError(failures.operation, "operation", canRepeat);
             const reply = JSON.parse(first.text);
             if (reply.error === "missing") throw new AutoCadMissing(failures.missing);
