@@ -65,7 +65,7 @@ export function CreateAgentConversation({ insert, history, thread, logs, actions
     const { openStatus, statusDialog } = useAgentStatus(thread.id, snapshot);
     const activeTool = thread.items.findLast((item) => item.role === "tool" && item.status === "running");
     const streaming = thread.items.findLast((item) => item.role === "assistant" && item.status === "running");
-    const questions = useAgentRuns(s => agentMode ? s.live[createKey(thread.id)]?.pendingQuestions?.[0] : undefined);
+    const questions = useAgentRuns(s => s.live[createKey(thread.id)]?.pendingQuestions?.[0]);
     const supplements = useAgentRuns(s => s.live[createKey(thread.id)]?.supplements);
     const confirming = useAgentRuns(s => !!s.live[createKey(thread.id)]?.pendingPlan);
     const showStatus = running && !confirming && snapshot.status !== "等待审批" && !snapshot.draft &&

@@ -146,9 +146,9 @@ export default function CreatePage() {
     const sessions = useMemo(() => mergeSessions(createSessions(logs), agentSessions), [logs, agentSessions]);
     const entries = useMemo(() => sessionLogs(logs, activeSessionId), [logs, activeSessionId]);
     const agentRunning = Boolean(agent.running);
-    const questions = useAgentRuns(s => agentMode ? s.live[createKey(activeSessionId)]?.pendingQuestions?.[0] : undefined);
-    const proposal = useAgentRuns(s => agentMode ? s.live[createKey(activeSessionId)]?.pendingPlan : undefined);
-    useVisibleAgent(agentMode ? createKey(activeSessionId) : undefined);
+    const questions = useAgentRuns(s => s.live[createKey(activeSessionId)]?.pendingQuestions?.[0]);
+    const proposal = useAgentRuns(s => s.live[createKey(activeSessionId)]?.pendingPlan);
+    useVisibleAgent(agentMode || agentRunning ? createKey(activeSessionId) : undefined);
     const engineState = useAgentEngine();
     const engineBinding = bindingFor(agentThread);
     const codexMode = useCodexMode(createKey(activeSessionId), activeSessionId, engineBinding.engineId === "codex" ? engineBinding : undefined, engineBinding.engineId === "codex" ? {
@@ -825,11 +825,11 @@ export default function CreatePage() {
                             )}
                         </div>
                     </div>
-                    {questions ? <div className="mx-auto w-full max-w-[1048px] shrink-0 px-3 pb-3 sm:px-6 sm:pb-5">
-                        <AgentApprovals session={createKey(activeSessionId)} />
-                        <CodexQuestions pending={questions} />
-                    </div> : proposal ? <div className="mx-auto w-full max-w-[1048px] shrink-0 px-3 pb-3 sm:px-6 sm:pb-5">
-                        <CodexConfirmation key={activeSessionId} pending={proposal} />
+                    {questions || proposal ? <div className="mx-auto grid max-h-[85%] w-full max-w-[1048px] grid-rows-[repeat(2,minmax(0,auto))] overflow-y-auto px-3 pb-3 sm:px-6 sm:pb-5">
+                        <div className="thin-scrollbar min-h-0 overflow-y-auto overscroll-contain">
+                            <AgentApprovals session={createKey(activeSessionId)} />
+                        </div>
+                        {questions ? <CodexQuestions pending={questions} /> : proposal && <CodexConfirmation key={activeSessionId} pending={proposal} />}
                     </div> : composer}
                 </>}
             </section>
