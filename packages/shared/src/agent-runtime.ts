@@ -134,6 +134,7 @@ export type AgentQueueSelection =
     | { engine: "codex"; groupId: string; model: string; effort?: string; mode?: "chat" | "plan" | "goal" };
 export type NativeMcpState = "stopped" | "missing" | "connecting" | "running" | "error";
 export type NativeMcpSnapshot = Record<"cad" | "sketchup", NativeMcpState>;
+export const nativeFilePrompt = "纯咨询直接回答，不启动本机软件。操作时自动连接，已绑定只复用原副本。未绑定可调用 prepare_working_file：auto 优先复制当前文件，无文件时绘图建模新建，检查或修改已有文件传 existing=true 自动选取；明确从零用 blank，另选用 pick。创作前若先查询，用 auto 且 existing=false 准备。直接使用业务工具也会自动准备。普通错误检查并修正后继续；结果未确认只做独立步骤，不重复写入。取消和拒绝后不得重试。";
 export type NativeFileSession = {
     pendingOrigin?: import("./autocad.js").CadOrigin;
     pendingFile?: "cad" | "sketchup";

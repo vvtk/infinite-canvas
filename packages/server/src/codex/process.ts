@@ -10,7 +10,7 @@ import { executable, root, runtime } from "./install.js";
 import { readDiskJson, writeDiskJson } from "../storage/records.js";
 import { version } from "./packages.js";
 import type { AgentFork, AgentSteerRequest, AgentSteerResult } from "@infinite-canvas/shared/agent-runtime";
-import { nativeGoalStatusSchema, type NativeGoalStatus, codexQuestionSchema, proposalMode, type CodexQuestion, type CodexBinding } from "@infinite-canvas/shared/agent-runtime";
+import { nativeFilePrompt, nativeGoalStatusSchema, type NativeGoalStatus, codexQuestionSchema, proposalMode, type CodexQuestion, type CodexBinding } from "@infinite-canvas/shared/agent-runtime";
 import { appendFile } from "node:fs/promises";
 import { codexSystemErrorMessage, parseCodexSystemError } from "./errors.js";
 
@@ -436,7 +436,9 @@ enabled = false
                 if (goalStatus !== "active" && !inTurn) finish();
             } else {
                 // Some resumed threads retain the first developer message instead of the new one.
-                if (run.sketchup && binding.nativeThreadId && !preview) input.push({ type: "text", text: `当前 SketchUp 工具规则（替代旧取景及失败处理说明）：${sketchupFramingPrompt}` });
+                if ((run.cad || run.sketchup) && binding.nativeThreadId && !preview) {
+                    input.push({ type: "text", text: `当前原生工具规则（替代旧文件、取景及失败处理说明）：${nativeFilePrompt}${run.sketchup ? sketchupFramingPrompt : ""}` });
+                }
                 if (guidance && binding.nativeThreadId) input.push({ type: "text", text: guidance });
                 if (goal && activating) input.push({ type: "text", text: `当前目标：${goal}` });
                 const effort = run.effort === "auto" ? undefined : run.effort;
