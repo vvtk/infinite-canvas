@@ -8,16 +8,16 @@ export class NativeError extends Error {
     constructor(message: string, readonly code = "operation", readonly retryable = false, readonly notStarted = false) { super(message); }
 }
 
-export function nativeFailure(error: unknown, stage: string, uncertain: boolean) {
+export function nativeFailure(error: unknown, stage: string) {
     const permission = error instanceof Error && "code" in error && (error.code === "EACCES" || error.code === "EPERM");
     const known = error instanceof NativeError ? error
         : error instanceof ZodError ? new NativeError(`工具参数无效，请检查 ${error.issues[0]?.path.join(".") || "输入字段"}。`, "parameters")
         : permission ? new NativeError("无权读写工作副本或本机连接组件。", "permission")
         : new NativeError("无法操作本机工作副本，请检查文件和项目归属。", "storage");
     return {
-        message: uncertain ? `操作结果待核实：${known.message} 请检查工作副本后手动重新连接。` : known.message,
-        code: uncertain ? "pending" : known.code, stage, retryable: !uncertain && known.retryable,
-        outcome: uncertain || known.code === "pending" ? "unknown" : (known.code === "receipt" || known.code === "script") ? "completed" : "not_started",
+        message: known.message,
+        code: known.code, stage, retryable: known.retryable,
+        outcome: known.code === "pending" ? "unknown" : (known.code === "receipt" || known.code === "script") ? "completed" : "not_started",
     };
 }
 
@@ -33,71 +33,102 @@ export function nativeTrace(directory: string, software: "autocad" | "sketchup",
     };
 }
 
-export type Pending = { session: string; model: string; operation: string; operationId?: string };
+type Pending = { operationId: string; operation: string; resources: string[] };
 type Result = { value?: unknown; bytes?: number };
-type Receipt = { digest: string; ticket: string; outcome: "unknown" | "not_started" | "completed"; result?: Result };
+type Receipt = { digest: string; ticket: string; outcome: "unknown" | "not_started" | "completed"; result?: Result; reason?: string };
+const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
-// 每次实际派发使用新票据。工具参数只存摘要；迟到的旧桥接回执不能确认下一次派发。
+// 仅放行能证明目标互不相交的结构化写入。脚本、全图操作和保存依赖整个副本。
+function resources(operation: string, input: unknown) {
+    const data = input as { name?: string; id?: string | number; change?: { handles: string[]; layer?: string } };
+    if ((operation === "layer" || operation === "create_layer") && data.name) return [hash(["layer", data.name.toLowerCase()])];
+    if (operation === "edit" && data.change && !data.change.layer) return data.change.handles.map(h => hash(["handle", h.toLowerCase()]));
+    if (["transform_component", "delete_component", "set_material"].includes(operation) && data.id !== undefined) return [hash(["component", String(data.id)])];
+    return [];
+}
+
+// 原生机器锁串行更新索引；一个操作完成只移除自己的记录，迟到回执按派发票据核对。
 export function nativePending(root: string, model: string, session: string) {
     const file = join(root, "pending", `${model}.json`);
     const receipt = (id: string) => join(root, "operations", `${id}.json`);
-    const clear = () => writeDiskJson(file, null);
-    const start = (operation: string, operationId?: string) => writeDiskJson(file, { session, model, operation, operationId });
+    const entries = async () => await readDiskJson<Pending[]>(file) ?? [];
+    const clear = async (id: string) => writeDiskJson(file, (await entries()).filter(item => item.operationId !== id));
     async function resolve(id: string) {
         const row = await readDiskJson<Receipt>(receipt(id));
         if (!row || row.outcome !== "unknown") return row;
         const ack = await readDiskJson<{ outcome: string; value?: unknown }>(join(root, "acks", `${row.ticket}.json`));
-        if (ack?.outcome === "completed") return { ...row, outcome: "completed" as const, result: { value: ack.value } };
-        if (ack?.outcome === "not_started") return { ...row, outcome: "not_started" as const };
+        if (ack?.outcome === "completed" || ack?.outcome === "not_started") {
+            row.outcome = ack.outcome;
+            if (row.outcome === "completed") row.result = { value: ack.value };
+            await writeDiskJson(receipt(id), row);
+        }
         return row;
     }
     async function read() {
-        const pending = await readDiskJson<Pending>(file);
-        if (pending?.operationId && pending.session === session && pending.model === model) {
-            const row = await resolve(pending.operationId);
-            if (row && row.outcome !== "unknown") return null;
+        let first: Pending | null = null;
+        for (const item of await entries()) {
+            const row = await resolve(item.operationId);
+            if (!row || row.outcome === "unknown") first ??= item;
         }
-        return pending;
+        return first;
     }
     async function lookup(operationId: string, operation: string, input: unknown) {
-        const digest = createHash("sha256").update(JSON.stringify([session, model, operation, input])).digest("hex");
+        const digest = hash([session, model, operation, input]);
         const old = await resolve(operationId);
         if (old && old.digest !== digest) throw new NativeError("原操作参数或工作副本已改变。", "invalid");
-        if (old && old.outcome !== "not_started" && !(old.outcome === "completed" && old.result)) throw new NativeError("操作结果待核实，不能重复执行。", "pending");
-        return { digest, completed: old?.outcome === "completed" ? old.result : undefined };
+        if (old?.outcome === "completed" && old.result) return { digest, completed: old.result, original: operationId };
+        if (old?.outcome === "unknown") throw new NativeError(old.reason ?? "部分操作未确认，不重复执行。可查询当前状态并继续独立步骤。", "pending", true);
+        const targets = resources(operation, input);
+        for (const item of await entries()) {
+            const row = await resolve(item.operationId);
+            if (row?.outcome === "completed") {
+                // 断线后首次取得的迟到回执也不能通过换 ID 重发。
+                if (row.digest === digest && row.result) return { digest, completed: row.result, original: item.operationId };
+                continue;
+            }
+            if (row?.outcome === "not_started") continue;
+            if (!targets.length || !item.resources.length || targets.some(key => item.resources.includes(key))) {
+                throw new NativeError(`上次 ${item.operation} 结果未确认，不能重复或执行依赖它的修改。可继续查询及独立步骤。`, "pending");
+            }
+        }
+        return { digest, completed: undefined, original: operationId };
     }
     async function perform(operationId: string | undefined, operation: string, input: unknown,
         dispatch: (ticket: string) => Promise<unknown>, verify: () => Promise<number | undefined>): Promise<Result> {
         if (!operationId) throw new NativeError("缺少原生操作标识。", "invalid");
-        const { digest, completed } = await lookup(operationId, operation, input);
+        const { digest, completed, original } = await lookup(operationId, operation, input);
         if (completed) {
             const bytes = await verify();
-            return { value: completed.value, bytes: completed.bytes ?? bytes };
+            if (original !== operationId) await writeDiskJson(receipt(operationId), await resolve(original));
+            await clear(original);
+            return { value: completed.value, bytes: bytes ?? completed.bytes };
         }
         const row: Receipt = { digest, ticket: randomUUID(), outcome: "unknown" };
+        const pending = (await entries()).filter(item => item.operationId !== operationId);
         await writeDiskJson(receipt(operationId), row);
-        await start(operation, operationId);
+        await writeDiskJson(file, [...pending, { operation, operationId, resources: resources(operation, input) }]);
         try {
             const value = await dispatch(row.ticket);
             const result = { value, bytes: await verify() };
             await writeDiskJson(receipt(operationId), { ...row, outcome: "completed", result });
-            await clear();
+            await clear(operationId);
             return result;
         } catch (error) {
             if (error instanceof NativeError && error.notStarted) {
                 await writeDiskJson(receipt(operationId), { ...row, outcome: "not_started" });
-                await clear();
+                await clear(operationId);
             } else {
                 const confirmed = await resolve(operationId);
-                if (confirmed?.outcome === "completed") {
-                    throw new NativeError("已取得执行回执，需重新核实工作副本。", "receipt", true);
-                }
+                if (confirmed?.outcome === "completed") throw new NativeError("已取得执行回执，需重新核实工作副本。", "receipt", true);
                 if (confirmed?.outcome !== "not_started") {
-                    throw new NativeError(`操作结果待核实：${error instanceof NativeError ? error.message : "操作结果不明。"}请检查工作副本后手动重新连接。`, "pending");
+                    row.reason = `部分操作未确认：${error instanceof NativeError ? error.message : "操作结果不明。"} 不重复执行，请核对现状并继续独立步骤。`;
+                    await writeDiskJson(receipt(operationId), row);
+                    throw new NativeError(row.reason, "pending", true);
                 }
+                await clear(operationId);
             }
             throw error;
         }
     }
-    return { read, start, clear, lookup, perform };
+    return { read, lookup, perform };
 }

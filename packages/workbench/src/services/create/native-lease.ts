@@ -10,7 +10,7 @@ export async function nativeRetry<T>(signal: AbortSignal, perform: (attempt: num
         try { return await perform(attempt); }
         catch (error) {
             signal.throwIfAborted();
-            if (!(error instanceof LocalAgentError) || !error.retryable || error.outcome === "unknown") throw error;
+            if (!(error instanceof LocalAgentError) || !error.retryable) throw error;
             if (attempt === nativeAttempts) {
                 error.message = `已尝试 ${attempt} 次，自动恢复未成功，已保留当前会话。${error.message}`;
                 throw error;

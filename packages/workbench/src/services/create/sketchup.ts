@@ -17,7 +17,7 @@ export const sketchupPrompts = [
     "设计一个开放式书柜，分隔出不同高度的层板",
     "为已有建筑模型添加屋顶、檐口和露台栏杆",
 ];
-type Reply = { storageKey?: string; cancelled?: boolean; model?: SketchupModel; screenshot?: boolean; value?: unknown; bytes?: number; note?: string };
+type Reply = { pending?: boolean; storageKey?: string; cancelled?: boolean; model?: SketchupModel; screenshot?: boolean; value?: unknown; bytes?: number; note?: string };
 export async function sketchupLease(session: string, signal: AbortSignal, progress?: (text: string) => void) {
     if (!window.canvasDesktop?.sketchup) throw new LocalAgentError("请使用 Windows 或 macOS 桌面版连接 SketchUp");
     return nativeLease<Reply>("sketchup", session, signal, progress ?? (text => sketchupStatus(session, text)));

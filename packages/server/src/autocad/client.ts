@@ -55,7 +55,7 @@ export class CadClient {
             if (reply.error === "missing") throw new AutoCadMissing(failures.missing);
             if (!reply.ok) {
                 const code = Object.hasOwn(failures, reply.error) ? reply.error : "operation";
-                const transient = code === "busy" || code === "operation" && canRepeat;
+                const transient = code === "switched" || code === "busy" || code === "operation" && canRepeat;
                 throw new CadError(failures[code], code, transient, reply.not_started === true);
             }
             return reply.value as string;

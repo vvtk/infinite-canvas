@@ -111,7 +111,7 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
         try {
             if (owner.pending && action !== "confirm") throw unavailable();
             const creating = action === "create" || action === "prepare";
-            if (action === "prepare" && (owner.drawing)) throw unavailable();
+            if (action === "prepare" && owner.drawing) throw unavailable();
             if (creating && drawing || !creating && origin) throw unavailable();
             const binding = drawing ? await readDiskJson<Binding>(mapping(drawing)) : undefined;
             if (!creating && (!binding || binding.session !== session || binding.id !== drawing)) throw unavailable();
@@ -169,12 +169,8 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
                 await verified(target);
             }
             const barrier = nativePending(root, id, session);
-            const unresolved = await barrier.read();
-            if (unresolved && action !== "reveal") {
-                if (action !== "resume" || !await ask<boolean>(signal, "verify", { name })) {
-                    throw new CadError("上次操作结果待核实，请检查图纸并手动重新连接。", "pending");
-                }
-            }
+            const pending = await barrier.read();
+            if (pending && ["snapshot", "fork", "export"].includes(action)) throw new CadError("部分操作未确认，暂不交付或复制工程文件。", "pending");
             if (action === "snapshot" || action === "viewport") {
                 if (!drawing || owner.drawing !== drawing || !node) throw unavailable();
                 await recheck();
@@ -270,9 +266,10 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
                     if (approval) {
                         if (!operationId) throw unavailable();
                         const { completed } = await barrier.lookup(operationId, tool.op, tool.input);
-                        if (completed) return void res.json(completed);
-                        owner.pending = { id: randomUUID(), target, tool, operationId };
-                        return void res.json({ approval: { ...approval, id: owner.pending.id, directory: name } });
+                        if (!completed) {
+                            owner.pending = { id: randomUUID(), target, tool, operationId };
+                            return void res.json({ approval: { ...approval, id: owner.pending.id, directory: name } });
+                        }
                     }
                 }
                 await recheck(); await verified(target);
@@ -283,10 +280,13 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
                     await recheck();
                     return tool.op === "save" ? checkDwg(target) : undefined;
                 };
-                if (write) return void res.json(await barrier.perform(operationId, tool.op, tool.input, dispatch, verify));
+                if (write) {
+                    const result = await barrier.perform(operationId, tool.op, tool.input, dispatch, verify);
+                    return void res.json({ ...result, pending: !!await barrier.read() });
+                }
                 const value = await dispatch();
                 await verify();
-                return void res.json({ value });
+                return void res.json({ value, pending: !!await barrier.read() });
             }
             if (!creating) await checkDwg(target);
             if (!connected) await connect();
@@ -316,12 +316,16 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
                 ...cadDrawing, project, session, relative: relative(cwd, target),
                 dxf: node && dxf && source ? { name: basename(source), storageKey: `file:${randomUUID()}` } : undefined,
             });
+            if (pending && !creating) {
+                owner.status("正在核对上次操作");
+                for (const kind of ["drawing", "layers", "entities"]) await cad.call("inspect", target, { kind }, signal);
+                await recheck();
+            }
             owner.drawing = id;
-            if (!creating) await barrier.clear();
-            res.json({ drawing: cadDrawing, note });
+            res.json({ drawing: cadDrawing, note, pending: !!await barrier.read() });
         } catch (error) {
             if (error instanceof AutoCadMissing && !signal.aborted) await ask(signal, "missing").catch(() => {});
-            failure = nativeFailure(error, trace.stage, false);
+            failure = nativeFailure(error, trace.stage);
             res.status(failure.code === "script" || failure.code === "parameters" ? 422 : 400).json(failure);
         } finally {
             trace.finish(failure?.code ?? (signal.aborted ? "cancelled" : "ok"), failure?.outcome);

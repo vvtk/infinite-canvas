@@ -19,7 +19,7 @@ export const cadPrompts = [
     "为已有平面图补充墙体尺寸、门窗编号和图例",
 ];
 
-type Reply = { storageKey?: string; dxf?: { name: string; storageKey: string }; cancelled?: boolean; drawing?: CadDrawing; note?: string; value?: string; approval?: AgentApproval; bytes?: number };
+type Reply = { pending?: boolean; storageKey?: string; dxf?: { name: string; storageKey: string }; cancelled?: boolean; drawing?: CadDrawing; note?: string; value?: string; approval?: AgentApproval; bytes?: number };
 export async function cadLease(session: string, signal: AbortSignal, progress?: (text: string) => void) {
     if (!window.canvasDesktop?.autocad) throw new LocalAgentError("请使用 Windows 或 macOS 桌面版连接 AutoCAD");
     return nativeLease<Reply>("autocad", session, signal, progress);

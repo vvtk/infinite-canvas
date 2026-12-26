@@ -33,8 +33,8 @@ async function openNativeFile(thread: CreateAgentThread, signal: AbortSignal, in
         if (reply.cancelled) throw Object.assign(new LocalAgentError("已取消选择文件，本轮未创建工作副本。"), { code: "cancelled" });
         const opened = "drawing" in reply ? reply.drawing : "model" in reply ? reply.model : undefined;
         if (!opened || file && opened.id !== file.id) throw new LocalAgentError("无法确认工作副本，请检查本机连接。");
-        status(id, "已连接");
-        return { lease, bound: file ? thread : { ...thread, [mode]: opened, pendingFile: undefined, pendingOrigin: undefined }, file: opened, note: reply.note, screenshot: "screenshot" in reply && !!reply.screenshot };
+        status(id, reply.pending ? "部分操作未确认" : "已连接");
+        return { lease, pending: !!reply.pending, bound: file ? thread : { ...thread, [mode]: opened, pendingFile: undefined, pendingOrigin: undefined }, file: opened, note: reply.note, screenshot: "screenshot" in reply && !!reply.screenshot };
     } catch (error) {
         lease?.close();
         (mode === "cad" ? cadStatus : sketchupStatus)(id, signal.aborted ? "已取消" : nativeErrorStatus(error));

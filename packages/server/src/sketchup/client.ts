@@ -86,7 +86,7 @@ export class SketchupClient {
                 if (code === "parameters" && Object.hasOwn(cameraErrors, reply.field)) {
                     throw new SketchupError(cameraErrors[reply.field], code, false, reply.not_started === true);
                 }
-                const transient = code === "connection" || code === "busy" || code === "operation" && canRepeat;
+                const transient = code === "switched" || code === "connection" || code === "busy" || code === "operation" && canRepeat;
                 throw new SketchupError(failures[code], code, transient, reply?.not_started === true);
             }
             return reply.value;

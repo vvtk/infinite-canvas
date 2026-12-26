@@ -11,7 +11,7 @@ import type { NativeFileSession } from "@infinite-canvas/shared/agent-runtime";
 import type { FsStorage } from "../storage/fs-storage.js";
 import { readDiskJson, writeDiskJson } from "../storage/records.js";
 import { requestSignal } from "../server/request-signal.js";
-import { nativeTrace, nativeFailure, nativePending, type Pending } from "../native-operation.js";
+import { nativeTrace, nativeFailure, nativePending } from "../native-operation.js";
 import { SketchupClient } from "./client.js";
 import { sketchupRoot, SketchupError } from "./install.js";
 import { connectSketchup, windowsTemplate } from "./desktop.js";
@@ -66,7 +66,6 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
     type Owner = { id: string; session: string; signal: AbortSignal; model?: string; busy?: Promise<void>; status: (text: string) => void };
     let current: Owner | undefined;
     let active: { path: string; pid: number } | undefined;
-    const legacyFile = join(root, "pending.json");
     let queue = Promise.resolve();
     const mapping = (id: string) => join(storage.directory, "private", "sketchup", `${id}.json`);
     process.once("disconnect", () => { void client.close(); });
@@ -114,7 +113,7 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
         owner.busy = new Promise<void>(resolve => { release = resolve; });
         try {
             const creating = action === "create" || action === "prepare";
-            if (action === "prepare" && (owner.model)) throw unavailable();
+            if (action === "prepare" && owner.model) throw unavailable();
             if (creating && model || !creating && origin) throw unavailable();
             const binding = model ? await readDiskJson<Binding>(mapping(model)) : undefined;
             if (!creating && (!binding || binding.session !== session || binding.id !== model)) throw unavailable();
@@ -158,15 +157,8 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
                 await verified(target);
             }
             const barrier = nativePending(root, id, session);
-            const old = await readDiskJson<Pending>(legacyFile);
-            const legacy = old?.model === id && old.session === session ? old : undefined;
             const pending = await barrier.read();
-            const verify = pending || legacy && legacy.operation !== "open" && !sketchupReadOnly.has(legacy.operation as SketchupOperation);
-            if (verify && action !== "reveal") {
-                if (action !== "resume" || !await ask<boolean>(signal, "verify", { name, session })) {
-                    throw new SketchupError("上次操作结果待核实，请检查模型并手动重新连接。", "pending");
-                }
-            }
+            if (pending && ["snapshot", "fork", "export"].includes(action)) throw new SketchupError("部分操作未确认，暂不交付或复制工程文件。", "pending");
             if (action === "snapshot") {
                 if (!model || owner.model !== model || !node) throw unavailable();
                 await recheck();
@@ -253,10 +245,9 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
                 if (!model || owner.model !== model || !op || !Object.hasOwn(sketchupInputs, op)) throw unavailable();
                 const data = sketchupInputs[op as SketchupOperation].parse(input);
                 const result = await dispatch(op, data);
-                // 脚本明确报错且模型无未保存修改，仍须通过 dispatch 的副本复核才能解除阻断。
                 const ruby = result.value as { rubyError?: string } | undefined;
                 if (op === "eval_ruby" && ruby?.rubyError) throw new SketchupError(ruby.rubyError, "script");
-                return void res.json({ value: result.value, bytes: result.bytes });
+                return void res.json({ value: result.value, bytes: result.bytes, pending: !!await barrier.read() });
             }
             const prepare = async (launchYear?: string) => {
                 if (prep) {
@@ -299,13 +290,15 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
             });
             const info: SketchupModel = { id, name, origin: node };
             if (creating) await writeDiskJson(mapping(id), { ...info, project, session, relative: relative(cwd, target) });
+            if (pending && !creating) {
+                owner.status("正在核对上次操作");
+                for (const op of ["get_model_info", "list_layers", "list_components"]) await dispatch(op, {});
+            }
             owner.model = id;
-            if (!creating) await barrier.clear();
-            if (legacy) await writeDiskJson(legacyFile, null);
             active = { path: target, pid: ready.pid };
-            res.json({ model: info, screenshot: ready.screenshot === true });
+            res.json({ model: info, pending: !!await barrier.read(), screenshot: ready.screenshot === true });
         } catch (error) {
-            failure = nativeFailure(error, trace.stage, false);
+            failure = nativeFailure(error, trace.stage);
             res.status(failure.code === "script" || failure.code === "parameters" ? 422 : 400).json(failure);
         } finally {
             trace.finish(failure?.code ?? (signal.aborted ? "cancelled" : "ok"), failure?.outcome);
