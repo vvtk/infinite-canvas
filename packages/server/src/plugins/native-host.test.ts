@@ -8,7 +8,8 @@ import express from "express";
 import { mountAutoCad } from "../autocad/service.js";
 import { prepareSketchupExtension } from "../sketchup/desktop.js";
 import { mountSketchup } from "../sketchup/service.js";
-import { NativeError } from "../native-operation.js";
+import { nativePreparation } from "../native-preparation.js";
+import { nativePending, NativeError } from "../native-operation.js";
 import { readDiskJson, writeDiskJson } from "../storage/records.js";
 
 // 使用真实宿主路由、磁盘记录和机器锁；不探测、启动或操作本机设计软件。
@@ -17,7 +18,6 @@ for (const cad of [true, false]) {
     test(`${app} 原生插件宿主冷启动接管、故障隔离和写入去重`, async t => {
         const cwd = await realpath(await mkdtemp(join(tmpdir(), "native-plugin-")));
         const root = join(cwd, app + "-machine");
-        const legacy = join(root, "pending.json");
         const id = crypto.randomUUID(), session = crypto.randomUUID();
         const name = cad ? "copy.dwg" : "copy.skp";
         const relative = join(cad ? "AutoCAD" : "SketchUp", id, name);
@@ -26,7 +26,6 @@ for (const cad of [true, false]) {
         await mkdir(join(cwd, cad ? "AutoCAD" : "SketchUp", id), { recursive: true });
         await writeFile(target, cad ? "AC1032" : Buffer.concat([Buffer.from("fffeff0e", "hex"), Buffer.from("SketchUp Model!", "utf16le")]));
         await writeDiskJson(join(cwd, "private", app, id + ".json"), { id, session, name, relative });
-        if (!cad) await writeDiskJson(legacy, { session, model: id, name, operation: "open" });
         await writeDiskJson(join(root, "pending", "other.json"), { session, model: "other", operation: "save" });
         const storage = {
             directory: cwd, read: async () => ({ value: { [cad ? "cad" : "sketchup"]: { id } } }),
@@ -36,14 +35,17 @@ for (const cad of [true, false]) {
         const client = {
             mcp: { connect: async () => ({ pid: 1, screenshot: true }) }, close: async () => {},
             async call(op: string, file: string, data: { automatic?: boolean }) {
-                assert.equal(file, target);
                 if (op === "launch") return;
+                assert.equal(file, target);
                 if (op === "open") {
-                    assert.equal(data.automatic, true);
                     if (switched) throw new NativeError("其他文件", "switched");
                     return;
                 }
-                if (op === "inspect" || op === "get_model_info") throw new NativeError("断线", "connection", true);
+                if (op === "inspect" || op === "get_model_info") {
+                    if (!writes) throw new NativeError("断线", "connection", true);
+                    return "{}";
+                }
+                if (op === "list_layers" || op === "list_components") return [];
                 if (op === "save") return ++writes;
                 throw new NativeError("可能部分执行", "connection", true);
             },
@@ -66,10 +68,8 @@ for (const cad of [true, false]) {
         const lease = (await reader.read()).value!.trim();
         const send = async (action: string, extra = {}) => (await post("", { action, lease, [field]: id, ...extra })).json();
         assert.equal((await send("begin")).code, "switched");
-        if (!cad) assert.ok(await readDiskJson(legacy));
         switched = false;
         assert.equal((await send("begin", { attempt: 2 }))[field].id, id);
-        if (!cad) assert.equal(await readDiskJson(legacy), null);
         assert.equal((await send("tool", { op: cad ? "inspect" : "get_model_info", input: cad ? { kind: "drawing" } : {} })).retryable, true);
         assert.equal((await send("begin"))[field].id, id);
         const save = { op: "save", input: {}, operationId: crypto.randomUUID() };
@@ -79,7 +79,10 @@ for (const cad of [true, false]) {
         const input = cad ? { name: "private-layer" } : { code: "private-script" };
         const partial = await send("tool", { op: cad ? "layer" : "eval_ruby", input, operationId: crypto.randomUUID() });
         assert.equal(partial.outcome, "unknown");
-        assert.equal((await send("begin")).code, "pending");
+        assert.equal((await send("begin")).pending, true);
+        assert.equal((await send("tool", { op: cad ? "inspect" : "get_model_info", input: cad ? { kind: "drawing" } : {} })).pending, true);
+        assert.equal((await send("tool", { ...save, operationId: crypto.randomUUID() })).code, "pending");
+        assert.equal(writes, 1);
         assert.ok(await readDiskJson(join(root, "pending", "other.json")));
         const log = await readFile(join(cwd, "private", "native-diagnostics.log"), "utf8");
         assert.match(log, /"result":"recovered"/);
@@ -121,3 +124,121 @@ test("SketchUp 原生插件只在首次安装、权限变更或授权失效时�
     await assert.rejects(prepare(false), /已取消/);
     assert.equal(prompts, 4);
 });
+
+for (const cad of [true, false]) {
+    const mode = cad ? "cad" : "sketchup";
+    const app = cad ? "autocad" : "sketchup";
+    test(`${app} 原生插件自动识别、首次准备重试与新建隔离`, async t => {
+        const cwd = await realpath(await mkdtemp(join(tmpdir(), "native-prepare-")));
+        const root = join(cwd, "machine");
+        const source = join(cwd, cad ? "原件.dwg" : "原件.skp");
+        const bytes = cad ? Buffer.from("AC1032-source") : Buffer.concat([Buffer.from("fffeff0e", "hex"), Buffer.from("SketchUp Model!", "utf16le")]);
+        await writeFile(source, bytes);
+        const storage = {
+            directory: cwd, read: async () => ({ value: { pendingFile: mode } }),
+            projectOperation: (run: (folders: { workingDirectory(): { cwd: string } }) => unknown) => run({ workingDirectory: () => ({ cwd }) }),
+        };
+        let active = { path: source, modified: true };
+        let probes = 0, created = 0, fail = true;
+        const opened: string[] = [];
+        const client = {
+            mcp: { connect: async () => ({ pid: 1, screenshot: true }) }, close: async () => {},
+            async call(op: string, file: string) {
+                if (op === "launch") return;
+                if (op === "active") { probes++; return cad ? JSON.stringify(active) : active; }
+                assert.notEqual(file, source);
+                if (op === "new" || op === "convert") {
+                    created++;
+                    await writeFile(file, bytes, { flag: "wx" });
+                } else if (op === "open") {
+                    opened.push(file);
+                    if (fail) { fail = false; throw new NativeError("忙", "busy", true); }
+                } else assert.fail(op);
+            },
+        };
+        const api = express();
+        api.use(express.json());
+        (cad ? mountAutoCad : mountSketchup)(api, storage as never, client as never, root);
+        const server = api.listen(0, "127.0.0.1");
+        await once(server, "listening");
+        const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/api/agent/${app}`;
+        t.after(async () => {
+            server.closeAllConnections();
+            await new Promise<void>(resolve => server.close(() => resolve()));
+            await rm(cwd, { recursive: true, force: true });
+        });
+        const session = crypto.randomUUID();
+        const post = (suffix: string, body: object) => fetch(url + suffix, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session, ...body }) });
+        const send = async (operationId: string, source: string) => {
+            const reader = (await post("/lock", {})).body!.pipeThrough(new TextDecoderStream()).getReader();
+            try {
+                const lease = (await reader.read()).value!.trim();
+                const reply = await (await post("", { action: "prepare", lease, operationId, source })).json();
+                assert.ok(!JSON.stringify(reply).includes(JSON.stringify(cwd).slice(1, -1)));
+                return reply;
+            } finally { await reader.cancel(); }
+        };
+        const id = crypto.randomUUID(), key = cad ? "drawing" : "model";
+        assert.equal((await send(id, "auto")).code, "unsaved");
+        assert.equal(opened.length, 0);
+        active.modified = false;
+        assert.equal((await send(id, "auto")).code, "busy");
+        active = { path: "", modified: false };
+        const copy = (await send(id, "auto"))[key];
+        assert.ok(copy.id && copy.name.startsWith("原件-"));
+        assert.equal(opened[0], opened[1]);
+        assert.deepEqual(await readFile(opened[1]), bytes);
+        assert.equal(probes, 2);
+        assert.equal(created, 0);
+        const blank = (await send(crypto.randomUUID(), "auto"))[key];
+        assert.notEqual(blank.id, copy.id);
+        active.path = source;
+        const request = crypto.randomUUID();
+        const explicit = (await send(request, "blank"))[key];
+        assert.equal((await send(request, "blank"))[key].id, explicit.id);
+        assert.equal(probes, 3);
+        assert.equal(created, 2);
+        assert.deepEqual(await readFile(source), bytes);
+    });
+}
+
+test("原生插件需要现有文件时只选一次，跨项目或取消不重试选择器", async t => {
+    const root = await mkdtemp(join(tmpdir(), "native-select-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const intent = { operationId: crypto.randomUUID(), existing: true };
+    const context = { project: "owner" };
+    let picks = 0;
+    const pick = async () => { picks++; return "本机原件"; };
+    const empty = async () => ({});
+    for (let i = 0; i < 3; i++) assert.equal(await (await nativePreparation(root, intent, context)).select(empty, pick), "本机原件");
+    assert.equal(picks, 1);
+    await assert.rejects(nativePreparation(root, intent, { project: "other" }), { code: "invalid" });
+    const cancelled = await nativePreparation(root, { operationId: crypto.randomUUID(), source: "pick" }, context);
+    await assert.rejects(cancelled.select(empty, async () => ""), { code: "cancelled" });
+    await assert.rejects(cancelled.select(empty, pick), { code: "cancelled" });
+    assert.equal(picks, 1);
+});
+
+for (const op of ["layer", "create_layer"]) {
+    test(`原生插件 ${op} 未决修改按目标隔离，晚到回执不再派发`, async t => {
+        const root = await mkdtemp(join(tmpdir(), "native-late-"));
+        t.after(() => rm(root, { recursive: true, force: true }));
+        const store = nativePending(root, "copy", "session");
+        const tickets: string[] = [];
+        const verify = async () => undefined;
+        const fail = async (ticket: string) => { tickets.push(ticket); throw new NativeError("断线", "connection", true); };
+        const first = crypto.randomUUID(), second = crypto.randomUUID();
+        await assert.rejects(store.perform(first, op, { name: "A" }, fail, verify), { code: "pending" });
+        await assert.rejects(store.perform(crypto.randomUUID(), op, { name: "a" }, fail, verify), { code: "pending" });
+        await assert.rejects(store.perform(second, op, { name: "B" }, fail, verify), { code: "pending" });
+        await store.perform(crypto.randomUUID(), op, { name: "C" }, async () => true, verify);
+        assert.equal((await store.read())?.operationId, first);
+        await writeDiskJson(join(root, "acks", `${tickets[0]}.json`), { outcome: "completed", value: "done" });
+        assert.equal((await store.read())?.operationId, second);
+        assert.equal((await store.perform(first, op, { name: "A" }, fail, verify)).value, "done");
+        await writeDiskJson(join(root, "acks", `${tickets[1]}.json`), { outcome: "not_started" });
+        assert.equal(await store.read(), null);
+        await store.perform(second, op, { name: "B" }, async () => true, verify);
+        assert.equal(tickets.length, 2);
+    });
+}

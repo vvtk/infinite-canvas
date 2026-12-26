@@ -105,11 +105,12 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
             } }));
             assert.equal(url, `/api/agent/${app}`);
             calls.push(request.op ?? request.action);
-            if (request.action === "create") {
-                assert.equal(request.blank, true);
+            if (request.action === "prepare") {
+                assert.equal(request.source, "auto");
+                assert.ok(request.operationId);
                 assert.deepEqual(request.origin, file.origin);
                 threadId = request.session;
-                return Response.json({ [key]: file });
+                return Response.json({ [key]: file, screenshot: true });
             }
             assert.equal(request.session, threadId);
             assert.equal(request[key], file.id);
@@ -175,12 +176,13 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
                 scenario.onAgentEvent?.({ type: "tool-call", ...call });
                 const output = await scenario.tools![command].execute!(call.input, { toolCallId: command, messages: [] });
                 scenario.onAgentEvent?.({ type: "tool-result", ...call, output });
-                assert.equal(scenario.stopAfterTool?.(output), true);
-                assert.equal(await scenario.stopWhen?.({ steps: [{ toolResults: [{ output }] }] } as never), true);
+                assert.notEqual(scenario.stopAfterTool?.(output), true);
+                assert.notEqual(await scenario.stopWhen?.({ steps: [{ toolResults: [{ output }] }] } as never), true);
                 return { messages: [], text: "" };
             }
+            threadId ||= session.id;
             assert.equal(session.id, threadId);
-            assert.equal(session.approvalId, chatKey(projectId, "parent"));
+            if (!connectionError) assert.equal(session.approvalId, chatKey(projectId, "parent"));
             assert.match(String(scenario.messages.at(-1)?.content), /按参考绘制[\s\S]*墙高 3000/);
             if (mode === "cancel") {
                 started.resolve(scenario.signal);
@@ -188,14 +190,18 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
                 scenario.signal.throwIfAborted();
             }
             scenario.onAgentEvent?.({ type: "start-step" });
-            if (mode === "answer") {
+            if (mode === "check" || connectionError) {
+                const tool = cad ? "autocad_inspect" : "sketchup_get_model_info";
+                const result = await scenario.tools![tool].execute!(cad ? { kind: "drawing" } : {}, { toolCallId: tool, messages: [] });
+                assert.notEqual((result as { stop?: boolean }).stop, true);
+            } else if (mode === "answer") {
                 const input = scenario.mapAgentStepMessages!(scenario.messages, true).at(-1)!.content;
                 assert.ok(Array.isArray(input) && input.some(part => part.type === "file" && part.mediaType === "image/png"));
                 assert.match(JSON.stringify(input), /工作副本/);
                 assert.doesNotMatch(JSON.stringify(input), /工程原件的二进制/);
             } else if (mode === "script-error" || mode === "pending") {
                 const result = await scenario.tools!.sketchup_eval_ruby.execute!({ code: "page.camera = cam" }, { toolCallId: "ruby", messages: [] });
-                assert.equal(!!(result as { stop?: boolean }).stop, mode === "pending");
+                assert.notEqual((result as { stop?: boolean }).stop, true);
             } else if (mode === "framing" || mode === "frame-fail") {
                 if (mode === "frame-fail") {
                     await scenario.tools!.sketchup_get_viewport_screenshot.execute!({ export_name: "已完成.png" }, { toolCallId: "prior", messages: [] });
@@ -216,7 +222,7 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
                 }, { toolCallId: "confirm", messages: [] }) as { ok: boolean; width?: number; stop?: boolean };
                 assert.equal(result.ok, mode === "framing");
                 if (result.ok) assert.equal(result.width, 1920);
-                else assert.equal(result.stop, true);
+                else assert.notEqual(result.stop, true);
                 assert.doesNotMatch(step(true), /当前 SketchUp 试拍/);
             } else if (mode === "export") {
                 const capture = scenario.tools!.sketchup_get_viewport_screenshot;
@@ -257,7 +263,7 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
         assert.equal(saved.result.fileName, file.name);
         assert.equal(saved.stopDelegation, undefined);
         assert.ok(progress.includes(command));
-        assert.deepEqual(calls, ["create", "begin", cad ? "draw" : "create_component", "save", "snapshot", cad ? "viewport" : "get_viewport_screenshot"]);
+        assert.deepEqual(calls, ["prepare", cad ? "draw" : "create_component", "save", "snapshot", cad ? "viewport" : "get_viewport_screenshot"]);
         if (cad) {
             mode = "retry";
             const beforeRetry = calls.length;
@@ -270,14 +276,17 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
         const connections = cad ? (await import("../src/services/create/autocad")).useCadConnections : useSketchupConnections;
         const unsubscribe = connections.subscribe(state => states.push(state[threadId]));
         const startConnect = calls.length;
+        assert.equal((await delegate()).result.status, "answered");
+        assert.equal(calls.length, startConnect, "纯咨询不启动软件");
+        mode = "check";
         unavailable = 1;
         assert.equal((await delegate()).result.status, "answered");
         unavailable = 3;
         assert.match((await delegate()).result.summary, /已尝试 3 次/);
         unsubscribe();
-        assert.deepEqual(calls.slice(startConnect), Array(5).fill("begin"));
+        assert.deepEqual(calls.slice(startConnect), ["begin", "begin", cad ? "inspect" : "get_model_info", "begin", "begin", "begin"]);
         assert.ok(states.includes("正在恢复连接（2/3）") && states.includes("正在恢复连接（3/3）"));
-        assert.equal(states.at(-1), "连接失败");
+        assert.equal(states.at(-1), "自动恢复未成功");
         const first = nativeOriginal(target())!;
         const preview = target().metadata!.storageKey!;
         assert.ok(await storage.images.getItem(preview));
@@ -384,9 +393,9 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
                 const beforeError = calls.length;
                 const failed = await delegate();
                 assert.equal(failed.result.status, "failed");
-                assert.equal(failed.stopDelegation, true);
+                assert.equal(failed.stopDelegation, undefined);
                 assert.match(failed.result.summary, mode === "script-error" ? /page.camera=/ : /未保存的修改/);
-                assert.equal(useSketchupConnections.getState()[threadId], mode === "script-error" ? "已连接" : "操作结果待核实");
+                assert.equal(useSketchupConnections.getState()[threadId], mode === "script-error" ? "工作副本就绪" : "部分操作未确认");
                 assert.deepEqual(calls.slice(beforeError), ["begin", "eval_ruby"]);
             }
         }
@@ -403,7 +412,7 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
         assert.equal((await pending).ok, false);
         assert.equal(child.aborted, true);
         assert.equal(parent.signal.aborted, false);
-        assert.equal(calls.filter(action => action === "create").length, 1);
+        assert.equal(calls.filter(action => action === "prepare").length, 1);
     });
 
 }
@@ -429,10 +438,10 @@ async function cameraRound(t: TestContext, codex = false, screenshot = true) {
     return { round, calls, invoke, preview, confirm, readId, controller };
 }
 
-test("SketchUp 不支持截图时明确停止而不派发相机操作", async t => {
+test("SketchUp 不支持截图时报告未完成而不派发相机操作", async t => {
     const { preview, calls, round } = await cameraRound(t, false, false);
-    assert.equal((await preview()).stop, true);
-    await assert.rejects(round.finish(), /不支持视口截图/);
+    assert.notEqual((await preview()).stop, true);
+    assert.match((await round.finish())!, /不支持视口截图/);
     assert.deepEqual(calls, []);
 });
 
@@ -553,7 +562,7 @@ test("SketchUp 每机位含首次最多三次，参数错误与遮挡分别记�
     assert.match(round.skipped[1], /次卧.*门框/);
     assert.equal((await preview({ scene_name: "客厅" })).attempt, 1);
     assert.deepEqual(calls, Array(4).fill("preview_camera"));
-    await assert.rejects(round.finish(), /支持图片输入/);
+    assert.match((await round.finish())!, /支持图片输入/);
 });
 
 test("SketchUp 仅显式人工确认才请求审批，拒绝不落盘", async t => {
@@ -565,15 +574,15 @@ test("SketchUp 仅显式人工确认才请求审批，拒绝不落盘", async t 
     assert.equal(request.previewPng, png);
     request.decide(false);
     assert.equal((await pending).stop, true);
-    await assert.rejects(round.finish(), /已取消/);
+    assert.match((await round.finish())!, /已取消/);
     assert.deepEqual(calls, ["preview_camera"]);
 });
 
 test("SketchUp 传图失败及用户停止后不再派发", async t => {
     const { round, calls, preview, confirm, controller } = await cameraRound(t);
-    assert.equal((await preview({ scene_name: "坏图" })).stop, true);
-    assert.equal((await confirm()).stop, true);
-    await assert.rejects(round.finish(), /支持图片输入/);
+    assert.notEqual((await preview({ scene_name: "坏图" })).stop, true);
+    assert.notEqual((await confirm()).stop, true);
+    assert.match((await round.finish())!, /支持图片输入/);
     controller.abort();
     await assert.rejects(preview(), { name: "AbortError" });
     assert.deepEqual(calls, ["preview_camera"]);
@@ -621,7 +630,7 @@ test("AutoCAD 工具失败后最多自动重连重试 3 次", async () => {
     const run = { threadId: "session", key: "session", controller } as never;
     const round = startCadRound(run, connection, async () => {});
     const result = await round.tools.autocad_inspect.execute!({}, { toolCallId: "inspect", messages: [] });
-    assert.equal((result as { stop?: boolean }).stop, true);
+    assert.notEqual((result as { stop?: boolean }).stop, true);
     assert.equal(calls, 3);
     assert.equal(reconnects, 2);
 });
@@ -711,4 +720,65 @@ test("原生插件宿主按副本核实写入，回执丢失不重放，未开�
     assert.equal(await nativePending(root, "other", "session").read(), null);
     await assert.rejects(restarted.perform(partial, "eval_ruby", input, write, verify), { code: "pending" });
     assert.equal(writes, 2);
+});
+
+for (const mode of ["cad", "sketchup"] as const) {
+    test(`${mode} 并发准备共用请求，断线三次内复用选择，取消不改走新建`, async t => {
+        const { nativeFileTools } = await import("../src/pages/create/native-file-tools");
+        const run = { controller: new AbortController(), status() {} } as never;
+        const thread = { id: crypto.randomUUID(), pendingFile: mode } as never;
+        const requests: { operationId: string; source: string; existing: boolean; attempt: number }[] = [];
+        let binds = 0;
+        let cancel = false;
+        t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+            if (url.endsWith("/lock")) return new Response(new ReadableStream({ start(c) {
+                c.enqueue(new TextEncoder().encode("lease\n"));
+                init.signal?.addEventListener("abort", () => c.close(), { once: true });
+            } }));
+            const body = JSON.parse(String(init.body));
+            requests.push(body);
+            if (cancel) return Response.json({ cancelled: true });
+            if (body.attempt < 3) return Response.json({ code: "connection", retryable: true }, { status: 503 });
+            return Response.json({ [mode === "cad" ? "drawing" : "model"]: { id: crypto.randomUUID(), name: "副本" } });
+        });
+        const first = await nativeFileTools(run, thread, async () => { binds++; });
+        const [a, b] = await Promise.all([first.ensure({ source: "auto", existing: true }), first.ensure()]);
+        assert.equal(a, b);
+        assert.equal(binds, 1);
+        assert.equal(new Set(requests.map(r => r.operationId)).size, 1);
+        assert.deepEqual(requests.map(r => r.attempt), [1, 2, 3]);
+        assert.ok(requests.every(r => r.source === "auto" && r.existing && r.operationId));
+        first.close();
+        cancel = true;
+        const second = await nativeFileTools(run, thread, async () => assert.fail());
+        await assert.rejects(second.ensure({ source: "pick" }), { code: "cancelled" });
+        await assert.rejects(second.ensure({ source: "blank" }), { code: "cancelled" });
+        assert.equal(second.problem().stop, true);
+        assert.equal(requests.length, 4);
+        second.close();
+    });
+}
+
+test("AutoCAD 参数错误后可修正并继续，保存断线只恢复同一保存操作", async () => {
+    const calls: string[] = [], saves = new Set<string>();
+    const lease = { async request(_: string, data: { op: string; operationId: string }) {
+        calls.push(data.op);
+        if (calls.length === 1) throw Object.assign(new LocalAgentError("图层名不合法"), { code: "parameters" });
+        if (data.op === "save") {
+            saves.add(data.operationId);
+            if (calls.length === 3) throw Object.assign(new LocalAgentError("已取得回执"), { code: "receipt", retryable: true, outcome: "completed" });
+            return { bytes: 128 };
+        }
+        return {};
+    } };
+    const saved: (number | undefined)[] = [];
+    const round = startCadRound({ controller: new AbortController() } as never,
+        { tools: {}, current: { file: { id: "drawing" }, lease }, check() {}, async reconnect() {} } as never, bytes => { saved.push(bytes); });
+    const layer = (name: string) => round.tools.autocad_layer.execute!({ name }, { toolCallId: name, messages: [] });
+    assert.partialDeepStrictEqual(await layer("bad"), { ok: false, correctable: true });
+    assert.partialDeepStrictEqual(await layer("墙"), { ok: true });
+    assert.equal(await round.finish(), undefined);
+    assert.deepEqual(calls, ["layer", "layer", "save", "save"]);
+    assert.equal(saves.size, 1);
+    assert.deepEqual(saved, [undefined, 128]);
 });

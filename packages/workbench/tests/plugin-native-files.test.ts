@@ -24,7 +24,7 @@ for (const [kind, plugin, capability, type, format, title] of [
     ["sketchup", sketchup, sketchupModel, "sketchup:model", "skp", "SketchUp"],
 ] as const) {
     const pluginId = kind === "cad" ? "autocad" : "sketchup";
-    const connected = (id: string, enabled: boolean) => (kind === "cad" ? cadStatus : sketchupStatus)(id, enabled ? "已连接" : "操作结果待核实");
+    const connected = (id: string, enabled: boolean) => (kind === "cad" ? cadStatus : sketchupStatus)(id, enabled ? "已连接" : "部分操作未确认");
     function fixture() {
         const registry = new ExtensionRegistry();
         const host = registry.createInstance({ id: "builtin", scope: new PluginScope() });
@@ -77,7 +77,7 @@ for (const [kind, plugin, capability, type, format, title] of [
         useAgentRuns.setState({ statuses: { [createKey(`${kind}-new`)]: "等待审批" } });
         assert.deepEqual(states.at(-1), { name: `new.${format}`, connected: true, status: "等待审批", saved: true });
         connected(`${kind}-new`, false);
-        assert.equal(states.at(-1)?.status, "操作结果待核实");
+        assert.equal(states.at(-1)?.status, "部分操作未确认");
         assert.equal(states.at(-1)?.connected, false);
         connected(`${kind}-new`, true);
         const urls: string[] = [];
