@@ -97,10 +97,10 @@ export function CreateComposer({ queue, commands, engineLabel, nativeModel, nati
         session={sessionId} project={projectId} model={nativeModel} disabled={running || !!blocked} onOpen={onCadOpen} />;
     return (
         <div className={inline ? "relative w-full" : "pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-background via-background to-transparent px-3 pb-3 pt-12 sm:px-6 sm:pb-5"}>
-            <div data-agent-composer onKeyDown={e => queueEscape(e, queue)} className={cn("pointer-events-auto mx-auto max-w-[1000px] rounded-[24px] border bg-card px-3 pb-3 pt-3 sm:px-4 shadow-[0_16px_50px_rgba(0,0,0,0.09)]", nativeFile && running && "max-h-[85dvh] overflow-y-auto")}>
+            <div data-agent-composer onKeyDown={e => queueEscape(e, queue)} className={cn("pointer-events-auto mx-auto max-w-[1000px] rounded-[24px] border bg-card px-3 pb-3 pt-3 sm:px-4 shadow-[0_16px_50px_rgba(0,0,0,0.09)]", agentMode && running && "max-h-[85dvh] overflow-y-auto")}>
                 <div className={nativeFile ? "relative pr-8" : "contents"}>
                     {fileMenu && <div className="absolute -right-1 -top-1 z-10">{fileMenu}</div>}
-                    {nativeFile && sessionId && <AgentApprovals session={createKey(sessionId)} />}
+                    {sessionId && <AgentApprovals session={createKey(sessionId)} />}
                     <QueueBar queue={queue} />
                 </div>
                 <div

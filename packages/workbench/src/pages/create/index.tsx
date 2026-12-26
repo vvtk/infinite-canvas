@@ -783,7 +783,7 @@ export default function CreatePage() {
     const sessionMode = nativeFileMode(agentThread);
     const composer = sessionMode === "sketchup" && !window.canvasDesktop?.sketchup ? <p className="p-4 text-center text-sm text-muted-foreground">请使用 Windows 或 macOS 桌面版继续 SketchUp 对话</p> : sessionMode === "cad" && !window.canvasDesktop?.autocad ? <p className="p-4 text-center text-sm text-muted-foreground">请使用 Windows 或 macOS 桌面版继续 CAD 对话</p> : missingSession && agentMode ? <div className="space-x-2 p-3 text-sm">本机无法恢复原生会话，历史记录可查看。
         <Button variant="outline" onClick={history.record}>基于此记录新建对话</Button>
-    </div> : <>{!nativeFile && <AgentApprovals session={createKey(activeSessionId)} />}<CreateComposer key={activeSessionId} {...composerProps} /></>;
+    </div> : <CreateComposer key={activeSessionId} {...composerProps} />;
 
     return (
         <main className="flex h-full min-w-0 overflow-hidden bg-background text-foreground">
