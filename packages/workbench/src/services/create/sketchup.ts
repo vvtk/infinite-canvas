@@ -45,7 +45,7 @@ export async function createSketchupModel(blank: boolean, project: string | unde
         await saveAgentThread(thread);
         saved = true;
         useThreads.setState(s => ({ threads: [thread, ...s.threads.filter(t => t.id !== id)] }));
-        sketchupStatus(id, "已连接");
+        sketchupStatus(id, "工作副本就绪");
         return id;
     } finally {
         release?.();
@@ -56,7 +56,7 @@ export async function createSketchupModel(blank: boolean, project: string | unde
 export async function sketchupAction(session: string, model: string, action: "resume" | "export" | "reveal", signal: AbortSignal) {
     try {
         const result = await nativeAction(signal, status => sketchupLease(session, signal, status), action, { model }, text => sketchupStatus(session, text));
-        if (action === "resume") sketchupStatus(session, "已连接");
+        if (action === "resume") sketchupStatus(session, result.pending ? "部分操作未确认" : "工作副本就绪");
         return result;
     } catch (error) {
         if (action === "resume") sketchupStatus(session, nativeErrorStatus(error));

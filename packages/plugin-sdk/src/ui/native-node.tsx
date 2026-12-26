@@ -43,9 +43,9 @@ export function NativeCard({ ctx }: CanvasNodeContentProps) {
         try { await openNative(ctx, blank, activate); } finally { setBusy(false); }
     }
     const name = state?.name || nativeOriginal(node)?.name || app;
-    const status = busy ? "正在打开…" : !state ? "正在读取…" : state.name
-        ? [state.connected ? `${app} 已连接` : "待连接", state.status, state.saved ? "已保存" : "未保存"].filter(Boolean).join(" · ")
-        : state.status || (cad ? "支持 DWG、DXF" : "支持 SKP");
+    const status = busy && !state?.status ? "正在打开…" : !state ? "正在读取…" : state.name
+        ? [state.connected ? `${app} 已连接` : undefined, state.status || (!state.connected && "按需自动连接"), state.saved && "已保存"].filter(Boolean).join(" · ")
+        : state.status || (cad ? "自动识别 DWG、DXF" : "自动识别 SKP");
     return <div className="flex size-full flex-col items-center justify-center gap-1 px-3 py-2 text-sm" style={{ color: theme.node.text }}>
         {preview && preview.key === key ? <img src={preview.url} alt={`${app} 当前视口`} draggable={false} className="min-h-0 w-full flex-1 object-contain" onError={() => setPreview(undefined)} />
             : <Icon size={30} aria-hidden style={{ color: theme.node.muted }} />}

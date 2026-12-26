@@ -93,7 +93,7 @@ export function CreateAgentConversation({ insert, history, thread, logs, actions
                     </div>
                 ))}
             </ArtifactContext.Provider>
-            {(thread.cad || thread.sketchupSaved) && !questions && !confirming && <NativeFileCard key={`native-file:${thread.id}`} thread={thread} running={running} />}
+            {(thread.cad || thread.sketchup) && !questions && !confirming && <NativeFileCard key={`native-file:${thread.id}`} thread={thread} running={running} />}
             {onRestore && agentMode && !running && !pending && request?.role === "user" && request.round?.outcome === "failed" && (request.mentionDraft || displayReferences(request.text) !== request.text) &&
                 <Button type="button" variant="ghost" size="xs" className="self-start" onClick={() => onRestore(request)}>恢复草稿重试</Button>}
             {!running && thread.binding?.engineId === "codex" && lastRound && !lastRound.endedAt &&

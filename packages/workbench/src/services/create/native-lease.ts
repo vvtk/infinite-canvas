@@ -35,7 +35,9 @@ export async function nativeAction<T>(signal: AbortSignal, acquire: (status: (te
 export function nativeErrorStatus(error: unknown) {
     if (!(error instanceof LocalAgentError)) return "连接失败";
     switch (error.code) {
-        case "pending": return "操作结果待核实";
+        case "pending": return "部分操作未确认";
+        case "unsaved": return "当前文件有未保存修改";
+        case "connection": case "receipt": return "自动恢复未成功";
         case "busy": return "软件繁忙";
         case "extension": case "authentication": return "扩展需要更新";
         case "switched": return "当前活动文件不匹配";

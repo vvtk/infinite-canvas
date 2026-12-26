@@ -158,14 +158,14 @@ export async function connectSketchup(client: SketchupClient, ask: Dialog, signa
     const plugins = join(base, windows ? "SketchUp" : "", `SketchUp ${year}`, "SketchUp/Plugins");
     const installed = join(sketchupRoot, `extension-${year}.json`);
     const { launch, updated } = await prepareSketchupExtension(plugins, installed, () => ask<boolean>("install", { name: year }), signal, status);
-    if (updated && app.pid) throw new SketchupError("扩展已安装。请保存工作并重启 SketchUp，按提示启用「无限画布 SketchUp」后重新连接。", "extension");
+    if (updated && app.pid) throw new SketchupError("扩展已安装。请保存工作并重启 SketchUp，按提示启用「无限画布 SketchUp」后在原对话继续。", "extension");
     await writeDiskJson(preferred, { file, year });
-    if (app.welcome) throw new SketchupError("SketchUp 正停在欢迎页，请退出 SketchUp 后重试，或选择模板进入建模界面后重新连接。");
+    if (app.welcome) throw new SketchupError("SketchUp 正停在欢迎页，请退出 SketchUp 后重试，或选择模板进入建模界面后在原对话继续。");
     const startupFile = windows && !app.pid ? await prepareLaunch(year) : undefined;
     const startup = AbortSignal.any([signal, AbortSignal.timeout(120_000)]);
     let pid = app.pid;
     if (!pid) {
-        status("启动中");
+        status("正在启动 SketchUp");
         startup.throwIfAborted();
         if (startupFile) {
             const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(INFINITE_CANVAS_|ELECTRON_|NODE_OPTIONS$|NODE_CHANNEL_|CODEX_)/i.test(key)));

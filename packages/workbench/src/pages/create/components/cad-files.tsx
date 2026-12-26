@@ -41,12 +41,12 @@ export function NativeFilePicker({ action, sketchup, session, project, model, di
     const [mcp, setMcp] = useState<NativeMcpState>("stopped");
     useEffect(() => window.canvasDesktop?.onNativeMcp(state => setMcp(sketchup ? state.sketchup : state.cad)), [sketchup]);
     const label = `${app} ${mcpLabels[mcp]}`;
-    const dot = <span aria-hidden className={`size-2 shrink-0 rounded-full ${mcp === "running" ? "bg-emerald-500" : mcp === "connecting" ? "bg-amber-500" : "bg-red-500"}`} />;
+    const dot = <span aria-hidden className={`size-2 shrink-0 rounded-full ${mcp === "running" ? "bg-emerald-500" : mcp === "connecting" ? "bg-amber-500" : mcp === "error" ? "bg-red-500" : "bg-muted-foreground/50"}`} />;
     const [progress, setProgress] = useState("");
     const modelStatus = useSketchupConnections(s => sketchup && session && s[session]);
     const drawingStatus = useCadConnections(s => !sketchup && session && s[session]);
     const connection = modelStatus || drawingStatus;
-    const online = connection === "已连接";
+    const online = connection === "已连接" || connection === "已恢复，继续执行";
     const status = useAgentRuns(s => session && s.runs[createKey(session)] && s.statuses[createKey(session)]);
     const { busy, perform, cancel } = action;
     const choose = (blank: boolean) => perform(async signal => {
@@ -54,7 +54,7 @@ export function NativeFilePicker({ action, sketchup, session, project, model, di
         const thread = useThreads.getState().threads.find(t => t.id === session);
         if (thread?.pendingFile) return choosePendingFile(thread, blank, signal);
         const id = sketchup ? await createSketchupModel(blank, project, file?.origin, signal, model, setProgress)
-            : await createDrawing(blank, project, file?.origin, signal, model);
+            : await createDrawing(blank, project, file?.origin, signal, model, setProgress);
         if (id && !signal.aborted) onOpen(id);
     });
     const reconnect = () => perform(async signal => {
@@ -78,9 +78,10 @@ export function NativeFilePicker({ action, sketchup, session, project, model, di
             onKeyDown={e => e.stopPropagation()}>
             <div className="mb-1 space-y-2 border-b px-2.5 py-2.5">
                 <div role="status" className="flex items-center gap-2 font-medium">{dot}{label}</div>
+                {!file && <p role="status" className="text-xs text-muted-foreground">{connection || "操作时自动识别文件并连接"}</p>}
                 {file && <div className="space-y-1">
                     <p className="flex items-center gap-2"><Icon className="size-4 shrink-0" /><span className="truncate" title={file.name}>{file.name}</span></p>
-                    <p className="text-xs text-muted-foreground">工作副本 · {online ? status || connection : connection || status || "待连接"}</p>
+                    <p className="text-xs text-muted-foreground">工作副本 · {online ? status || connection : connection || status || "按需自动连接"}</p>
                 </div>}
             </div>
             {busy ? <div className="flex items-center gap-2 pl-2.5">
@@ -88,7 +89,7 @@ export function NativeFilePicker({ action, sketchup, session, project, model, di
                 <span role="status" className="flex-1 text-xs">{progress || (!online && connection) || "正在连接"}…</span>
                 <Button type="button" variant="ghost" size="sm" onClick={cancel}>取消</Button>
             </div> : <>
-                {file && !online && <Button type="button" className="w-full justify-start" variant="ghost" size="sm" disabled={disabled} onClick={reconnect}><Unplug />重新连接</Button>}
+                {file && <Button type="button" className="w-full justify-start" variant="ghost" size="sm" disabled={disabled} onClick={reconnect}><Unplug />重新连接</Button>}
                 <Button type="button" className="w-full justify-start" size="sm" variant="ghost" disabled={disabled} onClick={() => choose(false)}><FolderOpen />{file ? sketchup ? "更换模型" : "更换图纸" : sketchup ? "打开 SketchUp 文件" : "打开 CAD 文件"}</Button>
                 <Button type="button" className="w-full justify-start" size="sm" variant="ghost" disabled={disabled} onClick={() => choose(true)}><FilePlus2 />{sketchup ? "新建空白模型" : "新建空白图纸"}</Button>
             </>}

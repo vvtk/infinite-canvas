@@ -151,6 +151,7 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
                 trace.stage = "connect";
                 owner.status("正在连接 AutoCAD");
                 await cad.mcp.connect(signal, () => cad.connect(() => ask(signal, "install"), signal));
+                owner.status("正在启动或连接 AutoCAD");
                 await cad.call("launch", "", {}, signal);
             };
             let connected = false;

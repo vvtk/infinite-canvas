@@ -3,8 +3,8 @@ import { LocalAgentError } from "../agent/local";
 import { beginProjectRun } from "@workbench/stores/use-creative-project-store";
 import { saveAgentThread, useThreads, type CreateAgentThread } from "./agent-logs";
 import { nativeAttempts, nativeRetry, nativeErrorStatus, type NativeIntent } from "./native-lease";
-import { cadStatus, cadLease } from "./autocad";
-import { sketchupLease, sketchupStatus } from "./sketchup";
+import { cadStatus, cadLease, useCadConnections } from "./autocad";
+import { sketchupLease, sketchupStatus, useSketchupConnections } from "./sketchup";
 
 export { nativeRetry } from "./native-lease";
 
@@ -33,7 +33,13 @@ async function openNativeFile(thread: CreateAgentThread, signal: AbortSignal, in
         if (reply.cancelled) throw Object.assign(new LocalAgentError("已取消选择文件，本轮未创建工作副本。"), { code: "cancelled" });
         const opened = "drawing" in reply ? reply.drawing : "model" in reply ? reply.model : undefined;
         if (!opened || file && opened.id !== file.id) throw new LocalAgentError("无法确认工作副本，请检查本机连接。");
-        status(id, reply.pending ? "部分操作未确认" : "已连接");
+        status(id, reply.pending ? "部分操作未确认" : recovering ? "已恢复，继续执行" : "已连接");
+        const release = lease.close;
+        lease.close = () => {
+            release();
+            const state = (mode === "cad" ? useCadConnections : useSketchupConnections).getState()[id];
+            if (state === "已连接" || state === "已恢复，继续执行") status(id, "工作副本就绪");
+        };
         return { lease, pending: !!reply.pending, bound: file ? thread : { ...thread, [mode]: opened, pendingFile: undefined, pendingOrigin: undefined }, file: opened, note: reply.note, screenshot: "screenshot" in reply && !!reply.screenshot };
     } catch (error) {
         lease?.close();

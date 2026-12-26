@@ -10,7 +10,7 @@ const failures: Record<string, string> = {
     parameters: "SketchUp 参数无效，请核对实体、视角和工具参数。",
     authentication: "SketchUp 扩展认证或版本不匹配，请检查扩展并重启 SketchUp。",
     connection: "SketchUp 扩展连接中断，请检查扩展、端口和软件状态。",
-    switched: "活动模型或实例已改变，请检查工作副本后重新连接。",
+    switched: "活动模型或实例已改变，请检查工作副本后在原对话继续。",
     busy: "SketchUp 有未保存的修改或正忙，请先在软件中处理。",
     save: "无法确认 SKP 已保存，请检查模型和写入权限。",
     template: "无法读取 SketchUp 默认模板，请在软件中选择可用的模型模板。",
@@ -59,7 +59,7 @@ export class SketchupClient {
     }
     async call(op: string, target: string, data: unknown, signal: AbortSignal, ticket?: string) {
         const client = this.client;
-        if (!client) throw new SketchupError("SketchUp 已断开，请重新连接", "connection", true, true);
+        if (!client) throw new SketchupError("SketchUp 连接已中断", "connection", true, true);
         const timeout = op === "ready" ? 120_000 : ["open", "new", "save", "confirm_camera"].includes(op) ? 300_000 : 60_000;
         try {
             signal.throwIfAborted();
@@ -78,7 +78,7 @@ export class SketchupClient {
                     : reply.hint === "vector" ? "请传入向量；Vector3d 的 * 是叉积，不用于数乘。"
                     : reply.hint === "point" ? "请检查三维点的坐标和单位。" : "";
                 const rubyError = `SketchUp Ruby 执行失败${line}：${reason}。${hint}`;
-                if (reply.modified !== false) throw new SketchupError(`${rubyError}请核实模型修改后重新连接。`);
+                if (reply.modified !== false) throw new SketchupError(`${rubyError}请核实模型修改后在原对话继续。`);
                 return { rubyError };
             }
             if (reply?.ok !== true) {

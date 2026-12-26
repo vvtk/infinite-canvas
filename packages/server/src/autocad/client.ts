@@ -5,14 +5,14 @@ import { CadError, runtime, bridge } from "./install.js";
 
 const deadlines: Record<string, number> = { launch: 120_000, open: 300_000, convert: 300_000, save: 300_000 };
 const failures: Record<string, string> = {
-    ambiguous: "检测到多个 AutoCAD 实例，请只保留需要连接的实例。",
+    ambiguous: "检测到多个 AutoCAD 实例，无法唯一确定目标，请指定实例。",
     missing: "未检测到可自动化的 AutoCAD，请从 Autodesk 安装并激活完整版后重试。",
     unsaved: "当前文件有未保存修改，请先保存，再在原对话继续。",
-    permission: process.platform === "win32" ? "请检查 AutoCAD 自动化和工作副本的读写权限。" : "请在 macOS 隐私与安全性中允许辅助功能和自动化，确认 AutoCAD 的脚本加载授权后重新连接。",
-    switched: "活动图纸已改变或无法核实，请检查工作副本后重新连接。",
-    busy: "AutoCAD 正忙或有待处理的对话框，请先回到软件检查，再重新连接。",
+    permission: process.platform === "win32" ? "请检查 AutoCAD 自动化和工作副本的读写权限。" : "请在 macOS 隐私与安全性中允许辅助功能和自动化，确认 AutoCAD 的脚本加载授权后在原对话继续。",
+    switched: "活动图纸已改变或无法核实，请检查工作副本后在原对话继续。",
+    busy: "AutoCAD 正忙或有待处理的对话框，请先回到软件检查，再继续。",
     save: "未确认 DWG 已保存，请在 AutoCAD 检查图纸与写入权限。",
-    operation: "AutoCAD 未确认操作完成，可能已部分执行。请核实图纸后手动继续。",
+    operation: "AutoCAD 未确认操作完成，可能已部分执行。请先核实图纸。",
 };
 
 export class AutoCadMissing extends CadError {}
@@ -45,7 +45,7 @@ export class CadClient {
         }
     }
     async call(op: string, target: string, input: unknown, signal: AbortSignal, ticket?: string) {
-        if (!this.client) throw new CadError("AutoCAD 已断开，请重新连接", "connection", true, true);
+        if (!this.client) throw new CadError("AutoCAD 连接已中断", "connection", true, true);
         try {
             const result = await this.client.callTool({ name: "canvas_cad", arguments: { op, target, ticket, input } }, undefined, { signal, timeout: deadlines[op] ?? 60_000 });
             const first = Array.isArray(result.content) && result.content[0];

@@ -46,7 +46,7 @@ export async function createDrawing(blank: boolean, project: string | undefined,
         await saveAgentThread(thread);
         saved = true;
         useThreads.setState(s => ({ threads: [thread, ...s.threads.filter(t => t.id !== id)] }));
-        cadStatus(id, "已连接");
+        cadStatus(id, "工作副本就绪");
         return id;
     } finally {
         release?.();
@@ -66,7 +66,7 @@ export async function forkDrawing(session: string, drawing: string, targetSessio
 export async function drawingAction(session: string, drawing: string, action: "resume" | "export" | "reveal", signal: AbortSignal) {
     try {
         const result = await nativeAction(signal, status => cadLease(session, signal, status), action, { drawing }, text => cadStatus(session, text));
-        if (action === "resume") cadStatus(session, "已连接");
+        if (action === "resume") cadStatus(session, result.pending ? "部分操作未确认" : "工作副本就绪");
         return result;
     } catch (error) {
         if (action === "resume") cadStatus(session, nativeErrorStatus(error));
