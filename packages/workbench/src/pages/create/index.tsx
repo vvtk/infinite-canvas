@@ -705,7 +705,8 @@ export default function CreatePage() {
     };
 
     const session = sessions.find((item) => item.id === activeSessionId);
-    const modelOrigin = agentThread?.sketchup?.origin;
+    const modelOrigin = agentThread?.sketchup?.origin ?? (agentThread?.pendingFile === "sketchup" ? agentThread.pendingOrigin : undefined);
+    const drawingOrigin = agentThread?.cad?.origin ?? (agentThread?.pendingFile === "cad" ? agentThread.pendingOrigin : undefined);
     const composerProps = {
         queue: queueSend ? queue : undefined,
         commands: {
@@ -804,7 +805,7 @@ export default function CreatePage() {
                         <div className="mx-auto w-full max-w-[1000px]">
                             <div className="mb-10 flex items-center justify-between gap-4">
                                 {modelOrigin && <Button variant="ghost" size="sm" onClick={() => navigate(`/canvas/${encodeURIComponent(modelOrigin.canvasId)}?modelNode=${encodeURIComponent(modelOrigin.nodeId)}`)}><ArrowLeft />返回画布</Button>}
-                                {agentThread?.cad?.origin && <Button variant="ghost" size="sm" onClick={() => navigate(`/canvas/${encodeURIComponent(agentThread.cad!.origin!.canvasId)}`)}><ArrowLeft />返回画布</Button>}
+                                {drawingOrigin && <Button variant="ghost" size="sm" onClick={() => navigate(`/canvas/${encodeURIComponent(drawingOrigin.canvasId)}`)}><ArrowLeft />返回画布</Button>}
                                 <h2 className="min-w-0 truncate text-[26px] font-semibold tracking-[-0.03em]">{session?.title || "新对话"}</h2>
                                 <div className="flex shrink-0 items-center gap-2">
                                     <Button variant="outline" size="sm" onClick={() => createSession()}><Plus data-icon="inline-start" />新建对话</Button>

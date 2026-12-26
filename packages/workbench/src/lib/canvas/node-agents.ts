@@ -12,7 +12,7 @@ import { agentRun, canvasRuns, createKey } from "@workbench/stores/use-agent-run
 const pausedNative = new Map<string, Set<string>>();
 export function nativeNodePaused(canvasId: string, nodeId: string) { return pausedNative.get(canvasId)?.has(nodeId) ?? false; }
 export function assertNativeCanvasIdle(canvasId: string) {
-    const threads = useThreads.getState().threads.filter(thread => (thread.cad?.origin ?? thread.sketchup?.origin)?.canvasId === canvasId);
+    const threads = useThreads.getState().threads.filter(thread => (thread.cad?.origin ?? thread.sketchup?.origin ?? thread.pendingOrigin)?.canvasId === canvasId);
     if (threads.some(thread => !!agentRun(createKey(thread.id)))) throw new PluginError("PLUGIN_CHAT_BUSY", { cause: "delete" });
 }
 export async function pauseNativeCanvas(canvasId: string) {
@@ -22,7 +22,7 @@ export async function pauseNativeCanvas(canvasId: string) {
     const added = loaded.filter(thread => !known.has(thread.id));
     if (added.length) useThreads.setState({ threads: [...current, ...added] });
     const ids = new Set([...current, ...added].flatMap(thread => {
-        const origin = thread.cad?.origin ?? thread.sketchup?.origin;
+        const origin = thread.cad?.origin ?? thread.sketchup?.origin ?? thread.pendingOrigin;
         return origin?.canvasId === canvasId ? [origin.nodeId] : [];
     }));
     if (ids.size) pausedNative.set(canvasId, ids);
@@ -42,7 +42,7 @@ export function holdNodeTask(canvasId: string, nodeId: string) {
 
 function nativeKeys(canvasId: string, ids: Set<string>) {
     return useThreads.getState().threads.flatMap(thread => {
-        const origin = thread.cad?.origin ?? thread.sketchup?.origin;
+        const origin = thread.cad?.origin ?? thread.sketchup?.origin ?? thread.pendingOrigin;
         return origin?.canvasId === canvasId && ids.has(origin.nodeId) ? [createKey(thread.id)] : [];
     });
 }

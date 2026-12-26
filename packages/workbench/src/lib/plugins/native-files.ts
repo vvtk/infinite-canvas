@@ -194,24 +194,32 @@ export function nativeFileMethods(resolve: (context: CapabilityCallContext) => C
         },
         async action({ nodeId, action }, context) {
             const canvas = bound(context, nodeId);
-            const release = holdNodeTask(canvas.projectId, nodeId);
+            const ticket = enqueue(canvas, nodeId, context.signal);
             try {
+                await ticket.wait();
                 await loadDrawings(canvas);
                 bound(context, nodeId);
                 const thread = drawingThread(canvas.projectId, nodeId, kind);
-                if (!thread?.[kind]) throw new LocalAgentError("请先打开或新建工作副本");
+                if (!thread?.[kind]) {
+                    if (action === "reveal") throw new LocalAgentError("尚无可定位的工作副本。");
+                    const pending = await ensureThread(canvas, nodeId, kind, context.signal);
+                    if (pending.pendingFile) await choosePendingFile(pending, undefined, context.signal);
+                    if (action === "reconnect") return;
+                }
+                const prepared = drawingThread(canvas.projectId, nodeId, kind);
+                if (!prepared?.[kind]) throw new LocalAgentError("未能确认工作副本。");
                 if (action === "refresh") {
-                    const connection = await connectNativeFile(thread, context.signal);
+                    const connection = await connectNativeFile(prepared, context.signal);
                     try {
                         const warning = await refreshNativePreview(kind, connection, context.signal);
                         if (warning) toast.error(warning);
                     } finally { connection.lease.close(); }
                 } else {
-                    await (sketchup ? sketchupAction : drawingAction)(thread.id, thread[kind]!.id, action === "reconnect" ? "resume" : "reveal", context.signal);
+                    await (sketchup ? sketchupAction : drawingAction)(prepared.id, prepared[kind]!.id, action === "reconnect" ? "resume" : "reveal", context.signal);
                 }
             } catch (error) {
                 if (!context.signal.aborted) toast.error(error instanceof LocalAgentError ? error.message : "工作副本操作失败，请检查连接");
-            } finally { release(); }
+            } finally { ticket.release(); }
         },
         async open({ nodeId, blank, activate }, context) {
             const canvas = bound(context, nodeId);
