@@ -32,6 +32,25 @@ def check(target):
     return doc
 
 
+def opened_document(expected):
+    # AutoCAD 2020 can return from Add/Open before the active COM proxy exposes
+    # its properties. Only poll reads; CadClient enforces the open deadline.
+    while True:
+        pythoncom.PumpWaitingMessages()
+        try:
+            if cad.application.GetAcadState().IsQuiescent:
+                doc = cad.application.ActiveDocument
+                if doc._oleobj_ != expected._oleobj_ or doc.ReadOnly:
+                    raise RuntimeError('switched')
+                return doc
+        except AttributeError:
+            pass
+        except pythoncom.com_error as exc:
+            if exc.hresult not in (-2147418111, -2147417846):  # CALL_REJECTED, RETRYLATER
+                raise
+        time.sleep(0.1)
+
+
 def launch():
     processes = win32com.client.GetObject('winmgmts:').ExecQuery("SELECT ProcessId FROM Win32_Process WHERE Name='acad.exe'")
     if processes.Count > 1:
@@ -76,8 +95,8 @@ def open_doc(target, data):
             raise RuntimeError('unsaved')
     source = Path(data.get('dxf') or target)
     if data.get('blank'):
-        if not cad.new_drawing():
-            raise RuntimeError('busy')
+        # Retain the exact document returned by Add, not a refreshed ActiveDocument.
+        cad.document = app.Documents.Add()
     else:
         existing = next((doc for doc in app.Documents if same(doc, source)), None)
         if existing is not None:
@@ -85,8 +104,8 @@ def open_doc(target, data):
             cad.document = existing
         elif not cad.open_drawing(str(source)):
             raise RuntimeError('busy')
-    doc = app.ActiveDocument
-    if doc._oleobj_ != cad.document._oleobj_ or doc.ReadOnly or (not data.get('blank') and not same(doc, source)):
+    doc = opened_document(cad.document)
+    if not data.get('blank') and not same(doc, source):
         raise RuntimeError('switched')
     if data.get('blank') or data.get('dxf'):
         pending = (target, doc)
