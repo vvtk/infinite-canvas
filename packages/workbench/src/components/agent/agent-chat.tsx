@@ -325,12 +325,14 @@ export function AgentChat() {
                 </ConversationContent>
                 <ConversationScrollButton aria-label="回到最新消息" />
             </Conversation>}
-            <div className="shrink-0 px-3 pb-3">
+            <div className="grid max-h-[85%] min-h-0 grid-cols-1 overflow-y-auto px-3 pb-3">
                 {saveError || storageError ? <p role="alert" className="mb-2 text-xs" style={{ color: theme.node.muted }}>{saveError || "聊天记录暂时无法读取或保存，请检查存储后重试。"}{storageError && <Button type="button" variant="ghost" size="xs" onClick={() => void useAgentChatStore.getState().flush().catch((error) => console.error("[agent] retry chat storage", error))}>重试聊天记录</Button>}</p> : null}
                 {!questions && <><AgentUsageBar theme={theme} snapshot={snapshot} onOpen={openStatus} />
                 {imageError || adding ? <p role="status" className="mb-2 text-xs" style={{ color: theme.node.muted }}>{adding ? "正在添加图片…" : imageError}</p> : null}
                 </>}
-                <AgentApprovals session={key} />
+                <div key={key} className="thin-scrollbar min-h-24 overflow-y-auto empty:hidden">
+                    <AgentApprovals session={key} />
+                </div>
                 {questions ? <CodexQuestions pending={questions} theme={theme} /> : panelOpen && live?.pendingPlan ? <CodexConfirmation key={key} pending={live.pendingPlan} theme={theme} /> : missingSession ? <div className="space-y-2 text-xs">本机无法恢复原生会话，历史记录可查看。
                     <Button variant="outline" size="sm" onClick={history.record}>基于此记录新建对话</Button></div> : <AgentComposer theme={theme} onKeyDown={e => queueEscape(e, queue)} onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.stopPropagation(); } }} onDrop={(event) => { if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); void addImages(Array.from(event.dataTransfer.files)); } }} onPaste={(event) => { const files = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith("image/")); if (files.length) { event.preventDefault(); event.stopPropagation(); void addImages(files); } }}>
                     <QueueBar queue={queue} theme={theme}/>
