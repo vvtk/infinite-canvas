@@ -739,7 +739,7 @@ for (const mode of ["cad", "sketchup"] as const) {
             requests.push(body);
             if (cancel) return Response.json({ cancelled: true });
             if (body.attempt < 3) return Response.json({ code: "connection", retryable: true }, { status: 503 });
-            return Response.json({ [mode === "cad" ? "drawing" : "model"]: { id: crypto.randomUUID(), name: "副本" } });
+            return Response.json({ [mode === "cad" ? "drawing" : "model"]: { id: body.drawing ?? body.model ?? crypto.randomUUID(), name: "副本" } });
         });
         const first = await nativeFileTools(run, thread, async () => { binds++; });
         const [a, b] = await Promise.all([first.ensure({ source: "auto", existing: true }), first.ensure()]);
@@ -748,13 +748,18 @@ for (const mode of ["cad", "sketchup"] as const) {
         assert.equal(new Set(requests.map(r => r.operationId)).size, 1);
         assert.deepEqual(requests.map(r => r.attempt), [1, 2, 3]);
         assert.ok(requests.every(r => r.source === "auto" && r.existing && r.operationId));
+        requests.length = 0;
+        const [recovered, joined] = await Promise.all([first.reconnect(3), first.ensure()]);
+        assert.equal(recovered, joined);
+        assert.equal(binds, 1);
+        assert.deepEqual(requests.map(r => r.attempt), [3]);
         first.close();
         cancel = true;
         const second = await nativeFileTools(run, thread, async () => assert.fail());
         await assert.rejects(second.ensure({ source: "pick" }), { code: "cancelled" });
         await assert.rejects(second.ensure({ source: "blank" }), { code: "cancelled" });
         assert.equal(second.problem().stop, true);
-        assert.equal(requests.length, 4);
+        assert.equal(requests.length, 2);
         second.close();
     });
 }

@@ -16,9 +16,9 @@ export async function nativeFileTools(run: AgentRun, thread: CreateAgentThread, 
     let bound = thread;
     let preparing: Promise<Connection> | undefined;
     let error: LocalAgentError | undefined;
-    async function connect(choice: NativeIntent) {
+    async function connect(choice: NativeIntent, attempt?: number) {
         run.status("排队中");
-        const connection = await connectNativeFile(bound, signal, choice);
+        const connection = await connectNativeFile(bound, signal, choice, attempt);
         try {
             if (bound.pendingFile) {
                 await bind(connection);
@@ -31,10 +31,10 @@ export async function nativeFileTools(run: AgentRun, thread: CreateAgentThread, 
             return connection;
         } catch (cause) { connection.lease.close(); throw cause; }
     }
-    async function ensure(choice: NativeIntent = {}) {
+    async function ensure(choice: NativeIntent = {}, attempt?: number) {
         if (current) return current;
         if (error?.code === "cancelled") throw error;
-        preparing ??= connect({ source: intent?.source ?? choice.source, existing: intent?.existing ?? choice.existing })
+        preparing ??= connect({ source: intent?.source ?? choice.source, existing: intent?.existing ?? choice.existing }, attempt)
             .catch(cause => {
                 signal.throwIfAborted();
                 error = cause instanceof LocalAgentError ? cause : new LocalAgentError("工作副本准备或保存失败。");
@@ -48,10 +48,7 @@ export async function nativeFileTools(run: AgentRun, thread: CreateAgentThread, 
     async function reconnect(attempt: number) {
         current?.lease.close();
         current = undefined;
-        run.status("排队中");
-        current = await connectNativeFile(bound, signal, undefined, attempt);
-        run.status("运行中");
-        return current;
+        return ensure({}, attempt);
     }
     if (thread.pendingFile) tools.prepare_working_file = tool({
         description: "按需准备工作副本。auto 优先复制当前文件，缺少时新建；需要现有文件传 existing=true，缺少时自动选择。blank 从零新建，pick 另选。已绑定则复用。",
