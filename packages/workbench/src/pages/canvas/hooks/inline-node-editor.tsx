@@ -7,7 +7,7 @@ import type { AgentSessionBinding } from "@infinite-canvas/shared/agent-runtime"
 import { getAgentReferenceNodes, upstreamAttachments, formatAttachmentContext, formatAgentTextReferences, type NodeQueueDraft } from "@infinite-canvas/plugin-sdk";
 import { prepareReferences } from "@workbench/services/agent/references";
 import { CodexQuestions, QuestionWaiting } from "@workbench/components/agent/codex-questions";
-import { AgentApprovals } from "@workbench/components/agent/agent-approvals";
+import { AgentApprovals, pluginApprovalHostId } from "@workbench/components/agent/agent-approvals";
 import { useAgentEngine } from "@workbench/stores/use-agent-engine";
 import { useConfigStore } from "@workbench/stores/use-config-store";
 import { useLocation, useSearchParams } from "react-router-dom";
@@ -80,9 +80,8 @@ export function InlineNodeEditor({ node, record, visible, host, theme, activate,
     const snapshot = useAgentRuns(state => shown ? state.snapshots[shown]?.value : undefined);
     const goal = useAgentRuns(state => shown ? state.live[shown]?.goal : undefined);
     const owner = useAgentRuns(state => shown ? state.runs[shown] : undefined);
-    const approvals = shown && <aside className="fixed right-4 bottom-4 z-[1200] max-h-[85dvh] w-[min(380px,90vw)] overflow-auto empty:hidden">
-        <AgentApprovals session={shown} />
-    </aside>;
+    const approvals = shown && <AgentApprovals session={shown} nodeTitle={node.title} />;
+    const approvalHost = !visible && record.target && shown && document.getElementById(pluginApprovalHostId);
     const Panel = record.definition.Panel;
     if (!binding || !Panel) return null;
     const ctx = buildNodeContext({ ...host, closePanel: end }, node, theme, host.canvas.getSnapshot().viewport.k, false, binding);
@@ -200,6 +199,8 @@ export function InlineNodeEditor({ node, record, visible, host, theme, activate,
             },
             uploadReferences: async (files) => uploadCanvasReferences(node.id, files, hostContext(resolveCanvasScope(ctx.scope, ctx.scope), ctx.scope.signal), true),
             PromptInput: CanvasAgentPromptInput, PromptLibrary: CanvasPromptLibrary, target: visible ? null : record.target, active: record.active, visible, container, activate, minimize }} />
-        {visible ? approvals : record.target && createPortal(approvals, document.body)}
+        {visible ? <aside className="fixed right-4 bottom-4 z-[1200] max-h-[85dvh] w-[min(380px,90vw)] overflow-auto overscroll-contain empty:hidden">
+            {approvals}
+        </aside> : approvalHost && createPortal(approvals, approvalHost)}
     </dialog>, document.body);
 }
