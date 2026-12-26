@@ -1,0 +1,30 @@
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { NativeError } from "./native-operation.js";
+import { readDiskJson, writeDiskJson } from "./storage/records.js";
+
+type Intent = { operationId?: string; source?: "auto" | "blank" | "pick"; existing?: boolean };
+type Preparation = { id: string; scope: string; source?: string | null; copied?: boolean; templateDigest?: string };
+
+// 仅本机私有目录保存选取结果；重试不得重新根据前台文件选择目标。
+export async function nativePreparation(root: string, intent: Intent, context: object) {
+    if (!intent.operationId) throw new NativeError("缺少工作副本准备标识。", "invalid");
+    const file = join(root, "preparations", `${intent.operationId}.json`);
+    const scope = JSON.stringify([context, intent.source, intent.existing]);
+    const row: Preparation = await readDiskJson<Preparation>(file) ?? { id: randomUUID(), scope };
+    if (row.scope !== scope) throw new NativeError("工作副本准备请求已改变。", "invalid");
+    const save = () => writeDiskJson(file, row);
+    await save();
+    async function select(active: () => Promise<{ path?: string; modified?: boolean }>, pick: () => Promise<string>) {
+        if (row.source === undefined) {
+            const current = !intent.source || intent.source === "auto" ? await active() : undefined;
+            if (current?.modified) throw new NativeError("当前文件有未保存修改，请保存后在原对话继续。", "unsaved");
+            const choose = intent.source === "pick" || current && !current.path && intent.existing;
+            row.source = choose ? await pick() || null : current?.path || "";
+            await save();
+        }
+        if (row.source === null) throw new NativeError("已取消选择文件。", "cancelled");
+        return row.source;
+    }
+    return { row, select, save };
+}

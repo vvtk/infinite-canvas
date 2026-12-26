@@ -40,7 +40,7 @@ function sessionPrompt(thread: CreateAgentThread) {
     const file = thread.cad ?? thread.sketchup;
     const instruction = file
         ? `${file.origin ? "画布节点已指定" : "本对话已绑定"}工作副本，只操作此文件，不得新建或切换文件。`
-        : `本对话尚未绑定文件。纯咨询直接回答，不要启动软件。需要操作文件时，先根据用户意图单独调用 prepare_working_file：从零绘制、建模或根据参考图片创作选 blank；查看、检查或修改已有图纸、模型选 pick，让用户在本机选择文件。意图不明先追问，不要求用户预先上传或新建。等待成功再操作，取消或失败立即停止，不能改用另一种方式。`;
+        : `纯知识咨询直接回答，不调用本机工具。操作前可用 prepare_working_file：默认 auto 复制当前文件，无文件新建；检查、修改现有文件用 auto 且 existing=true，无文件自动弹出选择器；明确从零新建用 blank，明确另选文件用 pick。无需用户预先绑定或连接。直接使用业务工具也会自动准备。取消后不要再次尝试。`;
     const image = thread.sketchupSaved?.pendingImage;
     const recovery = image ? `\n以下场景已保存，若要恢复交付仅调用 sketchup_get_viewport_screenshot，参数数据：${JSON.stringify(image)}。不要重复写入场景。` : "";
     return `${mode === "cad" ? cadPrompt : sketchupPrompt}\n${instruction}${recovery}`;
@@ -79,17 +79,17 @@ function commit(thread: CreateAgentThread, persist: boolean) {
     return write;
 }
 
-type Delegation = { resume?: boolean; threadId?: string; attachments: AgentAttachment[]; signal: AbortSignal; approvalId?: string; report?: Parameters<NodeAgentRun>[3] };
+type Delegation = { intent?: import("@workbench/services/create/native-lease").NativeIntent; resume?: boolean; threadId?: string; attachments: AgentAttachment[]; signal: AbortSignal; approvalId?: string; report?: Parameters<NodeAgentRun>[3] };
 
 export async function runCreateTurn(sessionId: string, prompt: string, options: RunOptions,
     delegate?: Delegation, config = useConfigStore.getState().config, openConfigDialog?: (prompt?: boolean) => void): Promise<NodeAgentResult | undefined> {
         const text = prompt.trim() + (delegate ? formatAttachmentContext("节点与上游附件（工程原件仅在本机，不能把预览当作原件）", delegate.attachments) : "");
         if ((!text && !(options.queued && options.references.length)) || agentRun(createKey(sessionId))) return;
         const current = useThreads.getState().threads.find((item) => item.id === sessionId);
-        const origin = current?.cad?.origin ?? current?.sketchup?.origin;
+        const origin = current?.cad?.origin ?? current?.sketchup?.origin ?? current?.pendingOrigin;
         if (origin && nativeNodePaused(origin.canvasId, origin.nodeId)) return { status: "paused", summary: "原画布节点已移除，待发送消息已暂停。" };
         const interaction = current?.binding?.engineId === "codex" ? current.binding.interaction : undefined;
-        if (delegate && (!current || !(current.cad || current.sketchup) || interaction && interaction.mode !== "none")) {
+        if (delegate && (!current || !nativeFileMode(current) || interaction && interaction.mode !== "none")) {
             return { status: "failed", summary: "请先核实工作副本或结束创作会话中的计划和目标。" };
         }
         if (options.resumeGoal && interaction?.mode === "goal" && interaction.waitingIds?.length) {
@@ -111,7 +111,7 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
         const choice = options.queued?.selection;
         const sessionBinding = choice?.engine === "system" ? { engineId: "system" as const, textModel: choice.textModel } : bindingFor(current);
         const thread: CreateAgentThread = {
-            pendingFile: current ? current.pendingFile : options.pendingFile,
+            pendingOrigin: current?.pendingOrigin, pendingFile: current ? current.pendingFile : options.pendingFile,
             origin: current?.origin, sketchup: current?.sketchup, sketchupSaved: current?.sketchupSaved, cad: current?.cad, cadSaved: current?.cadSaved,
             id: sessionId, binding: sessionBinding.engineId === "codex" ? {
                 ...sessionBinding, model: options.model ?? sessionBinding.model, effort: choice?.engine === "codex" ? choice.effort : sessionBinding.effort,
@@ -221,7 +221,7 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
                 const connection = await nativeFileTools(run, thread, async opened => {
                     latest = bindNativeFile(latest, opened);
                     await commit(latest, true);
-                });
+                }, delegate?.intent);
                 const saved = async (bytes?: number, pendingImage?: CameraExport) => {
                     delivered = undefined;
                     const key = fileMode === "cad" ? "cadSaved" : "sketchupSaved";

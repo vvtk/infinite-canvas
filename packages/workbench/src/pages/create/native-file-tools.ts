@@ -5,60 +5,69 @@ import type { CreateAgentThread } from "@workbench/services/create/agent-logs";
 import { connectNativeFile } from "@workbench/services/create/native-file";
 import { LocalAgentError } from "@workbench/services/agent/local";
 
+import type { NativeIntent } from "@workbench/services/create/native-lease";
+
 type Connection = Awaited<ReturnType<typeof connectNativeFile>>;
-export async function nativeFileTools(run: AgentRun, thread: CreateAgentThread, bind: (connection: Connection) => Promise<void>) {
+export async function nativeFileTools(run: AgentRun, thread: CreateAgentThread, bind: (connection: Connection) => Promise<void>, intent?: NativeIntent) {
     // 引擎可能在选文件或排队期间先结束，此时还没有可关闭的工作副本。
     const lifetime = new AbortController();
     const signal = AbortSignal.any([run.controller.signal, lifetime.signal]);
     const tools: ToolSet = {};
     let current: Connection | undefined;
     let bound = thread;
-    let attempted = false;
-    let failure: LocalAgentError | undefined;
-    async function connect(blank?: boolean) {
+    let preparing: Promise<Connection> | undefined;
+    let error: LocalAgentError | undefined;
+    async function connect(choice: NativeIntent) {
         run.status("排队中");
-        const connection = await connectNativeFile(thread, signal, blank);
+        const connection = await connectNativeFile(bound, signal, choice);
         try {
-            if (blank !== undefined) {
+            if (bound.pendingFile) {
                 await bind(connection);
                 bound = connection.bound;
             }
             signal.throwIfAborted();
             current = connection;
+            error = undefined;
             run.status("运行中");
-            return { ok: true, name: connection.file.name, note: connection.note, screenshot: connection.screenshot };
-        } catch (error) { connection.lease.close(); throw error; }
+            return connection;
+        } catch (cause) { connection.lease.close(); throw cause; }
+    }
+    async function ensure(choice: NativeIntent = {}) {
+        if (current) return current;
+        if (error?.code === "cancelled") throw error;
+        preparing ??= connect({ source: intent?.source ?? choice.source, existing: intent?.existing ?? choice.existing })
+            .catch(cause => {
+                signal.throwIfAborted();
+                error = cause instanceof LocalAgentError ? cause : new LocalAgentError("工作副本准备或保存失败。");
+                throw error;
+            }).finally(() => { preparing = undefined; });
+        return preparing;
+    }
+    function problem() {
+        return { ok: false as const, stop: error?.code === "cancelled", error: error?.message ?? "工作副本准备失败。" };
     }
     async function reconnect(attempt: number) {
-        const previous = current;
+        current?.lease.close();
         current = undefined;
-        previous?.lease.close();
         run.status("排队中");
-        const connection = await connectNativeFile(bound, signal, undefined, attempt);
-        current = connection;
+        current = await connectNativeFile(bound, signal, undefined, attempt);
         run.status("运行中");
-        return connection;
+        return current;
     }
-    if (!thread.pendingFile) await connect();
-    else tools.prepare_working_file = tool({
-        description: "为本对话准备唯一工作副本。blank 从零新建；pick 弹窗让用户选择已有文件。必须单独调用，成功后才能检查或编辑。",
-        inputSchema: zodSchema(z.object({ source: z.enum(["blank", "pick"]) }).strict()),
-        async execute({ source }) {
-            if (attempted) return { ok: false, error: "已请求准备工作副本，不得重复或切换文件。" };
-            attempted = true;
-            try { return await connect(source === "blank"); }
-            catch (error) {
-                signal.throwIfAborted();
-                failure = error instanceof LocalAgentError ? error : new LocalAgentError("无法准备或保存工作副本，请核实后重试。");
-                return { ok: false, stop: true, error: failure.message };
-            }
+    if (thread.pendingFile) tools.prepare_working_file = tool({
+        description: "按需准备工作副本。auto 优先复制当前文件，缺少时新建；需要现有文件传 existing=true，缺少时自动选择。blank 从零新建，pick 另选。已绑定则复用。",
+        inputSchema: zodSchema(z.object({ source: z.enum(["auto", "blank", "pick"]), existing: z.boolean().optional() }).strict()),
+        async execute(choice) {
+            try {
+                const connection = await ensure(choice);
+                return { ok: true, name: connection.file.name, note: connection.note, screenshot: connection.screenshot };
+            } catch { signal.throwIfAborted(); return problem(); }
         },
     });
     return {
-        tools, get current() { return current; },
-        reconnect,
+        tools, get current() { return current; }, ensure, problem, reconnect,
         close() { lifetime.abort(); current?.lease.close(); },
-        check() { if (failure) throw failure; },
+        check() { if (error) throw error; },
     };
 }
 export type NativeFileTools = Awaited<ReturnType<typeof nativeFileTools>>;

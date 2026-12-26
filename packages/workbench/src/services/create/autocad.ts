@@ -3,7 +3,7 @@ import { create } from "zustand";
 import type { CadDrawing, CadOrigin } from "@infinite-canvas/shared/autocad";
 import { assignProject, beginProjectRun } from "@workbench/stores/use-creative-project-store";
 import { bindingFor } from "@workbench/stores/use-agent-engine";
-import { nativeErrorStatus, nativeLease } from "./native-lease";
+import { nativeAction, nativeErrorStatus, nativeLease } from "./native-lease";
 import { LocalAgentError } from "../agent/local";
 import { saveAgentThread, useThreads, type CreateAgentThread } from "./agent-logs";
 import { createSessionId } from "./logs";
@@ -20,21 +20,21 @@ export const cadPrompts = [
 ];
 
 type Reply = { storageKey?: string; dxf?: { name: string; storageKey: string }; cancelled?: boolean; drawing?: CadDrawing; note?: string; value?: string; approval?: AgentApproval; bytes?: number };
-export async function cadLease(session: string, signal: AbortSignal) {
+export async function cadLease(session: string, signal: AbortSignal, progress?: (text: string) => void) {
     if (!window.canvasDesktop?.autocad) throw new LocalAgentError("请使用 Windows 或 macOS 桌面版连接 AutoCAD");
-    return nativeLease<Reply>("autocad", session, signal);
+    return nativeLease<Reply>("autocad", session, signal, progress);
 }
 
-export async function createDrawing(blank: boolean, project: string | undefined, origin: CadOrigin | undefined, signal: AbortSignal, model?: string) {
+export async function createDrawing(blank: boolean, project: string | undefined, origin: CadOrigin | undefined, signal: AbortSignal, model?: string, progress?: (text: string) => void) {
     const id = createSessionId();
     const member = `session:${id}` as const;
-    const lease = await cadLease(id, signal);
     let linked = false, saved = false;
     let release: (() => void) | undefined;
     try {
         if (project) { await assignProject(member, project); linked = true; }
         release = beginProjectRun(member);
-        const { drawing, note } = await lease.request("create", { blank, origin });
+        const { drawing, note } = await nativeAction(signal, status => cadLease(id, signal, status), "create",
+            { source: blank ? "blank" : "pick", origin }, progress ?? (text => cadStatus(id, text)));
         if (!drawing) return;
         const now = Date.now();
         const binding = bindingFor();
@@ -49,7 +49,7 @@ export async function createDrawing(blank: boolean, project: string | undefined,
         cadStatus(id, "已连接");
         return id;
     } finally {
-        lease.close(); release?.();
+        release?.();
         if (linked && !saved) await assignProject(member);
     }
 }
@@ -64,13 +64,12 @@ export async function forkDrawing(session: string, drawing: string, targetSessio
 }
 
 export async function drawingAction(session: string, drawing: string, action: "resume" | "export" | "reveal", signal: AbortSignal) {
-    const lease = await cadLease(session, signal);
     try {
-        const result = await lease.request(action, { drawing });
+        const result = await nativeAction(signal, status => cadLease(session, signal, status), action, { drawing }, text => cadStatus(session, text));
         if (action === "resume") cadStatus(session, "已连接");
         return result;
     } catch (error) {
         if (action === "resume") cadStatus(session, nativeErrorStatus(error));
         throw error;
-    } finally { lease.close(); }
+    }
 }

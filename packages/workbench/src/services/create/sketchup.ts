@@ -4,7 +4,7 @@ import { assignProject, beginProjectRun } from "@workbench/stores/use-creative-p
 import { bindingFor } from "@workbench/stores/use-agent-engine";
 import { LocalAgentError } from "../agent/local";
 import { saveAgentThread, useThreads, type CreateAgentThread } from "./agent-logs";
-import { nativeErrorStatus, nativeLease } from "./native-lease";
+import { nativeAction, nativeErrorStatus, nativeLease } from "./native-lease";
 import { createSessionId } from "./logs";
 
 export const useSketchupConnections = create<Record<string, string>>(() => ({}));
@@ -27,14 +27,14 @@ export async function createSketchupModel(blank: boolean, project: string | unde
     const id = createSessionId();
     const member = `session:${id}` as const;
     progress?.("排队中");
-    const lease = await sketchupLease(id, signal, progress);
     let linked = false, saved = false;
     let release: (() => void) | undefined;
     try {
         if (project) { await assignProject(member, project); linked = true; }
         release = beginProjectRun(member);
         progress?.("准备模型中");
-        const { model: sketchup } = await lease.request("create", { blank, origin });
+        const { model: sketchup } = await nativeAction(signal, status => sketchupLease(id, signal, status), "create",
+            { source: blank ? "blank" : "pick", origin }, progress ?? (text => sketchupStatus(id, text)));
         if (!sketchup) return;
         const now = Date.now();
         const binding = bindingFor();
@@ -48,21 +48,20 @@ export async function createSketchupModel(blank: boolean, project: string | unde
         sketchupStatus(id, "已连接");
         return id;
     } finally {
-        lease.close(); release?.();
+        release?.();
         if (linked && !saved) await assignProject(member);
     }
 }
 
 export async function sketchupAction(session: string, model: string, action: "resume" | "export" | "reveal", signal: AbortSignal) {
-    const lease = await sketchupLease(session, signal);
     try {
-        const result = await lease.request(action, { model });
+        const result = await nativeAction(signal, status => sketchupLease(session, signal, status), action, { model }, text => sketchupStatus(session, text));
         if (action === "resume") sketchupStatus(session, "已连接");
         return result;
     } catch (error) {
         if (action === "resume") sketchupStatus(session, nativeErrorStatus(error));
         throw error;
-    } finally { lease.close(); }
+    }
 }
 
 export async function forkSketchupModel(session: string, model: string, targetSession: string, signal: AbortSignal) {

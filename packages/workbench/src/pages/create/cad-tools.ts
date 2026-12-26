@@ -30,10 +30,12 @@ export function startCadRound(run: AgentRun, connection: NativeFileTools, saved:
     async function execute(action: CadAction) {
         signal.throwIfAborted();
         if (failure) return { ok: false, stop: true, error: failure.message };
-        if (!connection.current) return { ok: false, error: "尚未指定工作副本，请先单独调用 prepare_working_file 并等待成功。" };
+        const prepared = await connection.ensure().catch(() => undefined);
+        signal.throwIfAborted();
+        if (!prepared) return connection.problem();
         const operationId = action.op === "inspect" || action.op === "zoom" ? undefined : crypto.randomUUID();
         let approved: string | undefined;
-        const drawing = connection.current.file.id;
+        const drawing = prepared.file.id;
         try {
             const result = await nativeRetry(signal, async attempt => {
                 if (attempt > 1) await connection.reconnect(attempt);

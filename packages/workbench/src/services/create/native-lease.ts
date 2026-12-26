@@ -1,6 +1,37 @@
 import { getSessionSignal } from "@workbench/features/llmroam/session-context";
 import { LocalAgentError, localRequest } from "../agent/local";
 
+export type NativeIntent = { source?: "auto" | "blank" | "pick"; existing?: boolean };
+export const nativeAttempts = 3;
+
+export async function nativeRetry<T>(signal: AbortSignal, perform: (attempt: number) => Promise<T>) {
+    for (let attempt = 1; ; attempt++) {
+        signal.throwIfAborted();
+        try { return await perform(attempt); }
+        catch (error) {
+            signal.throwIfAborted();
+            if (!(error instanceof LocalAgentError) || !error.retryable || error.outcome === "unknown") throw error;
+            if (attempt === nativeAttempts) {
+                error.message = `已尝试 ${attempt} 次，自动恢复未成功，已保留当前会话。${error.message}`;
+                throw error;
+            }
+        }
+    }
+}
+
+export async function nativeAction<T>(signal: AbortSignal, acquire: (status: (text: string) => void) => Promise<{ close(): void; request(action: string, args: Record<string, unknown>): Promise<T> }>,
+    action: "create" | "resume" | "export" | "reveal", args: Record<string, unknown>, status: (text: string) => void) {
+    const operationId = crypto.randomUUID();
+    const perform = async (attempt: number) => {
+        const recovering = attempt > 1 ? `正在恢复连接（${attempt}/${nativeAttempts}）` : undefined;
+        if (recovering) status(recovering);
+        const lease = await acquire(text => status(recovering ?? text));
+        try { return await lease.request(action, { ...args, operationId, attempt }); }
+        finally { lease.close(); }
+    };
+    return action === "resume" || action === "create" ? nativeRetry(signal, perform) : perform(1);
+}
+
 export function nativeErrorStatus(error: unknown) {
     if (!(error instanceof LocalAgentError)) return "连接失败";
     switch (error.code) {

@@ -1,3 +1,4 @@
+import { nativePreparation } from "../native-preparation.js";
 import { nativeTrace, nativeFailure, nativePending } from "../native-operation.js";
 import { createReadStream } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
@@ -20,7 +21,7 @@ const request = z.object({
     targetSession: z.string().uuid().optional(),
     action: z.enum(["fork", "create", "prepare", "resume", "begin", "tool", "confirm", "snapshot", "viewport", "reveal", "export"]),
     session: z.string().regex(/^[\w-]+$/), lease: z.string().uuid(), drawing: z.string().uuid().optional(),
-    origin: cadOrigin.optional(), blank: z.boolean().optional(), op: z.string().optional(), input: z.unknown().optional(), approval: z.string().uuid().optional(),
+    origin: cadOrigin.optional(), source: z.enum(["auto", "blank", "pick"]).optional(), existing: z.boolean().optional(), op: z.string().optional(), input: z.unknown().optional(), approval: z.string().uuid().optional(),
 }).strict();
 type Binding = CadDrawing & { session: string; project?: string; relative: string; dxf?: { name: string; storageKey: string } };
 const unavailable = () => new CadError("图纸或项目归属已改变，请重新打开工作副本", "switched");
@@ -61,7 +62,7 @@ async function checkDwg(path: string) {
 
 /** 仅挂在桌面凭证中间件之后。流连接持有整轮文件锁，刷新/退出/停止释放，不能跨会话借用。 */
 export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClient(), root = cadRoot) {
-    type Owner = { id: string; session: string; signal: AbortSignal; busy?: Promise<void>; drawing?: string; pending?: { id: string; target: string; tool: CadAction; operationId: string } };
+    type Owner = { id: string; session: string; signal: AbortSignal; busy?: Promise<void>; status: (text: string) => void; drawing?: string; pending?: { id: string; target: string; tool: CadAction; operationId: string } };
     let current: Owner | undefined;
     let queue = Promise.resolve();
     const mapping = (id: string) => join(storage.directory, "private", "autocad", `${id}.json`);
@@ -82,7 +83,7 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
             file = await open(join(root, "machine.lock"), "a+", 0o600);
             await waitForLock(file.fd);
             if (signal.aborted) return;
-            const owner: Owner = { id: randomUUID(), session, signal };
+            const owner: Owner = { id: randomUUID(), session, signal, status: text => { if (!signal.aborted) res.write(`${text}\n`); } };
             current = owner;
             res.setHeader("Content-Type", "application/x-ndjson");
             res.write(`${owner.id}\n`);
@@ -101,7 +102,7 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
             message: "工作副本连接已释放。", stage: "lease", code: "connection", retryable: true, outcome: "not_started",
         });
         if (owner.busy || owner.session !== parsed.data.session) return void res.sendStatus(403);
-        const { action, operationId, session, drawing, origin, blank, op, input } = parsed.data;
+        const { action, operationId, session, drawing, origin, op, input } = parsed.data;
         const trace = nativeTrace(storage.directory, "autocad", action, drawing, parsed.data.attempt);
         let failure: ReturnType<typeof nativeFailure> | undefined;
         const signal = AbortSignal.any([requestSignal(res), owner.signal]);
@@ -110,7 +111,7 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
         try {
             if (owner.pending && action !== "confirm") throw unavailable();
             const creating = action === "create" || action === "prepare";
-            if (action === "prepare" && (origin || owner.drawing || blank === undefined)) throw unavailable();
+            if (action === "prepare" && (owner.drawing)) throw unavailable();
             if (creating && drawing || !creating && origin) throw unavailable();
             const binding = drawing ? await readDiskJson<Binding>(mapping(drawing)) : undefined;
             if (!creating && (!binding || binding.session !== session || binding.id !== drawing)) throw unavailable();
@@ -119,6 +120,7 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
                 const row = await storage.read<NativeFileSession>("agentRecords", session);
                 const location = await folders.workingDirectory(`session:${session}`);
                 if (action === "prepare") {
+                    if (row?.value?.pendingOrigin?.canvasId !== node?.canvasId || row?.value?.pendingOrigin?.nodeId !== node?.nodeId) throw unavailable();
                     if (row?.value?.pendingFile !== "cad" || row.value.cad || row.value.sketchup) throw unavailable();
                 } else if (creating ? !!row : row?.value?.cad?.id !== drawing || location.project !== binding?.project) throw unavailable();
                 const origin = row?.value?.cad?.origin;
@@ -137,15 +139,27 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
                 const location = await where();
                 if (location.cwd !== cwd || location.project !== project || relative(cwd, await realpath(cwd))) throw unavailable();
             };
-            const id = binding?.id ?? randomUUID();
+            const prep = creating ? await nativePreparation(root, parsed.data, { session, project, cwd, node, action }) : undefined;
+            const id = binding?.id ?? prep!.row.id;
             trace.model = id;
             const folder = join(cwd, "AutoCAD", id);
             if (creating) {
                 await mkdir(join(cwd, "AutoCAD"), { recursive: true });
                 if (relative(join(cwd, "AutoCAD"), await realpath(join(cwd, "AutoCAD")))) throw unavailable();
             }
-            const source = creating && !blank ? await ask<string>(signal, "pick") : undefined;
-            if (creating && !blank && !source) return void res.json({ cancelled: true });
+            const connect = async () => {
+                trace.stage = "connect";
+                owner.status("正在连接 AutoCAD");
+                await cad.mcp.connect(signal, () => cad.connect(() => ask(signal, "install"), signal));
+                await cad.call("launch", "", {}, signal);
+            };
+            let connected = false;
+            const source = await prep?.select(async () => {
+                await connect(); connected = true;
+                owner.status("正在识别当前文件");
+                return JSON.parse(await cad.call("active", "", {}, signal));
+            }, () => ask<string>(signal, "pick"));
+            const blank = creating && !source;
             if (source && !/\.(dwg|dxf)$/i.test(source)) throw new CadError("请选择 DWG 或 DXF 文件");
             const name = binding?.name ?? `${source ? basename(source, extname(source)) : "未命名"}-${id.slice(0, 8)}.dwg`;
             if (name !== basename(name) || !/\.dwg$/i.test(name)) throw unavailable();
@@ -275,19 +289,26 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
                 return void res.json({ value });
             }
             if (!creating) await checkDwg(target);
-            trace.stage = "connect";
-            await cad.mcp.connect(signal, () => cad.connect(() => ask(signal, "install"), signal));
-            await cad.call("launch", target, {}, signal);
+            if (!connected) await connect();
             await recheck();
             const dxf = source && /\.dxf$/i.test(source) ? join(folder, `${id}.dxf`) : undefined;
-            if (creating) {
-                if (relative(join(cwd, "AutoCAD"), await realpath(join(cwd, "AutoCAD")))) throw unavailable();
+            if (prep && !prep.row.copied) {
+                owner.status("正在创建工作副本");
                 await mkdir(folder);
-                if (source) { await verified(source); await copyFile(source, dxf || target, constants.COPYFILE_EXCL); }
+                if (source) {
+                    await verified(source);
+                    await copyFile(source, dxf || target, constants.COPYFILE_EXCL);
+                    if (await fingerprint(source) !== await fingerprint(dxf || target)) throw unavailable();
+                }
+                prep.row.copied = true;
+                await prep.save();
             }
+            if (relative(folder, await realpath(folder))) throw unavailable();
+            const convert = (dxf || blank) && !(await barrier.lookup(operationId!, "convert", {})).completed;
+            if (!convert) await checkDwg(target);
             trace.stage = "open";
-            const note = await cad.call("open", target, { blank: creating && blank, dxf, automatic: action === "begin" }, signal);
-            if (dxf || creating && blank) await cad.call("convert", target, { dxf }, signal);
+            const note = await cad.call("open", target, { blank: convert && blank, dxf: convert ? dxf : undefined }, signal);
+            if (convert) await barrier.perform(operationId, "convert", {}, ticket => cad.call("convert", target, { dxf }, signal, ticket), () => checkDwg(target));
             await recheck();
             await checkDwg(target);
             const cadDrawing: CadDrawing = { id, name, origin: node };

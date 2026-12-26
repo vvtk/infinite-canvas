@@ -31,7 +31,7 @@ async def canvas_cad(op: str, target: str, input: dict, ticket: str = "") -> str
     started = False
     try:
         if ticket or op in ('zoom', 'viewport'):
-            doc = preflight(Path(target))
+            doc = None if op == 'convert' else preflight(Path(target))
             if doc is not None and op in ('zoom', 'viewport') and doc.GetVariable('VIEWSIZE') <= 0:
                 raise RuntimeError('busy')
             acknowledge(ticket, 'unknown')

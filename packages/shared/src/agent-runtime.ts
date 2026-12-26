@@ -135,6 +135,7 @@ export type AgentQueueSelection =
 export type NativeMcpState = "stopped" | "missing" | "connecting" | "running" | "error";
 export type NativeMcpSnapshot = Record<"cad" | "sketchup", NativeMcpState>;
 export type NativeFileSession = {
+    pendingOrigin?: import("./autocad.js").CadOrigin;
     pendingFile?: "cad" | "sketchup";
     cad?: import("./autocad.js").CadDrawing;
     sketchup?: import("./sketchup.js").SketchupModel;

@@ -1,3 +1,4 @@
+import { nativePreparation } from "../native-preparation.js";
 import { createReadStream } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { copyFile, constants, lstat, mkdir, open, realpath } from "node:fs/promises";
@@ -21,7 +22,7 @@ const request = z.object({
     targetSession: z.string().uuid().optional(),
     action: z.enum(["fork", "create", "prepare", "resume", "begin", "tool", "snapshot", "reveal", "export"]),
     session: z.string().regex(/^[\w-]+$/), lease: z.string().uuid(), model: z.string().uuid().optional(),
-    origin: sketchupOrigin.optional(), blank: z.boolean().optional(), op: z.string().optional(), input: z.unknown().optional(),
+    origin: sketchupOrigin.optional(), source: z.enum(["auto", "blank", "pick"]).optional(), existing: z.boolean().optional(), op: z.string().optional(), input: z.unknown().optional(),
 }).strict();
 type Binding = SketchupModel & { session: string; project?: string; relative: string };
 const unavailable = () => new SketchupError("模型或项目归属已改变，请重新打开工作副本", "switched");
@@ -105,16 +106,15 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
             message: "工作副本连接已释放。", stage: "lease", code: "connection", retryable: true, outcome: "not_started",
         });
         if (owner.busy || owner.session !== parsed.data.session) return void res.sendStatus(403);
-        const { action, operationId, session, model, origin, blank, op, input } = parsed.data;
+        const { action, operationId, session, model, origin, op, input } = parsed.data;
         const trace = nativeTrace(storage.directory, "sketchup", action, model, parsed.data.attempt);
         let failure: ReturnType<typeof nativeFailure> | undefined;
         const signal = AbortSignal.any([requestSignal(res), owner.signal]);
         let release!: () => void;
-        let uncertain = false;
         owner.busy = new Promise<void>(resolve => { release = resolve; });
         try {
             const creating = action === "create" || action === "prepare";
-            if (action === "prepare" && (origin || owner.model || blank === undefined)) throw unavailable();
+            if (action === "prepare" && (owner.model)) throw unavailable();
             if (creating && model || !creating && origin) throw unavailable();
             const binding = model ? await readDiskJson<Binding>(mapping(model)) : undefined;
             if (!creating && (!binding || binding.session !== session || binding.id !== model)) throw unavailable();
@@ -123,6 +123,7 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
                 const row = await storage.read<NativeFileSession>("agentRecords", session);
                 const location = await folders.workingDirectory(`session:${session}`);
                 if (action === "prepare") {
+                    if (row?.value?.pendingOrigin?.canvasId !== node?.canvasId || row?.value?.pendingOrigin?.nodeId !== node?.nodeId) throw unavailable();
                     if (row?.value?.pendingFile !== "sketchup" || row.value.cad || row.value.sketchup) throw unavailable();
                 } else if (creating ? !!row : row?.value?.sketchup?.id !== model || location.project !== binding?.project) throw unavailable();
                 const origin = row?.value?.sketchup?.origin;
@@ -141,19 +142,17 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
                 const location = await where();
                 if (location.cwd !== cwd || location.project !== project || relative(cwd, await realpath(cwd))) throw unavailable();
             };
-            const id = binding?.id ?? randomUUID();
+            const prep = creating ? await nativePreparation(root, parsed.data, { session, project, cwd, node, action }) : undefined;
+            const id = binding?.id ?? prep!.row.id;
             trace.model = id;
             const folder = join(cwd, "SketchUp", id);
             if (creating) {
                 await mkdir(join(cwd, "SketchUp"), { recursive: true });
                 if (relative(join(cwd, "SketchUp"), await realpath(join(cwd, "SketchUp")))) throw unavailable();
             }
-            const source = creating && !blank ? await ask<string>(signal, "pick") : undefined;
-            if (creating && !blank && !source) return void res.json({ cancelled: true });
-            if (source && !/\.skp$/i.test(source)) throw new SketchupError("请选择 SKP 文件");
-            const name = binding?.name ?? `${source ? basename(source, extname(source)) : "未命名"}-${id.slice(0, 8)}.skp`;
-            if (name !== basename(name) || !/\.skp$/i.test(name)) throw unavailable();
-            const target = join(folder, name);
+            let name = binding?.name ?? "";
+            if (binding && (name !== basename(name) || !/\.skp$/i.test(name))) throw unavailable();
+            let target = join(folder, name);
             if (!creating) {
                 if (relative(cwd, target) !== binding?.relative) throw unavailable();
                 await verified(target);
@@ -245,10 +244,9 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
                 if (action === "tool" && !sketchupReadOnly.has(operation as SketchupOperation)) {
                     return barrier.perform(operationId, operation, data, dispatchTool, verifyFile);
                 }
-                if (operation === "new") { await barrier.start(operation); uncertain = true; }
+                if (operation === "new") return barrier.perform(operationId, operation, {}, dispatchTool, verifyFile);
                 const value = await dispatchTool();
                 const bytes = await verifyFile();
-                if (operation === "new") { await barrier.clear(); uncertain = false; }
                 return { value, bytes };
             };
             if (action === "tool") {
@@ -260,21 +258,34 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
                 if (op === "eval_ruby" && ruby?.rubyError) throw new SketchupError(ruby.rubyError, "script");
                 return void res.json({ value: result.value, bytes: result.bytes });
             }
-            let templateDigest: string | undefined;
             const prepare = async (launchYear?: string) => {
-                await recheck();
-                if (creating) {
-                    const original = source ?? (launchYear ? await windowsTemplate(launchYear) : undefined);
-                    if (relative(join(cwd, "SketchUp"), await realpath(join(cwd, "SketchUp")))) throw unavailable();
-                    await mkdir(folder);
-                    if (original) {
-                        await checkSkp(original);
-                        await copyFile(original, target, constants.COPYFILE_EXCL);
-                        const digest = await fingerprint(original);
-                        if (digest !== await fingerprint(target)) throw unavailable();
-                        if (blank) templateDigest = digest;
+                if (prep) {
+                    const source = await prep.select(async () => {
+                        owner.status("正在识别当前文件");
+                        return launchYear ? {} : await client.call("active", "", {}, signal);
+                    }, () => ask<string>(signal, "pick"));
+                    if (source && !/\.skp$/i.test(source)) throw new SketchupError("请选择 SKP 文件");
+                    name = `${source ? basename(source, extname(source)) : "未命名"}-${id.slice(0, 8)}.skp`;
+                    target = join(folder, name);
+                    await recheck();
+                    if (!prep.row.copied) {
+                        owner.status("正在创建工作副本");
+                        const original = source || (launchYear ? await windowsTemplate(launchYear) : undefined);
+                        if (relative(join(cwd, "SketchUp"), await realpath(join(cwd, "SketchUp")))) throw unavailable();
+                        await mkdir(folder);
+                        if (original) {
+                            await checkSkp(original);
+                            await copyFile(original, target, constants.COPYFILE_EXCL);
+                            const digest = await fingerprint(original);
+                            if (digest !== await fingerprint(target)) throw unavailable();
+                            if (!source) prep.row.templateDigest = digest;
+                        }
+                        prep.row.copied = true;
+                        await prep.save();
                     }
+                    if (relative(folder, await realpath(folder))) throw unavailable();
                 }
+                await recheck();
                 if (launchYear) await checkSkp(target);
                 return target;
             };
@@ -282,8 +293,9 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
             const ready = await client.mcp.connect(signal, () =>
                 connectSketchup(client, (op, fields) => ask(signal, op, { ...fields, session }), signal, owner.status, prepare, active?.path === target ? active.pid : undefined));
             if (!ready.launched) await prepare();
-            await dispatch(creating && blank ? "new" : "open", {
-                automatic: action === "begin", launched: ready.launched, templateDigest,
+            const blank = prep && !prep.row.source && !(await barrier.lookup(operationId!, "new", {})).completed;
+            await dispatch(blank ? "new" : "open", {
+                launched: ready.launched || !!(blank && prep.row.templateDigest), templateDigest: prep?.row.templateDigest,
             });
             const info: SketchupModel = { id, name, origin: node };
             if (creating) await writeDiskJson(mapping(id), { ...info, project, session, relative: relative(cwd, target) });
@@ -293,7 +305,7 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
             active = { path: target, pid: ready.pid };
             res.json({ model: info, screenshot: ready.screenshot === true });
         } catch (error) {
-            failure = nativeFailure(error, trace.stage, uncertain);
+            failure = nativeFailure(error, trace.stage, false);
             res.status(failure.code === "script" || failure.code === "parameters" ? 422 : 400).json(failure);
         } finally {
             trace.finish(failure?.code ?? (signal.aborted ? "cancelled" : "ok"), failure?.outcome);

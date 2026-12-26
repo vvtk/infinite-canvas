@@ -49,8 +49,10 @@ export function startSketchupRound(run: AgentRun, connection: NativeFileTools, s
     async function execute(op: SketchupOperation, input: unknown, callId?: string) {
         signal.throwIfAborted();
         if (failure) return { ok: false, stop: true, error: failure.message };
-        if (!connection.current) return { ok: false, error: "尚未指定工作副本，请先单独调用 prepare_working_file 并等待成功。" };
-        const { file: model, screenshot: canCapture } = connection.current;
+        const prepared = await connection.ensure().catch(() => undefined);
+        signal.throwIfAborted();
+        if (!prepared) return connection.problem();
+        const { file: model, screenshot: canCapture } = prepared;
         if ((op === "preview_camera" || op === "confirm_camera" || op === "get_viewport_screenshot") && !canCapture) {
             failure = new LocalAgentError("当前 SketchUp 版本不支持视口截图，无法视觉验收。");
             return { ok: false, stop: true, error: failure.message };
