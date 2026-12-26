@@ -1,5 +1,3 @@
-import { sketchupDialog } from "./sketchup/dialog.mjs";
-import { cadDialog } from "./autocad/dialog.mjs";
 import { app, BrowserWindow, dialog, shell } from "electron";
 import { createWorkbenchTray, showWorkbench } from "./workbench.mjs";
 import { createUpdates } from "./update/controller.mjs";
@@ -30,6 +28,19 @@ function sendNativeMcp() {
 
 function loadWorkbench() {
     void window.loadURL(workbenchUrl).catch(() => startup?.("failed"));
+}
+
+async function showNativeDialog(parent, message) {
+    const cad = message.type === "cad-dialog";
+    let show;
+    try {
+        show = cad ? (await import("./autocad/dialog.mjs")).cadDialog : (await import("./sketchup/dialog.mjs")).sketchupDialog;
+    } catch {
+        dialog.showErrorBox(`无法加载 ${cad ? "AutoCAD" : "SketchUp"} 对话框`, "请使用完整安装包重新安装无限画布。");
+        return null;
+    }
+    if (stopping || parent.isDestroyed()) return null;
+    return show(parent, message);
 }
 
 app.on("window-all-closed", () => app.quit());
@@ -199,8 +210,7 @@ function startDesktop() {
         } else if (message.type === "desktop-preflight" && startup) {
             startup(message.state === "failed" ? "preflight-failed" : "preflight");
         } else if ((message.type === "cad-dialog" || message.type === "sketchup-dialog") && window && !startup) {
-            const show = message.type === "cad-dialog" ? cadDialog : sketchupDialog;
-            void show(window, message).catch(() => null).then(value => {
+            void showNativeDialog(window, message).catch(() => null).then(value => {
                 if (host?.connected) host.send({ type: `${message.type}-result`, id: message.id, value });
             });
         } else if (!app.isPackaged && message.type === "restart-desktop" && window && process.connected) {
