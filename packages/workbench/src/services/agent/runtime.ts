@@ -7,6 +7,7 @@ import { ownerOf } from "@workbench/stores/use-creative-project-store";
 import { agentRun, useAgentRuns, type AgentRun, type ProposalDecision } from "@workbench/stores/use-agent-runs";
 import { asSchema, type ModelMessage, type ToolSet } from "ai";
 import { create } from "zustand";
+import { ZodError } from "zod";
 import { toast } from "sonner";
 import { proposalMode, type CodexGoal, type NativeGoalStatus, type CodexBinding, type CodexSessionMode } from "@infinite-canvas/shared/agent-runtime";
 import type { PendingQuestionState } from "@workbench/components/agent/codex-questions";
@@ -137,7 +138,15 @@ async function callTool(event: { name: string; args: { name: string; input: unkn
         const tool = Object.hasOwn(tools, name) && tools[name];
         if (!tool || !tool.execute) throw Error("当前场景没有该工具");
         const parsed = await asSchema(tool.inputSchema).validate?.(input);
-        if (parsed && !parsed.success) throw Error("工具参数无效");
+        if (parsed && !parsed.success) {
+            if (/^(autocad_|sketchup_|prepare_working_file$)/.test(name) && parsed.error instanceof ZodError) {
+                const issue = parsed.error.issues[0];
+                const error = `请修正 ${issue.path.join(".") || "输入字段"}（${issue.code}）后继续，操作尚未执行。`;
+                emit?.({ type: "tool-error", toolCallId: event.callId, toolName: name, error: new Error(error) });
+                return { success: false, contentItems: [text({ ok: false, correctable: true, outcome: "not_started", error })] };
+            }
+            throw Error("工具参数无效");
+        }
         signal.throwIfAborted();
         const toolCallId = event.callId;
         emit?.({ type: "tool-call", toolCallId, toolName: name, input });

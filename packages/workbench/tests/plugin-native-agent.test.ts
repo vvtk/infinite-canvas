@@ -503,10 +503,14 @@ test("SketchUp 试拍通过 Codex 动态工具的 inputImage 返回，文本中�
     t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
         if (url === "/api/agent/run") return new Response(new ReadableStream({ start(c) {
             stream = c;
-            event({ type: "tool", name: "call_canvas_tool", args: { name: "sketchup_preview_camera", input: camera }, callId: "shot", id: "tool" });
+            event({ type: "tool", name: "call_canvas_tool", args: { name: "sketchup_preview_camera", input: { ...camera, eye: "不要回显输入" } }, callId: "bad", id: "bad" });
         } }));
         assert.equal(url, "/api/agent/reply");
         replies.push(JSON.parse(String(init.body)).result);
+        if (replies.length === 1) {
+            event({ type: "tool", name: "call_canvas_tool", args: { name: "sketchup_preview_camera", input: camera }, callId: "shot", id: "tool" });
+            return Response.json({});
+        }
         event({ type: "completed" });
         stream.close();
         return Response.json({});
@@ -514,9 +518,14 @@ test("SketchUp 试拍通过 Codex 动态工具的 inputImage 返回，文本中�
     await engines.codex.runtime.send({ id: "shot", binding: { engineId: "codex", model: "test", groupId: "test" }, save() {} }, {
         capability: "text", messages: [{ role: "user", content: "试拍次卧" }], tools: round.tools, signal: controller.signal,
     });
-    assert.equal(replies.length, 1);
-    assert.ok(replies[0].success);
-    const [text, image] = replies[0].contentItems;
+    assert.equal(replies.length, 2);
+    assert.equal(replies[0].success, false);
+    const invalid = JSON.parse(replies[0].contentItems[0].text);
+    assert.equal(invalid.outcome, "not_started");
+    assert.match(invalid.error, /eye/);
+    assert.doesNotMatch(invalid.error, /不要回显输入/);
+    assert.ok(replies[1].success);
+    const [text, image] = replies[1].contentItems;
     assert.equal(text.type, "inputText");
     assert.doesNotMatch(text.text, /png_base64|iVBOR|candidate_id/);
     assert.ok(!text.text.includes(readId()));
