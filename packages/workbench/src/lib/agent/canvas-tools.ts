@@ -15,7 +15,7 @@ import { z } from "zod";
 import type { CanvasDelivery } from "@workbench/services/agent/artifacts";
 import { agentAssetTool, isSiteTool, readViewImage, runSiteTool } from "./agent-site-tools";
 import { listNodeDefinitions } from "@workbench/lib/canvas/node-registry";
-import { delegateNodeType, nativeSketchupTool } from "./professional-agents";
+import { delegateNodeType } from "./professional-agents";
 import { discoverAgentTools } from "./plugin-tools";
 import { canvasBinding, pluginProjectBinding } from "@workbench/lib/plugins/runtime";
 import { runPluginInstallTool } from "./plugin-install-tools";
@@ -133,9 +133,9 @@ export async function createCanvasTools(projectId: string, signal?: AbortSignal,
                     latest.delete(nodeId);
                 }
                 const failed = delegate && (status === "failed" || status === "save_failed");
-                return { ok: !failed, result, ...(name === nativeSketchupTool && status === "failed" && { stopDelegation: true }) };
+                return { ok: !failed, result };
             } catch (error) {
-                return { ok: false, error: canvasToolError(error), ...(name === nativeSketchupTool && { stopDelegation: true }) };
+                return { ok: false, error: canvasToolError(error) };
             }
         },
     })])) };

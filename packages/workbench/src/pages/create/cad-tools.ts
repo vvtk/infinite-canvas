@@ -1,6 +1,6 @@
 import { nativeErrorStatus } from "@workbench/services/create/native-lease";
 import { nativeRetry } from "@workbench/services/create/native-file";
-import type { NativeFileTools } from "./native-file-tools";
+import { nativeRoundIssues, type NativeFileTools } from "./native-file-tools";
 import { tool, zodSchema, type ToolSet } from "ai";
 import { requestApproval } from "@workbench/services/agent/runtime";
 import { cadInputs, type CadOperation, type CadAction } from "@infinite-canvas/shared/autocad";
@@ -24,13 +24,12 @@ export const descriptions: Record<CadOperation, string> = {
 export function startCadRound(run: AgentRun, connection: NativeFileTools, saved: (bytes?: number) => void | Promise<void>, approvalId = run.key) {
     const { threadId: session, controller: { signal } } = run;
     let dirty = false;
-    let correctable: { op: string; error: LocalAgentError } | undefined;
-    let failure: Error | undefined;
+    const issues = nativeRoundIssues(connection);
     let tail = Promise.resolve();
     async function execute(action: CadAction) {
         signal.throwIfAborted();
-        if (failure) return { ok: false, stop: true, error: failure.message };
-        const prepared = await connection.ensure().catch(() => undefined);
+        if (issues.cancelled) return { ok: false, stop: true, error: issues.cancelled };
+        const prepared = connection.current ?? await connection.ensure().catch(() => undefined);
         signal.throwIfAborted();
         if (!prepared) return connection.problem();
         const operationId = action.op === "inspect" || action.op === "zoom" ? undefined : crypto.randomUUID();
@@ -45,7 +44,7 @@ export function startCadRound(run: AgentRun, connection: NativeFileTools, saved:
                 if (!("approval" in reply) || !reply.approval) return reply;
                 const { id, ...details } = reply.approval;
                 const scope = JSON.stringify([drawing, action, details]);
-                if (approved && approved !== scope) throw new LocalAgentError("审批内容已改变，本轮已停止。");
+                if (approved && approved !== scope) throw Object.assign(new LocalAgentError("审批内容已改变，本轮已停止。"), { code: "rejected" });
                 if (!approved) {
                     if (!await requestApproval({ id: approvalId, source: "AutoCAD" }, reply.approval, signal)) {
                         throw Object.assign(new LocalAgentError("已拒绝 AutoCAD 操作，本轮已停止。请检查此前对副本的修改。"), { code: "rejected" });
@@ -54,30 +53,20 @@ export function startCadRound(run: AgentRun, connection: NativeFileTools, saved:
                 }
                 return active.lease.request("confirm", { drawing, approval: id, attempt, operationId });
             });
-            if (correctable?.op === action.op) correctable = undefined;
-            try {
-                if (action.op === "save") {
-                    if (!result.bytes) throw new LocalAgentError("未确认 DWG 保存结果");
-                    dirty = false;
-                    await saved(result.bytes);
-                } else if (action.op !== "inspect" && action.op !== "zoom") {
-                    if (!dirty) await saved();
-                    dirty = true;
-                }
-                return { ok: true, value: result.value, bytes: result.bytes };
-            } catch (error) {
-                failure = error instanceof LocalAgentError ? error : new LocalAgentError("AutoCAD 操作结果已取得，但工作台未能记录状态，请检查工作副本。");
-                return { ok: false, stop: true, error: failure.message };
+            issues.success(action.op, result.pending);
+            if (action.op === "save") {
+                if (!result.bytes) throw new LocalAgentError("未确认 DWG 保存结果");
+                dirty = false;
+                await saved(result.bytes);
+            } else if (action.op !== "inspect" && action.op !== "zoom") {
+                if (!dirty) await saved();
+                dirty = true;
             }
+            return { ok: true, value: result.value, bytes: result.bytes, pending: result.pending };
         } catch (error) {
             signal.throwIfAborted();
-            if (error instanceof LocalAgentError && error.code === "parameters") {
-                correctable = { op: action.op, error };
-                return { ok: false, error: error.message };
-            }
-            if (!(error instanceof LocalAgentError && error.code === "rejected")) cadStatus(session, nativeErrorStatus(error));
-            failure = error instanceof LocalAgentError ? error : new LocalAgentError("AutoCAD 操作结果不明，请检查工作副本。");
-            return { ok: false, stop: true, error: failure.message };
+            if (error instanceof LocalAgentError && !["parameters", "rejected", "delivery"].includes(error.code ?? "")) cadStatus(session, nativeErrorStatus(error));
+            return issues.fail(action.op, error);
         }
     }
     const tools: ToolSet = connection.tools;
@@ -96,10 +85,8 @@ export function startCadRound(run: AgentRun, connection: NativeFileTools, saved:
         tools, close: connection.close,
         async finish() {
             await tail;
-            connection.check();
-            if (correctable && !failure) throw correctable.error;
-            if (dirty && !failure) await execute({ op: "save", input: {} });
-            if (failure) throw failure;
+            if (dirty && issues.canSave) await execute({ op: "save", input: {} });
+            return issues.finish();
         },
     };
 }

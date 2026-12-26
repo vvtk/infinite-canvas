@@ -47,14 +47,14 @@ const results: Record<NodeAgentResult["status"], string> = {
 };
 
 export function delegationCard(item: Pick<AgentChatItem, "toolName" | "toolInput" | "toolOutput" | "status">) {
-    const output = item.toolOutput as { result?: NodeAgentResult; error?: { message?: string }; stopDelegation?: boolean } | undefined;
+    const output = item.toolOutput as { result?: NodeAgentResult; error?: { message?: string } } | undefined;
     const result = output?.result;
     const agent = agents.find(entry => entry.tool === item.toolName);
     if (agent) {
         const status = result?.status;
         const label = status ? results[status] : item.status === "running" ? "正在执行" : "执行未完成";
         return { title: `${agent.name} 子 Agent · ${label}${status === "saved" && result?.fileName ? ` ${result.fileName}` : ""}`, paused: status === "paused",
-            notice: status === "paused" || status === "save_failed" || output?.stopDelegation ? result?.summary ?? output?.error?.message : undefined };
+            notice: status === "paused" || status === "save_failed" || status === "failed" || output?.error ? result?.summary ?? output?.error?.message : undefined };
     }
     if (item.toolName !== "canvas_apply_ops") return;
     const ops = (item.toolInput as { ops?: { type: string; nodeType?: string; referenceNodeIds?: string[] }[] } | undefined)?.ops;

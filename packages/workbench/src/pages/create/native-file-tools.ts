@@ -4,7 +4,6 @@ import type { AgentRun } from "@workbench/stores/use-agent-runs";
 import type { CreateAgentThread } from "@workbench/services/create/agent-logs";
 import { connectNativeFile } from "@workbench/services/create/native-file";
 import { LocalAgentError } from "@workbench/services/agent/local";
-
 import type { NativeIntent } from "@workbench/services/create/native-lease";
 
 type Connection = Awaited<ReturnType<typeof connectNativeFile>>;
@@ -67,7 +66,31 @@ export async function nativeFileTools(run: AgentRun, thread: CreateAgentThread, 
     return {
         tools, get current() { return current; }, ensure, problem, reconnect,
         close() { lifetime.abort(); current?.lease.close(); },
-        check() { if (error) throw error; },
+        check() { return error?.message; },
     };
 }
 export type NativeFileTools = Awaited<ReturnType<typeof nativeFileTools>>;
+
+// 普通错误交回模型修正，只在回合收尾时汇总尚未解决的步骤。取消不能被后续并发调用绕过。
+export function nativeRoundIssues(connection: NativeFileTools) {
+    const errors = new Map<string, string>();
+    let cancelled: string | undefined;
+    return {
+        get cancelled() { return cancelled; },
+        fail(op: string, cause: unknown) {
+            const error = cause instanceof LocalAgentError ? cause : new LocalAgentError("操作未完成，请检查工作副本和交付状态。");
+            if (error.code === "cancelled" || error.code === "rejected") cancelled = error.message;
+            else errors.set(op, error.message);
+            return { ok: false as const, ...(cancelled && { stop: true }), error: error.message,
+                correctable: error.code === "parameters" || error.code === "script", outcome: error.outcome };
+        },
+        success(op: string, pending?: boolean) {
+            errors.delete(op);
+            if (connection.current && pending !== undefined) connection.current.pending = pending;
+        },
+        get canSave() { return !cancelled && !errors.has("save") && !connection.current?.pending && !connection.check(); },
+        finish() {
+            return cancelled ?? connection.check() ?? ([...errors.values()].join("；") || (connection.current?.pending ? "部分操作未确认，请核对当前状态，不要重复修改。" : undefined));
+        },
+    };
+}

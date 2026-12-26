@@ -396,7 +396,12 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
             });
             if (typeof result === "string" || !result.messages) throw new Error("TEXT_TOOLS_UNSUPPORTED");
             signal.throwIfAborted();
-            await nativeRound?.finish();
+            const incomplete = await nativeRound?.finish();
+            if (incomplete || nativeRound && (latest.sketchupSaved?.pendingImage || latest.sketchupSaved?.pendingDelivery || latest.cadSaved?.pendingDelivery)) {
+                failed = true;
+                deliveryFailed = !!(latest.sketchupSaved?.pendingImage || latest.sketchupSaved?.pendingDelivery || latest.cadSaved?.pendingDelivery);
+                update([...latest.items, { id: nanoid(), role: "error", text: incomplete || "工程已保存，附件尚未交付。", createdAt: Date.now() }]);
+            } else if (nativeRound && run.outcome === "failed") run.outcome = undefined;
             if (nativeRound && "skipped" in nativeRound && nativeRound.skipped.length) {
                 const skipped = `未交付机位：${nativeRound.skipped.join("；")}`;
                 update([...latest.items, { id: nanoid(), role: "notice", text: skipped, createdAt: Date.now() }]);

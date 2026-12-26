@@ -1,4 +1,4 @@
-import type { NativeFileTools } from "./native-file-tools";
+import { nativeRoundIssues, type NativeFileTools } from "./native-file-tools";
 import { requestApproval } from "@workbench/services/agent/runtime";
 import { tool, zodSchema, type ToolSet } from "ai";
 import type { CameraExport } from "@workbench/services/create/agent-logs";
@@ -41,21 +41,19 @@ export const sketchupDescriptions: Record<SketchupOperation, string> = {
 export function startSketchupRound(run: AgentRun, connection: NativeFileTools, saved: (bytes?: number, image?: CameraExport) => void | Promise<void>, screenshot: (png: string, name?: string, scene?: string) => void | Promise<void>, approvalId = run.key, codex = false) {
     const { threadId: session, controller: { signal } } = run;
     let dirty = false;
-    let correctable: { op: string; error: LocalAgentError } | undefined;
-    let failure: LocalAgentError | undefined;
+    const issues = nativeRoundIssues(connection);
     let tail = Promise.resolve();
     const framing = framingSession();
     const captures = new Map<string, string>();
     async function execute(op: SketchupOperation, input: unknown, callId?: string) {
         signal.throwIfAborted();
-        if (failure) return { ok: false, stop: true, error: failure.message };
-        const prepared = await connection.ensure().catch(() => undefined);
+        if (issues.cancelled) return { ok: false, stop: true, error: issues.cancelled };
+        const prepared = connection.current ?? await connection.ensure().catch(() => undefined);
         signal.throwIfAborted();
         if (!prepared) return connection.problem();
         const { file: model, screenshot: canCapture } = prepared;
         if ((op === "preview_camera" || op === "confirm_camera" || op === "get_viewport_screenshot") && !canCapture) {
-            failure = new LocalAgentError("当前 SketchUp 版本不支持视口截图，无法视觉验收。");
-            return { ok: false, stop: true, error: failure.message };
+            return issues.fail(op, new LocalAgentError("当前 SketchUp 版本不支持视口截图，无法视觉验收。"));
         }
         let exportName: string | undefined;
         let maxSize: number | undefined;
@@ -74,8 +72,7 @@ export function startSketchupRound(run: AgentRun, connection: NativeFileTools, s
             if (next.manual_review && !await requestApproval({ id: approvalId, source: "SketchUp" }, {
                 id: next.shot.nativeId, title: "确认机位", directory: next.name, detail: next.review, previewPng: next.shot.png,
             }, signal)) {
-                failure = new LocalAgentError("已取消机位确认，未保存该场景。");
-                return { ok: false, stop: true, error: failure.message };
+                return issues.fail(op, Object.assign(new LocalAgentError("已取消机位确认，未保存该场景。"), { code: "cancelled" }));
             }
             exportName = next.export_name;
             maxSize = next.max_size;
@@ -98,13 +95,13 @@ export function startSketchupRound(run: AgentRun, connection: NativeFileTools, s
         };
         try {
             const reply = await dispatch(op, input);
+            issues.success(op, reply.pending);
             signal.throwIfAborted();
             if (op === "preview_camera") {
                 const result = await framing.receive(reply.value, callId!);
                 signal.throwIfAborted();
                 return result;
             }
-            if (correctable?.op === op) correctable = undefined;
             if (!sketchupReadOnly.has(op) && op !== "save" && op !== "confirm_camera" && !dirty) { dirty = true; await saved(); }
             if (op === "save" || op === "confirm_camera") {
                 if (!reply.bytes) throw new LocalAgentError("未确认 SKP 保存结果");
@@ -136,23 +133,18 @@ export function startSketchupRound(run: AgentRun, connection: NativeFileTools, s
                     await screenshot(png_base64, exportName, (input as { scene_name?: string }).scene_name);
                 } catch {
                     signal.throwIfAborted();
-                    failure = new LocalAgentError("未能读取或交付 SketchUp 视口 PNG，请检查视口和存储状态。");
-                    return { ok: false, stop: true, error: failure.message };
+                    return issues.fail(op, new LocalAgentError("未能读取或交付 SketchUp 视口 PNG，请检查视口和存储状态。"));
                 }
                 if (callId && !exportName) captures.set(callId, png_base64);
                 return { ok: true, value: metadata, exported: exportName };
             }
-            return { ok: true, value: reply.value, bytes: reply.bytes };
+            return { ok: true, value: reply.value, bytes: reply.bytes, pending: reply.pending };
         } catch (error) {
             signal.throwIfAborted();
-            if (error instanceof LocalAgentError && (error.code === "script" || error.code === "parameters")) {
-                if (op === "preview_camera" || op === "confirm_camera") return framing.retry(error.message);
-                correctable = { op, error };
-                return { ok: false, correctable: true, error: error.message, next: "请修正后重新调用，不要原样重发或结束任务。" };
-            }
-            if (!(error instanceof LocalAgentError && error.code === "delivery")) sketchupStatus(session, nativeErrorStatus(error));
-            failure = error instanceof LocalAgentError ? error : new LocalAgentError("SketchUp 连接中断，请核实工作副本后重新连接。");
-            return { ok: false, stop: true, error: failure.message };
+            if (error instanceof LocalAgentError && error.code === "parameters" && (op === "preview_camera" || op === "confirm_camera")) return framing.retry(error.message);
+            if (error instanceof LocalAgentError && !["parameters", "script", "delivery"].includes(error.code ?? "")) sketchupStatus(session, nativeErrorStatus(error));
+            const imageOnly = op === "confirm_camera" && !framing.current && error instanceof LocalAgentError && error.code === "delivery";
+            return issues.fail(imageOnly ? "get_viewport_screenshot" : op, error);
         }
     }
     const tools: ToolSet = connection.tools;
@@ -191,11 +183,8 @@ export function startSketchupRound(run: AgentRun, connection: NativeFileTools, s
         get skipped() { return framing.skipped; },
         async finish() {
             await tail;
-            connection.check();
-            if (framing.current && !failure) throw new LocalAgentError(`「${framing.current.name}」尚未完成。${framing.shot ? visionError : "请检查相机参数。"}`);
-            if (correctable && !failure) throw correctable.error;
-            if (dirty && !failure) await execute("save", {});
-            if (failure) throw failure;
+            if (dirty && issues.canSave && !framing.current) await execute("save", {});
+            return issues.finish() ?? (framing.current ? `「${framing.current.name}」尚未完成。${framing.shot ? visionError : "请检查相机参数。"}` : undefined);
         },
     };
 }
