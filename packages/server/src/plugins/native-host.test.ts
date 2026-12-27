@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import express from "express";
+import { pendingInstall, publishInstalls, finishPreflight } from "./progress.js";
 import { mountAutoCad } from "../autocad/service.js";
 import { prepareSketchupExtension } from "../sketchup/desktop.js";
 import { mountSketchup } from "../sketchup/service.js";
@@ -67,6 +68,15 @@ for (const cad of [true, false]) {
         });
         const lease = (await reader.read()).value!.trim();
         const send = async (action: string, extra = {}) => (await post("", { action, lease, [field]: id, ...extra })).json();
+        const task = pendingInstall(app, "runtime", "MCP");
+        publishInstalls([task], true);
+        try {
+            const blocked = await send("begin");
+            assert.equal(blocked.code, "installing");
+            assert.equal(blocked.retryable, false);
+            assert.equal(blocked.outcome, "not_started");
+            assert.match(blocked.message, /连接组件正在安装，请安装完成后重试/);
+        } finally { finishPreflight([task], true); }
         assert.equal((await send("begin")).code, "switched");
         switched = false;
         assert.equal((await send("begin", { attempt: 2 }))[field].id, id);

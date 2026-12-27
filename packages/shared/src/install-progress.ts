@@ -10,6 +10,7 @@ export type InstallStep = {
 export type InstallTask = InstallStep & {
     id: string;
     pluginId?: string;
+    hostInitiated?: boolean;
     name: string;
     kind: "plugin" | "runtime";
     action: "install" | "update";

@@ -1,5 +1,5 @@
 import { installStep, readInstallBytes, type InstallStep } from "@infinite-canvas/shared/install-progress";
-import { useInstallStore } from "@workbench/stores/use-install-store";
+import { hostInstalling, useInstallStore } from "@workbench/stores/use-install-store";
 import { network } from "@workbench/services/network/runtime";
 import { pluginErrorMessages, pluginIdFromName, readPluginClientFiles, readPluginPackage, PluginError, type InstalledPlugin, type PluginInstall } from "@infinite-canvas/shared/plugins";
 import { plugins } from "@workbench/services/plugins/runtime";
@@ -163,6 +163,7 @@ async function readPackage(source: PackageSource, report?: (step: InstallStep) =
 async function installFrom(source: RegistryRequest | PackageSource, signal?: AbortSignal, enable = false, title?: string) {
     const registry = typeof source === "object" && "version" in source;
     const taskId = typeof window !== "undefined" && window.canvasDesktop ? crypto.randomUUID() : undefined;
+    if (taskId && registry && hostInstalling(pluginIdFromName(source.name), "plugin")) throw new PluginError("PLUGIN_INSTALL_BUSY");
     const store = useInstallStore.getState();
     const report = taskId ? (step: InstallStep) => store.step(taskId, step) : undefined;
     if (taskId) store.receive([{ id: taskId, kind: "plugin", action: "install", name: title ?? "插件包",
@@ -183,6 +184,7 @@ async function installFrom(source: RegistryRequest | PackageSource, signal?: Abo
         controller.signal.throwIfAborted();
         if (taskId) {
             const pluginId = pluginIdFromName(name);
+            if (!registry && hostInstalling(pluginId, "plugin")) throw new PluginError("PLUGIN_INSTALL_BUSY");
             const current = usePluginStore.getState().plugins.find(item => idOf(item) === pluginId);
             store.step(taskId, { pluginId, name: title ?? current?.package.infiniteCanvas.name ?? pluginId, action: current ? "update" : "install",
                 ...installStep(registry ? "checking" : "verifying", registry ? "正在检查插件版本" : "正在校验插件包", registry ? 0 : 2, 5) });
@@ -204,7 +206,7 @@ async function installFrom(source: RegistryRequest | PackageSource, signal?: Abo
         report?.({ status: "completed", stage: "已完成", progress: 100 });
         return taskId && enable ? { ...record, enabled: true, startupSkipped: false } : record;
     } catch (error) {
-        const cancelled = controller.signal.aborted || (error instanceof PluginError && error.code === "PLUGIN_INACTIVE");
+        const cancelled = controller.signal.aborted || (error instanceof PluginError && ["PLUGIN_INACTIVE", "PLUGIN_INSTALL_BUSY"].includes(error.code));
         report?.(cancelled ? { status: "cancelled", stage: "已取消" } : { status: "failed", stage: "安装失败",
             error: error instanceof PluginError ? pluginErrorMessages[error.code] : pluginErrorMessages.PLUGIN_INSTALL_FAILED });
         throw controller.signal.aborted ? controller.signal.reason : error;

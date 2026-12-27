@@ -1,3 +1,4 @@
+import { isPreparing } from "../plugins/progress.js";
 import { nativePreparation } from "../native-preparation.js";
 import { createReadStream } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
@@ -112,6 +113,9 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
         let release!: () => void;
         owner.busy = new Promise<void>(resolve => { release = resolve; });
         try {
+            if (["create", "prepare", "begin", "resume"].includes(action) && isPreparing("sketchup")) {
+                throw new SketchupError("SketchUp 连接组件正在安装，请安装完成后重试。", "installing");
+            }
             const creating = action === "create" || action === "prepare";
             if (action === "prepare" && owner.model) throw unavailable();
             if (creating && model || !creating && origin) throw unavailable();
@@ -305,4 +309,5 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
             owner.busy = undefined; release();
         }
     });
+    return client.mcp;
 }

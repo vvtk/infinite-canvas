@@ -14,6 +14,10 @@ function retain(tasks: InstallTask[], open: boolean) {
     return tasks.some(t => installing(t) || t.status === "failed") ? tasks.filter(t => t.status !== "cancelled") : [];
 }
 
+export function hostInstalling(pluginId: string, kind?: InstallTask["kind"]) {
+    return useInstallStore.getState().tasks.some(t => t.hostInitiated && t.pluginId === pluginId && (!kind || t.kind === kind) && installing(t));
+}
+
 export const useInstallStore = create<InstallState>((set, get) => ({
     tasks: [], open: false,
     setOpen(open) {

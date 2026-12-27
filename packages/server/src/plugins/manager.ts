@@ -1,5 +1,5 @@
 import { installStep } from "@infinite-canvas/shared/install-progress";
-import { installReporter } from "./progress.js";
+import { installReporter, isPreparing } from "./progress.js";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -123,6 +123,7 @@ export class PluginManager implements PluginAdapter {
     private async installFiles(files: Map<string, Uint8Array>, registry: string, uploaded: boolean, signal: AbortSignal) {
         const pkg = readPluginArchive(files);
         const id = pkg.infiniteCanvas.id;
+        if (uploaded && isPreparing(id, "plugin")) throw new PluginError("PLUGIN_INSTALL_BUSY");
         const staging = path.join(this.root, `.install-${randomUUID()}`);
         try {
             for (const [file, bytes] of files) {
@@ -155,9 +156,11 @@ export class PluginManager implements PluginAdapter {
         const report = installReporter(taskId);
         const spec = npa.resolve(request.name, request.version);
         if (!spec.registry || spec.name !== request.name || !["version", "range", "tag"].includes(spec.type)) throw new PluginError("PLUGIN_INVALID");
+        const id = pluginIdFromName(request.name);
+        if (isPreparing(id, "plugin", taskId)) throw new PluginError("PLUGIN_INSTALL_BUSY");
         const cancellation = signal ? AbortSignal.any([this.controller.signal, signal]) : this.controller.signal;
         const state = await this.state();
-        const registry = state.installs[pluginIdFromName(request.name)]?.registry || state.config.registry;
+        const registry = state.installs[id]?.registry || state.config.registry;
         try {
             const { bytes } = await fetchPluginTarball(fetchResource, registry, request, cancellation, report);
             const files = await unpackFiles(bytes);

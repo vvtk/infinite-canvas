@@ -4,6 +4,8 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { InstalledPlugin, PluginAdapter, PluginInstall } from "@infinite-canvas/shared/plugins";
+import { prepareDesktopComponents } from "../native-preflight.js";
+import { isPreparing } from "./progress.js";
 import { ensureDesktopDefaultPlugins } from "./desktop-defaults.js";
 
 function record(id: string, name: string, enabled = true) {
@@ -72,4 +74,29 @@ test("插件目录缺失时会忽略旧状态并重新补装", async (t) => {
     const second = manager(records);
     await ensureDesktopDefaultPlugins(second.adapter, stateFile);
     assert.deepEqual(second.calls.map(({ name }) => name), ["canvas-plugin-autocad", "canvas-plugin-sketchup"]);
+});
+
+test("预装等待缺失插件时已就绪的另一套可以连接，退出中止并释放预装占用", async t => {
+    const directory = await mkdtemp(path.join(tmpdir(), "canvas-preflight-"));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const controller = new AbortController();
+    const { adapter } = manager([record("sketchup", "canvas-plugin-sketchup")]);
+    const started = Promise.withResolvers<void>();
+    adapter.install = async (_, signal) => {
+        started.resolve();
+        return new Promise((_, reject) => signal!.addEventListener("abort", () => reject(signal!.reason), { once: true }));
+    };
+    const mcp = { initial: Promise.resolve(true), set() {}, async connect<T>(_signal: AbortSignal, start: () => Promise<T>) { return start(); } };
+    const preparing = prepareDesktopComponents(adapter, path.join(directory, "state.json"), controller.signal, {
+        cad: { ...mcp, initial: Promise.resolve(false) }, sketchup: mcp,
+    });
+    await started.promise;
+    try {
+        assert.equal(isPreparing("autocad"), true);
+        assert.equal(isPreparing("sketchup"), false);
+    } finally {
+        controller.abort();
+        await preparing;
+    }
+    assert.equal(isPreparing("autocad"), false);
 });

@@ -68,10 +68,10 @@ export function nativeMcpStatus(mode: keyof NativeMcpSnapshot, inspect: () => Pr
         const start = revision;
         const installed = await inspect().then(({ files }) => bridgeInstalled(files)).catch(() => undefined);
         if (revision === start) set(installed === undefined ? "error" : installed ? fallback : "missing");
+        return installed === true;
     }
-    void check("stopped");
     return {
-        set,
+        initial: check("stopped"), set,
         async connect<T>(signal: AbortSignal, start: () => Promise<T>) {
             if (state !== "running") set("connecting");
             try {

@@ -1,19 +1,35 @@
 import { randomUUID } from "node:crypto";
 import type { InstallReporter, InstallTask } from "@infinite-canvas/shared/install-progress";
 
+// 桌面宿主进程只服务一个工作区。先占用待预装项，避免排到它之前用户又发起同一安装。
+const preparing = new Map<string, InstallTask>();
+
+export function isPreparing(pluginId: string, kind?: InstallTask["kind"], except?: string) {
+    return [...preparing.values()].some(t => t.pluginId === pluginId && (!kind || t.kind === kind) && t.id !== except);
+}
+
 export function installReporter(id?: string): InstallReporter | undefined {
     if (!id) return;
     return step => {
+        if (["loading", "completed", "cancelled", "failed"].includes(step.status)) preparing.delete(id);
         if (process.connected) process.send?.({ type: "install-progress", id, step });
     };
 }
 
 export function pendingInstall(pluginId: string, kind: InstallTask["kind"], name: string): InstallTask {
-    return { id: `${kind}:${randomUUID()}`, pluginId, kind, action: "install", name, status: "pending", stage: "等待安装", progress: 0 };
+    return { id: `${kind}:${randomUUID()}`, hostInitiated: true, pluginId, kind, action: "install", name, status: "pending", stage: "等待安装", progress: 0 };
 }
 
 export function publishInstalls(tasks: InstallTask[], preflight = false) {
+    if (preflight) for (const task of tasks) preparing.set(task.id, task);
     if (process.connected) process.send?.({ type: "install-progress", tasks, preflight });
+}
+
+export function finishPreflight(tasks: InstallTask[], aborted: boolean) {
+    for (const task of tasks) {
+        if (preparing.has(task.id)) installReporter(task.id)!(aborted ? { status: "cancelled", stage: "已取消" }
+            : { status: "failed", stage: "安装失败", error: "组件准备未完成，请重新启动后重试。" });
+    }
 }
 
 // 首次连接时补装的运行时也使用宿主任务；预装时沿用已经登记的任务。

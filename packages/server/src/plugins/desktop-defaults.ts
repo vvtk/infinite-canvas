@@ -31,14 +31,20 @@ export async function ensureDesktopDefaultPlugins(manager: Pick<PluginAdapter, "
     signal?: AbortSignal, taskIds?: Record<string, string>) {
     let ready = true;
     const prepared = await readState(stateFile);
-    for (const plugin of defaults) {
+    // 先确认本地已有节点，不让另一个缺失插件的下载挡住它。
+    const records = await manager.list().catch(error => {
+        console.error("[plugins] 桌面默认插件列表读取失败", error);
+        return undefined;
+    });
+    const existing = (plugin: typeof defaults[number]) => records?.find(record => record.package.name === plugin.name || record.package.infiniteCanvas.id === plugin.id);
+    for (const plugin of [...defaults].sort((a, b) => Number(!!existing(b)) - Number(!!existing(a)))) {
         if (signal?.aborted) return false;
         const id = taskIds?.[plugin.id];
         const report = installReporter(id);
         report?.(installStep("checking", "正在检查插件", 0, 5));
         try {
-            const current = (await manager.list()).find(record => record.package.name === plugin.name || record.package.infiniteCanvas.id === plugin.id);
-            const record = current ?? await manager.install({ name: plugin.name, version: "latest", host: VERSION }, signal, id);
+            if (!records) throw new PluginError("PLUGIN_INSTALL_FAILED");
+            const record = existing(plugin) ?? await manager.install({ name: plugin.name, version: "latest", host: VERSION }, signal, id);
             prepared.add(plugin.id);
             await writeState(stateFile, prepared).catch(error => console.error("[plugins] 桌面默认插件状态保存失败", error));
             report?.(record.enabled ? installStep("loading", "正在加载插件", 4, 5) : { status: "completed", stage: "已安装（已停用）", progress: 100 });

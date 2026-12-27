@@ -1,3 +1,4 @@
+import { hostInstalling } from "@workbench/stores/use-install-store";
 import { getSessionSignal } from "@workbench/features/llmroam/session-context";
 import { LocalAgentError, localRequest } from "../agent/local";
 
@@ -38,6 +39,7 @@ export function nativeErrorStatus(error: unknown) {
         case "pending": return "部分操作未确认";
         case "unsaved": return "当前文件有未保存修改";
         case "connection": case "receipt": return "自动恢复未成功";
+        case "installing": return "连接组件正在安装";
         case "busy": return "软件繁忙";
         case "extension": case "authentication": return "扩展需要更新";
         case "switched": return "当前活动文件不匹配";
@@ -99,6 +101,12 @@ export async function nativeLease<Reply>(app: "autocad" | "sketchup", session: s
         close: () => controller.abort(),
         async request(action: string, args: Record<string, unknown> = {}): Promise<Reply> {
             try {
+                if (["create", "prepare", "begin", "resume"].includes(action) && hostInstalling(app)) {
+                    const label = app === "autocad" ? "AutoCAD" : "SketchUp";
+                    throw Object.assign(new LocalAgentError(`${label} 连接组件正在安装，请安装完成后重试。`), {
+                        code: "installing", stage: "connect", outcome: "not_started", retryable: false,
+                    });
+                }
                 const reply = await nativeRequest(app, { ...args, session, action, lease: token.trim() }, active);
                 return await reply.json();
             } catch (error) {

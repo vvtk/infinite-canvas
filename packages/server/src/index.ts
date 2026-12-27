@@ -55,7 +55,7 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
         const app = createCanvasHttpApp(config, session, { storage, web: middleware, plugins, tasks });
         stopAgents = app.locals.stopAgents;
         if (options.desktopPluginStateFile && !options.skipThirdPartyPlugins) {
-            preparing = prepareDesktopComponents(plugins, options.desktopPluginStateFile, preflight.signal)
+            preparing = prepareDesktopComponents(plugins, options.desktopPluginStateFile, preflight.signal, app.locals.nativeMcp)
                 .catch(error => console.error("[plugins] 桌面预装未完成", error));
         }
         http.on("request", app);

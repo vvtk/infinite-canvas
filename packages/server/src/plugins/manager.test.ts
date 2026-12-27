@@ -9,6 +9,7 @@ import { gzipSync } from "node:zlib";
 import { once } from "node:events";
 import { packTar } from "modern-tar";
 import { FsStorage } from "../storage/fs-storage.js";
+import { pendingInstall, publishInstalls, finishPreflight } from "./progress.js";
 import { PluginManager } from "./manager.js";
 import { PLUGIN_PACKAGE_MAX_BYTES, createPluginPackage } from "@infinite-canvas/shared/plugins";
 import { createCanvasHttpApp } from "../server/http.js";
@@ -74,6 +75,12 @@ test("上传与软件源安装解压到插件目录，同名替换保留启用�
     });
     origin = `http://127.0.0.1:${(registry.address() as { port: number }).port}`;
     await manager.configure({ registry: `${origin}/index.json` });
+    const reserved = pendingInstall("fixture", "plugin", "测试");
+    publishInstalls([reserved], true);
+    try {
+        await assert.rejects(manager.install({ name: "canvas-plugin-fixture", version: "latest", host: "1.0.0" }), { code: "PLUGIN_INSTALL_BUSY" });
+        await assert.rejects(manager.installPackage(await bundle()), { code: "PLUGIN_INSTALL_BUSY" });
+    } finally { finishPreflight([reserved], true); }
     const first = await manager.install({ name: "canvas-plugin-fixture", version: "latest", host: "1.0.0" });
     assert.deepEqual([first.package.infiniteCanvas.id, first.enabled, first.package.description], ["fixture", true, "测试"]);
     assert.equal(await manager.source("fixture", "1.0.0"), "export default {};");

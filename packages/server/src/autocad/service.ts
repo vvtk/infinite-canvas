@@ -1,3 +1,4 @@
+import { isPreparing } from "../plugins/progress.js";
 import { nativePreparation } from "../native-preparation.js";
 import { nativeTrace, nativeFailure, nativePending } from "../native-operation.js";
 import { createReadStream } from "node:fs";
@@ -109,6 +110,9 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
         let release!: () => void;
         owner.busy = new Promise<void>(resolve => { release = resolve; });
         try {
+            if (["create", "prepare", "begin", "resume"].includes(action) && isPreparing("autocad")) {
+                throw new CadError("AutoCAD 连接组件正在安装，请安装完成后重试。", "installing");
+            }
             if (owner.pending && action !== "confirm") throw unavailable();
             const creating = action === "create" || action === "prepare";
             if (action === "prepare" && owner.drawing) throw unavailable();
@@ -335,4 +339,5 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
             owner.busy = undefined; release();
         }
     });
+    return cad.mcp;
 }

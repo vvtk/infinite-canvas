@@ -33,7 +33,7 @@ function subscribeInstalls(desktop: NonNullable<Window["canvasDesktop"]>) {
         }
     });
     const stop = useInstallStore.subscribe(({ tasks }, previous) => {
-        const removed = previous.tasks.filter(old => !tasks.some(t => t.id === old.id));
+        const removed = previous.tasks.filter(old => old.hostInitiated && !tasks.some(t => t.id === old.id));
         if (removed.length) desktop.forgetInstalls(removed.map(t => t.id));
     });
     return () => { unsubscribe(); stop(); };
