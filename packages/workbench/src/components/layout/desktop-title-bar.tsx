@@ -15,6 +15,7 @@ import { ownerOf, useCreativeProjects } from "@workbench/stores/use-creative-pro
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 
 import { DesktopFeedback } from "./desktop-feedback";
+import { DesktopInstalls } from "./desktop-installs";
 import { DesktopUpdate, type UpdateState } from "./desktop-update";
 
 declare global {
@@ -153,7 +154,10 @@ export function DesktopTitleBar({ canvas, collapsed, onToggle }: { canvas: boole
                 </Menubar.Menu>)}
             </Menubar.Root>
             {feedbackOpen && <DesktopFeedback onClose={() => setFeedbackOpen(false)} returnFocus={() => helpTrigger.current?.focus()} />}
-            <DesktopUpdate returnFocus={() => helpTrigger.current?.focus()} />
+            <div className="ml-auto mr-2 flex min-w-0 items-center gap-1">
+                <DesktopInstalls returnFocus={() => helpTrigger.current?.focus()} />
+                <DesktopUpdate returnFocus={() => helpTrigger.current?.focus()} />
+            </div>
             <Dialog open={aboutOpen} onOpenChange={setAboutOpen}>
                 <DialogContent className="justify-items-center gap-2 py-8 sm:max-w-xs [-webkit-app-region:no-drag]"
                     onCloseAutoFocus={event => { event.preventDefault(); helpTrigger.current?.focus(); }}>

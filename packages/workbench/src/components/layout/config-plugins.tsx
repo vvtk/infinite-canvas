@@ -13,6 +13,7 @@ import { installPlugin, installPluginPackage, refreshPlugins, reloadDevelopmentP
 import { plugins as adapter } from "@workbench/services/plugins/runtime";
 import { useCopyText } from "@workbench/hooks/use-copy-text";
 import { pluginAiPrompt } from "@workbench/lib/plugins/ai-prompt";
+import { useInstallStore } from "@workbench/stores/use-install-store";
 import { usePluginStore } from "@workbench/stores/use-plugin-store";
 import { pluginRegistry } from "@workbench/lib/plugins/registry";
 import { PluginDetails } from "@workbench/components/plugins/plugin-details";
@@ -24,6 +25,7 @@ export function ConfigPlugins({ signal }: { signal: AbortSignal }) {
     usePluginStore((state) => state.revision);
     const plugins = usePluginStore((state) => state.plugins);
     const states = usePluginStore((state) => state.states);
+    const showInstalls = useInstallStore(state => state.tasks.length > 0 && !state.open);
     const [spec, setSpec] = useState("");
     const [registry, setRegistry] = useState(DEFAULT_PLUGIN_REGISTRY);
     const [registryOpen, setRegistryOpen] = useState(false);
@@ -107,12 +109,13 @@ export function ConfigPlugins({ signal }: { signal: AbortSignal }) {
     }
     return <div className="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain p-4 sm:p-6 lg:px-8">
         <Tabs value={page} onValueChange={setPage} className="gap-6">
-            <div className="flex items-center justify-between gap-2">
-                <TabsList variant="line" className="justify-start gap-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <TabsList data-plugin-tabs variant="line" className="justify-start gap-6">
                     <TabsTrigger value="mine" className="flex-none">我的插件</TabsTrigger>
                     <TabsTrigger value="install" className="flex-none">插件安装</TabsTrigger>
                 </TabsList>
-                <div className="flex items-center gap-1">
+                <div className="flex flex-wrap items-center gap-1">
+                    {showInstalls && <Button data-plugin-installs variant="ghost" size="sm" onClick={() => useInstallStore.getState().setOpen(true)}>查看安装进度</Button>}
                     {page === "mine" && adapter.localDirectory ? <Button variant="ghost" size="sm" onClick={() => void adapter.localDirectory!().then((directory) => copyText(pluginAiPrompt(directory), "已复制，发给你的 AI 助手并补充想要的插件")).catch((reason) => setError(getPluginErrorMessage(reason)))}><Copy className="size-4" />让 AI 帮我写插件</Button> : null}
                     {page === "mine" && adapter.localDirectory ? <Button variant="ghost" size="sm" disabled={Boolean(busy.reload)} onClick={() => void run("reload", refreshPlugins, "已重新加载本地插件")}><RefreshCw className="size-4" />重新加载本地插件</Button> : null}
                     {page === "install" ? <Button variant="ghost" size="sm" onClick={() => setRegistryOpen(true)}><Settings2 className="size-4" />下载源设置</Button> : null}

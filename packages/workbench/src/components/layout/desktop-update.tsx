@@ -2,6 +2,7 @@ import { Download } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@infinite-canvas/plugin-sdk/ui/dialog";
+import { mb, ProgressBar, ProgressButton } from "./desktop-progress";
 import { APP_VERSION } from "@workbench/constant/env";
 
 const titles = {
@@ -29,7 +30,6 @@ export type UpdateState = {
     site?: string;
 };
 const systems: Record<string, string> = { "win32-x64": "Windows x64", "darwin-arm64": "macOS · Apple 芯片", "darwin-x64": "macOS · Intel" };
-const mb = (value: number) => `${(value / 1_000_000).toFixed(1)} MB`;
 
 function estimate(bytes: number, speed: number) {
     const seconds = Math.ceil(bytes / speed);
@@ -53,9 +53,8 @@ export function DesktopUpdate({ returnFocus }: { returnFocus: () => void }) {
     const percent = downloading ? Math.floor(received * 100 / (size || 1)) : 100;
     const progress = downloading || status === "verifying" || status === "ready";
     return <>
-    {!state.open && (progress || status === "failed") && <button type="button" onClick={() => update("check")}
-        className="ml-auto mr-2 flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs tabular-nums hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring [-webkit-app-region:no-drag]"
-        title="查看更新进度"><Download className="size-3.5" />{downloading ? `${percent}%` : autoInstall ? "退出时自动更新" : titles[status]}</button>}
+    {!state.open && (progress || status === "failed") && <ProgressButton icon={Download} title="查看更新进度" onClick={() => update("check")}
+        label={downloading ? `${percent}%` : autoInstall ? "退出时自动更新" : titles[status]} />}
     <Dialog open={state.open} onOpenChange={open => { if (!open) close(); }}>
         <DialogContent data-canvas-shortcuts-ignore className="max-h-[90vh] gap-5 overflow-y-auto sm:max-w-md [-webkit-app-region:no-drag]"
             onCloseAutoFocus={event => { event.preventDefault(); returnFocus(); }}>
@@ -76,12 +75,7 @@ export function DesktopUpdate({ returnFocus }: { returnFocus: () => void }) {
                 </ul>
             </section>}
             {progress && <div className="space-y-3 text-sm tabular-nums">
-                <div className="flex items-center gap-3">
-                    <div role="progressbar" aria-label="下载进度" aria-valuenow={percent} className="h-2 flex-1 overflow-hidden rounded-full bg-muted">
-                        <div className="h-full rounded-full bg-primary transition-[width] motion-reduce:transition-none" style={{ width: `${percent}%` }} />
-                    </div>
-                    <span className="text-right font-medium">{percent}%</span>
-                </div>
+                <ProgressBar label="下载进度" percent={percent} />
                 {downloading && <>
                     <div className="flex justify-between"><span>{mb(received)} / {mb(size!)}</span>
                         {speed > 0 && <span>{speed >= 1000000 ? mb(speed) : `${(speed / 1000).toFixed(1)} KB`}/s</span>}</div>
