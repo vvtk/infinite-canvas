@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { InstallReporter, InstallTask } from "@infinite-canvas/shared/install-progress";
+import type { InstallReporter, InstallStep, InstallTask } from "@infinite-canvas/shared/install-progress";
 
 // 桌面宿主进程只服务一个工作区。先占用待预装项，避免排到它之前用户又发起同一安装。
 const preparing = new Map<string, InstallTask>();
@@ -40,5 +40,19 @@ export function runtimeInstall(pluginId: string, name: string, existing?: Instal
     return installReporter(task.id)!;
 }
 
-export const runtimeFailed = { status: "failed", stage: "安装失败", error: "连接组件安装未完成，请检查网络和磁盘空间后重试。" } as const;
+// 安装异常可能含命令行、私有目录和请求地址，只传固定提示和 HTTP 状态码。
+export function runtimeFailed(reason: unknown, aborted: boolean): InstallStep {
+    if (aborted) return { status: "cancelled", stage: "已取消" };
+    const message = reason instanceof Error ? reason.message : "";
+    const http = message.match(/\bHTTP [45]\d{2}\b/)?.[0];
+    let error = "请检查网络和磁盘空间后重试。";
+    if (message.includes("组件校验失败")) error = "组件完整性校验失败，已停止安装。";
+    else if (/ENOTFOUND|EAI_AGAIN/.test(message)) error = "无法解析下载地址，请检查 DNS 或代理设置。";
+    else if (/ECONNREFUSED|ETIMEDOUT/.test(message)) error = "无法连接下载源，请检查网络或代理设置。";
+    else if (http) error = `下载源返回 ${http}，请稍后重试。`;
+    else if (message.includes("解压失败")) error = "解压失败，请检查目录权限和磁盘空间。";
+    else if (message.includes("MCP 检查失败")) error = "MCP 自检未通过，请检查安装诊断。";
+    return { status: "failed", stage: "安装失败", error };
+}
+
 export const installed = { status: "completed", stage: "已安装", progress: 100 } as const;

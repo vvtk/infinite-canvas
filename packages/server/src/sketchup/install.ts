@@ -51,7 +51,7 @@ async function ensureRuntime(confirm: () => Promise<boolean>, signal: AbortSigna
             if (!preflight) report(installed);
             await recordBridgeDiagnostic(cwd, "ready-written", { marker });
         } catch (error) {
-            if (!preflight) report(signal.aborted ? { status: "cancelled", stage: "已取消" } : runtimeFailed);
+            if (!preflight) report(runtimeFailed(error, signal.aborted));
             if (error instanceof SketchupError) throw error;
             const details = bridgeErrorDetails(error);
             await recordBridgeDiagnostic(cwd, "install-failed", details);

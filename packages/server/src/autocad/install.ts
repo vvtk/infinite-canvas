@@ -46,7 +46,7 @@ async function ensureRuntime(confirm: () => Promise<boolean>, signal: AbortSigna
         if (!preflight) report(installed);
         return launch;
     } catch (error) {
-        if (!preflight) report(signal.aborted ? { status: "cancelled", stage: "已取消" } : runtimeFailed);
+        if (!preflight) report(runtimeFailed(error, signal.aborted));
         if (error instanceof CadError) throw error;
         if (signal.aborted) throw new CadError("已取消安装 AutoCAD 连接组件", "cancelled");
         const cause = error && typeof error === "object" && "cause" in error ? error.cause : undefined;

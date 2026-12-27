@@ -24,7 +24,7 @@ export async function prepareDesktopNativeBridges(signal: AbortSignal, prepare: 
         } catch (error) {
             ready = false;
             logger.warn("桌面原生 MCP 预装失败", { mode, error });
-            report(runtimeFailed);
+            report(runtimeFailed(error, signal.aborted));
         }
     }
     return ready;

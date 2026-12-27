@@ -29,7 +29,7 @@ export function createDesktopInstalls(send, splash) {
         } else {
             const task = tasks.get(id);
             if (task) {
-                const error = step.status === 'failed' && task.kind === 'runtime' ? `${task.stage}未完成，请检查网络和磁盘空间后重试。` : step.error;
+                const error = step.status === 'failed' && task.kind === 'runtime' ? `${task.stage.replace(/^正在/, '')}：${step.error}` : step.error;
                 const next = { ...task, received: undefined, total: undefined, progress: undefined, ...step, error };
                 tasks.set(id, next);
                 send({ tasks: [next] });
