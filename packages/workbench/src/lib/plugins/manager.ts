@@ -1,4 +1,7 @@
-import { readPluginClientFiles, readPluginPackage, PluginError, type InstalledPlugin, type PluginInstall } from "@infinite-canvas/shared/plugins";
+import { installStep, readInstallBytes, type InstallStep } from "@infinite-canvas/shared/install-progress";
+import { useInstallStore } from "@workbench/stores/use-install-store";
+import { network } from "@workbench/services/network/runtime";
+import { pluginErrorMessages, pluginIdFromName, readPluginClientFiles, readPluginPackage, PluginError, type InstalledPlugin, type PluginInstall } from "@infinite-canvas/shared/plugins";
 import { plugins } from "@workbench/services/plugins/runtime";
 import { storage } from "@workbench/services/storage/runtime";
 import { usePluginStore } from "@workbench/stores/use-plugin-store";
@@ -143,33 +146,80 @@ export function ensurePluginsLoaded() {
 
 const installations = new Map<string, AbortController>();
 
-/** 同名插件再次安装即更新；卸载会取消尚未完成的安装，新版本启动失败直接报错。 */
-async function installFrom(name: string, signal: AbortSignal | undefined, install: (signal: AbortSignal) => Promise<InstalledPlugin>) {
-    installations.get(name)?.abort(new PluginError("PLUGIN_INACTIVE"));
+type RegistryRequest = Omit<PluginInstall, "host">;
+type PackageSource = Uint8Array | File | string;
+
+async function readPackage(source: PackageSource, report?: (step: InstallStep) => void) {
+    if (typeof source === "string") {
+        report?.(installStep("downloading", "正在下载插件包", 0, 5, 0));
+        const response = await fetch(network.url(source));
+        if (!response.ok) throw new PluginError("PLUGIN_DOWNLOAD_FAILED");
+        return readInstallBytes(response, report && ((n, total) => report(installStep("downloading", "正在下载插件包", 0, 5, n, total))));
+    }
+    return source instanceof Uint8Array ? source : new Uint8Array(await source.arrayBuffer());
+}
+
+/** 从读取安装包直到加载结束共用同一任务；同名替换只取消上一次请求。 */
+async function installFrom(source: RegistryRequest | PackageSource, signal?: AbortSignal, enable = false, title?: string) {
+    const registry = typeof source === "object" && "version" in source;
+    const taskId = typeof window !== "undefined" && window.canvasDesktop ? crypto.randomUUID() : undefined;
+    const store = useInstallStore.getState();
+    const report = taskId ? (step: InstallStep) => store.step(taskId, step) : undefined;
+    if (taskId) store.receive([{ id: taskId, kind: "plugin", action: "install", name: title ?? "插件包",
+        ...installStep("checking", registry ? "正在检查插件版本" : "正在读取插件包", 0, 5) }]);
     const controller = new AbortController();
-    installations.set(name, controller);
     const cancel = () => controller.abort(signal!.reason);
     signal?.addEventListener("abort", cancel, { once: true });
+    let name: string | undefined;
     try {
-        const record = await install(controller.signal).catch((error) => { throw controller.signal.aborted ? controller.signal.reason : error; });
+        signal?.throwIfAborted();
+        let bytes: Uint8Array | undefined;
+        if (registry) name = source.name;
+        else {
+            bytes = await readPackage(source, report);
+            report?.(installStep("verifying", "正在识别插件包", 1, 5));
+            name = (await plugins.inspectPackage(bytes)).name;
+        }
         controller.signal.throwIfAborted();
+        if (taskId) {
+            const pluginId = pluginIdFromName(name);
+            const current = usePluginStore.getState().plugins.find(item => idOf(item) === pluginId);
+            store.step(taskId, { pluginId, name: title ?? current?.package.infiniteCanvas.name ?? pluginId, action: current ? "update" : "install",
+                ...installStep(registry ? "checking" : "verifying", registry ? "正在检查插件版本" : "正在校验插件包", registry ? 0 : 2, 5) });
+        }
+        installations.get(name)?.abort(new PluginError("PLUGIN_INACTIVE"));
+        installations.set(name, controller);
+        const record = registry ? await plugins.install({ ...source, host: APP_VERSION }, controller.signal, taskId)
+            : await plugins.installPackage(bytes!, controller.signal, taskId);
+        controller.signal.throwIfAborted();
+        if (taskId) store.step(taskId, { name: record.package.infiniteCanvas.name, ...installStep("loading", "正在加载插件", 4, 5) });
         resumed.add(idOf(record));
-        await refreshPlugins();
-        await settle(idOf(record));
-        return record;
+        if (taskId && enable && (!record.enabled || record.startupSkipped)) await setPluginEnabled(record, true);
+        else {
+            await refreshPlugins();
+            await settle(idOf(record));
+        }
+        controller.signal.throwIfAborted();
+        if (taskId && (enable || wanted(record)) && usePluginStore.getState().states[idOf(record)]?.status !== "active") throw new PluginError("PLUGIN_LOAD_FAILED");
+        report?.({ status: "completed", stage: "已完成", progress: 100 });
+        return taskId && enable ? { ...record, enabled: true, startupSkipped: false } : record;
+    } catch (error) {
+        const cancelled = controller.signal.aborted || (error instanceof PluginError && error.code === "PLUGIN_INACTIVE");
+        report?.(cancelled ? { status: "cancelled", stage: "已取消" } : { status: "failed", stage: "安装失败",
+            error: error instanceof PluginError ? pluginErrorMessages[error.code] : pluginErrorMessages.PLUGIN_INSTALL_FAILED });
+        throw controller.signal.aborted ? controller.signal.reason : error;
     } finally {
         signal?.removeEventListener("abort", cancel);
-        if (installations.get(name) === controller) installations.delete(name);
+        if (name && installations.get(name) === controller) installations.delete(name);
     }
 }
 
-export function installPlugin(request: Omit<PluginInstall, "host">, signal?: AbortSignal) {
-    return installFrom(request.name, signal, (active) => plugins.install({ ...request, host: APP_VERSION }, active));
+export function installPlugin(request: RegistryRequest, signal?: AbortSignal, options?: { enable?: boolean; title?: string }) {
+    return installFrom(request, signal, options?.enable, options?.title);
 }
 
-export async function installPluginPackage(bytes: Uint8Array, signal?: AbortSignal) {
-    const { name } = await plugins.inspectPackage(bytes);
-    return installFrom(name, signal, (active) => plugins.installPackage(bytes, active));
+export function installPluginPackage(source: PackageSource, signal?: AbortSignal) {
+    return installFrom(source, signal);
 }
 
 export async function setPluginEnabled(record: InstalledPlugin, enabled: boolean) {

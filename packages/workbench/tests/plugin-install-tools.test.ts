@@ -167,3 +167,22 @@ test("模型工具循环安装后在下一步发现并执行插件工具，同�
     assert.equal(result.text, "安装后调用成功");
     assert.deepEqual(results.at(-1), { ok: true, result: { ready: true } });
 });
+
+test("桌面 Agent 安装沿用单一任务 ID，等插件启用并加载后才完成", async t => {
+    const { useInstallStore } = await import("../src/stores/use-install-store");
+    const install = t.mock.method(adapter, "install");
+    const previous = globalThis.window;
+    Object.assign(globalThis, { window: { canvasDesktop: {} } });
+    t.after(() => {
+        if (previous) globalThis.window = previous;
+        else Reflect.deleteProperty(globalThis, "window");
+        useInstallStore.getState().setOpen(false);
+    });
+    useInstallStore.getState().setOpen(true);
+    await runPluginInstallTool("canvas_install_plugin", { name: record().package.name });
+    const { tasks } = useInstallStore.getState();
+    assert.equal(tasks.length, 1);
+    assert.equal(tasks[0].id, install.mock.calls[0].arguments[2]);
+    assert.equal(tasks[0].status, "completed");
+    assert.equal(usePluginStore.getState().states["install-fixture"].status, "active");
+});

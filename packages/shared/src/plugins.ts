@@ -1,3 +1,4 @@
+import { installStep, readInstallBytes, type InstallReporter } from "./install-progress.js";
 import { z } from "zod";
 import { maxSatisfying, satisfies } from "semver";
 import { ModelExecutionError } from "./model-http.js";
@@ -107,6 +108,7 @@ export const pluginErrorMessages = {
     PLUGIN_INVALID: "这个软件包不是可用的画布插件，请检查包名和版本。",
     PLUGIN_INCOMPATIBLE: "这个插件暂时没有适配当前软件版本的版本，请更新软件后再安装。",
     PLUGIN_DOWNLOAD_FAILED: "无法获取插件，请检查下载源地址和网络后重试。",
+    PLUGIN_INSTALL_BUSY: "该插件正在后台安装，请稍后重试。",
     PLUGIN_INSTALL_FAILED: "插件安装未完成，请检查插件名称、版本和下载源后重试。",
     PLUGIN_PACKAGE_TOO_LARGE: `插件包超过 ${PLUGIN_PACKAGE_MAX_BYTES / (1024 * 1024)} MB，请精简素材后重试。`,
     PLUGIN_PACKAGE_INVALID: "无法读取插件包，请确认上传的是 pnpm pack 生成的 .tgz 文件。",
@@ -163,10 +165,10 @@ export interface PluginAdapter {
     index(): Promise<PluginIndex>;
     configure(config: PluginRegistryConfig): Promise<void>;
     /** 同名插件再次安装即更新；失败直接报错，不回滚。 */
-    install(request: PluginInstall, signal?: AbortSignal): Promise<InstalledPlugin>;
+    install(request: PluginInstall, signal?: AbortSignal, taskId?: string): Promise<InstalledPlugin>;
     /** 读取上传的 npm 插件包，仅供管理操作识别目标插件，不写入安装记录。 */
     inspectPackage(bytes: Uint8Array): Promise<PluginPackageInfo>;
-    installPackage(bytes: Uint8Array, signal?: AbortSignal): Promise<InstalledPlugin>;
+    installPackage(bytes: Uint8Array, signal?: AbortSignal, taskId?: string): Promise<InstalledPlugin>;
     remove(id: string): Promise<void>;
     enable(id: string, enabled: boolean): Promise<void>;
     source(id: string, version: string, generation?: string): Promise<string>;
@@ -250,13 +252,16 @@ export function selectPluginVersion(entry: PluginIndexEntry, version: string, ho
 }
 
 /** 按 index.json 下载并校验指定版本的包（tgz 字节）。 */
-export async function fetchPluginTarball(fetchResource: FetchResource, registry: string, request: PluginInstall, signal?: AbortSignal) {
+export async function fetchPluginTarball(fetchResource: FetchResource, registry: string, request: PluginInstall, signal?: AbortSignal, report?: InstallReporter) {
     const entry = (await fetchPluginIndex(fetchResource, registry, signal)).plugins.find((item) => item.name === request.name);
     if (!entry) throw new PluginError("PLUGIN_INVALID");
     const version = selectPluginVersion(entry, request.version, request.host);
     if (!version) throw new PluginError("PLUGIN_INCOMPATIBLE");
     const selected = entry.versions[version];
-    const bytes = new Uint8Array(await (await fetchResource(new URL(selected.tarball, registry).href, signal)).arrayBuffer());
+    report?.(installStep("downloading", "正在下载插件包", 1, 5, 0));
+    const response = await fetchResource(new URL(selected.tarball, registry).href, signal);
+    const bytes = await readInstallBytes(response, report && ((received, total) => report(installStep("downloading", "正在下载插件包", 1, 5, received, total))));
+    report?.(installStep("verifying", "正在校验插件包", 2, 5));
     if (bytes.byteLength > PLUGIN_PACKAGE_MAX_BYTES) throw new PluginError("PLUGIN_PACKAGE_TOO_LARGE");
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-512", bytes));
     if (selected.integrity !== `sha512-${btoa(String.fromCharCode(...digest))}`) throw new PluginError("PLUGIN_INVALID");

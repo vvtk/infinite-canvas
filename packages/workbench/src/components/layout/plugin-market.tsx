@@ -43,7 +43,7 @@ export function PluginMarket() {
                 await setPluginEnabled(entry.localRecord, true);
                 toast.success("本地插件已启用");
             } else {
-                await installPlugin({ name: entry.name, version: "latest" });
+                await installPlugin({ name: entry.name, version: "latest" }, undefined, { title: entry.title });
                 toast.success("插件已安装");
             }
         } catch (reason) { setError(getPluginErrorMessage(reason)); }

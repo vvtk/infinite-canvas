@@ -12,15 +12,16 @@ export function createHttpPlugins(): PluginAdapter {
     };
     const json = (method: string, body: unknown, signal?: AbortSignal): RequestInit => ({ method, headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal });
     const binary = (body: Uint8Array, signal?: AbortSignal): RequestInit => ({ method: "POST", headers: { "content-type": "application/octet-stream" }, body: new Uint8Array(body), signal });
+    const tracked = (init: RequestInit, taskId?: string) => taskId ? { ...init, headers: { ...init.headers, "X-Canvas-Install": taskId } } : init;
     return {
         list: () => request(""),
         config: () => request("/config"),
         index: () => request("/index"),
         localDirectory: () => request("/local-directory"),
         configure: (config) => request("/config", json("PUT", config)),
-        install: (spec, signal) => request("/install", json("POST", spec, signal)),
+        install: (spec, signal, taskId) => request("/install", tracked(json("POST", spec, signal), taskId)),
         inspectPackage: (bytes) => request("/package/inspect", binary(bytes)),
-        installPackage: (bytes, signal) => request("/package", binary(bytes, signal)),
+        installPackage: (bytes, signal, taskId) => request("/package", tracked(binary(bytes, signal), taskId)),
         remove: (id) => request(`/${encodeURIComponent(id)}`, { method: "DELETE" }),
         enable: (id, enabled) => request(`/${encodeURIComponent(id)}/enabled`, json("PUT", { enabled })),
         source: (id, version, generation) => request(`/${encodeURIComponent(id)}/source?${new URLSearchParams({ version, ...(generation && { generation }) })}`),

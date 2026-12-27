@@ -1,3 +1,5 @@
+import { installStep } from "@infinite-canvas/shared/install-progress";
+import { installReporter } from "./progress.js";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -149,16 +151,18 @@ export class PluginManager implements PluginAdapter {
         }
     }
 
-    async install(request: PluginInstall, signal?: AbortSignal) {
+    async install(request: PluginInstall, signal?: AbortSignal, taskId?: string) {
+        const report = installReporter(taskId);
         const spec = npa.resolve(request.name, request.version);
         if (!spec.registry || spec.name !== request.name || !["version", "range", "tag"].includes(spec.type)) throw new PluginError("PLUGIN_INVALID");
         const cancellation = signal ? AbortSignal.any([this.controller.signal, signal]) : this.controller.signal;
         const state = await this.state();
         const registry = state.installs[pluginIdFromName(request.name)]?.registry || state.config.registry;
         try {
-            const { bytes } = await fetchPluginTarball(fetchResource, registry, request, cancellation);
+            const { bytes } = await fetchPluginTarball(fetchResource, registry, request, cancellation, report);
             const files = await unpackFiles(bytes);
             if (readPluginArchive(files).name !== request.name) throw new PluginError("PLUGIN_INVALID");
+            report?.(installStep("installing", "正在安装插件文件", 3, 5));
             return await this.installFiles(files, registry, false, cancellation);
         } catch (error) {
             if (cancellation.aborted) throw cancellation.reason;
@@ -166,8 +170,10 @@ export class PluginManager implements PluginAdapter {
         }
     }
 
-    async installPackage(bytes: Uint8Array, signal?: AbortSignal) {
-        return this.installFiles(await unpackFiles(bytes), "", true, signal ? AbortSignal.any([this.controller.signal, signal]) : this.controller.signal);
+    async installPackage(bytes: Uint8Array, signal?: AbortSignal, taskId?: string) {
+        const files = await unpackFiles(bytes);
+        installReporter(taskId)?.(installStep("installing", "正在安装插件文件", 3, 5));
+        return this.installFiles(files, "", true, signal ? AbortSignal.any([this.controller.signal, signal]) : this.controller.signal);
     }
 
     private async record(id: string) {

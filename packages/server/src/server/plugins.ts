@@ -7,13 +7,14 @@ import { requestSignal } from "./request-signal.js";
 
 export function mountPlugins(app: Express, manager: PluginManager) {
     const router = Router();
+    const installId = (value?: string) => process.env.INFINITE_CANVAS_DESKTOP_HOST === "1" ? z.string().uuid().optional().parse(value) : undefined;
     router.get("/", async (_req, res) => { res.json(await manager.list()); });
     router.get("/local-directory", async (_req, res) => { res.json(await manager.localDirectoryPath()); });
     router.get("/config", async (_req, res) => { res.json(await manager.config()); });
     router.get("/index", async (_req, res) => { res.json(await manager.index()); });
     router.put("/config", async (req, res) => { await manager.configure(pluginRegistrySchema.parse(req.body)); res.json(null); });
     router.post("/install", async (req, res) => {
-        res.json(await manager.install(pluginInstallSchema.parse(req.body), requestSignal(res)));
+        res.json(await manager.install(pluginInstallSchema.parse(req.body), requestSignal(res), installId(req.get("X-Canvas-Install"))));
     });
     const packageBody = express.raw({ type: ["application/octet-stream", "application/gzip"], limit: PLUGIN_PACKAGE_MAX_BYTES });
     const packageBytes = (body: unknown) => {
@@ -21,7 +22,7 @@ export function mountPlugins(app: Express, manager: PluginManager) {
         return body;
     };
     router.post("/package/inspect", packageBody, async (req, res) => { res.json(await manager.inspectPackage(packageBytes(req.body))); });
-    router.post("/package", packageBody, async (req, res) => { res.json(await manager.installPackage(packageBytes(req.body), requestSignal(res))); });
+    router.post("/package", packageBody, async (req, res) => { res.json(await manager.installPackage(packageBytes(req.body), requestSignal(res), installId(req.get("X-Canvas-Install")))); });
     router.put("/:id/enabled", async (req, res) => {
         await manager.enable(req.params.id, z.object({ enabled: z.boolean() }).strict().parse(req.body).enabled);
         res.json(null);

@@ -36,7 +36,7 @@ export async function runPluginInstallTool(name: "canvas_list_plugins" | "canvas
     const { name: packageName, version } = args as { name: string; version?: string };
     let record = usePluginStore.getState().plugins.find(item => item.package.name === packageName);
     if (!record || version && version !== record.package.version) {
-        record = await installPlugin({ name: packageName, version: version ?? "latest" }, signal);
+        record = await installPlugin({ name: packageName, version: version ?? "latest" }, signal, { enable: true });
     }
     signal?.throwIfAborted();
     if (!record.enabled || record.startupSkipped) await setPluginEnabled(record, true);

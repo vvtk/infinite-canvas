@@ -11,7 +11,6 @@ import { ArrowLeft, ChevronRight, Copy, Download, Puzzle, RefreshCw, Settings2, 
 import { DEFAULT_PLUGIN_REGISTRY, PLUGIN_PACKAGE_MAX_BYTES, pluginDisplayVersion, getPluginErrorMessage, PluginError, pluginErrorMessages, type InstalledPlugin } from "@infinite-canvas/shared/plugins";
 import { installPlugin, installPluginPackage, refreshPlugins, reloadDevelopmentPlugin, setPluginEnabled, uninstallPlugin } from "@workbench/lib/plugins/manager";
 import { plugins as adapter } from "@workbench/services/plugins/runtime";
-import { network } from "@workbench/services/network/runtime";
 import { useCopyText } from "@workbench/hooks/use-copy-text";
 import { pluginAiPrompt } from "@workbench/lib/plugins/ai-prompt";
 import { usePluginStore } from "@workbench/stores/use-plugin-store";
@@ -59,15 +58,13 @@ export function ConfigPlugins({ signal }: { signal: AbortSignal }) {
         finally { if (!signal.aborted) setBusy((current) => { if (current[id] !== sequence) return current; const next = { ...current }; delete next[id]; return next; }); }
     };
     const install = () => run("install", async () => {
-        const response = await fetch(network.url(spec));
-        if (!response.ok) throw new PluginError("PLUGIN_DOWNLOAD_FAILED");
-        await installPluginPackage(new Uint8Array(await response.arrayBuffer()));
+        await installPluginPackage(spec);
         if (!signal.aborted) setSpec("");
     }, "插件已安装");
     const uploadPackage = (file: File) => {
         if (file.size > PLUGIN_PACKAGE_MAX_BYTES) { setError(pluginErrorMessages.PLUGIN_PACKAGE_TOO_LARGE); return; }
         void run("install", async () => {
-            await installPluginPackage(new Uint8Array(await file.arrayBuffer()));
+            await installPluginPackage(file);
         }, "插件已安装");
     };
     const setEnabled = (record: InstalledPlugin, enabled: boolean) => void run(record.package.infiniteCanvas.id, () => setPluginEnabled(record, enabled), enabled ? "已保存启用设置" : "已保存停用设置");
