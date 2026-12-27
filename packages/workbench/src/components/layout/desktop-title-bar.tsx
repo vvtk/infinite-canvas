@@ -24,6 +24,9 @@ declare global {
             startup(phase: "projects" | "plugins" | "rendering" | "ready" | "failed"): void;
             update(action: "check" | "recheck" | "skip" | "close" | "download" | "cancel" | "install" | "show"): void;
             onUpdate(callback: (state: UpdateState) => void): () => void;
+            onInstallProgress(callback: (event: import("@infinite-canvas/shared/install-progress").InstallEvent) => void): () => void;
+            finishPluginLoad(id: string, success: boolean): void;
+            forgetInstalls(ids: string[]): void;
             onNativeMcp(callback: (state: import("@infinite-canvas/shared/agent-runtime").NativeMcpSnapshot) => void): () => void;
             autocad?: boolean;
             sketchup?: boolean;

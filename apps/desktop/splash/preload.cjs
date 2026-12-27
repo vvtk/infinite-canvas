@@ -67,7 +67,11 @@ window.addEventListener('DOMContentLoaded', () => {
         if (state.update) return showUpdate(state.update, state.version);
         document.body.classList.toggle('failed', state.failed);
         byId('version').textContent = state.version;
-        byId('status').textContent = state.failed ? '暂时无法打开工作台，请重试。' : state.label;
+        const measured = state.percent != null;
+        byId('track').hidden = measured;
+        byId('install-progress').hidden = !measured;
+        byId('install-progress').value = state.percent ?? 0;
+        byId('status').textContent = state.failed ? '暂时无法打开工作台，请重试。' : state.label + (measured ? `  ${state.percent}%` : '');
         byId('retry').hidden = !state.failed;
     });
 });

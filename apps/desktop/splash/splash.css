@@ -27,6 +27,8 @@ button:hover { opacity: .8; }
 h1 { font-size: 23px; line-height: 1.4; letter-spacing: .12em; padding-left: .12em; font-weight: 600; }
 .english { font-size: 11px; text-transform: uppercase; letter-spacing: .22em; color: var(--muted); margin-top: 3px; }
 .track { margin: 27px auto 12px; width: 156px; height: 2px; background: var(--line); overflow: hidden; }
+#install-progress { display: block; margin: 27px auto 12px; width: 156px; height: 2px; }
+#install-progress[hidden] { display: none; }
 .track::after { content: ''; display: block; height: 100%; width: 50%; background: linear-gradient(90deg, transparent, var(--accent), transparent); animation: flow 1.55s ease-in-out infinite; }
 #status, #version { color: var(--muted); }
 #version { position: absolute; bottom: 15px; left: 0; right: 0; font-variant-numeric: tabular-nums; }

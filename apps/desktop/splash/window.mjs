@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { readStartupTheme, windowBackgroundColor } from './theme.mjs';
 
 const labels = {
-    service: '正在启动本地服务…', preflight: '正在准备 AutoCAD / SketchUp 连接组件…', 'preflight-failed': '连接组件准备未完成，正在继续启动…', workspace: '正在加载工作区…', projects: '正在加载项目…',
+    service: '正在启动本地服务…', workspace: '正在加载工作区…', projects: '正在加载项目…',
     plugins: '正在加载插件…', rendering: '正在准备工作台…',
 };
 
@@ -22,13 +22,14 @@ export function createSplash(updates, reveal, retry) {
     contents.on('will-navigate', event => event.preventDefault());
     let phase = 'service';
     let update;
+    let preflight;
     let shown = false;
     let finished = false;
     function refresh() {
         if (!shown || splash.isDestroyed() || finished) return;
         const checking = update?.status === 'checking';
         const prompt = update?.open || update?.required;
-        if (!checking && !prompt && phase === 'ready') {
+        if (!checking && !prompt && !preflight && phase === 'ready') {
             finished = true;
             reveal();
             splash.destroy();
@@ -36,7 +37,8 @@ export function createSplash(updates, reveal, retry) {
         }
         contents.send('splash:state', {
             version: `v${app.getVersion()}`, packaged: app.isPackaged,
-            label: checking ? '正在检测更新…' : labels[phase], failed: phase === 'failed',
+            label: checking ? '正在检测更新…' : preflight?.label ?? labels[phase], failed: phase === 'failed',
+            percent: checking || phase === 'failed' ? undefined : preflight?.percent,
             update: prompt ? update : undefined,
         });
     }
@@ -66,7 +68,11 @@ export function createSplash(updates, reveal, retry) {
         if (!finished) splash.show();
     }, failed);
     updates.start(state => { update = state; refresh(); });
-    return next => {
+    return (next, progress) => {
+        if (next === 'preflight') {
+            preflight = progress;
+            return refresh();
+        }
         if (phase === 'failed' || (!Object.hasOwn(labels, next) && next !== 'ready' && next !== 'failed')) return;
         phase = next;
         refresh();

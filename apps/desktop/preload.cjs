@@ -22,6 +22,14 @@ if (process.isMainFrame) contextBridge.exposeInMainWorld("canvasDesktop", {
         },
     } : undefined,
     update: action => ipcRenderer.send("canvas:update", action),
+    onInstallProgress(callback) {
+        const listener = (_, event) => callback(event);
+        ipcRenderer.on("canvas:install-progress", listener);
+        ipcRenderer.send("canvas:install", "subscribe");
+        return () => ipcRenderer.off("canvas:install-progress", listener);
+    },
+    finishPluginLoad: (id, success) => ipcRenderer.send("canvas:install", "loaded", id, success),
+    forgetInstalls: ids => ipcRenderer.send("canvas:install", "forget", ids),
     onNativeMcp(callback) {
         const listener = (_, state) => callback(state);
         ipcRenderer.on("canvas:native-mcp", listener);

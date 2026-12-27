@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, shell } from "electron";
 import { createWorkbenchTray, showWorkbench } from "./workbench.mjs";
 import { createUpdates } from "./update/controller.mjs";
+import { createDesktopInstalls } from "./splash/installs.mjs";
 import { createSplash } from "./splash/window.mjs";
 import { normalizeStartupTheme, saveStartupTheme } from "./splash/theme.mjs";
 import { connectDesktopCloud } from "./cloud.mjs";
@@ -18,6 +19,7 @@ let startupError;
 let pendingInstall;
 let updates;
 let startup;
+let installs;
 let workbenchUrl;
 const nativeMcp = { cad: "stopped", sketchup: "stopped" };
 function sendNativeMcp() {
@@ -83,7 +85,7 @@ async function openWorkbench(origin) {
     if (process.platform !== "darwin") window.removeMenu();
     const tray = process.platform === "win32" ? createWorkbenchTray(window, local) : undefined;
     contents.ipc.on("canvas:startup", (event, phase) => {
-        if (event.senderFrame !== contents.mainFrame || !local(contents.getURL()) || typeof phase !== "string") return;
+        if (event.senderFrame !== contents.mainFrame || !local(contents.getURL()) || typeof phase !== "string" || phase === "preflight") return;
         startup?.(phase);
     });
     contents.on("render-process-gone", () => startup?.("failed"));
@@ -114,6 +116,12 @@ async function openWorkbench(origin) {
             const modifiers = redo ? ["meta", "shift"] : [mac ? "meta" : "control"];
             for (const type of ["keyDown", "keyUp"]) contents.sendInputEvent({ type, keyCode: redo ? "Z" : value, modifiers });
         }
+    });
+    contents.ipc.on("canvas:install", (event, action, value, success) => {
+        if (event.senderFrame !== contents.mainFrame || !local(contents.getURL())) return;
+        if (action === "subscribe") installs.replay();
+        if (action === "loaded" && typeof value === "string" && typeof success === "boolean") installs.loaded(value, success);
+        if (action === "forget" && Array.isArray(value)) installs.forget(value);
     });
     contents.ipc.on("canvas:native-mcp", event => {
         if (event.senderFrame === contents.mainFrame && local(contents.getURL())) sendNativeMcp();
@@ -187,6 +195,11 @@ function startDesktop() {
         window.show();
         window.focus();
     }, loadWorkbench);
+    installs = createDesktopInstalls(event => {
+        if (window && !window.isDestroyed() && window.webContents.getURL().startsWith(`${workbenchUrl}/`)) {
+            window.webContents.send("canvas:install-progress", event);
+        }
+    }, progress => startup?.("preflight", progress));
     const { values } = parseArgs({
         args: process.argv.slice(process.defaultApp ? 2 : 1), strict: false, allowPositionals: true,
         options: { updated: { type: "boolean" }, "data-dir": { type: "string" }, port: { type: "string" }, "skip-plugins": { type: "boolean" } },
@@ -207,8 +220,8 @@ function startDesktop() {
         if (message.type === "native-mcp" && Object.hasOwn(nativeMcp, message.mode)) {
             nativeMcp[message.mode] = message.state;
             sendNativeMcp();
-        } else if (message.type === "desktop-preflight" && startup) {
-            startup(message.state === "failed" ? "preflight-failed" : "preflight");
+        } else if (message.type === "install-progress") {
+            installs.receive(message);
         } else if ((message.type === "cad-dialog" || message.type === "sketchup-dialog") && window && !startup) {
             void showNativeDialog(window, message).catch(() => null).then(value => {
                 if (host?.connected) host.send({ type: `${message.type}-result`, id: message.id, value });
@@ -232,6 +245,7 @@ function startDesktop() {
         }
     });
     const hostExited = () => {
+        installs.dispose();
         host = undefined;
         nativeMcp.cad = nativeMcp.sketchup = "error";
         sendNativeMcp();

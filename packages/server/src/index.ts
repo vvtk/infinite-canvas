@@ -23,12 +23,16 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
     const http = createServer();
     let web: WebHost | undefined;
     let stopAgents: (() => void) | undefined;
+    const preflight = new AbortController();
+    let preparing: Promise<void> | undefined;
     let stopping: Promise<void> | undefined;
     const close = () => stopping ??= (async () => {
+        preflight.abort();
         stopAgents?.();
         const closed = new Promise<void>((resolve) => http.close(() => resolve()));
         try {
             try {
+                await preparing;
                 await tasks?.close();
             } finally {
                 try {
@@ -48,12 +52,12 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
         await tasks.ready;
         const middleware = "directory" in options.web ? createStaticWeb(options.web.directory) : (web = await options.web.create(http)).middleware;
         const session = new CanvasSession();
-        const desktopPreflight = Boolean(options.desktopPluginStateFile && !options.skipThirdPartyPlugins);
-        if (desktopPreflight) {
-            await prepareDesktopComponents(plugins, options.desktopPluginStateFile!, new AbortController().signal);
-        }
         const app = createCanvasHttpApp(config, session, { storage, web: middleware, plugins, tasks });
         stopAgents = app.locals.stopAgents;
+        if (options.desktopPluginStateFile && !options.skipThirdPartyPlugins) {
+            preparing = prepareDesktopComponents(plugins, options.desktopPluginStateFile, preflight.signal)
+                .catch(error => console.error("[plugins] 桌面预装未完成", error));
+        }
         http.on("request", app);
         mountEventSockets(http, session, storage);
         await new Promise<void>((resolve, reject) => {
