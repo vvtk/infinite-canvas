@@ -1,3 +1,5 @@
+import type { InstallReporter } from "@infinite-canvas/shared/install-progress";
+import { installed, runtimeFailed, runtimeInstall } from "../plugins/progress.js";
 import { NativeError } from "../native-operation.js";
 import { bridgeInstalled, installPythonBridge, uvPlatform } from "../python-bridge.js";
 import { execFile } from "node:child_process";
@@ -31,17 +33,20 @@ export async function bridge() {
     return { files: [marker, python, join(source, "server.py")], launch, marker, version, requirements };
 }
 
-async function ensureRuntime(confirm: () => Promise<boolean>, signal: AbortSignal) {
+async function ensureRuntime(confirm: () => Promise<boolean>, signal: AbortSignal, preflight?: InstallReporter) {
     const { files, launch, marker, version, requirements } = await bridge();
     if (await bridgeInstalled(files).catch(() => false)) return launch;
     const { cwd, command: python } = launch;
     if (!await confirm()) throw new CadError("已取消安装 AutoCAD 连接组件", "cancelled");
+    const report = runtimeInstall("autocad", "AutoCAD MCP", preflight);
     try {
-        const options = await installPythonBridge({ cwd, python, requirements, repo, commit, checksum, signal, failure: message => new CadError(message) });
+        const options = await installPythonBridge({ report, cwd, python, requirements, repo, commit, checksum, signal, failure: message => new CadError(message) });
         await run(python, [...launch.args, "--check"], options);
         await writeFile(marker, version);
+        if (!preflight) report(installed);
         return launch;
     } catch (error) {
+        if (!preflight) report(signal.aborted ? { status: "cancelled", stage: "已取消" } : runtimeFailed);
         if (error instanceof CadError) throw error;
         if (signal.aborted) throw new CadError("已取消安装 AutoCAD 连接组件", "cancelled");
         const cause = error && typeof error === "object" && "cause" in error ? error.cause : undefined;
@@ -51,8 +56,8 @@ async function ensureRuntime(confirm: () => Promise<boolean>, signal: AbortSigna
     }
 }
 
-export function prepare(signal: AbortSignal) {
-    return ensureRuntime(async () => true, signal);
+export function prepare(signal: AbortSignal, report?: InstallReporter) {
+    return ensureRuntime(async () => true, signal, report);
 }
 
 export function runtime(confirm: () => Promise<boolean>, signal: AbortSignal) {

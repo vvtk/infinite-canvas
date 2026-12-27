@@ -1,3 +1,5 @@
+import type { InstallReporter } from "@infinite-canvas/shared/install-progress";
+import { installed, runtimeFailed, runtimeInstall } from "../plugins/progress.js";
 import { NativeError } from "../native-operation.js";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -28,13 +30,14 @@ export async function bridge() {
     return { files, launch, source, assets, marker, version, requirements };
 }
 
-async function ensureRuntime(confirm: () => Promise<boolean>, signal: AbortSignal) {
+async function ensureRuntime(confirm: () => Promise<boolean>, signal: AbortSignal, preflight?: InstallReporter) {
     const { files, launch, source, assets, marker, version, requirements } = await bridge();
     if (!await bridgeInstalled(files).catch(() => false)) {
         const { cwd, command: python, args } = launch;
         if (!await confirm()) throw new SketchupError("已取消安装 SketchUp 连接组件", "cancelled");
+        const report = runtimeInstall("sketchup", "SketchUp MCP", preflight);
         try {
-            const options = await installPythonBridge({ cwd, python, requirements, repo, commit, checksum, signal, failure: message => new SketchupError(message) });
+            const options = await installPythonBridge({ report, cwd, python, requirements, repo, commit, checksum, signal, failure: message => new SketchupError(message) });
             await recordBridgeDiagnostic(cwd, "mcp-check-start");
             try {
                 await promisify(execFile)(python, [...args, "--check"], options);
@@ -45,8 +48,10 @@ async function ensureRuntime(confirm: () => Promise<boolean>, signal: AbortSigna
                 throw new SketchupError(`MCP 检查失败${details.code ? `（${details.code}）` : ""}`);
             }
             await writeFile(marker, version);
+            if (!preflight) report(installed);
             await recordBridgeDiagnostic(cwd, "ready-written", { marker });
         } catch (error) {
+            if (!preflight) report(signal.aborted ? { status: "cancelled", stage: "已取消" } : runtimeFailed);
             if (error instanceof SketchupError) throw error;
             const details = bridgeErrorDetails(error);
             await recordBridgeDiagnostic(cwd, "install-failed", details);
@@ -56,8 +61,8 @@ async function ensureRuntime(confirm: () => Promise<boolean>, signal: AbortSigna
     return { launch, source, assets };
 }
 
-export function prepare(signal: AbortSignal) {
-    return ensureRuntime(async () => true, signal);
+export function prepare(signal: AbortSignal, report?: InstallReporter) {
+    return ensureRuntime(async () => true, signal, report);
 }
 
 export function runtime(confirm: () => Promise<boolean>, signal: AbortSignal) {

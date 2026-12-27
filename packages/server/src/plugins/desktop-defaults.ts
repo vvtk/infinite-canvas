@@ -1,11 +1,13 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { PluginAdapter } from "@infinite-canvas/shared/plugins";
+import { installReporter } from "./progress.js";
+import { installStep } from "@infinite-canvas/shared/install-progress";
+import { pluginErrorMessages, PluginError, type PluginAdapter } from "@infinite-canvas/shared/plugins";
 import { VERSION } from "../config.js";
 
-const defaults = [
-    { id: "autocad", name: "canvas-plugin-autocad" },
-    { id: "sketchup", name: "canvas-plugin-sketchup" },
+export const defaults = [
+    { id: "autocad", title: "AutoCAD 节点插件", name: "canvas-plugin-autocad" },
+    { id: "sketchup", title: "SketchUp 原生建模节点", name: "canvas-plugin-sketchup" },
 ] as const;
 
 type DesktopPluginState = { installed: string[] };
@@ -25,32 +27,26 @@ async function writeState(file: string, installed: Set<string>) {
 }
 
 /** 桌面端官方插件准备；失败只影响本次准备，不阻塞工作台启动。 */
-export async function ensureDesktopDefaultPlugins(manager: Pick<PluginAdapter, "list" | "install">, stateFile: string) {
+export async function ensureDesktopDefaultPlugins(manager: Pick<PluginAdapter, "list" | "install">, stateFile: string,
+    signal?: AbortSignal, taskIds?: Record<string, string>) {
     let ready = true;
-    try {
-        const installed = await manager.list();
-        const prepared = await readState(stateFile);
-        const markPrepared = async (id: string) => {
-            prepared.add(id);
-            await writeState(stateFile, prepared).catch((error) => console.error("[plugins] 桌面默认插件状态保存失败", error));
-        };
-
-        for (const plugin of defaults) {
-            if (installed.some((record) => record.package.name === plugin.name || record.package.infiniteCanvas.id === plugin.id)) {
-                await markPrepared(plugin.id);
-                continue;
-            }
-            try {
-                await manager.install({ name: plugin.name, version: "latest", host: VERSION });
-                await markPrepared(plugin.id);
-            } catch (error) {
-                ready = false;
-                console.error(`[plugins] 桌面默认插件 ${plugin.name} 自动安装失败`, error);
-            }
+    const prepared = await readState(stateFile);
+    for (const plugin of defaults) {
+        if (signal?.aborted) return false;
+        const id = taskIds?.[plugin.id];
+        const report = installReporter(id);
+        report?.(installStep("checking", "正在检查插件", 0, 5));
+        try {
+            const current = (await manager.list()).find(record => record.package.name === plugin.name || record.package.infiniteCanvas.id === plugin.id);
+            const record = current ?? await manager.install({ name: plugin.name, version: "latest", host: VERSION }, signal, id);
+            prepared.add(plugin.id);
+            await writeState(stateFile, prepared).catch(error => console.error("[plugins] 桌面默认插件状态保存失败", error));
+            report?.(record.enabled ? installStep("loading", "正在加载插件", 4, 5) : { status: "completed", stage: "已安装（已停用）", progress: 100 });
+        } catch (error) {
+            ready = false;
+            report?.({ status: "failed", stage: "安装失败", error: error instanceof PluginError ? pluginErrorMessages[error.code] : pluginErrorMessages.PLUGIN_INSTALL_FAILED });
+            console.error(`[plugins] 桌面默认插件 ${plugin.name} 自动安装失败`, error);
         }
-    } catch (error) {
-        ready = false;
-        console.error("[plugins] 桌面默认插件初始化失败", error);
     }
     return ready;
 }

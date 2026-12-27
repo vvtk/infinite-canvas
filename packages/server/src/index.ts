@@ -9,8 +9,7 @@ import { CanvasSession } from "./canvas/session.js";
 import { createCanvasHttpApp, mountEventSockets } from "./server/http.js";
 import { createStaticWeb } from "./server/web.js";
 import type { ServerConfig } from "./config.js";
-import { ensureDesktopDefaultPlugins } from "./plugins/desktop-defaults.js";
-import { prepareDesktopNativeBridges } from "./native-preflight.js";
+import { prepareDesktopComponents } from "./native-preflight.js";
 
 export type WebHost = { middleware: RequestHandler; close: () => Promise<void> };
 export type LocalWeb = { directory: string } | { create: (http: Server) => Promise<WebHost> };
@@ -51,10 +50,7 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
         const session = new CanvasSession();
         const desktopPreflight = Boolean(options.desktopPluginStateFile && !options.skipThirdPartyPlugins);
         if (desktopPreflight) {
-            process.send?.({ type: "desktop-preflight", state: "starting" });
-            const pluginsReady = await ensureDesktopDefaultPlugins(plugins, options.desktopPluginStateFile!);
-            const nativeReady = await prepareDesktopNativeBridges();
-            process.send?.({ type: "desktop-preflight", state: pluginsReady && nativeReady ? "ready" : "failed" });
+            await prepareDesktopComponents(plugins, options.desktopPluginStateFile!, new AbortController().signal);
         }
         const app = createCanvasHttpApp(config, session, { storage, web: middleware, plugins, tasks });
         stopAgents = app.locals.stopAgents;

@@ -1,3 +1,4 @@
+import { installStep, readInstallBytes, type InstallReporter } from "@infinite-canvas/shared/install-progress";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import type { NativeMcpSnapshot, NativeMcpState } from "@infinite-canvas/shared/agent-runtime";
@@ -86,14 +87,14 @@ export function nativeMcpStatus(mode: keyof NativeMcpSnapshot, inspect: () => Pr
 }
 
 export async function installPythonBridge(params: {
-    cwd: string; python: string; requirements: string; repo: string; commit: string; checksum: string;
+    report?: InstallReporter; cwd: string; python: string; requirements: string; repo: string; commit: string; checksum: string;
     signal: AbortSignal; failure: (message: string) => Error;
 }) {
-    const { cwd, python, requirements, repo, commit, checksum, signal, failure } = params;
+    const { cwd, python, requirements, repo, commit, checksum, signal, failure, report } = params;
     const [archive, uvDigest] = uvPlatform();
     const labels: Record<string, string> = {
         "download-uv": "UV 下载",
-        "download-source": "SketchUp MCP 源码下载",
+        "download-source": "MCP 源码下载",
         "python-install": "Python 安装",
         "venv-create": "Python 虚拟环境创建",
         "dependency-sync": "Python 依赖同步",
@@ -105,6 +106,9 @@ export async function installPythonBridge(params: {
     for (const key of Object.keys(env)) if (/^(UV_|PIP_|PYTHON)/i.test(key) && !["UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR"].includes(key)) delete env[key];
     const options = { signal, cwd, env, windowsHide: true };
     async function extract(url: string, name: string, digest: string, phase: string) {
+        const done = phase === "download-uv" ? 1 : 3;
+        const stage = phase === "download-uv" ? "正在下载 uv" : "正在下载 MCP 源码";
+        report?.(installStep("downloading", stage, done, 9, 0));
         const host = new URL(url).hostname;
         await recordBridgeDiagnostic(cwd, `${phase}-start`, { host, file: name });
         let res: Response;
@@ -123,12 +127,14 @@ export async function installPythonBridge(params: {
         }
         let bytes: Buffer;
         try {
-            bytes = Buffer.from(await res.arrayBuffer());
+            const data = await readInstallBytes(res, report && ((received, total) => report(installStep("downloading", stage, done, 9, received, total))));
+            bytes = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
         } catch (error) {
             const details = bridgeErrorDetails(error);
             await recordBridgeDiagnostic(cwd, `${phase}-failed`, { host, ...details });
             throw fail(phase, details.message || "响应读取失败");
         }
+        report?.(installStep("verifying", "正在校验并解压组件", done + 1, 9));
         const actual = createHash("sha256").update(bytes).digest("hex");
         if (actual !== digest) {
             await recordBridgeDiagnostic(cwd, `${phase}-failed`, { host, reason: "checksum", expected: digest, actual });
@@ -149,7 +155,8 @@ export async function installPythonBridge(params: {
     await extract(`https://codeload.github.com/${repo}/zip/${commit}`, "source.zip", checksum, "download-source");
     const uv = join(cwd, windows ? "uv.exe" : `uv-${archive.replace(".tar.gz", "")}/uv`);
     const execute = (...args: string[]) => run(uv, ["--no-config", "--quiet", ...args], options);
-    async function step(phase: string, ...args: string[]) {
+    async function step(done: number, phase: string, ...args: string[]) {
+        report?.(installStep("installing", labels[phase], done, 9));
         await recordBridgeDiagnostic(cwd, `${phase}-start`);
         try {
             await execute(...args);
@@ -160,9 +167,10 @@ export async function installPythonBridge(params: {
             throw fail(phase, details.code ? `（${details.code}）` : details.message || "命令执行失败");
         }
     }
-    await step("python-install", "python", "install", "3.12.13", "--no-bin");
-    await step("venv-create", "venv", "--clear", "--managed-python", "--python", "3.12.13", "env");
-    await step("dependency-sync", "pip", "sync", "--python", python, "--require-hashes", "--only-binary", ":all:", requirements);
+    await step(5, "python-install", "python", "install", "3.12.13", "--no-bin");
+    await step(6, "venv-create", "venv", "--clear", "--managed-python", "--python", "3.12.13", "env");
+    await step(7, "dependency-sync", "pip", "sync", "--python", python, "--require-hashes", "--only-binary", ":all:", requirements);
     await recordBridgeDiagnostic(cwd, "install-complete");
+    report?.(installStep("verifying", "正在执行 MCP 自检", 8, 9));
     return options;
 }
