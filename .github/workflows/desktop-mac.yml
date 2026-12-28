@@ -9,7 +9,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: [x64, arm64]
-    runs-on: macos-26-intel
+    runs-on: macos-26
     env:
       TARGET_ARCH: ${{ matrix.arch }}
     steps:
