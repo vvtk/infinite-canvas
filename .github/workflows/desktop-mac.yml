@@ -1,7 +1,6 @@
 name: Desktop macOS
 on:
-  push:
-    branches: ['desktop-build/v*']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -16,6 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: 4258ba73d76092f14895369fafc451dc3e350236
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
