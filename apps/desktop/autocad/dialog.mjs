@@ -21,6 +21,26 @@ export async function cadDialog(window, { action, file, name }) {
         });
         return result.response === 1;
     }
+    if (process.platform === "darwin" && (action === "automation" || action === "accessibility")) {
+        const automation = action === "automation";
+        const name = automation ? "自动化" : "辅助功能";
+        const path = `系统设置 → 隐私与安全性 → ${name}`;
+        const result = await dialog.showMessageBox(window, {
+            type: "info", defaultId: 0, cancelId: 0, buttons: ["取消", `打开${name}设置`],
+            message: automation ? "请允许无限画布控制系统事件或 AutoCAD，授权完成后返回原对话继续。"
+                : "无限画布需要辅助功能权限，才能操作 AutoCAD 工作副本。请在系统设置中允许无限画布使用辅助功能。",
+            detail: path,
+        });
+        if (result.response === 1 && !window.isDestroyed()) {
+            try {
+                await shell.openExternal(automation ? "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation"
+                    : "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility");
+            } catch {
+                if (!window.isDestroyed()) await dialog.showMessageBox(window, { message: "无法打开系统设置", detail: `请手动前往「${path}」完成授权。` });
+            }
+        }
+        return;
+    }
     if (action === "missing") {
         const result = await dialog.showMessageBox(window, {
             type: "info", defaultId: 0, cancelId: 0, buttons: ["关闭", "查看 Autodesk 官网"],

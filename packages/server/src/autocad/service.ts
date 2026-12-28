@@ -332,6 +332,10 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
             res.json({ drawing: cadDrawing, note, pending: !!await barrier.read() });
         } catch (error) {
             if (error instanceof AutoCadMissing && !signal.aborted) await ask(signal, "missing").catch(() => {});
+            if (process.platform === "darwin" && !signal.aborted && error instanceof CadError &&
+                (error.code === "automation" || error.code === "accessibility")) {
+                await ask(signal, error.code).catch(() => {});
+            }
             failure = nativeFailure(error, trace.stage);
             res.status(failure.code === "script" || failure.code === "parameters" ? 422 : 400).json(failure);
         } finally {

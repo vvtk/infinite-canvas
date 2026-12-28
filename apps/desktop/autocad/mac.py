@@ -21,8 +21,12 @@ def osa(*lines):
         args = ['/usr/bin/osascript', *[arg for line in lines for arg in ('-e', line)]]
         return subprocess.run(args, check=True, capture_output=True, text=True).stdout.strip()
     except subprocess.CalledProcessError as exc:
-        if any(n in str(exc.stderr) for n in ['-1743', '-25211', '1002', '1001']):
-            raise RuntimeError('permission')
+        match = re.search(r'\((-?\d+)\)\s*$', exc.stderr or '')
+        number = int(match[1]) if match else None
+        if number == -1743:
+            raise RuntimeError('automation') from None
+        if number in (-25211, 1001, 1002):
+            raise RuntimeError('accessibility') from None
         raise RuntimeError('busy')
 
 
@@ -73,14 +77,15 @@ def launch():
     if sum(1 for live, _, _ in candidates if live) > 1:
         raise RuntimeError('ambiguous')
     live, _, mac.BUNDLE = max(candidates)
+    # Query through the same System Events channel that will actually control CAD.
+    if osa('tell application "System Events" to return UI elements enabled') != 'true':
+        raise RuntimeError('accessibility')
     if live and int(osa('tell application "System Events" to count (processes whose bundle identifier is "' + mac.BUNDLE + '")')) != 1:
         raise RuntimeError('ambiguous')
     if not live:
         subprocess.run(['open', '-b', mac.BUNDLE], check=True)
     while osa('tell application "System Events" to return exists (first process whose bundle identifier is "' + mac.BUNDLE + '")') != 'true':
         time.sleep(0.2)
-    if osa('tell application "System Events" to return UI elements enabled') != 'true':
-        raise RuntimeError('permission')
     activate()
     mac._running = lambda: mac._frontmost() == mac.BUNDLE
     mac._open_docs = documents

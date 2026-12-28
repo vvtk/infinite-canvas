@@ -44,6 +44,8 @@ export function nativeErrorStatus(error: unknown) {
         case "extension": case "authentication": return "扩展需要更新";
         case "switched": return "当前活动文件不匹配";
         case "ambiguous": return "无法确定软件实例";
+        case "automation": return "需要自动化权限";
+        case "accessibility": return "需要辅助功能权限";
         case "permission": return "权限不足";
         case "cancelled": return "已取消";
         default: return "连接失败";

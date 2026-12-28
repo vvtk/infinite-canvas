@@ -8,6 +8,8 @@ const failures: Record<string, string> = {
     ambiguous: "检测到多个 AutoCAD 实例，无法唯一确定目标，请指定实例。",
     missing: "未检测到可自动化的 AutoCAD，请从 Autodesk 安装并激活完整版后重试。",
     unsaved: "当前文件有未保存修改，请先保存，再在原对话继续。",
+    automation: "请在 macOS「隐私与安全性 → 自动化」中允许无限画布控制系统事件或 AutoCAD，授权后在原对话继续。",
+    accessibility: "请在 macOS「隐私与安全性 → 辅助功能」中允许无限画布，授权后在原对话继续。",
     permission: process.platform === "win32" ? "请检查 AutoCAD 自动化和工作副本的读写权限。" : "请在 macOS 隐私与安全性中允许辅助功能和自动化，确认 AutoCAD 的脚本加载授权后在原对话继续。",
     switched: "活动图纸已改变或无法核实，请检查工作副本后在原对话继续。",
     busy: "AutoCAD 正忙或有待处理的对话框，请先回到软件检查，再继续。",
