@@ -47,6 +47,8 @@ export function runtimeFailed(reason: unknown, aborted: boolean): InstallStep {
     const http = message.match(/\bHTTP [45]\d{2}\b/)?.[0];
     let error = "请检查网络和磁盘空间后重试。";
     if (message.includes("组件校验失败")) error = "组件完整性校验失败，已停止安装。";
+    else if (message.includes("Python 依赖与当前环境不兼容")) error = "Python 依赖与当前环境不兼容，请核对系统架构和桌面版版本。";
+    else if (message.includes("网络请求失败")) error = "无法连接下载源，请检查网络或代理设置。";
     else if (/ENOTFOUND|EAI_AGAIN/.test(message)) error = "无法解析下载地址，请检查 DNS 或代理设置。";
     else if (/ECONNREFUSED|ETIMEDOUT/.test(message)) error = "无法连接下载源，请检查网络或代理设置。";
     else if (http) error = `下载源返回 ${http}，请稍后重试。`;

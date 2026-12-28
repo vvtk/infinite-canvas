@@ -119,7 +119,7 @@ export async function installPythonBridge(params: {
             await recordBridgeDiagnostic(cwd, `${phase}-failed`, { host, ...details });
             if (details.code === "ENOTFOUND" || details.code === "EAI_AGAIN") throw fail(phase, `无法解析 ${host}（${details.code}），请检查 DNS 或代理设置`);
             if (details.code === "ECONNREFUSED" || details.code === "ETIMEDOUT") throw fail(phase, `无法连接 ${host}（${details.code}），请检查网络或代理设置`);
-            throw fail(phase, details.message || "网络请求失败");
+            throw fail(phase, "网络请求失败，请检查网络或代理设置");
         }
         if (!res.ok) {
             await recordBridgeDiagnostic(cwd, `${phase}-failed`, { host, status: res.status });
@@ -163,8 +163,13 @@ export async function installPythonBridge(params: {
             await recordBridgeDiagnostic(cwd, `${phase}-complete`);
         } catch (error) {
             const details = bridgeErrorDetails(error);
-            await recordBridgeDiagnostic(cwd, `${phase}-failed`, details);
-            throw fail(phase, details.code ? `（${details.code}）` : details.message || "命令执行失败");
+            const stderr = error instanceof Error && "stderr" in error ? String(error.stderr) : "";
+            const reason = /hash mismatch|does not match (?:the )?hash|hashes did not match/i.test(stderr) ? "组件校验失败"
+                : /failed to fetch|request failed|error sending request|timed out|failed to download/i.test(stderr) ? "网络请求失败，请检查网络或代理设置"
+                : /no usable wheels|no solution found|no compatible wheels/i.test(stderr) ? "Python 依赖与当前环境不兼容"
+                : undefined;
+            await recordBridgeDiagnostic(cwd, `${phase}-failed`, { ...details, reason });
+            throw fail(phase, reason ?? (details.code ? `（${details.code}）` : "命令执行失败"));
         }
     }
     await step(5, "python-install", "python", "install", "3.12.13", "--no-bin");

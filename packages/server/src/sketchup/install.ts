@@ -18,7 +18,9 @@ export class SketchupError extends NativeError {}
 export async function bridge() {
     const assets = process.env.INFINITE_CANVAS_SKETCHUP;
     if (!assets || !uvPlatform()) throw new SketchupError("仅支持 Windows x64 和 macOS 桌面版");
-    const requirements = join(assets, "requirements.txt");
+    // cryptography 49 起不再发布 Intel Mac 预编译包，其他平台保持原清单和缓存键。
+    const intelMac = process.platform === "darwin" && process.arch === "x64";
+    const requirements = join(assets, intelMac ? "darwin-x64.txt" : "requirements.txt");
     const version = createHash("sha256").update(commit).update(uvPlatform()[1]).update(await readFile(requirements)).digest("hex").slice(0, 12);
     const cwd = join(sketchupRoot, `${process.platform}-${process.arch}-${version}`);
     const source = join(cwd, `sketchup-mcp2-${commit}`);
