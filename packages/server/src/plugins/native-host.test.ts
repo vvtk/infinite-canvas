@@ -6,12 +6,32 @@ import { join } from "node:path";
 import test from "node:test";
 import express from "express";
 import { pendingInstall, publishInstalls, finishPreflight } from "./progress.js";
+import { CadClient } from "../autocad/client.js";
 import { mountAutoCad } from "../autocad/service.js";
 import { prepareSketchupExtension } from "../sketchup/desktop.js";
 import { mountSketchup } from "../sketchup/service.js";
 import { nativePreparation } from "../native-preparation.js";
 import { nativePending, NativeError } from "../native-operation.js";
 import { readDiskJson, writeDiskJson } from "../storage/records.js";
+
+test("AutoCAD 宿主按自动化错误分类恢复，只保留受控步骤和数字编号", async () => {
+    const cad = new CadClient();
+    for (const [code, notStarted, retryable] of [
+        ["automation", true, false], ["accessibility", true, false], ["dialog", true, false], ["applescript", true, false],
+        ["busy", true, true], ["focus", true, true], ["focus", false, false],
+    ] as const) {
+        const reply = { error: code, not_started: notStarted, step: "focus", appleScriptNumber: -1728, stderr: "private.dwg" };
+        Object.assign(cad, { client: { close: async () => {}, callTool: async () => ({ content: [{ type: "text", text: JSON.stringify(reply) }] }) } });
+        await assert.rejects(cad.call("launch", "", {}, new AbortController().signal), (error: NativeError) => {
+            assert.equal(error.code, code);
+            assert.equal(error.retryable, retryable);
+            assert.deepEqual(error.diagnostic, { step: "focus", appleScriptNumber: -1728 });
+            assert.doesNotMatch(error.message, /private/);
+            if (code === "applescript") assert.match(error.message, /-1728/);
+            return true;
+        });
+    }
+});
 
 // 使用真实宿主路由、磁盘记录和机器锁；不探测、启动或操作本机设计软件。
 for (const cad of [true, false]) {

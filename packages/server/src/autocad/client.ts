@@ -1,3 +1,4 @@
+import { cadDiagnostic } from "../native-operation.js";
 import { nativeMcpStatus } from "../python-bridge.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -12,7 +13,10 @@ const failures: Record<string, string> = {
     accessibility: "请在 macOS「隐私与安全性 → 辅助功能」中允许无限画布，授权后在原对话继续。",
     permission: process.platform === "win32" ? "请检查 AutoCAD 自动化和工作副本的读写权限。" : "请在 macOS 隐私与安全性中允许辅助功能和自动化，确认 AutoCAD 的脚本加载授权后在原对话继续。",
     switched: "活动图纸已改变或无法核实，请检查工作副本后在原对话继续。",
-    busy: "AutoCAD 正忙或有待处理的对话框，请先回到软件检查，再继续。",
+    dialog: "请先处理 AutoCAD 中的弹窗，再在原对话继续。",
+    focus: "无法确认当前 AutoCAD 窗口，请将目标窗口切到前台后继续。",
+    applescript: "AutoCAD 自动化脚本执行失败，请查看连接诊断。",
+    busy: process.platform === "darwin" ? "AutoCAD 正在启动或暂时无响应，请检查软件状态后继续。" : "AutoCAD 正忙或有待处理的对话框，请先回到软件检查，再继续。",
     save: "未确认 DWG 已保存，请在 AutoCAD 检查图纸与写入权限。",
     operation: "AutoCAD 未确认操作完成，可能已部分执行。请先核实图纸。",
 };
@@ -56,14 +60,21 @@ export class CadClient {
             const reply = JSON.parse(first.text);
             if (reply.error === "missing") throw new AutoCadMissing(failures.missing);
             if (!reply.ok) {
-                const code = Object.hasOwn(failures, reply.error) ? reply.error : "operation";
-                const transient = code === "switched" || code === "busy" || code === "operation" && canRepeat;
-                throw new CadError(failures[code], code, transient, reply.not_started === true);
+                const code = typeof reply.error === "string" && Object.hasOwn(failures, reply.error) ? reply.error : "operation";
+                const diagnostic = cadDiagnostic.safeParse(reply).data;
+                const notStarted = reply.not_started === true;
+                const transient = code === "switched" || code === "busy" || (code === "operation" && canRepeat) || (code === "focus" && notStarted);
+                const number = diagnostic?.appleScriptNumber;
+                const message = code === "applescript" && number != null ? `AutoCAD 自动化脚本执行失败（诊断编号 ${number}）。` : failures[code];
+                throw new CadError(message, code, transient, notStarted, diagnostic);
             }
             return reply.value as string;
         } catch (error) {
             await this.close(!signal.aborted);
             if (error instanceof CadError) throw error;
+            if (op === "launch" && process.platform === "darwin") {
+                throw new CadError("AutoCAD 启动超时或连接中断，请检查软件是否就绪。", "connection", true, true, { step: "startup" });
+            }
             throw new CadError("AutoCAD 操作超时或连接中断。", "connection", true);
         }
     }

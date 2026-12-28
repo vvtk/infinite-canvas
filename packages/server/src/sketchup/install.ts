@@ -59,6 +59,7 @@ async function ensureRuntime(confirm: () => Promise<boolean>, signal: AbortSigna
             await writeFile(marker, version);
             if (!preflight) report(installed);
             await recordBridgeDiagnostic(cwd, "ready-written", { marker });
+            await recordBridgeDiagnostic(cwd, "install-complete");
         } catch (error) {
             if (!preflight) report(runtimeFailed(error, signal.aborted));
             if (error instanceof SketchupError) throw error;

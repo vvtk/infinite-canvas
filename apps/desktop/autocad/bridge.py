@@ -14,7 +14,7 @@ import server
 if sys.platform == 'win32':
     from windows import execute, check as preflight
 else:
-    from mac import execute, preflight
+    from mac import AutomationError, execute, preflight
 
 
 def viewport(target):
@@ -48,7 +48,10 @@ async def canvas_cad(op: str, target: str, input: dict, ticket: str = "") -> str
             code = 'busy'
         if isinstance(exc, PermissionError) or getattr(exc, 'hresult', None) == -2147024891:
             code = 'permission'
-        if code not in ('missing', 'ambiguous', 'permission', 'automation', 'accessibility', 'switched', 'busy', 'save', 'unsaved'):
+        if sys.platform == 'darwin' and isinstance(exc, AutomationError):
+            return json.dumps({'ok': False, 'error': code, 'step': exc.step, 'appleScriptNumber': exc.number,
+                               'not_started': not started or (not ticket and op == 'launch')})
+        if code not in ('missing', 'ambiguous', 'permission', 'switched', 'busy', 'save', 'unsaved'):
             code = 'operation'
         return json.dumps({'ok': False, 'error': code, 'not_started': not started})
 

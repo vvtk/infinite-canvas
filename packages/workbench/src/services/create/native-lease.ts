@@ -41,6 +41,10 @@ export function nativeErrorStatus(error: unknown) {
         case "connection": case "receipt": return "自动恢复未成功";
         case "installing": return "连接组件正在安装";
         case "busy": return "软件繁忙";
+        case "dialog": return "请处理 AutoCAD 弹窗";
+        case "focus": return "无法确认 AutoCAD 前台窗口";
+        case "applescript": return "自动化脚本执行失败";
+        case "architecture": return "请换用 ARM64 版无限画布";
         case "extension": case "authentication": return "扩展需要更新";
         case "switched": return "当前活动文件不匹配";
         case "ambiguous": return "无法确定软件实例";

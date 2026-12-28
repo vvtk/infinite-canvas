@@ -1,7 +1,7 @@
 import type { InstallReporter } from "@infinite-canvas/shared/install-progress";
 import { installed, runtimeFailed, runtimeInstall } from "../plugins/progress.js";
 import { NativeError } from "../native-operation.js";
-import { bridgeInstalled, installPythonBridge, uvPlatform } from "../python-bridge.js";
+import { bridgeErrorDetails, bridgeInstalled, installPythonBridge, recordBridgeDiagnostic, uvPlatform } from "../python-bridge.js";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
@@ -41,18 +41,25 @@ async function ensureRuntime(confirm: () => Promise<boolean>, signal: AbortSigna
     const report = runtimeInstall("autocad", "AutoCAD MCP", preflight);
     try {
         const options = await installPythonBridge({ report, cwd, python, requirements, repo, commit, checksum, signal, failure: message => new CadError(message) });
-        await run(python, [...launch.args, "--check"], options);
+        await recordBridgeDiagnostic(cwd, "mcp-check-start");
+        try {
+            await run(python, [...launch.args, "--check"], options);
+        } catch (error) {
+            await recordBridgeDiagnostic(cwd, "mcp-check-failed", bridgeErrorDetails(error));
+            signal.throwIfAborted();
+            throw new CadError("AutoCAD MCP 检查失败，请查看安装诊断。");
+        }
+        await recordBridgeDiagnostic(cwd, "mcp-check-complete");
         await writeFile(marker, version);
+        await recordBridgeDiagnostic(cwd, "install-complete");
         if (!preflight) report(installed);
         return launch;
     } catch (error) {
         if (!preflight) report(runtimeFailed(error, signal.aborted));
         if (error instanceof CadError) throw error;
         if (signal.aborted) throw new CadError("已取消安装 AutoCAD 连接组件", "cancelled");
-        const cause = error && typeof error === "object" && "cause" in error ? error.cause : undefined;
-        const code = cause && typeof cause === "object" && "code" in cause ? cause.code : undefined;
-        const detail = code ? `（${String(code)}）` : error instanceof Error ? `：${error.message}` : "";
-        throw new CadError(`AutoCAD 连接组件安装未完成${detail}，请检查 GitHub、PyPI 网络及磁盘空间后重试`);
+        await recordBridgeDiagnostic(cwd, "install-failed", bridgeErrorDetails(error));
+        throw new CadError("AutoCAD 连接组件安装未完成，请检查安装诊断和磁盘空间后重试。");
     }
 }
 

@@ -6,6 +6,9 @@ import { connectNativeFile } from "@workbench/services/create/native-file";
 import { LocalAgentError } from "@workbench/services/agent/local";
 import type { NativeIntent } from "@workbench/services/create/native-lease";
 
+// 需要用户介入时，本轮后续工具不能绕过暂停重新弹窗或自动保存。
+const pauseRound = (error?: LocalAgentError) => ["cancelled", "rejected", "automation", "accessibility", "architecture", "dialog", "applescript", "focus"].includes(error?.code ?? "");
+
 type Connection = Awaited<ReturnType<typeof connectNativeFile>>;
 export async function nativeFileTools(run: AgentRun, thread: CreateAgentThread, bind: (connection: Connection) => Promise<void>, intent?: NativeIntent) {
     // 引擎可能在选文件或排队期间先结束，此时还没有可关闭的工作副本。
@@ -33,7 +36,7 @@ export async function nativeFileTools(run: AgentRun, thread: CreateAgentThread, 
     }
     async function ensure(choice: NativeIntent = {}, attempt?: number) {
         if (current) return current;
-        if (error?.code === "cancelled") throw error;
+        if (error && pauseRound(error)) throw error;
         preparing ??= connect({ source: intent?.source ?? choice.source, existing: intent?.existing ?? choice.existing }, attempt)
             .catch(cause => {
                 signal.throwIfAborted();
@@ -43,7 +46,7 @@ export async function nativeFileTools(run: AgentRun, thread: CreateAgentThread, 
         return preparing;
     }
     function problem() {
-        return { ok: false as const, stop: error?.code === "cancelled", error: error?.message ?? "工作副本准备失败。" };
+        return { ok: false as const, stop: pauseRound(error), error: error?.message ?? "工作副本准备失败。" };
     }
     async function reconnect(attempt: number) {
         current?.lease.close();
@@ -76,7 +79,7 @@ export function nativeRoundIssues(connection: NativeFileTools) {
         get cancelled() { return cancelled; },
         fail(op: string, cause: unknown) {
             const error = cause instanceof LocalAgentError ? cause : new LocalAgentError("操作未完成，请检查工作副本和交付状态。");
-            if (error.code === "cancelled" || error.code === "rejected") cancelled = error.message;
+            if (pauseRound(error)) cancelled = error.message;
             else errors.set(op, error.message);
             return { ok: false as const, ...(cancelled && { stop: true }), error: error.message,
                 correctable: error.code === "parameters" || error.code === "script", outcome: error.outcome };

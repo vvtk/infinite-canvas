@@ -339,7 +339,7 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
             failure = nativeFailure(error, trace.stage);
             res.status(failure.code === "script" || failure.code === "parameters" ? 422 : 400).json(failure);
         } finally {
-            trace.finish(failure?.code ?? (signal.aborted ? "cancelled" : "ok"), failure?.outcome);
+            trace.finish(failure?.code ?? (signal.aborted ? "cancelled" : "ok"), failure?.outcome, failure?.diagnostic);
             owner.busy = undefined; release();
         }
     });

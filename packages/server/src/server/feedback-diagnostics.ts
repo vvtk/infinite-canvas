@@ -5,11 +5,12 @@ import { createInterface } from "node:readline";
 import { cadInputs } from "@infinite-canvas/shared/autocad";
 import { sketchupInputs } from "@infinite-canvas/shared/sketchup";
 import { feedbackLimits, type FeedbackDiagnostics } from "@infinite-canvas/shared/feedback";
+import { cadDiagnostic } from "../native-operation.js";
 import { cadRoot } from "../autocad/install.js";
 import { sketchupRoot } from "../sketchup/install.js";
 
 const stages = new Set(["fork", "create", "prepare", "resume", "begin", "tool", "confirm", "snapshot", "viewport", "reveal", "export", "connect", "open", ...Object.keys(cadInputs), ...Object.keys(sketchupInputs)]);
-const codes = new Set(["ok", "ambiguous", "cancelled", "connection", "extension", "invalid", "operation", "parameters", "pending", "permission", "receipt", "script", "storage", "switched"]);
+const codes = new Set(["accessibility", "applescript", "architecture", "automation", "busy", "dialog", "focus", "ok", "ambiguous", "cancelled", "connection", "extension", "invalid", "operation", "parameters", "pending", "permission", "receipt", "script", "storage", "switched"]);
 const installPhase = /^(?:(?:install|download-uv|download-source|python-install|venv-create|dependency-sync|mcp-check|extension-install)-(?:start|complete|failed)|ready-written)$/;
 
 // 上游报错可能回显完整请求、提示词、路径和凭据。只输出受控的分类与状态，不拼接原始异常文本。
@@ -21,6 +22,8 @@ function reason(value: unknown) {
     if (/unauthorized|forbidden|认证|鉴权/i.test(message)) return "认证失败";
     if (/quota|余额|额度/i.test(message)) return "额度不足";
     if (/rate.limit|限流/i.test(message)) return "限流";
+    if (message.includes("Python 依赖与当前环境不兼容")) return "依赖不兼容";
+    if (message.includes("网络请求失败")) return "网络请求失败";
     if (/checksum|校验/i.test(message)) return "校验失败";
     return message.match(/\b(?:ENOENT|EACCES|EPERM|ENOSPC|ENOTFOUND|ECONNRESET|ECONNREFUSED|ENETUNREACH|ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT)\b/)?.[0] ?? "异常";
 }
@@ -41,10 +44,13 @@ function parseLine(source: Source, line: string) {
     }
     if (source === "native") {
         if (!["autocad", "sketchup"].includes(row.software) || !stages.has(row.stage) || !codes.has(row.code) || !Number.isSafeInteger(row.attempt)) return;
-        return { time: row.time, detail: `${row.software} ${row.stage} ${row.code} attempt=${row.attempt}` };
+        const diagnostic = row.software === "autocad" ? cadDiagnostic.safeParse(row).data : undefined;
+        const step = diagnostic ? ` step=${diagnostic.step}` : "";
+        const number = diagnostic?.appleScriptNumber == null ? "" : ` osa=${diagnostic.appleScriptNumber}`;
+        return { time: row.time, detail: `${row.software} ${row.stage} ${row.code} attempt=${row.attempt}${step}${number}` };
     }
     if (typeof row.phase !== "string" || !installPhase.test(row.phase)) return;
-    const status = Number.isInteger(row.status) && row.status >= 100 && row.status <= 599 ? `HTTP ${row.status}` : reason(row.code || row.message || row.reason);
+    const status = Number.isInteger(row.status) && row.status >= 100 && row.status <= 599 ? `HTTP ${row.status}` : reason(row.reason || row.code || row.message);
     return { time: row.time, detail: `${source} ${row.phase}${row.phase.endsWith("failed") ? ` ${status}` : ""}` };
 }
 

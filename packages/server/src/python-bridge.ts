@@ -132,7 +132,7 @@ export async function installPythonBridge(params: {
         } catch (error) {
             const details = bridgeErrorDetails(error);
             await recordBridgeDiagnostic(cwd, `${phase}-failed`, { host, ...details });
-            throw fail(phase, details.message || "响应读取失败");
+            throw fail(phase, "网络请求失败，请检查网络或代理设置");
         }
         report?.(installStep("verifying", "正在校验并解压组件", done + 1, 9));
         const actual = createHash("sha256").update(bytes).digest("hex");
@@ -175,7 +175,6 @@ export async function installPythonBridge(params: {
     await step(5, "python-install", "python", "install", "3.12.13", "--no-bin");
     await step(6, "venv-create", "venv", "--clear", "--managed-python", "--python", "3.12.13", "env");
     await step(7, "dependency-sync", "pip", "sync", "--python", python, "--require-hashes", "--only-binary", ":all:", requirements);
-    await recordBridgeDiagnostic(cwd, "install-complete");
     report?.(installStep("verifying", "正在执行 MCP 自检", 8, 9));
     return options;
 }

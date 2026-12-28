@@ -15,7 +15,14 @@ pending = None
 full_name = '(strcat (getvar "DWGPREFIX") (getvar "DWGNAME"))'
 
 
-def osa(*lines):
+class AutomationError(RuntimeError):
+    def __init__(self, code, step, number=None):
+        super().__init__(code)
+        self.step = step
+        self.number = number
+
+
+def osa(step, *lines):
     try:
         # Never retry a timed-out keystroke: the first event may already be queued.
         args = ['/usr/bin/osascript', *[arg for line in lines for arg in ('-e', line)]]
@@ -24,41 +31,63 @@ def osa(*lines):
         match = re.search(r'\((-?\d+)\)\s*$', exc.stderr or '')
         number = int(match[1]) if match else None
         if number == -1743:
-            raise RuntimeError('automation') from None
-        if number in (-25211, 1001, 1002):
-            raise RuntimeError('accessibility') from None
-        raise RuntimeError('busy')
+            code = 'automation'
+        elif number in (-25211, 1001, 1002):
+            code = 'accessibility'
+        elif number in (-1712, -600, -609):
+            code = 'busy'
+        else:
+            code = 'applescript'
+        raise AutomationError(code, step, number) from None
+    except OSError:
+        raise AutomationError('applescript', step) from None
 
 
-def process_query(command):
-    return osa('tell application "System Events"',
-               f'tell first process whose bundle identifier is "{mac.BUNDLE}"',
-               command, 'end tell', 'end tell')
+def process_query(step, *commands):
+    return osa(step, 'tell application "System Events"',
+               f'tell (first process whose bundle identifier is "{mac.BUNDLE}")',
+               *commands, 'end tell', 'end tell')
 
 
 def documents():
     # Do not depend on the English Window menu or a specific release's title separator.
-    return process_query('get name of every window')
+    return process_query('windows', 'get name of every window')
 
 
-def blocked():
-    return process_query('return (exists sheet 1 of window 1) or (exists (first window whose subrole is "AXDialog"))') == 'true'
+def check_dialog():
+    # With no drawing open, window 1 may not exist at all.
+    if process_query('dialog', 'if (count of windows) is 0 then return false',
+                     'if exists (first window whose subrole is "AXDialog") then return true',
+                     'if exists (first window whose subrole is "AXSystemDialog") then return true',
+                     'return exists sheet 1 of window 1') == 'true':
+        raise AutomationError('dialog', 'dialog')
+
+
+def check_focus():
+    if process_query('focus', 'return frontmost') != 'true':
+        check_dialog()
+        raise AutomationError('focus', 'focus')
+    return True
 
 
 def activate():
-    osa(f'tell application id "{mac.BUNDLE}" to activate')
-    while mac._frontmost() != mac.BUNDLE:
-        time.sleep(0.2)
-    if blocked():
-        raise RuntimeError('busy')
+    osa('activate', f'tell application id "{mac.BUNDLE}" to activate')
+    check_focus()
+    check_dialog()
+
+
+def keystroke(*commands):
+    activate()
+    # Never send Escape, click dialogs, or type if focus has moved elsewhere.
+    result = osa('keystroke', 'tell application "System Events"',
+                 f'if (bundle identifier of first process whose frontmost is true) is not "{mac.BUNDLE}" then return "focus"',
+                 *commands, 'end tell')
+    if result == 'focus':
+        raise AutomationError('focus', 'keystroke')
 
 
 def send_keys(text):
-    activate()
-    # Never send Escape, click dialogs, or type if focus has moved elsewhere.
-    osa('tell application "System Events"',
-        f'if (bundle identifier of first process whose frontmost is true) is not "{mac.BUNDLE}" then error "focus"',
-        f'keystroke {quote(text)}', 'key code 36', 'end tell')
+    keystroke(f'keystroke {quote(text)}', 'key code 36')
 
 
 def launch():
@@ -69,25 +98,36 @@ def launch():
             info = app / 'Contents/Info.plist'
             if not info.is_file():
                 continue
-            bundle = plistlib.loads(info.read_bytes()).get('CFBundleIdentifier', '')
+            metadata = plistlib.loads(info.read_bytes())
+            bundle = metadata.get('CFBundleIdentifier', '')
             if re.fullmatch(r'com\.autodesk\.AutoCAD[0-9.]*', bundle, re.I):
-                candidates.append((str(app) + '/Contents/MacOS/' in running, app.name, bundle))
+                version = tuple(map(int, re.findall(r'\d+', metadata.get('CFBundleShortVersionString', ''))))
+                candidates.append((str(app) + '/Contents/MacOS/' in running, version, app.name, bundle))
     if not candidates:
         raise RuntimeError('missing')
-    if sum(1 for live, _, _ in candidates if live) > 1:
+    if sum(1 for live, *_ in candidates if live) > 1:
         raise RuntimeError('ambiguous')
-    live, _, mac.BUNDLE = max(candidates)
+    live, _, _, mac.BUNDLE = max(candidates)
     # Query through the same System Events channel that will actually control CAD.
-    if osa('tell application "System Events" to return UI elements enabled') != 'true':
-        raise RuntimeError('accessibility')
-    if live and int(osa('tell application "System Events" to count (processes whose bundle identifier is "' + mac.BUNDLE + '")')) != 1:
-        raise RuntimeError('ambiguous')
-    if not live:
+    if osa('permissions', 'tell application "System Events" to return UI elements enabled') != 'true':
+        raise AutomationError('accessibility', 'permissions')
+    processes = f'processes whose bundle identifier is "{mac.BUNDLE}"'
+    count = int(osa('instance', f'tell application "System Events" to count ({processes})'))
+    if not live and not count:
         subprocess.run(['open', '-b', mac.BUNDLE], check=True)
-    while osa('tell application "System Events" to return exists (first process whose bundle identifier is "' + mac.BUNDLE + '")') != 'true':
+    while not count:
         time.sleep(0.2)
-    activate()
-    mac._running = lambda: mac._frontmost() == mac.BUNDLE
+        count = int(osa('startup', f'tell application "System Events" to count ({processes})'))
+    if count != 1:
+        raise AutomationError('ambiguous', 'instance')
+    osa('activate', f'tell application id "{mac.BUNDLE}" to activate')
+    # A running process may still be loading. The menu bar is usable even without a drawing.
+    while process_query('startup', 'return exists menu bar 1') != 'true':
+        check_dialog()
+        time.sleep(0.2)
+    check_focus()
+    check_dialog()
+    mac._running = check_focus
     mac._open_docs = documents
     mac._send_keys = send_keys
 
@@ -107,7 +147,8 @@ def lisp(code, timeout=60):
             raise RuntimeError('switched')
         return result
     except TimeoutError:
-        raise RuntimeError('busy')
+        check_dialog()
+        raise AutomationError('busy', 'lisp') from None
     finally:
         for file in (mac.LSP, mac.OUT, mac.DONE):
             file.unlink(missing_ok=True)
@@ -160,21 +201,16 @@ def open_doc(target, data):
     source = Path(data.get('dxf') or target)
     if data.get('blank'):
         before = documents()
-        activate()
-        osa('tell application "System Events"',
-            f'if (bundle identifier of first process whose frontmost is true) is not "{mac.BUNDLE}" then error "focus"',
-            'keystroke "n" using command down', 'end tell')
+        keystroke('keystroke "n" using command down')
         while documents() == before:
-            if blocked():
-                raise RuntimeError('busy')
+            check_dialog()
             time.sleep(0.2)
         if lisp('(getvar "DWGTITLED")') != '0':
             raise RuntimeError('switched')
     else:
         subprocess.run(['open', '-b', mac.BUNDLE, str(source)], check=True)
         while identity(source.stem) not in identity(documents()):
-            if blocked():
-                raise RuntimeError('busy')
+            check_dialog()
             time.sleep(0.2)
     current = active()
     if not data.get('blank') and identity(current) != identity(source):

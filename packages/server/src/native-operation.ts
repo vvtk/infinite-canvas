@@ -1,11 +1,18 @@
 import { createHash, randomUUID } from "node:crypto";
 import { appendFile } from "node:fs/promises";
-import { ZodError } from "zod";
+import { z, ZodError } from "zod";
 import { join } from "node:path";
 import { readDiskJson, writeDiskJson } from "./storage/records.js";
 
+export const cadDiagnostic = z.object({
+    step: z.enum(["permissions", "instance", "startup", "activate", "focus", "dialog", "windows", "keystroke", "lisp"]),
+    appleScriptNumber: z.number().int().nullish(),
+});
+type CadDiagnostic = z.infer<typeof cadDiagnostic>;
+
 export class NativeError extends Error {
-    constructor(message: string, readonly code = "operation", readonly retryable = false, readonly notStarted = false) { super(message); }
+    constructor(message: string, readonly code = "operation", readonly retryable = false, readonly notStarted = false,
+        readonly diagnostic?: CadDiagnostic) { super(message); }
 }
 
 export function nativeFailure(error: unknown, stage: string) {
@@ -15,7 +22,7 @@ export function nativeFailure(error: unknown, stage: string) {
         : permission ? new NativeError("无权读写工作副本或本机连接组件。", "permission")
         : new NativeError("无法操作本机工作副本，请检查文件和项目归属。", "storage");
     return {
-        message: known.message,
+        message: known.message, diagnostic: known.diagnostic,
         code: known.code, stage, retryable: known.retryable,
         outcome: known.code === "pending" ? "unknown" : (known.code === "receipt" || known.code === "script") ? "completed" : "not_started",
     };
@@ -25,8 +32,8 @@ export function nativeFailure(error: unknown, stage: string) {
 export function nativeTrace(directory: string, software: "autocad" | "sketchup", stage: string, model?: string, attempt = 1) {
     return {
         stage, model,
-        finish(code: string, outcome?: string) {
-            const row = { time: new Date().toISOString(), software, stage: this.stage, model: this.model, attempt, code, outcome,
+        finish(code: string, outcome?: string, diagnostic?: CadDiagnostic) {
+            const row = { time: new Date().toISOString(), software, stage: this.stage, model: this.model, attempt, code, outcome, ...diagnostic,
                 result: code !== "ok" ? "failed" : attempt > 1 ? "recovered" : "ok" };
             void appendFile(join(directory, "private", "native-diagnostics.log"), JSON.stringify(row) + "\n", { mode: 0o600 }).catch(() => {});
         },
@@ -129,6 +136,10 @@ export function nativePending(root: string, model: string, session: string) {
                 if (confirmed?.outcome !== "not_started") {
                     row.reason = `部分操作未确认：${error instanceof NativeError ? error.message : "操作结果不明。"} 不重复执行，请核对现状并继续独立步骤。`;
                     await writeDiskJson(receipt(operationId), row);
+                    // 结果未知仍保留回执屏障，但不能把需要用户处理的自动化错误变成可重试错误。
+                    if (error instanceof NativeError && error.diagnostic) {
+                        throw new NativeError(row.reason, "pending", error.retryable, false, error.diagnostic);
+                    }
                     throw new NativeError(row.reason, "pending", true);
                 }
                 await clear(operationId);
