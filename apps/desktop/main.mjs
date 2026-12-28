@@ -212,7 +212,12 @@ function startDesktop() {
     host = fork(join(cli, app.isPackaged ? "dist/index.js" : "src/dev.ts"), args, {
         execPath: process.execPath,
         execArgv: app.isPackaged ? [] : ["--import", pathToFileURL(createRequire(join(cli, "package.json")).resolve("tsx")).href],
-        env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", INFINITE_CANVAS_DESKTOP_HOST: "1", INFINITE_CANVAS_DESKTOP_PLUGIN_STATE: join(app.getPath("userData"), "desktop-plugins.json"), INFINITE_CANVAS_CAD: join(app.getAppPath(), "autocad"), INFINITE_CANVAS_SKETCHUP: join(app.getAppPath(), "sketchup") },
+        env: {
+            ...process.env, ELECTRON_RUN_AS_NODE: "1", INFINITE_CANVAS_DESKTOP_HOST: "1",
+            INFINITE_CANVAS_DESKTOP_PLUGIN_STATE: join(app.getPath("userData"), "desktop-plugins.json"),
+            INFINITE_CANVAS_CAD: join(app.getAppPath(), "autocad"), INFINITE_CANVAS_SKETCHUP: join(app.getAppPath(), "sketchup"),
+            INFINITE_CANVAS_ROSETTA: process.platform === "darwin" && app.runningUnderARM64Translation ? "1" : "0",
+        },
         stdio: ["ignore", "inherit", "inherit", "ipc"],
     });
     host.on("message", (message) => {

@@ -8,7 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { readDiskJson, writeDiskJson } from "../storage/records.js";
-import { SketchupError, runtime, sketchupRoot } from "./install.js";
+import { checkSketchupArchitecture, SketchupError, runtime, sketchupRoot } from "./install.js";
 import { bridgeErrorDetails, recordBridgeDiagnostic } from "../python-bridge.js";
 import type { SketchupClient } from "./client.js";
 
@@ -146,6 +146,7 @@ export async function prepareSketchupExtension(plugins: string, installed: strin
 
 export async function connectSketchup(client: SketchupClient, ask: Dialog, signal: AbortSignal, status: (text: string) => void,
     prepareLaunch: (year: string) => Promise<string>, preferredPid?: number) {
+    checkSketchupArchitecture();
     const saved = await readDiskJson<Installation>(preferred);
     let app = await detect(saved?.file, signal, preferredPid);
     if (!app) {

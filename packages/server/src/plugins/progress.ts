@@ -40,13 +40,16 @@ export function runtimeInstall(pluginId: string, name: string, existing?: Instal
     return installReporter(task.id)!;
 }
 
+export const arm64Required = "检测到您的 Mac 使用 Apple 芯片，但当前安装的是 Intel 版无限画布。请下载安装 Apple Silicon（ARM64）版本后重试。";
+
 // 安装异常可能含命令行、私有目录和请求地址，只传固定提示和 HTTP 状态码。
 export function runtimeFailed(reason: unknown, aborted: boolean): InstallStep {
     if (aborted) return { status: "cancelled", stage: "已取消" };
     const message = reason instanceof Error ? reason.message : "";
     const http = message.match(/\bHTTP [45]\d{2}\b/)?.[0];
     let error = "请检查网络和磁盘空间后重试。";
-    if (message.includes("组件校验失败")) error = "组件完整性校验失败，已停止安装。";
+    if (message === arm64Required) error = arm64Required;
+    else if (message.includes("组件校验失败")) error = "组件完整性校验失败，已停止安装。";
     else if (message.includes("Python 依赖与当前环境不兼容")) error = "Python 依赖与当前环境不兼容，请核对系统架构和桌面版版本。";
     else if (message.includes("网络请求失败")) error = "无法连接下载源，请检查网络或代理设置。";
     else if (/ENOTFOUND|EAI_AGAIN/.test(message)) error = "无法解析下载地址，请检查 DNS 或代理设置。";

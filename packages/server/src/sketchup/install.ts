@@ -1,5 +1,5 @@
 import type { InstallReporter } from "@infinite-canvas/shared/install-progress";
-import { installed, runtimeFailed, runtimeInstall } from "../plugins/progress.js";
+import { arm64Required, installed, runtimeFailed, runtimeInstall } from "../plugins/progress.js";
 import { NativeError } from "../native-operation.js";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -15,7 +15,14 @@ const checksum = "cea06c160fd0bac4014030e4911ec7a619d1b0bfcbb20ed715e93a656e9bd2
 export const sketchupRoot = join(homedir(), ".infinite-canvas", "sketchup");
 export class SketchupError extends NativeError {}
 
+export function checkSketchupArchitecture() {
+    if (process.platform === "darwin" && process.arch === "x64" && process.env.INFINITE_CANVAS_ROSETTA === "1") {
+        throw new SketchupError(arm64Required, "architecture");
+    }
+}
+
 export async function bridge() {
+    checkSketchupArchitecture();
     const assets = process.env.INFINITE_CANVAS_SKETCHUP;
     if (!assets || !uvPlatform()) throw new SketchupError("仅支持 Windows x64 和 macOS 桌面版");
     // cryptography 49 起不再发布 Intel Mac 预编译包，其他平台保持原清单和缓存键。
