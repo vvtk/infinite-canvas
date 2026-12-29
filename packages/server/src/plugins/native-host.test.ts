@@ -18,7 +18,7 @@ test("AutoCAD 宿主按自动化错误分类恢复，只保留受控步骤和数
     const cad = new CadClient();
     for (const [code, notStarted, retryable] of [
         ["automation", true, false], ["accessibility", true, false], ["dialog", true, false], ["applescript", true, false],
-        ["busy", true, true], ["focus", true, true], ["focus", false, false],
+        ["busy", true, true], ["focus", true, process.platform !== "darwin"], ["focus", false, false],
     ] as const) {
         const reply = { error: code, not_started: notStarted, step: "focus", appleScriptNumber: -1728, stderr: "private.dwg" };
         Object.assign(cad, { client: { close: async () => {}, callTool: async () => ({ content: [{ type: "text", text: JSON.stringify(reply) }] }) } });
@@ -73,7 +73,7 @@ for (const cad of [true, false]) {
         };
         const api = express();
         api.use(express.json());
-        (cad ? mountAutoCad : mountSketchup)(api, storage as never, client as never, root);
+        (cad ? mountAutoCad : mountSketchup)(api, storage as never, client as never, root, false);
         const server = api.listen(0, "127.0.0.1");
         await once(server, "listening");
         const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/api/agent/${app}`;
@@ -155,10 +155,10 @@ test("SketchUp 原生插件只在首次安装、权限变更或授权失效时�
     assert.equal(prompts, 4);
 });
 
-for (const cad of [true, false]) {
+for (const mac of [false, true]) for (const cad of [true, false]) {
     const mode = cad ? "cad" : "sketchup";
     const app = cad ? "autocad" : "sketchup";
-    test(`${app} 原生插件自动识别、首次准备重试与新建隔离`, async t => {
+    test(`${app} ${mac ? "macOS" : "Windows"} 自动识别、首次准备重试与新建隔离`, async t => {
         const cwd = await realpath(await mkdtemp(join(tmpdir(), "native-prepare-")));
         const root = join(cwd, "machine");
         const source = join(cwd, cad ? "原件.dwg" : "原件.skp");
@@ -170,16 +170,33 @@ for (const cad of [true, false]) {
         };
         let active = { path: source, modified: true };
         let probes = 0, created = 0, fail = true;
-        const opened: string[] = [];
+        const opened: string[] = [], queries: string[] = [];
+        let pid = 1, ticket = "";
         const client = {
-            mcp: { connect: async () => ({ pid: 1, screenshot: true }) }, close: async () => {},
-            async call(op: string, file: string) {
-                if (op === "launch") return;
+            mcp: { connect: async () => ({ pid, instance: "guard-9", screenshot: true }) }, close: async () => {},
+            async call(op: string, file: string, data: { resume?: boolean; operationId: string; blank?: boolean }, signal: AbortSignal, ack: string) {
+                if (op === "launch") return String(pid);
+                if (mac && ["open", "open_request", "open_status"].includes(op)) {
+                    assert.notEqual(file, source);
+                    if (data.resume || op === "open_status") queries.push(data.operationId);
+                    else {
+                        opened.push(file);
+                        if (!cad && data.blank) await writeFile(file, bytes, { flag: "wx" });
+                        if (fail) { fail = false; throw new NativeError("已派发，未确认", "connection"); }
+                    }
+                    if (cad) return "";
+                    return data.blank ? { state: "active", templateDigest: "a".repeat(64) } : { state: "bound" };
+                }
                 if (op === "active") { probes++; return cad ? JSON.stringify(active) : active; }
                 assert.notEqual(file, source);
                 if (op === "new" || op === "convert") {
                     created++;
-                    await writeFile(file, bytes, { flag: "wx" });
+                    if (cad || !mac) await writeFile(file, bytes, { flag: "wx" });
+                    if (mac) {
+                        assert.ok(!signal.aborted && ack);
+                        ticket = ack;
+                        throw new NativeError("断线", "connection");
+                    }
                 } else if (op === "open") {
                     opened.push(file);
                     if (fail) { fail = false; throw new NativeError("忙", "busy", true); }
@@ -188,7 +205,7 @@ for (const cad of [true, false]) {
         };
         const api = express();
         api.use(express.json());
-        (cad ? mountAutoCad : mountSketchup)(api, storage as never, client as never, root);
+        (cad ? mountAutoCad : mountSketchup)(api, storage as never, client as never, root, mac);
         const server = api.listen(0, "127.0.0.1");
         await once(server, "listening");
         const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/api/agent/${app}`;
@@ -212,6 +229,33 @@ for (const cad of [true, false]) {
         assert.equal((await send(id, "auto")).code, "unsaved");
         assert.equal(opened.length, 0);
         active.modified = false;
+        if (mac) {
+            const lost = await send(id, "auto");
+            assert.equal(lost.code, "connection");
+            assert.equal(lost.outcome, "unknown");
+            pid = 2;
+            assert.equal((await send(crypto.randomUUID(), "auto")).code, "instance_changed");
+            pid = 1;
+            active.path = "";
+            const copy = (await send(crypto.randomUUID(), "auto"))[key];
+            assert.ok(copy.name.startsWith("原件-"));
+            assert.deepEqual(queries, [id]);
+            assert.equal(opened.length, 1);
+            assert.deepEqual(await readFile(opened[0]), bytes);
+            const blankId = crypto.randomUUID();
+            assert.equal((await send(blankId, "blank")).code, "pending");
+            assert.equal((await send(crypto.randomUUID(), "auto")).code, "pending");
+            await writeDiskJson(join(root, "acks", `${ticket}.json`), { outcome: "completed" });
+            const blank = (await send(crypto.randomUUID(), "auto"))[key];
+            assert.notEqual(blank.id, copy.id);
+            assert.equal((await send(blankId, "blank"))[key].id, blank.id);
+            assert.deepEqual(queries, [id, blankId, blankId]);
+            assert.equal(probes, 2);
+            assert.equal(opened.length, 2);
+            assert.equal(created, 1);
+            assert.deepEqual(await readFile(source), bytes);
+            return;
+        }
         assert.equal((await send(id, "auto")).code, "busy");
         active = { path: "", modified: false };
         const copy = (await send(id, "auto"))[key];

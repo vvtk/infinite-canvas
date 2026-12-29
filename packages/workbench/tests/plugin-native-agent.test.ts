@@ -738,7 +738,7 @@ for (const mode of ["cad", "sketchup"] as const) {
         const thread = { id: crypto.randomUUID(), pendingFile: mode } as never;
         const requests: { operationId: string; source: string; existing: boolean; attempt: number }[] = [];
         let binds = 0;
-        let cancel = false, blocked = false;
+        let cancel = false, blocked = "";
         t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
             if (url.endsWith("/lock")) return new Response(new ReadableStream({ start(c) {
                 c.enqueue(new TextEncoder().encode("lease\n"));
@@ -746,7 +746,7 @@ for (const mode of ["cad", "sketchup"] as const) {
             } }));
             const body = JSON.parse(String(init.body));
             requests.push(body);
-            if (blocked) return Response.json({ code: "dialog", message: "请处理弹窗", retryable: false }, { status: 400 });
+            if (blocked) return Response.json({ code: blocked, message: "请检查软件", retryable: false }, { status: 400 });
             if (cancel) return Response.json({ cancelled: true });
             if (body.attempt < 3) return Response.json({ code: "connection", retryable: true }, { status: 503 });
             return Response.json({ [mode === "cad" ? "drawing" : "model"]: { id: body.drawing ?? body.model ?? crypto.randomUUID(), name: "副本" } });
@@ -771,13 +771,14 @@ for (const mode of ["cad", "sketchup"] as const) {
         assert.equal(second.problem().stop, true);
         assert.equal(requests.length, 2);
         second.close();
-        if (mode === "cad") {
-            blocked = true;
+        for (const code of ["instance_changed", "wrong_document", ...(mode === "cad" ? ["dialog", "focus", "read_only"] : ["awaiting_target_activation", "open_rejected"])]) {
+            blocked = code;
+            const before = requests.length;
             const third = await nativeFileTools(run, thread, async () => assert.fail());
-            await assert.rejects(third.ensure(), { code: "dialog" });
-            await assert.rejects(third.ensure(), { code: "dialog" });
+            await assert.rejects(third.ensure(), { code });
+            await assert.rejects(third.ensure(), { code });
             assert.equal(third.problem().stop, true);
-            assert.equal(requests.length, 3);
+            assert.equal(requests.length, before + 1);
             third.close();
         }
     });
