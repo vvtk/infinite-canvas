@@ -16,7 +16,7 @@ export async function cadDialog(window, { action, file, name }) {
         const result = await dialog.showMessageBox(window, {
             type: "question", defaultId: 0, cancelId: 0, buttons: ["取消", "安装连接组件"],
             message: "首次使用需安装 AutoCAD 连接组件",
-            detail: `从 GitHub 和 PyPI 下载并校验 uv、独立 Python 环境及 ${mac ? "autocad-mac-mcp" : "multiCAD-mcp"}。不会安装 AutoCAD 或更改系统 Python。`
+            detail: `uv 和 Python 依赖优先从清华、腾讯云镜像下载并校验，网络异常或缺包时可切换到官方源。另需在线安装独立 Python 环境，从 GitHub 下载并校验 ${mac ? "autocad-mac-mcp" : "multiCAD-mcp"}。不会安装 AutoCAD 或更改系统 Python。`
                 + (mac ? "\n\n请按系统提示在「隐私与安全性」允许辅助功能和自动化。在 AutoCAD 中仅授权本应用生成的脚本，不要关闭安全加载。" : ""),
         });
         return result.response === 1;

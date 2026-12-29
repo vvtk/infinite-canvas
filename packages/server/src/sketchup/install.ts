@@ -56,12 +56,14 @@ async function ensureRuntime(confirm: () => Promise<boolean>, signal: AbortSigna
                 await recordBridgeDiagnostic(cwd, "mcp-check-failed", details);
                 throw new SketchupError(`MCP 检查失败${details.code ? `（${details.code}）` : ""}`);
             }
+            signal.throwIfAborted();
             await writeFile(marker, version);
             if (!preflight) report(installed);
-            await recordBridgeDiagnostic(cwd, "ready-written", { marker });
+            await recordBridgeDiagnostic(cwd, "ready-written");
             await recordBridgeDiagnostic(cwd, "install-complete");
         } catch (error) {
             if (!preflight) report(runtimeFailed(error, signal.aborted));
+            if (signal.aborted) throw new SketchupError("已取消安装 SketchUp 连接组件", "cancelled");
             if (error instanceof SketchupError) throw error;
             const details = bridgeErrorDetails(error);
             await recordBridgeDiagnostic(cwd, "install-failed", details);

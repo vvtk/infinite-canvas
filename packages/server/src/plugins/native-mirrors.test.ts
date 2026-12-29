@@ -5,7 +5,9 @@ import { basename, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import type { InstallStep } from "@infinite-canvas/shared/install-progress";
-import { prepareUv, syncDependencies, uvPlatform } from "../python-bridge.js";
+import { mirrorErrors, runtimeFailed } from "./progress.js";
+import { parseLine } from "../server/feedback-diagnostics.js";
+import { bridgeErrorDetails, prepareUv, syncDependencies, uvPlatform } from "../python-bridge.js";
 
 async function setup(t: TestContext) {
     const cwd = await mkdtemp(join(tmpdir(), "native-mirrors-"));
@@ -17,7 +19,7 @@ async function setup(t: TestContext) {
     return { params, controller, steps, log };
 }
 
-test("uv 按清华、腾讯云、GitHub 各请求一次，断流及 HTTP 错误换源", async t => {
+test("uv 按清华、腾讯云、GitHub 各请求一次，断流及 HTTP 错误换源", { skip: !uvPlatform() }, async t => {
     const { params, steps, log } = await setup(t);
     const urls: string[] = [];
     t.mock.method(globalThis, "fetch", async (url: string) => {
@@ -34,8 +36,8 @@ test("uv 按清华、腾讯云、GitHub 各请求一次，断流及 HTTP 错误�
     assert.ok(steps.filter(s => s.status === "downloading").every(s => s.progress == null));
 });
 
-test("uv 等待响应和断流各计时 15 秒，未知长度的持续传输不受总时长限制", async t => {
-    const { params, log } = await setup(t);
+test("uv 等待响应和断流各计时 15 秒，未知长度的持续传输不受总时长限制", { skip: !uvPlatform() }, async t => {
+    const { params, log, steps } = await setup(t);
     t.mock.timers.enable({ apis: ["setTimeout"] });
     let calls = 0;
     t.mock.method(globalThis, "fetch", (_url: string, { signal }: RequestInit) => {
@@ -58,9 +60,10 @@ test("uv 等待响应和断流各计时 15 秒，未知长度的持续传输不�
     });
     await assert.rejects(prepareUv(params), /校验失败/);
     assert.equal((await log()).match(/"reason":"timeout"/g)?.length, 2);
+    assert.ok(steps.some(s => s.stage === "清华镜像连接超时，正在切换至「腾讯云镜像」"));
 });
 
-test("uv 新包哈希不符或用户取消立即停止，不请求后续镜像", async t => {
+test("uv 新包哈希不符或用户取消立即停止，不请求后续镜像", { skip: !uvPlatform() }, async t => {
     const { params, controller } = await setup(t);
     const fetch = t.mock.method(globalThis, "fetch", async () => new Response("invalid"));
     await assert.rejects(prepareUv(params), /校验失败/);
@@ -70,7 +73,7 @@ test("uv 新包哈希不符或用户取消立即停止，不请求后续镜像",
     assert.equal(fetch.mock.callCount(), 2);
 });
 
-test("uv 不信任损坏的 wheel、旧版压缩包和残留程序，缓存读取异常不切源", async t => {
+test("uv 不信任损坏的 wheel、旧版压缩包和残留程序，缓存读取异常不切源", { skip: !uvPlatform() }, async t => {
     const { params, log } = await setup(t);
     const [archive, , wheel] = uvPlatform();
     for (const file of [archive, basename(wheel), "uv.exe"]) await writeFile(join(params.cwd, file), "corrupt");
@@ -89,7 +92,7 @@ function uvError(stderr: string) {
 }
 
 test("依赖同步只使用当前源，网络问题、缺包切换，保留哈希及二进制限制", async t => {
-    const { params, log } = await setup(t);
+    const { params, log, steps } = await setup(t);
     const indexes: string[] = [];
     await syncDependencies(params, async (args, env) => {
         const index = args[args.indexOf("--default-index") + 1];
@@ -101,6 +104,7 @@ test("依赖同步只使用当前源，网络问题、缺包切换，保留哈�
     });
     assert.deepEqual(indexes, ["https://pypi.tuna.tsinghua.edu.cn/simple/", "https://mirrors.cloud.tencent.com/pypi/simple/", "https://pypi.org/simple/"]);
     assert.doesNotMatch(await log(), /private|foo/);
+    assert.ok(steps.some(s => s.stage === "腾讯云镜像缺少兼容包，正在切换至「PyPI 官方源」"));
 });
 
 test("依赖网络失败和不兼容分别提示，哈希、磁盘、冲突、取消均不切源", async t => {
@@ -122,4 +126,41 @@ test("依赖网络失败和不兼容分别提示，哈希、磁盘、冲突、�
         }), expected);
         assert.equal(calls, count);
     }
+});
+
+test("安装详情与反馈只显示固定提示、镜像标识、序号、缓存及失败类别", () => {
+    const secret = "https://user:token@private.invalid /Users/private/sensitive";
+    for (const message of Object.values(mirrorErrors)) {
+        assert.equal(runtimeFailed(Error(message), false).error, message);
+        assert.doesNotMatch(runtimeFailed(Error(message + secret), false).error!, /private|token/);
+    }
+    const detail = (data: object) => parseLine("sketchup", JSON.stringify({ time: new Date().toISOString(),
+        phase: "download-uv-failed", message: secret, host: secret, ...data }))?.detail;
+    assert.equal(detail({ source: "tuna", attempt: 1, cache: "miss", reason: "timeout" }),
+        "sketchup download-uv-failed source=tuna attempt=1 cache=miss 超时");
+    assert.equal(detail({ phase: "download-uv-complete", source: "cache", cache: "hit" }),
+        "sketchup download-uv-complete source=cache cache=hit");
+    assert.equal(detail({ phase: "dependency-sync-failed", source: "pypi", attempt: 3, reason: "missing" }),
+        "sketchup dependency-sync-failed source=pypi attempt=3 缺少兼容包");
+    assert.equal(detail({ source: secret, attempt: secret, cache: secret, reason: secret }), "sketchup download-uv-failed 异常");
+    assert.doesNotMatch(JSON.stringify(bridgeErrorDetails(Object.assign(Error(secret), { code: secret }))), /private|token/);
+});
+
+test("uv 中途断流后下一源重置字节数和未知总量进度", { skip: !uvPlatform() }, async t => {
+    const { params, steps } = await setup(t);
+    let requests = 0;
+    t.mock.method(globalThis, "fetch", async () => {
+        if (++requests > 1) return new Response("invalid");
+        return new Response(new ReadableStream({ async start(c) {
+            c.enqueue(new Uint8Array(5));
+            await setImmediate();
+            c.error(Error("interrupted"));
+        } }), { headers: { "content-length": "10" } });
+    });
+    await assert.rejects(prepareUv(params), /校验失败/);
+    assert.ok(steps.some(s => s.received === 5 && s.total === 10));
+    const switched = steps.find(s => s.stage.includes("腾讯云镜像 2/3"))!;
+    assert.equal(switched.received, 0);
+    assert.equal(switched.total, undefined);
+    assert.equal(switched.progress, undefined);
 });

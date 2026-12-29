@@ -1,4 +1,5 @@
 import { installStep, readInstallBytes, type InstallReporter } from "@infinite-canvas/shared/install-progress";
+import { mirrorErrors } from "./plugins/progress.js";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import type { NativeMcpSnapshot, NativeMcpState } from "@infinite-canvas/shared/agent-runtime";
@@ -44,22 +45,13 @@ export function bridgeInstalled(files: string[]) {
     });
 }
 
-function safeMessage(value: unknown) {
-    return String(value ?? "")
-        .replace(/Bearer\s+\S+/gi, "Bearer [REDACTED]")
-        .replace(/(authorization|api[-_ ]?key|token|password)\s*[:=]\s*\S+/gi, "$1=[REDACTED]")
-        .replace(/data:[^,\s]+,[^\s]+/gi, "[DATA URL]")
-        .slice(0, 500);
-}
-
 export function bridgeErrorDetails(error: unknown) {
     const value = error && typeof error === "object" ? error as Record<string, unknown> : {};
     const cause = value.cause && typeof value.cause === "object" ? value.cause as Record<string, unknown> : {};
     const pick = (key: string) => value[key] ?? cause[key];
+    const code = String(pick("code") ?? "");
     return {
-        name: error instanceof Error ? error.name : "Error",
-        message: safeMessage(error instanceof Error ? error.message : error),
-        code: pick("code") == null ? undefined : String(pick("code")),
+        code: /^(?:-?\d+|E[A-Z0-9_]+|UND_ERR_[A-Z_]+)$/.test(code) ? code : undefined,
         status: pick("status") == null ? undefined : Number(pick("status")),
         exitCode: pick("exitCode") == null ? undefined : Number(pick("exitCode")),
     };
@@ -107,6 +99,47 @@ export function nativeMcpStatus(mode: keyof NativeMcpSnapshot, inspect: () => Pr
 type Installation = { cwd: string; report?: InstallReporter; signal: AbortSignal; failure: (message: string) => Error };
 const tar = windows ? join(process.env.SystemRoot!, "System32", "tar.exe") : "/usr/bin/tar";
 
+const switchReasons = { timeout: "连接超时", http: "请求失败", network: "网络异常", missing: "缺少兼容包" };
+
+async function downloadUv(url: string, stage: string, signal: AbortSignal, report?: InstallReporter) {
+    const timeout = new AbortController();
+    const request = AbortSignal.any([signal, timeout.signal]);
+    let timer: NodeJS.Timeout | undefined;
+    function resetTimer() {
+        clearTimeout(timer);
+        timer = setTimeout(() => timeout.abort(), 15_000);
+    }
+    resetTimer();
+    let status: number | undefined;
+    try {
+        const res = await fetch(url, { signal: request });
+        if (!res.ok || !res.body) {
+            status = res.status;
+            await res.body?.cancel();
+            throw Error("HTTP");
+        }
+        resetTimer();
+        // 进度按百分比上报，空闲计时则必须按每个非空数据块重置，包括未知长度的响应。
+        const stream = res.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+            transform(chunk, controller) {
+                if (chunk.length) resetTimer();
+                controller.enqueue(chunk);
+            },
+        }), { signal: request });
+        const bytes = await readInstallBytes(new Response(stream, { headers: res.headers }),
+            report && ((n, total) => report(installStep("downloading", stage, 1, 9, n, total))));
+        request.throwIfAborted();
+        return { bytes };
+    } catch (error) {
+        signal.throwIfAborted();
+        const { code } = bridgeErrorDetails(error);
+        const reason = timeout.signal.aborted || /TIMEOUT|ETIMEDOUT/.test(code ?? "") ? "timeout" : status ? "http" : "network";
+        return { reason, status } as const;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
 export async function prepareUv({ cwd, signal, report, failure }: Installation) {
     const [archive, digest, wheelPath, wheelDigest] = uvPlatform();
     const uv = join(cwd, windows ? "uv.exe" : `uv-${archive.replace(".tar.gz", "")}/uv`);
@@ -145,7 +178,7 @@ export async function prepareUv({ cwd, signal, report, failure }: Installation) 
             signal.throwIfAborted();
             if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
             await recordBridgeDiagnostic(cwd, "download-uv-failed", { source: "cache", reason: "storage" });
-            throw failure("uv 缓存读取失败，请检查目录权限和磁盘空间");
+            throw failure(mirrorErrors.cacheRead);
         }
         if (createHash("sha256").update(bytes).digest("hex") === expected) {
             report?.(installStep("verifying", "正在复用已下载的 uv 安装包", 2, 9));
@@ -160,42 +193,13 @@ export async function prepareUv({ cwd, signal, report, failure }: Installation) 
         report?.(installStep("downloading", stage, 1, 9, 0));
         await recordBridgeDiagnostic(cwd, "download-uv-start", info);
         signal.throwIfAborted();
-        const timeout = new AbortController();
-        const request = AbortSignal.any([signal, timeout.signal]);
-        let timer: NodeJS.Timeout;
-        function resetTimer() {
-            clearTimeout(timer);
-            timer = setTimeout(() => timeout.abort(), 15_000);
-        }
-        resetTimer();
-        let bytes: Uint8Array;
-        let status: number | undefined;
-        try {
-            const res = await fetch(url, { signal: request });
-            if (!res.ok || !res.body) {
-                status = res.status;
-                await res.body?.cancel();
-                throw Error("HTTP");
-            }
-            resetTimer();
-            // 进度按百分比上报，空闲计时则必须按每个非空数据块重置，包括未知长度的响应。
-            const stream = res.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
-                transform(chunk, controller) {
-                    if (chunk.length) resetTimer();
-                    controller.enqueue(chunk);
-                },
-            }), { signal: request });
-            bytes = await readInstallBytes(new Response(stream, { headers: res.headers }),
-                report && ((n, total) => report(installStep("downloading", stage, 1, 9, n, total))));
-            request.throwIfAborted();
-        } catch (error) {
-            signal.throwIfAborted();
-            const { code } = bridgeErrorDetails(error);
-            const reason = timeout.signal.aborted || /TIMEOUT|ETIMEDOUT/.test(code ?? "") ? "timeout" : status ? "http" : "network";
+        const { bytes, reason, status } = await downloadUv(url, stage, signal, report);
+        if (!bytes) {
             await recordBridgeDiagnostic(cwd, "download-uv-failed", { ...info, reason, status });
+            signal.throwIfAborted();
+            const next = sources[index + 1];
+            if (next) report?.(installStep("downloading", `${name}${switchReasons[reason]}，正在切换至「${next.name}」`, 1, 9, 0));
             continue;
-        } finally {
-            clearTimeout(timer!);
         }
         report?.(installStep("verifying", "正在校验 uv 安装包", 2, 9));
         if (createHash("sha256").update(bytes).digest("hex") !== digest) {
@@ -211,14 +215,14 @@ export async function prepareUv({ cwd, signal, report, failure }: Installation) 
         } catch {
             signal.throwIfAborted();
             await recordBridgeDiagnostic(cwd, "download-uv-failed", { ...info, reason: "storage" });
-            throw failure("uv 缓存写入失败，请检查目录权限和磁盘空间");
+            throw failure(mirrorErrors.cacheWrite);
         } finally {
             await rm(temporary, { force: true });
         }
         return extract(file, info);
     }
     signal.throwIfAborted();
-    throw failure("uv 下载失败，已尝试清华镜像、腾讯云镜像和 GitHub 官方源。请检查网络或代理设置后重试。");
+    throw failure(mirrorErrors.uv);
 }
 
 // uv 会把哈希、解压、磁盘等错误也包装为 Failed to download；仅明确的网络或缺包原因允许切源。
@@ -255,11 +259,15 @@ export async function syncDependencies(
             await recordBridgeDiagnostic(cwd, "dependency-sync-failed", { ...info, reason });
             signal.throwIfAborted();
             if (reason === "checksum") throw failure("Python 依赖组件校验失败，已停止安装。");
-            if (reason === "storage") throw failure("Python 依赖写入失败，请检查目录权限和磁盘空间。");
-            if (reason === "environment") throw failure("Python 依赖同步失败，请检查运行环境或依赖冲突。");
-            if (info.attempt < sources.length) continue;
-            if (reason === "missing") throw failure("未找到适用于当前环境的 Python 依赖预编译包，请核对系统架构和桌面版版本。");
-            throw failure("Python 依赖下载失败，已尝试清华镜像、腾讯云镜像和 PyPI 官方源。请检查网络或代理设置后重试。");
+            if (reason === "storage") throw failure(mirrorErrors.storage);
+            if (reason === "environment") throw failure(mirrorErrors.environment);
+            const next = sources[index + 1];
+            if (next) {
+                report?.(installStep("installing", `${name}${switchReasons[reason]}，正在切换至「${next.name}」`, 7, 9));
+                continue;
+            }
+            if (reason === "missing") throw failure(mirrorErrors.missing);
+            throw failure(mirrorErrors.dependencies);
         }
         signal.throwIfAborted();
         await recordBridgeDiagnostic(cwd, "dependency-sync-complete", info);

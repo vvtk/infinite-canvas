@@ -19,7 +19,7 @@ export async function sketchupDialog(window, { action, file, name, session }) {
         const result = await dialog.showMessageBox(window, {
             type: "warning", defaultId: 0, cancelId: 0, buttons: ["取消", "安装并允许免审批操作"],
             message: `安装 SketchUp ${name} 连接组件`,
-            detail: `会话 ${session}\n` + "从 GitHub、PyPI 下载并校验 uv、独立 Python 环境和 sketchup-mcp2，安装无限画布专用 Ruby 扩展。同一年度版本在本机授权后，权限不变的组件更新会自动安装，不再重复询问。若 SketchUp 已运行，请手动重启并按提示启用扩展。\n\n允许 Agent 直接删除实体和执行任意 Ruby，不再逐次审批。脚本能访问本机文件、网络及外部程序，可能影响工作副本以外的数据。请仅使用可信模型和资料。",
+            detail: `会话 ${session}\n` + "uv 和 Python 依赖优先从清华、腾讯云镜像下载并校验，网络异常或缺包时可切换到官方源。另需在线安装独立 Python 环境，从 GitHub 下载并校验 sketchup-mcp2，安装无限画布专用 Ruby 扩展。同一年度版本在本机授权后，权限不变的组件更新会自动安装，不再重复询问。若 SketchUp 已运行，请手动重启并按提示启用扩展。\n\n允许 Agent 直接删除实体和执行任意 Ruby，不再逐次审批。脚本能访问本机文件、网络及外部程序，可能影响工作副本以外的数据。请仅使用可信模型和资料。",
         });
         return result.response === 1;
     }

@@ -42,13 +42,23 @@ export function runtimeInstall(pluginId: string, name: string, existing?: Instal
 
 export const arm64Required = "检测到您的 Mac 使用 Apple 芯片，但当前安装的是 Intel 版无限画布。请下载安装 Apple Silicon（ARM64）版本后重试。";
 
+export const mirrorErrors = {
+    uv: "uv 下载失败，已尝试清华镜像、腾讯云镜像和 GitHub 官方源。请检查网络或代理设置后重试。",
+    dependencies: "Python 依赖下载失败，已尝试清华镜像、腾讯云镜像和 PyPI 官方源。请检查网络或代理设置后重试。",
+    missing: "未找到适用于当前环境的 Python 依赖预编译包，请核对系统架构和桌面版版本。",
+    environment: "Python 依赖同步失败，请检查运行环境或依赖冲突。",
+    storage: "Python 依赖写入失败，请检查目录权限和磁盘空间。",
+    cacheRead: "uv 缓存读取失败，请检查目录权限和磁盘空间",
+    cacheWrite: "uv 缓存写入失败，请检查目录权限和磁盘空间",
+};
+
 // 安装异常可能含命令行、私有目录和请求地址，只传固定提示和 HTTP 状态码。
 export function runtimeFailed(reason: unknown, aborted: boolean): InstallStep {
     if (aborted) return { status: "cancelled", stage: "已取消" };
     const message = reason instanceof Error ? reason.message : "";
     const http = message.match(/\bHTTP [45]\d{2}\b/)?.[0];
     let error = "请检查网络和磁盘空间后重试。";
-    if (message === arm64Required) error = arm64Required;
+    if (message === arm64Required || Object.values(mirrorErrors).includes(message)) error = message;
     else if (message.includes("组件校验失败")) error = "组件完整性校验失败，已停止安装。";
     else if (message.includes("Python 依赖与当前环境不兼容")) error = "Python 依赖与当前环境不兼容，请核对系统架构和桌面版版本。";
     else if (message.includes("网络请求失败")) error = "无法连接下载源，请检查网络或代理设置。";

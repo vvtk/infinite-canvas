@@ -13,6 +13,13 @@ const stages = new Set(["fork", "create", "prepare", "resume", "begin", "tool", 
 const codes = new Set(["accessibility", "applescript", "architecture", "automation", "busy", "dialog", "focus", "ok", "ambiguous", "cancelled", "connection", "extension", "invalid", "operation", "parameters", "pending", "permission", "receipt", "script", "storage", "switched"]);
 const installPhase = /^(?:(?:install|download-uv|download-source|python-install|venv-create|dependency-sync|mcp-check|extension-install)-(?:start|complete|failed)|ready-written)$/;
 
+const installSources = new Set(["tuna", "tencent", "github", "pypi", "cache"]);
+const cacheStates = new Set(["hit", "miss", "invalid"]);
+const installReasons = new Map([
+    ["network", "网络请求失败"], ["http", "HTTP 请求失败"], ["missing", "缺少兼容包"],
+    ["storage", "磁盘或权限异常"], ["environment", "依赖或环境异常"], ["extract", "解压失败"],
+]);
+
 // 上游报错可能回显完整请求、提示词、路径和凭据。只输出受控的分类与状态，不拼接原始异常文本。
 function reason(value: unknown) {
     const message = typeof value === "string" ? value : "";
@@ -29,7 +36,7 @@ function reason(value: unknown) {
 }
 
 type Source = "model" | "agent" | "native" | "autocad" | "sketchup";
-function parseLine(source: Source, line: string) {
+export function parseLine(source: Source, line: string) {
     if (source === "model") {
         const match = /^(\S+) (web search|image|audio|text|video|video-query|agent) (.+)$/.exec(line);
         if (match) return { time: match[1], detail: `模型 ${match[2]} ${reason(match[3])}` };
@@ -50,8 +57,12 @@ function parseLine(source: Source, line: string) {
         return { time: row.time, detail: `${row.software} ${row.stage} ${row.code} attempt=${row.attempt}${step}${number}` };
     }
     if (typeof row.phase !== "string" || !installPhase.test(row.phase)) return;
-    const status = Number.isInteger(row.status) && row.status >= 100 && row.status <= 599 ? `HTTP ${row.status}` : reason(row.reason || row.code || row.message);
-    return { time: row.time, detail: `${source} ${row.phase}${row.phase.endsWith("failed") ? ` ${status}` : ""}` };
+    const status = Number.isInteger(row.status) && row.status >= 100 && row.status <= 599 ? `HTTP ${row.status}`
+        : installReasons.get(row.reason) ?? reason(row.reason || row.code || row.message);
+    const mirror = installSources.has(row.source) ? ` source=${row.source}` : "";
+    const attempt = [1, 2, 3].includes(row.attempt) ? ` attempt=${row.attempt}` : "";
+    const cache = cacheStates.has(row.cache) ? ` cache=${row.cache}` : "";
+    return { time: row.time, detail: `${source} ${row.phase}${mirror}${attempt}${cache}${row.phase.endsWith("failed") ? ` ${status}` : ""}` };
 }
 
 export async function feedbackDiagnostics(workspace: string, signal: AbortSignal): Promise<FeedbackDiagnostics> {

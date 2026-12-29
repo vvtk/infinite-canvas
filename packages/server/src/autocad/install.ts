@@ -50,14 +50,15 @@ async function ensureRuntime(confirm: () => Promise<boolean>, signal: AbortSigna
             throw new CadError("AutoCAD MCP 检查失败，请查看安装诊断。");
         }
         await recordBridgeDiagnostic(cwd, "mcp-check-complete");
+        signal.throwIfAborted();
         await writeFile(marker, version);
         await recordBridgeDiagnostic(cwd, "install-complete");
         if (!preflight) report(installed);
         return launch;
     } catch (error) {
         if (!preflight) report(runtimeFailed(error, signal.aborted));
-        if (error instanceof CadError) throw error;
         if (signal.aborted) throw new CadError("已取消安装 AutoCAD 连接组件", "cancelled");
+        if (error instanceof CadError) throw error;
         await recordBridgeDiagnostic(cwd, "install-failed", bridgeErrorDetails(error));
         throw new CadError("AutoCAD 连接组件安装未完成，请检查安装诊断和磁盘空间后重试。");
     }
