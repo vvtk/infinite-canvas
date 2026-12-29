@@ -105,6 +105,7 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
         if (owner.busy || owner.session !== parsed.data.session) return void res.sendStatus(403);
         const { action, operationId, session, drawing, origin, op, input } = parsed.data;
         const trace = nativeTrace(storage.directory, "autocad", action, drawing, parsed.data.attempt);
+        if (operationId) trace.operationId = operationId;
         let failure: ReturnType<typeof nativeFailure> | undefined;
         const signal = AbortSignal.any([requestSignal(res), owner.signal]);
         let release!: () => void;
@@ -147,6 +148,11 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
             const opening = process.platform === "darwin" && (creating || action === "begin" || action === "resume")
                 ? await nativeOpening(root, context, parsed.data, drawing) : undefined;
             const intent = opening?.row ?? parsed.data;
+            if (opening) {
+                trace.operationId = opening.row.operationId;
+                trace.flags.editDispatched = false;
+                if (opening.row.phase !== "prepared") owner.status("正在恢复工作副本连接");
+            }
             const prep = creating ? await nativePreparation(root, intent, context) : undefined;
             const id = binding?.id ?? prep!.row.id;
             trace.model = id;
@@ -159,14 +165,16 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
                 trace.stage = "connect";
                 owner.status("正在连接 AutoCAD");
                 await cad.mcp.connect(signal, () => cad.connect(() => ask(signal, "install"), signal));
-                owner.status("正在启动或连接 AutoCAD");
+                owner.status(opening ? "正在等待 AutoCAD 窗口激活" : "正在启动或连接 AutoCAD");
                 const expectedPid = opening && opening.row.phase !== "prepared" ? opening.row.pid : undefined;
                 const pid = Number(await cad.call("launch", "", expectedPid ? { expectedPid } : {}, signal));
                 if (opening) {
                     if (!Number.isSafeInteger(pid) || pid <= 0 || expectedPid && pid !== expectedPid) {
                         throw new CadError("AutoCAD 实例已改变，请重新确认连接。", "instance_changed");
                     }
+                    trace.flags.instanceMatched = true;
                     opening.row.pid = pid;
+                    owner.status("正在检查 AutoCAD 弹窗");
                 }
             };
             let connected = false;
@@ -175,6 +183,7 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
                 owner.status("正在识别当前文件");
                 return JSON.parse(await cad.call("active", "", {}, signal));
             }, () => ask<string>(signal, "pick"));
+            if (prep && opening?.row.phase === "prepared") await opening.save("prepared");
             const blank = creating && !source;
             if (source && !/\.(dwg|dxf)$/i.test(source)) throw new CadError("请选择 DWG 或 DXF 文件");
             const name = binding?.name ?? `${source ? basename(source, extname(source)) : "未命名"}-${id.slice(0, 8)}.dwg`;
@@ -297,7 +306,7 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
                     return tool.op === "save" ? checkDwg(target) : undefined;
                 };
                 if (write) {
-                    const result = await barrier.perform(operationId, tool.op, tool.input, dispatch, verify);
+                    const result = await barrier.perform(operationId, tool.op, tool.input, ticket => trace.edit(() => dispatch(ticket)), verify);
                     return void res.json({ ...result, pending: !!await barrier.read() });
                 }
                 const value = await dispatch();
@@ -330,12 +339,22 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
             await opening?.save("sent");
             let note: string;
             try {
-                note = await cad.call("open", target, opening ? { ...inputFile, operationId: intent.operationId, resume } : inputFile, signal);
+                if (opening) {
+                    owner.status("正在确认目标图纸");
+                    trace.flags.step = resume ? "document_identity" : "open_request";
+                    trace.possibleDispatch = true;
+                }
+                note = await cad.call("open", target, opening ? { ...inputFile, operationId: intent.operationId, resume } : inputFile,
+                    signal, undefined, info => Object.assign(trace.flags, info));
+                if (opening) trace.flags.targetMatched = true;
             } catch (error) {
                 if (!resume && error instanceof CadError && error.notStarted) await opening?.save("prepared");
                 throw error;
             }
-            if (convert) await barrier.perform(intent.operationId, "convert", {}, ticket => cad.call("convert", target, { dxf }, signal, ticket), () => checkDwg(target));
+            if (convert) {
+                trace.stage = "convert";
+                await barrier.perform(intent.operationId, "convert", {}, ticket => trace.edit(() => cad.call("convert", target, { dxf }, signal, ticket)), () => checkDwg(target));
+            }
             await recheck();
             await checkDwg(target);
             const cadDrawing: CadDrawing = { id, name, origin: node };
@@ -348,6 +367,7 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
                 for (const kind of ["drawing", "layers", "entities"]) await cad.call("inspect", target, { kind }, signal);
                 await recheck();
             }
+            if (opening) trace.flags.step = "bound";
             await opening?.save("bound");
             owner.drawing = id;
             res.json({ drawing: cadDrawing, note, pending: !!await barrier.read() });
@@ -357,7 +377,7 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
                 (error.code === "automation" || error.code === "accessibility")) {
                 await ask(signal, error.code).catch(() => {});
             }
-            failure = nativeFailure(error, trace.stage);
+            failure = nativeFailure(error, trace.stage, trace.possibleDispatch);
             res.status(failure.code === "script" || failure.code === "parameters" ? 422 : 400).json(failure);
         } finally {
             trace.finish(failure?.code ?? (signal.aborted ? "cancelled" : "ok"), failure?.outcome, failure?.diagnostic);

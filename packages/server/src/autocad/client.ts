@@ -1,4 +1,4 @@
-import { cadDiagnostic } from "../native-operation.js";
+import { cadDiagnostic, type CadDiagnostic } from "../native-operation.js";
 import { nativeMcpStatus } from "../python-bridge.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -54,7 +54,7 @@ export class CadClient {
             throw new CadError("AutoCAD 连接组件启动失败，请检查本机组件或重新安装", "connection", true);
         }
     }
-    async call(op: string, target: string, input: unknown, signal: AbortSignal, ticket?: string) {
+    async call(op: string, target: string, input: unknown, signal: AbortSignal, ticket?: string, report?: (info: CadDiagnostic) => void) {
         if (!this.client) throw new CadError("AutoCAD 连接已中断", "connection", true, true);
         try {
             const result = await this.client.callTool({ name: "canvas_cad", arguments: { op, target, ticket, input } }, undefined, { signal, timeout: deadlines[op] ?? 60_000 });
@@ -71,6 +71,10 @@ export class CadClient {
                 const number = diagnostic?.appleScriptNumber;
                 const message = code === "applescript" && number != null ? `AutoCAD 自动化脚本执行失败（诊断编号 ${number}）。` : failures[code];
                 throw new CadError(message, code, transient, notStarted, diagnostic);
+            }
+            if (report) {
+                const info = cadDiagnostic.safeParse(reply).data;
+                if (info) report(info);
             }
             return reply.value as string;
         } catch (error) {

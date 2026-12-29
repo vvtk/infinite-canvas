@@ -42,7 +42,7 @@ export function NativeFilePicker({ action, sketchup, session, project, model, di
     useEffect(() => window.canvasDesktop?.onNativeMcp(state => setMcp(sketchup ? state.sketchup : state.cad)), [sketchup]);
     const label = `${app} ${mcpLabels[mcp]}`;
     const dot = <span aria-hidden className={`size-2 shrink-0 rounded-full ${mcp === "running" ? "bg-emerald-500" : mcp === "connecting" ? "bg-amber-500" : mcp === "error" ? "bg-red-500" : "bg-muted-foreground/50"}`} />;
-    const unfinished = useRef<{ scope: string; id: string } | undefined>(undefined);
+    const unfinished = useRef<{ scope: string; id: ReturnType<Crypto["randomUUID"]> } | undefined>(undefined);
     const [progress, setProgress] = useState("");
     const modelStatus = useSketchupConnections(s => sketchup && session && s[session]);
     const drawingStatus = useCadConnections(s => !sketchup && session && s[session]);

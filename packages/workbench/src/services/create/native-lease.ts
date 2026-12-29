@@ -46,6 +46,11 @@ export function nativeErrorStatus(error: unknown) {
         case "applescript": return "自动化脚本执行失败";
         case "architecture": return "请换用 ARM64 版无限画布";
         case "extension": case "authentication": return "扩展需要更新";
+        case "awaiting_target_activation": return "请激活 SketchUp 工作副本";
+        case "open_rejected": return "工作副本打开失败";
+        case "instance_changed": return "软件实例已改变，请重新确认";
+        case "read_only": return "目标图纸为只读";
+        case "wrong_document":
         case "switched": return "当前活动文件不匹配";
         case "ambiguous": return "无法确定软件实例";
         case "automation": return "需要自动化权限";

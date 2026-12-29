@@ -91,7 +91,8 @@ export class SketchupClient {
                 if (code === "parameters" && Object.hasOwn(cameraErrors, reply.field)) {
                     throw new SketchupError(cameraErrors[reply.field], code, false, reply.not_started === true);
                 }
-                const transient = code === "switched" || code === "connection" || code === "busy" || code === "operation" && canRepeat;
+                const transient = process.platform === "darwin" && (op === "open_request" || op === "open_status")
+                    ? code === "connection" && reply.not_started === true : code === "switched" || code === "connection" || code === "busy" || code === "operation" && canRepeat;
                 throw new SketchupError(failures[code], code, transient, reply?.not_started === true);
             }
             return reply.value;
@@ -99,7 +100,7 @@ export class SketchupClient {
             if (error instanceof SketchupError && error.code === "parameters") throw error;
             await this.close(!signal.aborted || signal.reason?.name === "TimeoutError");
             if (error instanceof SketchupError) throw error;
-            throw new SketchupError(op === "ready" ? "SketchUp 启动超时，请启用无限画布扩展、处理弹窗并重启软件。" : "SketchUp 操作超时或中断。", "connection", true);
+            throw new SketchupError(op === "ready" ? "SketchUp 启动超时，请启用无限画布扩展、处理弹窗并重启软件。" : "SketchUp 操作超时或中断。", "connection", op !== "open_request" && op !== "open_status");
         }
     }
     async close(failed = false) {
@@ -113,9 +114,10 @@ export class SketchupClient {
 
 // Return to SketchUp’s UI loop between calls. Only the final, ticketed new may edit the model.
 export async function openMacModel(client: Pick<SketchupClient, "call">, target: string,
-    request: { operationId: string; pid: number; blank: boolean }, resume: boolean, signal: AbortSignal, status: (text: string) => void) {
+    request: { operationId: string; pid: number; blank: boolean }, resume: boolean, signal: AbortSignal, status: (text: string) => void, onOpen?: (dispatched: boolean) => void) {
     const budget = AbortSignal.any([signal, AbortSignal.timeout(300_000)]);
     let state = resume ? undefined : await client.call("open_request", target, request, budget);
+    if (state) onOpen?.(state.dispatched === true);
     const wait = AbortSignal.any([budget, AbortSignal.timeout(10_000)]);
     try {
         if (!state || state.state === "accepted") status("正在等待 SketchUp 激活工作副本");
@@ -123,10 +125,14 @@ export async function openMacModel(client: Pick<SketchupClient, "call">, target:
             if (state) await delay(250, undefined, { signal: wait });
             wait.throwIfAborted();
             state = await client.call("open_status", target, request, wait);
+            onOpen?.(state.dispatched === true);
         }
     } catch (error) {
         signal.throwIfAborted();
-        if (!wait.aborted) throw error;
+        if (!wait.aborted) {
+            if (error instanceof SketchupError && error.notStarted) throw new SketchupError(error.message, error.code);
+            throw error;
+        }
         const code = state?.state === "wrong_document" ? "wrong_document" : "awaiting_target_activation";
         throw new SketchupError(failures[code], code);
     }

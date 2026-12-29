@@ -40,7 +40,8 @@ async def canvas_cad(op: str, target: str, input: dict, ticket: str = "") -> str
         started = True
         value = viewport(Path(target)) if op == 'viewport' else execute(op, Path(target), input)
         acknowledge(ticket, 'completed', value or '')
-        return json.dumps({'ok': True, 'value': value or ''}, ensure_ascii=False)
+        detail = {'step': 'document_identity', **request_state} if sys.platform == 'darwin' and op == 'open' else {}
+        return json.dumps({'ok': True, 'value': value or '', **detail}, ensure_ascii=False)
     except Exception as exc:
         if not started:
             acknowledge(ticket, 'not_started')

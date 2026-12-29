@@ -108,6 +108,7 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
         if (owner.busy || owner.session !== parsed.data.session) return void res.sendStatus(403);
         const { action, operationId, session, model, origin, op, input } = parsed.data;
         const trace = nativeTrace(storage.directory, "sketchup", action, model, parsed.data.attempt);
+        if (operationId) trace.operationId = operationId;
         let failure: ReturnType<typeof nativeFailure> | undefined;
         const signal = AbortSignal.any([requestSignal(res), owner.signal]);
         let release!: () => void;
@@ -149,6 +150,11 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
             const opening = process.platform === "darwin" && (creating || action === "begin" || action === "resume")
                 ? await nativeOpening(root, context, parsed.data, model) : undefined;
             const intent = opening?.row ?? parsed.data;
+            if (opening) {
+                trace.operationId = opening.row.operationId;
+                trace.flags.editDispatched = false;
+                if (opening.row.phase !== "prepared") owner.status("正在恢复工作副本连接");
+            }
             const prep = creating ? await nativePreparation(root, intent, context) : undefined;
             const id = binding?.id ?? prep!.row.id;
             trace.model = id;
@@ -234,7 +240,9 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
                 await recheck();
                 if (operation !== "new") await checkSkp(target);
                 trace.stage = operation;
-                const dispatchTool = (ticket?: string) => client.call(operation, target, data, deadline, ticket);
+                const dispatchTool = (ticket?: string) => ticket
+                    ? trace.edit(() => client.call(operation, target, data, deadline, ticket))
+                    : client.call(operation, target, data, deadline);
                 const verifyFile = async () => {
                     await recheck();
                     const bytes = await checkSkp(target);
@@ -303,15 +311,27 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
                 }
                 await recheck();
                 if (!blank) await checkSkp(target);
+                trace.flags.instanceMatched = true;
                 row.pid = ready.pid; row.instance = ready.instance;
                 const request = { operationId: row.operationId, pid: ready.pid, blank: !!blank };
                 await opening.save("sent");
                 try {
-                    const { templateDigest, budget } = await openMacModel(client, target, request, resume, signal, owner.status);
+                    trace.possibleDispatch = true;
+                    trace.flags.step = resume ? "open_status" : "open_request";
+                    const { templateDigest, budget } = await openMacModel(client, target, request, resume, signal, owner.status, dispatched => {
+                        trace.flags.step = "open_status";
+                        trace.flags.openDispatched = dispatched;
+                    });
+                    trace.flags.step = "document_identity";
+                    trace.flags.targetMatched = true;
                     await recheck(); await checkSkp(target);
                     if (blank) await dispatch("new", { ...request, launched: true, templateDigest }, budget);
                 } catch (error) {
-                    if (!resume && error instanceof SketchupError && error.notStarted && trace.stage === "open") await opening.save("prepared");
+                    if (error instanceof SketchupError && error.code === "open_rejected") trace.flags.openDispatched = true;
+                    if (!resume && error instanceof SketchupError && error.notStarted && trace.flags.step === "open_request") {
+                        trace.flags.openDispatched = false;
+                        await opening.save("prepared");
+                    }
                     throw error;
                 }
             } else await dispatch(blank ? "new" : "open", {
@@ -323,15 +343,16 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
                 owner.status("正在核对上次操作");
                 for (const op of ["get_model_info", "list_layers", "list_components"]) await dispatch(op, {});
             }
+            if (opening) trace.flags.step = "bound";
             await opening?.save("bound");
             owner.model = id;
             active = { path: target, pid: ready.pid };
             res.json({ model: info, pending: !!await barrier.read(), screenshot: ready.screenshot === true });
         } catch (error) {
-            failure = nativeFailure(error, trace.stage);
+            failure = nativeFailure(error, trace.stage, trace.possibleDispatch);
             res.status(failure.code === "script" || failure.code === "parameters" ? 422 : 400).json(failure);
         } finally {
-            trace.finish(failure?.code ?? (signal.aborted ? "cancelled" : "ok"), failure?.outcome);
+            trace.finish(failure?.code ?? (signal.aborted ? "cancelled" : "ok"), failure?.outcome, failure?.diagnostic);
             owner.busy = undefined; release();
         }
     });

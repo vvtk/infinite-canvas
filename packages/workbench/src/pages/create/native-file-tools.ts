@@ -7,7 +7,8 @@ import { LocalAgentError } from "@workbench/services/agent/local";
 import type { NativeIntent } from "@workbench/services/create/native-lease";
 
 // 需要用户介入时，本轮后续工具不能绕过暂停重新弹窗或自动保存。
-const pauseRound = (error?: LocalAgentError) => ["cancelled", "rejected", "automation", "accessibility", "architecture", "dialog", "applescript", "focus"].includes(error?.code ?? "");
+const pauseRound = (error?: LocalAgentError) => ["cancelled", "rejected", "automation", "accessibility", "architecture", "dialog", "applescript", "focus",
+    "open_rejected", "awaiting_target_activation", "instance_changed", "wrong_document", "read_only"].includes(error?.code ?? "");
 
 type Connection = Awaited<ReturnType<typeof connectNativeFile>>;
 export async function nativeFileTools(run: AgentRun, thread: CreateAgentThread, bind: (connection: Connection) => Promise<void>, intent?: NativeIntent) {

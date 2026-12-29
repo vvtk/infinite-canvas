@@ -30,17 +30,18 @@ module InfiniteCanvasSketchup
         return { error: 'permission', not_started: true } unless File.writable?(target)
         entry = @opening[target] = { id: request, digest: digest, dev: stat.dev, ino: stat.ino }
         unless same_model?(model, target)
+          entry[:dispatched] = true
           unless Sketchup.open_file(target)
             entry[:rejected] = true
             return { error: 'open_rejected' }
           end
-          return { ok: true, value: { state: 'accepted' } }
+          return { ok: true, value: { state: 'accepted', dispatched: true } }
         end
       end
       return { error: 'instance_changed' } unless entry && entry[:id] == request
       unless same_model?(model, target)
         return { error: 'open_rejected' } if entry[:rejected]
-        return { ok: true, value: { state: model && !model.path.empty? ? 'wrong_document' : 'waiting' } }
+        return { ok: true, value: { dispatched: !!entry[:dispatched], state: model && !model.path.empty? ? 'wrong_document' : 'waiting' } }
       end
       stat = File.stat(target)
       return { error: 'wrong_document' } unless stat.dev == entry[:dev] && stat.ino == entry[:ino]
@@ -48,11 +49,11 @@ module InfiniteCanvasSketchup
       if entry[:digest]
         return { error: 'operation' } if entry[:initializing]
         return { error: 'unsaved' } if model.modified?
-        return { ok: true, value: { state: 'active', templateDigest: entry[:digest] } }
+        return { ok: true, value: { state: 'active', dispatched: !!entry[:dispatched], templateDigest: entry[:digest] } }
       end
       @candidate = nil unless @bound_model.equal?(model)
       @bound_model = model
-      { ok: true, value: { state: 'bound' } }
+      { ok: true, value: { state: 'bound', dispatched: !!entry[:dispatched] } }
     end
 
     # Dispatch runs on SketchUp's UI timer. No separate check/use round trip.

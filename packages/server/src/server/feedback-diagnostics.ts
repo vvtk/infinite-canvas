@@ -9,8 +9,8 @@ import { cadDiagnostic } from "../native-operation.js";
 import { cadRoot } from "../autocad/install.js";
 import { sketchupRoot } from "../sketchup/install.js";
 
-const stages = new Set(["fork", "create", "prepare", "resume", "begin", "tool", "confirm", "snapshot", "viewport", "reveal", "export", "connect", "open", ...Object.keys(cadInputs), ...Object.keys(sketchupInputs)]);
-const codes = new Set(["accessibility", "applescript", "architecture", "automation", "busy", "dialog", "focus", "ok", "ambiguous", "cancelled", "connection", "extension", "invalid", "operation", "parameters", "pending", "permission", "receipt", "script", "storage", "switched"]);
+const stages = new Set(["fork", "create", "prepare", "resume", "begin", "tool", "confirm", "snapshot", "viewport", "reveal", "export", "connect", "open", "new", "convert", ...Object.keys(cadInputs), ...Object.keys(sketchupInputs)]);
+const codes = new Set(["accessibility", "applescript", "architecture", "automation", "busy", "dialog", "focus", "ok", "ambiguous", "cancelled", "connection", "extension", "invalid", "operation", "parameters", "pending", "permission", "receipt", "script", "storage", "switched", "open_rejected", "awaiting_target_activation", "wrong_document", "instance_changed", "read_only", "unsaved", "save", "template", "missing", "authentication", "version", "image_size"]);
 const installPhase = /^(?:(?:install|download-uv|download-source|python-install|venv-create|dependency-sync|mcp-check|extension-install)-(?:start|complete|failed)|ready-written)$/;
 
 const installSources = new Set(["tuna", "tencent", "github", "pypi", "cache"]);
@@ -51,10 +51,16 @@ export function parseLine(source: Source, line: string) {
     }
     if (source === "native") {
         if (!["autocad", "sketchup"].includes(row.software) || !stages.has(row.stage) || !codes.has(row.code) || !Number.isSafeInteger(row.attempt)) return;
-        const diagnostic = row.software === "autocad" ? cadDiagnostic.safeParse(row).data : undefined;
+        const diagnostic = cadDiagnostic.safeParse(row).data;
         const step = diagnostic ? ` step=${diagnostic.step}` : "";
         const number = diagnostic?.appleScriptNumber == null ? "" : ` osa=${diagnostic.appleScriptNumber}`;
-        return { time: row.time, detail: `${row.software} ${row.stage} ${row.code} attempt=${row.attempt}${step}${number}` };
+        const fields = ["instanceMatched", "targetMatched", "openDispatched", "editDispatched", "receiptReceived"]
+            .filter(key => typeof row[key] === "boolean").map(key => `${key}=${row[key]}`);
+        if (diagnostic?.windowState) fields.push(`window=${diagnostic.windowState}`);
+        if (typeof row.operation === "string" && /^[a-f0-9]{16}$/.test(row.operation)) fields.push(`operation=${row.operation}`);
+        if (Number.isSafeInteger(row.elapsedMs) && row.elapsedMs >= 0) fields.push(`elapsedMs=${row.elapsedMs}`);
+        if (["unknown", "completed", "not_started"].includes(row.outcome)) fields.push(`outcome=${row.outcome}`);
+        return { time: row.time, detail: [`${row.software} ${row.stage} ${row.code} attempt=${row.attempt}${step}${number}`, ...fields].join(" ") };
     }
     if (typeof row.phase !== "string" || !installPhase.test(row.phase)) return;
     const status = Number.isInteger(row.status) && row.status >= 100 && row.status <= 599 ? `HTTP ${row.status}`

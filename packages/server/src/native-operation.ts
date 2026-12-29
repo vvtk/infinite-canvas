@@ -5,18 +5,19 @@ import { join } from "node:path";
 import { readDiskJson, writeDiskJson } from "./storage/records.js";
 
 export const cadDiagnostic = z.object({
-    step: z.enum(["permissions", "instance", "startup", "activate", "focus", "focus_wait", "dialog", "windows", "keystroke", "lisp", "open_request", "document_wait", "document_identity", "writable", "receipt"]),
+    step: z.enum(["permissions", "instance", "startup", "activate", "focus", "focus_wait", "dialog", "windows", "keystroke", "lisp", "open_request", "document_wait", "document_identity", "writable", "receipt", "open_status", "bound"]),
+    windowState: z.enum(["welcome", "empty", "untitled", "drawing"]).optional(),
     openDispatched: z.boolean().optional(),
     appleScriptNumber: z.number().int().nullish(),
 });
-type CadDiagnostic = z.infer<typeof cadDiagnostic>;
+export type CadDiagnostic = z.infer<typeof cadDiagnostic>;
 
 export class NativeError extends Error {
     constructor(message: string, readonly code = "operation", readonly retryable = false, readonly notStarted = false,
         readonly diagnostic?: CadDiagnostic) { super(message); }
 }
 
-export function nativeFailure(error: unknown, stage: string) {
+export function nativeFailure(error: unknown, stage: string, dispatched = false) {
     const permission = error instanceof Error && "code" in error && (error.code === "EACCES" || error.code === "EPERM");
     const known = error instanceof NativeError ? error
         : error instanceof ZodError ? new NativeError(`工具参数无效，请检查 ${error.issues[0]?.path.join(".") || "输入字段"}。`, "parameters")
@@ -25,16 +26,36 @@ export function nativeFailure(error: unknown, stage: string) {
     return {
         message: known.message, diagnostic: known.diagnostic,
         code: known.code, stage, retryable: known.retryable,
-        outcome: known.code === "pending" ? "unknown" : (known.code === "receipt" || known.code === "script") ? "completed" : "not_started",
+        outcome: known.code === "receipt" || known.code === "script" ? "completed"
+            : known.code === "pending" || dispatched && !known.notStarted ? "unknown" : "not_started",
     };
 }
 
 // 只写服务端枚举和已校验的副本 ID，不记录请求参数、错误文本、审批或回执内容。
 export function nativeTrace(directory: string, software: "autocad" | "sketchup", stage: string, model?: string, attempt = 1) {
+    const started = performance.now();
+    const flags: Partial<CadDiagnostic> & { instanceMatched?: boolean; targetMatched?: boolean; editDispatched?: boolean; receiptReceived?: boolean } = {};
     return {
-        stage, model,
+        stage, model, flags, operationId: randomUUID() as string, possibleDispatch: false,
+        async edit<T>(dispatch: () => Promise<T>) {
+            this.possibleDispatch = true;
+            flags.editDispatched = true;
+            flags.receiptReceived = false;
+            try {
+                const result = await dispatch();
+                flags.receiptReceived = true;
+                return result;
+            } catch (error) {
+                if (error instanceof NativeError && error.notStarted) flags.editDispatched = false;
+                throw error;
+            }
+        },
         finish(code: string, outcome?: string, diagnostic?: CadDiagnostic) {
-            const row = { time: new Date().toISOString(), software, stage: this.stage, model: this.model, attempt, code, outcome, ...diagnostic,
+            if (code === "instance_changed") flags.instanceMatched = false;
+            if (["wrong_document", "awaiting_target_activation", "switched"].includes(code)) flags.targetMatched = false;
+            if (outcome === "completed") flags.receiptReceived = true;
+            const operation = hash(this.operationId).slice(0, 16);
+            const row = { operation, elapsedMs: Math.round(performance.now() - started), ...flags, time: new Date().toISOString(), software, stage: this.stage, model: this.model, attempt, code, outcome, ...diagnostic,
                 result: code !== "ok" ? "failed" : attempt > 1 ? "recovered" : "ok" };
             void appendFile(join(directory, "private", "native-diagnostics.log"), JSON.stringify(row) + "\n", { mode: 0o600 }).catch(() => {});
         },

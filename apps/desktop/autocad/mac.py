@@ -87,7 +87,9 @@ def documents():
     titles = process_query('windows', 'get name of every window')
     # A welcome window is not a drawing. Never use a title to authorize a command.
     if re.fullmatch(r'(?:(?:Autodesk )?AutoCAD(?: \d{4})?(?: for Mac)?[ :–—-]*)?(?:Start(?: Page)?|Welcome|开始|欢迎|起始页)?', titles.strip(), re.I):
+        request_state['windowState'] = 'welcome' if titles else 'empty'
         return ''
+    request_state['windowState'] = 'drawing'
     return titles
 
 
@@ -256,6 +258,7 @@ def active_file():
             'modified': lisp('(getvar "DBMOD")') != '0', 'readOnly': lisp('(getvar "WRITESTAT")') != '1'}
     if current != active():
         raise RuntimeError('switched')
+    request_state['windowState'] = 'drawing' if info['path'] else 'untitled'
     return json.dumps(info, ensure_ascii=False)
 
 
@@ -324,6 +327,7 @@ def open_doc(target, data):
         (setq ic-b (tblnext "BLOCK"))) ic-missing''')
     if current != active():
         raise AutomationError('wrong_document', 'document_identity')
+    request_state['windowState'] = 'untitled' if blank else 'drawing'
     return '检测到未解析的外部参照，请在 AutoCAD 中检查引用路径。' if refs == 'T' else ''
 
 
