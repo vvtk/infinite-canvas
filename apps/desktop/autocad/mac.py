@@ -12,6 +12,10 @@ import server as mac
 
 quote = mac._lsp_str
 pending = None
+# The stdio bridge serializes requests. All nested calls share one monotonic deadline.
+deadline = None
+focus_deadline = None
+process_id = None
 full_name = '(strcat (getvar "DWGPREFIX") (getvar "DWGNAME"))'
 
 
@@ -22,11 +26,35 @@ class AutomationError(RuntimeError):
         self.number = number
 
 
+def begin_request(op):
+    global deadline
+    seconds = 120 if op == 'launch' else 300 if op in ('open', 'convert', 'save') else 60
+    deadline = time.monotonic() + seconds
+
+
+def remaining(step):
+    now = time.monotonic()
+    if focus_deadline is not None and now >= focus_deadline:
+        raise AutomationError('focus', 'focus_wait')
+    if deadline is not None and now >= deadline:
+        raise AutomationError('busy', step)
+    return min(deadline or float('inf'), focus_deadline or float('inf')) - now
+
+
+def pause(step, interval=0.2):
+    time.sleep(min(interval, remaining(step)))
+    remaining(step)
+
+
 def osa(step, *lines):
     try:
         # Never retry a timed-out keystroke: the first event may already be queued.
         args = ['/usr/bin/osascript', *[arg for line in lines for arg in ('-e', line)]]
-        return subprocess.run(args, check=True, capture_output=True, text=True).stdout.strip()
+        return subprocess.run(args, check=True, capture_output=True, text=True, timeout=remaining(step)).stdout.strip()
+    except subprocess.TimeoutExpired:
+        if focus_deadline is not None:
+            raise AutomationError('focus', 'focus_wait') from None
+        raise AutomationError('busy', step) from None
     except subprocess.CalledProcessError as exc:
         match = re.search(r'\((-?\d+)\)\s*$', exc.stderr or '')
         number = int(match[1]) if match else None
@@ -45,13 +73,17 @@ def osa(step, *lines):
 
 def process_query(step, *commands):
     return osa(step, 'tell application "System Events"',
-               f'tell (first process whose bundle identifier is "{mac.BUNDLE}")',
+               f'tell (first process whose unix id is {process_id} and bundle identifier is "{mac.BUNDLE}")',
                *commands, 'end tell', 'end tell')
 
 
 def documents():
     # Do not depend on the English Window menu or a specific release's title separator.
-    return process_query('windows', 'get name of every window')
+    titles = process_query('windows', 'get name of every window')
+    # A welcome window is not a drawing. Never use a title to authorize a command.
+    if re.fullmatch(r'(?:(?:Autodesk )?AutoCAD(?: \d{4})?(?: for Mac)?[ :–—-]*)?(?:Start(?: Page)?|Welcome|开始|欢迎|起始页)?', titles.strip(), re.I):
+        return ''
+    return titles
 
 
 def check_dialog():
@@ -70,17 +102,29 @@ def check_focus():
     return True
 
 
+def wait_focus():
+    global focus_deadline
+    focus_deadline = time.monotonic() + 3
+    try:
+        while True:
+            check_dialog()
+            if process_query('focus', 'return frontmost') == 'true':
+                return
+            pause('focus_wait', 0.25)
+    finally:
+        focus_deadline = None
+
+
 def activate():
     osa('activate', f'tell application id "{mac.BUNDLE}" to activate')
-    check_focus()
-    check_dialog()
+    wait_focus()
 
 
 def keystroke(*commands):
     activate()
     # Never send Escape, click dialogs, or type if focus has moved elsewhere.
     result = osa('keystroke', 'tell application "System Events"',
-                 f'if (bundle identifier of first process whose frontmost is true) is not "{mac.BUNDLE}" then return "focus"',
+                 f'if (unix id of first process whose frontmost is true) is not {process_id} then return "focus"',
                  *commands, 'end tell')
     if result == 'focus':
         raise AutomationError('focus', 'keystroke')
@@ -91,8 +135,9 @@ def send_keys(text):
 
 
 def launch():
+    global process_id
     candidates = []
-    running = subprocess.check_output(['ps', '-axo', 'command='], text=True)
+    running = subprocess.check_output(['ps', '-axo', 'command='], text=True, timeout=remaining('instance'))
     for root in (Path('/Applications'), Path('/Applications/Autodesk'), Path.home() / 'Applications'):
         for app in [*root.glob('AutoCAD*.app'), *root.glob('AutoCAD*/*.app')]:
             info = app / 'Contents/Info.plist'
@@ -114,22 +159,24 @@ def launch():
     processes = f'processes whose bundle identifier is "{mac.BUNDLE}"'
     count = int(osa('instance', f'tell application "System Events" to count ({processes})'))
     if not live and not count:
-        subprocess.run(['open', '-b', mac.BUNDLE], check=True)
+        subprocess.run(['open', '-b', mac.BUNDLE], check=True, timeout=remaining('startup'))
     while not count:
-        time.sleep(0.2)
+        pause('startup')
         count = int(osa('startup', f'tell application "System Events" to count ({processes})'))
     if count != 1:
         raise AutomationError('ambiguous', 'instance')
+    process_id = int(osa('instance', 'tell application "System Events"',
+                         f'return unix id of first process whose bundle identifier is "{mac.BUNDLE}"', 'end tell'))
     osa('activate', f'tell application id "{mac.BUNDLE}" to activate')
     # A running process may still be loading. The menu bar is usable even without a drawing.
     while process_query('startup', 'return exists menu bar 1') != 'true':
         check_dialog()
-        time.sleep(0.2)
-    check_focus()
-    check_dialog()
+        pause('startup')
+    wait_focus()
     mac._running = check_focus
     mac._open_docs = documents
     mac._send_keys = send_keys
+    return str(process_id)
 
 
 def lisp(code, timeout=60):
@@ -140,7 +187,7 @@ def lisp(code, timeout=60):
     key = uuid.uuid4().hex
     mac.LSP, mac.OUT, mac.DONE = [folder / (key + ext) for ext in ['.lsp', '.out', '.done']]
     try:
-        result = mac.run_lisp(code, timeout)
+        result = mac.run_lisp(code, min(timeout, remaining('lisp')))
         if result.startswith('ERROR:'):
             raise RuntimeError('operation')
         if result == '"IC_WRONG_DOCUMENT"':

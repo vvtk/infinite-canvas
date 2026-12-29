@@ -63,7 +63,7 @@ export class CadClient {
                 const code = typeof reply.error === "string" && Object.hasOwn(failures, reply.error) ? reply.error : "operation";
                 const diagnostic = cadDiagnostic.safeParse(reply).data;
                 const notStarted = reply.not_started === true;
-                const transient = code === "switched" || code === "busy" || (code === "operation" && canRepeat) || (code === "focus" && notStarted);
+                const transient = code === "switched" || code === "busy" || (code === "operation" && canRepeat) || (code === "focus" && notStarted && diagnostic?.step !== "focus_wait");
                 const number = diagnostic?.appleScriptNumber;
                 const message = code === "applescript" && number != null ? `AutoCAD 自动化脚本执行失败（诊断编号 ${number}）。` : failures[code];
                 throw new CadError(message, code, transient, notStarted, diagnostic);

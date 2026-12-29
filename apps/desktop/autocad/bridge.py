@@ -14,7 +14,7 @@ import server
 if sys.platform == 'win32':
     from windows import execute, check as preflight
 else:
-    from mac import AutomationError, execute, preflight
+    from mac import AutomationError, begin_request, execute, preflight
 
 
 def viewport(target):
@@ -30,6 +30,8 @@ async def canvas_cad(op: str, target: str, input: dict, ticket: str = "") -> str
     # Keep COM proxies on the MCP event-loop thread. The host serializes all calls.
     started = False
     try:
+        if sys.platform == 'darwin':
+            begin_request(op)
         if ticket or op in ('zoom', 'viewport'):
             doc = None if op == 'convert' else preflight(Path(target))
             if doc is not None and op in ('zoom', 'viewport') and doc.GetVariable('VIEWSIZE') <= 0:
