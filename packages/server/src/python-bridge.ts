@@ -2,16 +2,34 @@ import { installStep, readInstallBytes, type InstallReporter } from "@infinite-c
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import type { NativeMcpSnapshot, NativeMcpState } from "@infinite-canvas/shared/agent-runtime";
-import { access, appendFile, mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { access, appendFile, chmod, mkdir, writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
+const uvVersion = "0.11.16";
+const mirrors = [
+    { source: "tuna", name: "清华镜像", base: "https://pypi.tuna.tsinghua.edu.cn" },
+    { source: "tencent", name: "腾讯云镜像", base: "https://mirrors.cloud.tencent.com/pypi" },
+];
+// 前两项仍是 GitHub 包名及摘要，安装目录版本不随镜像改变。wheel 路径及独立摘要固定来自 PyPI。
 const platforms = {
-    "win32-x64": ["x86_64-pc-windows-msvc.zip", "dd9d6d6554bfab265bfa98aa8e8a406c5c3a7b97582f93de1f4d48d9154a0395"],
-    "darwin-arm64": ["aarch64-apple-darwin.tar.gz", "2b25be1af546be330b340b0a76b99f989daa6d92678fdffb87438e661e9d88fb"],
-    "darwin-x64": ["x86_64-apple-darwin.tar.gz", "6b91ae3de155f51bd1f5b74814821c79f016a176561f252cd9ddfb976939af2e"],
-};
+    "win32-x64": [
+        "x86_64-pc-windows-msvc.zip", "dd9d6d6554bfab265bfa98aa8e8a406c5c3a7b97582f93de1f4d48d9154a0395",
+        `/packages/8f/38/99627cb995a03389b227ce4b12b08e770565d0aa7850cd0420973194a638/uv-${uvVersion}-py3-none-win_amd64.whl`,
+        "e901aafa5007beffafe57bfa44e5e248d99fb5d97036a3718fd65cf9723c5cd3",
+    ],
+    "darwin-arm64": [
+        "aarch64-apple-darwin.tar.gz", "2b25be1af546be330b340b0a76b99f989daa6d92678fdffb87438e661e9d88fb",
+        `/packages/c7/26/c84580dfec5a87c36fb1218eac17c5194fa3e58e2a9232cf085d69eb6bed/uv-${uvVersion}-py3-none-macosx_11_0_arm64.whl`,
+        "c75f9b5bac49b97131973910c220feac60fe47b10a333941b237ff0ae4b36721",
+    ],
+    "darwin-x64": [
+        "x86_64-apple-darwin.tar.gz", "6b91ae3de155f51bd1f5b74814821c79f016a176561f252cd9ddfb976939af2e",
+        `/packages/45/78/d5ca91c636ac88e902b6b3ff31ad32d2d02663232d844aff871467a323d2/uv-${uvVersion}-py3-none-macosx_10_12_x86_64.whl`,
+        "01172238a75e42a5a55d12555cd9ec98bee24249f3645b98a4b32eb5f1ff5e43",
+    ],
+} as const;
 const windows = process.platform === "win32";
 const platform = `${process.platform}-${process.arch}`;
 
@@ -86,14 +104,92 @@ export function nativeMcpStatus(mode: keyof NativeMcpSnapshot, inspect: () => Pr
     };
 }
 
-export async function installPythonBridge(params: {
-    report?: InstallReporter; cwd: string; python: string; requirements: string; repo: string; commit: string; checksum: string;
-    signal: AbortSignal; failure: (message: string) => Error;
+type Installation = { cwd: string; report?: InstallReporter; signal: AbortSignal; failure: (message: string) => Error };
+const tar = windows ? join(process.env.SystemRoot!, "System32", "tar.exe") : "/usr/bin/tar";
+
+export async function prepareUv({ cwd, signal, report, failure }: Installation) {
+    const [archive, digest, wheelPath, wheelDigest] = uvPlatform();
+    const uv = join(cwd, windows ? "uv.exe" : `uv-${archive.replace(".tar.gz", "")}/uv`);
+    const sources = [
+        ...mirrors.map(m => ({ ...m, url: m.base + wheelPath, file: basename(wheelPath), digest: wheelDigest })),
+        { source: "github", name: "GitHub 官方源", url: `https://github.com/astral-sh/uv/releases/download/${uvVersion}/uv-${archive}`, file: archive, digest },
+    ];
+    for (const [index, { source, name, url, file, digest }] of sources.entries()) {
+        signal.throwIfAborted();
+        const info = { source, attempt: index + 1 };
+        const stage = `正在下载 uv（${name} ${info.attempt}/${sources.length}）`;
+        report?.(installStep("downloading", stage, 1, 9, 0));
+        await recordBridgeDiagnostic(cwd, "download-uv-start", info);
+        signal.throwIfAborted();
+        const timeout = new AbortController();
+        const request = AbortSignal.any([signal, timeout.signal]);
+        let timer: NodeJS.Timeout;
+        function resetTimer() {
+            clearTimeout(timer);
+            timer = setTimeout(() => timeout.abort(), 15_000);
+        }
+        resetTimer();
+        let bytes: Uint8Array;
+        let status: number | undefined;
+        try {
+            const res = await fetch(url, { signal: request });
+            if (!res.ok || !res.body) {
+                status = res.status;
+                await res.body?.cancel();
+                throw Error("HTTP");
+            }
+            resetTimer();
+            // 进度按百分比上报，空闲计时则必须按每个非空数据块重置，包括未知长度的响应。
+            const stream = res.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+                transform(chunk, controller) {
+                    if (chunk.length) resetTimer();
+                    controller.enqueue(chunk);
+                },
+            }), { signal: request });
+            bytes = await readInstallBytes(new Response(stream, { headers: res.headers }),
+                report && ((n, total) => report(installStep("downloading", stage, 1, 9, n, total))));
+            request.throwIfAborted();
+        } catch (error) {
+            signal.throwIfAborted();
+            const { code } = bridgeErrorDetails(error);
+            const reason = timeout.signal.aborted || /TIMEOUT|ETIMEDOUT/.test(code ?? "") ? "timeout" : status ? "http" : "network";
+            await recordBridgeDiagnostic(cwd, "download-uv-failed", { ...info, reason, status });
+            continue;
+        } finally {
+            clearTimeout(timer!);
+        }
+        report?.(installStep("verifying", "正在校验 uv 安装包", 2, 9));
+        if (createHash("sha256").update(bytes).digest("hex") !== digest) {
+            await recordBridgeDiagnostic(cwd, "download-uv-failed", { ...info, reason: "checksum" });
+            throw failure("uv 组件校验失败，未运行");
+        }
+        try {
+            signal.throwIfAborted();
+            await writeFile(join(cwd, file), bytes, { signal });
+            const dir = dirname(uv);
+            await mkdir(dir, { recursive: true, mode: 0o700 });
+            const member = file.endsWith(".whl") ? `uv-${uvVersion}.data/scripts/${basename(uv)}`
+                : windows ? "uv.exe" : `${basename(dir)}/uv`;
+            const strip = member.split("/").length - 1;
+            await run(tar, ["-xf", file, "-C", dir, "--strip-components", String(strip), member], { signal, cwd, windowsHide: true });
+            if (!windows) await chmod(uv, 0o755);
+        } catch {
+            signal.throwIfAborted();
+            await recordBridgeDiagnostic(cwd, "download-uv-failed", { ...info, reason: "extract" });
+            throw failure("uv 解压失败，请检查目录权限和磁盘空间");
+        }
+        await recordBridgeDiagnostic(cwd, "download-uv-complete", info);
+        return uv;
+    }
+    signal.throwIfAborted();
+    throw failure("uv 下载失败，已尝试清华镜像、腾讯云镜像和 GitHub 官方源。请检查网络或代理设置后重试。");
+}
+
+export async function installPythonBridge(params: Installation & {
+    python: string; requirements: string; repo: string; commit: string; checksum: string;
 }) {
     const { cwd, python, requirements, repo, commit, checksum, signal, failure, report } = params;
-    const [archive, uvDigest] = uvPlatform();
     const labels: Record<string, string> = {
-        "download-uv": "UV 下载",
         "download-source": "MCP 源码下载",
         "python-install": "Python 安装",
         "venv-create": "Python 虚拟环境创建",
@@ -105,9 +201,8 @@ export async function installPythonBridge(params: {
     const env: NodeJS.ProcessEnv = { ...process.env, UV_PYTHON_INSTALL_DIR: join(cwd, "python"), UV_CACHE_DIR: join(cwd, "cache") };
     for (const key of Object.keys(env)) if (/^(UV_|PIP_|PYTHON)/i.test(key) && !["UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR"].includes(key)) delete env[key];
     const options = { signal, cwd, env, windowsHide: true };
-    async function extract(url: string, name: string, digest: string, phase: string) {
-        const done = phase === "download-uv" ? 1 : 3;
-        const stage = phase === "download-uv" ? "正在下载 uv" : "正在下载 MCP 源码";
+    async function extractSource(url: string, name: string, digest: string) {
+        const phase = "download-source", done = 3, stage = "正在下载 MCP 源码";
         report?.(installStep("downloading", stage, done, 9, 0));
         const host = new URL(url).hostname;
         await recordBridgeDiagnostic(cwd, `${phase}-start`, { host, file: name });
@@ -142,7 +237,6 @@ export async function installPythonBridge(params: {
         }
         try {
             await writeFile(join(cwd, name), bytes);
-            const tar = windows ? join(process.env.SystemRoot!, "System32", "tar.exe") : "/usr/bin/tar";
             await run(tar, ["-xf", name], options);
         } catch (error) {
             const details = bridgeErrorDetails(error);
@@ -151,9 +245,9 @@ export async function installPythonBridge(params: {
         }
         await recordBridgeDiagnostic(cwd, `${phase}-complete`, { host, file: name });
     }
-    await extract(`https://github.com/astral-sh/uv/releases/download/0.11.16/uv-${archive}`, archive, uvDigest, "download-uv");
-    await extract(`https://codeload.github.com/${repo}/zip/${commit}`, "source.zip", checksum, "download-source");
-    const uv = join(cwd, windows ? "uv.exe" : `uv-${archive.replace(".tar.gz", "")}/uv`);
+    const uv = await prepareUv(params);
+    signal.throwIfAborted();
+    await extractSource(`https://codeload.github.com/${repo}/zip/${commit}`, "source.zip", checksum);
     const execute = (...args: string[]) => run(uv, ["--no-config", "--quiet", ...args], options);
     async function step(done: number, phase: string, ...args: string[]) {
         report?.(installStep("installing", labels[phase], done, 9));
