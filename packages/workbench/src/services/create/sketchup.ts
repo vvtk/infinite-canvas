@@ -23,8 +23,7 @@ export async function sketchupLease(session: string, signal: AbortSignal, progre
     return nativeLease<Reply>("sketchup", session, signal, progress ?? (text => sketchupStatus(session, text)));
 }
 
-export async function createSketchupModel(blank: boolean, project: string | undefined, origin: SketchupOrigin | undefined, signal: AbortSignal, model?: string, progress?: (text: string) => void) {
-    const id = createSessionId();
+export async function createSketchupModel(blank: boolean, project: string | undefined, origin: SketchupOrigin | undefined, signal: AbortSignal, model?: string, progress?: (text: string) => void, id = createSessionId()) {
     const member = `session:${id}` as const;
     progress?.("排队中");
     let linked = false, saved = false;

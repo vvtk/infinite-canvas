@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { NativeError } from "./native-operation.js";
 import { readDiskJson, writeDiskJson } from "./storage/records.js";
@@ -27,4 +27,22 @@ export async function nativePreparation(root: string, intent: Intent, context: o
         return row.source;
     }
     return { row, select, save };
+}
+
+// A lease or HTTP request may end after the desktop received open. A new chat turn
+// has a different request ID, but must continue the same private copy and dispatch.
+type Opening = Intent & { operationId: string; phase: "prepared" | "sent" | "bound"; pid?: number; instance?: string };
+export async function nativeOpening(root: string, context: object, intent: Intent, model?: string) {
+    const key = createHash("sha256").update(JSON.stringify([context, model])).digest("hex");
+    const path = join(root, "openings", `${key}.json`);
+    const previous = await readDiskJson<Opening>(path);
+    const reuse = previous && (!model || previous.phase !== "bound" || previous.operationId === intent.operationId);
+    const row: Opening = reuse ? previous : {
+        operationId: intent.operationId ?? randomUUID(), source: intent.source, existing: intent.existing, phase: "prepared",
+    };
+    const save = async (phase: Opening["phase"]) => {
+        row.phase = phase;
+        await writeDiskJson(path, row);
+    };
+    return { row, save };
 }

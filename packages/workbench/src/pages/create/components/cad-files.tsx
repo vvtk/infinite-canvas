@@ -42,6 +42,7 @@ export function NativeFilePicker({ action, sketchup, session, project, model, di
     useEffect(() => window.canvasDesktop?.onNativeMcp(state => setMcp(sketchup ? state.sketchup : state.cad)), [sketchup]);
     const label = `${app} ${mcpLabels[mcp]}`;
     const dot = <span aria-hidden className={`size-2 shrink-0 rounded-full ${mcp === "running" ? "bg-emerald-500" : mcp === "connecting" ? "bg-amber-500" : mcp === "error" ? "bg-red-500" : "bg-muted-foreground/50"}`} />;
+    const unfinished = useRef<{ scope: string; id: string } | undefined>(undefined);
     const [progress, setProgress] = useState("");
     const modelStatus = useSketchupConnections(s => sketchup && session && s[session]);
     const drawingStatus = useCadConnections(s => !sketchup && session && s[session]);
@@ -53,8 +54,13 @@ export function NativeFilePicker({ action, sketchup, session, project, model, di
         setProgress("");
         const thread = useThreads.getState().threads.find(t => t.id === session);
         if (thread?.pendingFile) return choosePendingFile(thread, blank, signal);
-        const id = sketchup ? await createSketchupModel(blank, project, file?.origin, signal, model, setProgress)
-            : await createDrawing(blank, project, file?.origin, signal, model, setProgress);
+        const scope = JSON.stringify([app, session, project, file?.origin, blank]);
+        if (window.canvasDesktop?.platform === "darwin" && unfinished.current?.scope !== scope) {
+            unfinished.current = { scope, id: crypto.randomUUID() };
+        }
+        const create = sketchup ? createSketchupModel : createDrawing;
+        const id = await create(blank, project, file?.origin, signal, model, setProgress, unfinished.current?.id);
+        unfinished.current = undefined;
         if (id && !signal.aborted) onOpen(id);
     });
     const reconnect = () => perform(async signal => {

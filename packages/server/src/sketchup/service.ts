@@ -1,5 +1,5 @@
 import { isPreparing } from "../plugins/progress.js";
-import { nativePreparation } from "../native-preparation.js";
+import { nativeOpening, nativePreparation } from "../native-preparation.js";
 import { createReadStream } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { copyFile, constants, lstat, mkdir, open, realpath } from "node:fs/promises";
@@ -145,7 +145,11 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
                 const location = await where();
                 if (location.cwd !== cwd || location.project !== project || relative(cwd, await realpath(cwd))) throw unavailable();
             };
-            const prep = creating ? await nativePreparation(root, parsed.data, { session, project, cwd, node, action }) : undefined;
+            const context = { session, project, cwd, node, action: creating ? action : "open" };
+            const opening = process.platform === "darwin" && (creating || action === "begin" || action === "resume")
+                ? await nativeOpening(root, context, parsed.data, model) : undefined;
+            const intent = opening?.row ?? parsed.data;
+            const prep = creating ? await nativePreparation(root, intent, context) : undefined;
             const id = binding?.id ?? prep!.row.id;
             trace.model = id;
             const folder = join(cwd, "SketchUp", id);
@@ -240,7 +244,7 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
                 if (action === "tool" && !sketchupReadOnly.has(operation as SketchupOperation)) {
                     return barrier.perform(operationId, operation, data, dispatchTool, verifyFile);
                 }
-                if (operation === "new") return barrier.perform(operationId, operation, {}, dispatchTool, verifyFile);
+                if (operation === "new") return barrier.perform(intent.operationId, operation, {}, dispatchTool, verifyFile);
                 const value = await dispatchTool();
                 const bytes = await verifyFile();
                 return { value, bytes };
@@ -286,14 +290,30 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
             };
             trace.stage = "connect";
             const ready = await client.mcp.connect(signal, () =>
-                connectSketchup(client, (op, fields) => ask(signal, op, { ...fields, session }), signal, owner.status, prepare, active?.path === target ? active.pid : undefined));
+                connectSketchup(client, (op, fields) => ask(signal, op, { ...fields, session }), signal, owner.status, prepare, opening?.row.pid ?? (active?.path === target ? active.pid : undefined), opening?.row.phase === "sent"));
             if (!ready.launched) await prepare();
-            const blank = prep && !prep.row.source && !(await barrier.lookup(operationId!, "new", {})).completed;
-            if (process.platform === "darwin") {
-                const request = { operationId: operationId ?? randomUUID(), pid: ready.pid, blank: !!blank };
-                const { templateDigest, budget } = await openMacModel(client, target, request, false, signal, owner.status);
-                await recheck(); await checkSkp(target);
-                if (blank) await dispatch("new", { ...request, launched: true, templateDigest }, budget);
+            if (prep && opening?.row.phase === "prepared") await opening.save("prepared");
+            const blank = prep && !prep.row.source && !(await barrier.lookup(intent.operationId!, "new", {})).completed;
+            if (opening) {
+                trace.stage = "open";
+                const row = opening.row;
+                const resume = row.phase !== "prepared";
+                if (resume && (ready.pid !== row.pid || ready.instance !== row.instance)) {
+                    throw new SketchupError("SketchUp 实例已改变，请重新确认连接。", "instance_changed");
+                }
+                await recheck();
+                if (!blank) await checkSkp(target);
+                row.pid = ready.pid; row.instance = ready.instance;
+                const request = { operationId: row.operationId, pid: ready.pid, blank: !!blank };
+                await opening.save("sent");
+                try {
+                    const { templateDigest, budget } = await openMacModel(client, target, request, resume, signal, owner.status);
+                    await recheck(); await checkSkp(target);
+                    if (blank) await dispatch("new", { ...request, launched: true, templateDigest }, budget);
+                } catch (error) {
+                    if (!resume && error instanceof SketchupError && error.notStarted && trace.stage === "open") await opening.save("prepared");
+                    throw error;
+                }
             } else await dispatch(blank ? "new" : "open", {
                 launched: ready.launched || !!(blank && prep.row.templateDigest), templateDigest: prep?.row.templateDigest,
             });
@@ -303,6 +323,7 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
                 owner.status("正在核对上次操作");
                 for (const op of ["get_model_info", "list_layers", "list_components"]) await dispatch(op, {});
             }
+            await opening?.save("bound");
             owner.model = id;
             active = { path: target, pid: ready.pid };
             res.json({ model: info, pending: !!await barrier.read(), screenshot: ready.screenshot === true });

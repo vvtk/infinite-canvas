@@ -31,7 +31,7 @@ module InfiniteCanvasSketchup
         entry = @opening[target] = { id: request, digest: digest, dev: stat.dev, ino: stat.ino }
         unless same_model?(model, target)
           unless Sketchup.open_file(target)
-            @opening.delete(target)
+            entry[:rejected] = true
             return { error: 'open_rejected' }
           end
           return { ok: true, value: { state: 'accepted' } }
@@ -39,12 +39,14 @@ module InfiniteCanvasSketchup
       end
       return { error: 'instance_changed' } unless entry && entry[:id] == request
       unless same_model?(model, target)
+        return { error: 'open_rejected' } if entry[:rejected]
         return { ok: true, value: { state: model && !model.path.empty? ? 'wrong_document' : 'waiting' } }
       end
       stat = File.stat(target)
       return { error: 'wrong_document' } unless stat.dev == entry[:dev] && stat.ino == entry[:ino]
       return { error: 'permission' } unless File.writable?(target)
       if entry[:digest]
+        return { error: 'operation' } if entry[:initializing]
         return { error: 'unsaved' } if model.modified?
         return { ok: true, value: { state: 'active', templateDigest: entry[:digest] } }
       end
@@ -68,7 +70,7 @@ module InfiniteCanvasSketchup
       if mac && op == 'new'
         entry = @opening && @opening[target]
         return { error: 'wrong_document', not_started: true } unless data['launched'] && entry && entry[:digest] &&
-          entry[:id] == data['operationId'] && entry[:digest] == data['templateDigest'] && data['pid'] == Process.pid &&
+          !entry[:initializing] && entry[:id] == data['operationId'] && entry[:digest] == data['templateDigest'] && data['pid'] == Process.pid &&
           same_model?(model, target) && !model.modified? && File.stat(target).ino == entry[:ino] && File.stat(target).dev == entry[:dev]
       end
       if op == 'active'
@@ -102,10 +104,14 @@ module InfiniteCanvasSketchup
       case op
       when 'open', 'new'
         if op == 'new'
-          @opening.delete(target) if mac
+          entry[:initializing] = true if mac
           model.entities.clear! unless model.entities.length.zero?
           return { error: 'switched' } unless Sketchup.active_model.equal?(model) && same_model?(model, target)
           return { error: 'save' } unless model.entities.length.zero? && model.save && !model.modified?
+          if mac
+            stat = File.stat(target)
+            entry.update(digest: nil, dev: stat.dev, ino: stat.ino)
+          end
         end
         @candidate = nil unless @bound_model.equal?(model)
         @bound_model = model

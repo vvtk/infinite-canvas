@@ -145,10 +145,13 @@ export async function prepareSketchupExtension(plugins: string, installed: strin
 }
 
 export async function connectSketchup(client: SketchupClient, ask: Dialog, signal: AbortSignal, status: (text: string) => void,
-    prepareLaunch: (year: string) => Promise<string>, preferredPid?: number) {
+    prepareLaunch: (year: string) => Promise<string>, preferredPid?: number, requireRunning = false) {
     checkSketchupArchitecture();
     const saved = await readDiskJson<Installation>(preferred);
     let app = await detect(saved?.file, signal, preferredPid);
+    if (requireRunning && (!app?.pid || app.pid !== preferredPid)) {
+        throw new SketchupError("SketchUp 实例已改变，请重新确认连接。", "instance_changed");
+    }
     if (!app) {
         const file = await ask<string>("missing");
         if (file) app = await detect(file, signal);

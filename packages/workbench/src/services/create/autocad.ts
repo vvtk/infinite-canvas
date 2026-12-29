@@ -25,8 +25,7 @@ export async function cadLease(session: string, signal: AbortSignal, progress?: 
     return nativeLease<Reply>("autocad", session, signal, progress);
 }
 
-export async function createDrawing(blank: boolean, project: string | undefined, origin: CadOrigin | undefined, signal: AbortSignal, model?: string, progress?: (text: string) => void) {
-    const id = createSessionId();
+export async function createDrawing(blank: boolean, project: string | undefined, origin: CadOrigin | undefined, signal: AbortSignal, model?: string, progress?: (text: string) => void, id = createSessionId()) {
     const member = `session:${id}` as const;
     let linked = false, saved = false;
     let release: (() => void) | undefined;

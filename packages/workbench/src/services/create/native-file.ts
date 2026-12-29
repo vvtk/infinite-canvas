@@ -27,7 +27,7 @@ async function openNativeFile(thread: CreateAgentThread, signal: AbortSignal, in
         status(id, recovering ?? "正在检查工作副本");
         lease = mode === "cad" ? await cadLease(id, signal, text => status(id, recovering ?? text)) : await sketchupLease(id, signal, text => status(id, recovering ?? text));
         status(id, recovering ?? "正在连接");
-        const reply = file ? await lease.request("begin", { attempt, ...cad ? { drawing: file.id } : { model: file.id } })
+        const reply = file ? await lease.request("begin", { attempt, operationId, ...cad ? { drawing: file.id } : { model: file.id } })
             : await lease.request("prepare", { source: intent.source ?? "auto", existing: intent.existing, origin: thread.pendingOrigin, operationId, attempt });
         signal.throwIfAborted();
         if (reply.cancelled) throw Object.assign(new LocalAgentError("已取消选择文件，本轮未创建工作副本。"), { code: "cancelled" });
