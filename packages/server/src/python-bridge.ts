@@ -221,15 +221,60 @@ export async function prepareUv({ cwd, signal, report, failure }: Installation) 
     throw failure("uv 下载失败，已尝试清华镜像、腾讯云镜像和 GitHub 官方源。请检查网络或代理设置后重试。");
 }
 
+// uv 会把哈希、解压、磁盘等错误也包装为 Failed to download；仅明确的网络或缺包原因允许切源。
+function dependencyFailure(stderr: string) {
+    if (/hash mismatch|does not match (?:the )?hash|hashes did not match|hash verification failed/i.test(stderr)) return "checksum";
+    if (/permission denied|access is denied|no space left|disk full|read-only file system|os error (?:5|13|28|112)\b/i.test(stderr)) return "storage";
+    if (/failed to (?:extract|unpack|install)|conflicting requirements/i.test(stderr)) return "environment";
+    if (/timed? out|timeout/i.test(stderr)) return "timeout";
+    if (/HTTP (?:status )?(?:(?:client|server) error )?\(?[45]\d\d|status code [45]\d\d/i.test(stderr)) return "http";
+    if (/request failed|failed to fetch|error sending request|dns error|connection (?:reset|refused|closed)|network is unreachable|error decoding response body|broken pipe|unexpected eof while reading response/i.test(stderr)) return "network";
+    if (/no usable wheels|no compatible wheels|no matching distribution|no version of |was not found in the package registry|no versions of |only the following versions of |no wheels with a matching/i.test(stderr)) return "missing";
+    return "environment";
+}
+
+export async function syncDependencies(
+    { cwd, signal, report, failure, python, requirements }: Installation & { python: string; requirements: string },
+    execute: (args: string[], env: NodeJS.ProcessEnv) => Promise<unknown>,
+) {
+    const sources = [...mirrors, { source: "pypi", name: "PyPI 官方源", base: "https://pypi.org" }];
+    for (const [index, { source, name, base }] of sources.entries()) {
+        signal.throwIfAborted();
+        const info = { source, attempt: index + 1 };
+        report?.(installStep("installing", `正在同步 Python 依赖（${name} ${info.attempt}/${sources.length}）`, 7, 9));
+        await recordBridgeDiagnostic(cwd, "dependency-sync-start", info);
+        signal.throwIfAborted();
+        try {
+            await execute(["pip", "sync", "--python", python, "--require-hashes", "--only-binary", ":all:",
+                "--default-index", `${base}/simple/`, requirements], {
+                UV_HTTP_CONNECT_TIMEOUT: "10", UV_HTTP_TIMEOUT: "15", UV_HTTP_RETRIES: "0",
+            });
+        } catch (error) {
+            signal.throwIfAborted();
+            const reason = dependencyFailure(error instanceof Error && "stderr" in error ? String(error.stderr) : "");
+            await recordBridgeDiagnostic(cwd, "dependency-sync-failed", { ...info, reason });
+            signal.throwIfAborted();
+            if (reason === "checksum") throw failure("Python 依赖组件校验失败，已停止安装。");
+            if (reason === "storage") throw failure("Python 依赖写入失败，请检查目录权限和磁盘空间。");
+            if (reason === "environment") throw failure("Python 依赖同步失败，请检查运行环境或依赖冲突。");
+            if (info.attempt < sources.length) continue;
+            if (reason === "missing") throw failure("未找到适用于当前环境的 Python 依赖预编译包，请核对系统架构和桌面版版本。");
+            throw failure("Python 依赖下载失败，已尝试清华镜像、腾讯云镜像和 PyPI 官方源。请检查网络或代理设置后重试。");
+        }
+        signal.throwIfAborted();
+        await recordBridgeDiagnostic(cwd, "dependency-sync-complete", info);
+        return;
+    }
+}
+
 export async function installPythonBridge(params: Installation & {
     python: string; requirements: string; repo: string; commit: string; checksum: string;
 }) {
-    const { cwd, python, requirements, repo, commit, checksum, signal, failure, report } = params;
+    const { cwd, repo, commit, checksum, signal, failure, report } = params;
     const labels: Record<string, string> = {
         "download-source": "MCP 源码下载",
         "python-install": "Python 安装",
         "venv-create": "Python 虚拟环境创建",
-        "dependency-sync": "Python 依赖同步",
     };
     const fail = (phase: string, message: string) => failure(`${labels[phase] ?? phase}失败：${message}`);
     await mkdir(cwd, { recursive: true, mode: 0o700 });
@@ -284,12 +329,14 @@ export async function installPythonBridge(params: Installation & {
     const uv = await prepareUv(params);
     signal.throwIfAborted();
     await extractSource(`https://codeload.github.com/${repo}/zip/${commit}`, "source.zip", checksum);
-    const execute = (...args: string[]) => run(uv, ["--no-config", "--quiet", ...args], options);
+    const execute = (args: string[], http?: NodeJS.ProcessEnv) => run(uv, ["--no-config", "--quiet", ...args],
+        http ? { ...options, env: { ...env, ...http } } : options);
     async function step(done: number, phase: string, ...args: string[]) {
         report?.(installStep("installing", labels[phase], done, 9));
         await recordBridgeDiagnostic(cwd, `${phase}-start`);
         try {
-            await execute(...args);
+            signal.throwIfAborted();
+            await execute(args);
             await recordBridgeDiagnostic(cwd, `${phase}-complete`);
         } catch (error) {
             const details = bridgeErrorDetails(error);
@@ -304,7 +351,8 @@ export async function installPythonBridge(params: Installation & {
     }
     await step(5, "python-install", "python", "install", "3.12.13", "--no-bin");
     await step(6, "venv-create", "venv", "--clear", "--managed-python", "--python", "3.12.13", "env");
-    await step(7, "dependency-sync", "pip", "sync", "--python", python, "--require-hashes", "--only-binary", ":all:", requirements);
+    await syncDependencies(params, execute);
+    signal.throwIfAborted();
     report?.(installStep("verifying", "正在执行 MCP 自检", 8, 9));
     return options;
 }

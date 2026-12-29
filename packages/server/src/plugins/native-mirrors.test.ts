@@ -5,14 +5,14 @@ import { basename, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import type { InstallStep } from "@infinite-canvas/shared/install-progress";
-import { prepareUv, uvPlatform } from "../python-bridge.js";
+import { prepareUv, syncDependencies, uvPlatform } from "../python-bridge.js";
 
 async function setup(t: TestContext) {
     const cwd = await mkdtemp(join(tmpdir(), "native-mirrors-"));
     t.after(() => rm(cwd, { force: true, recursive: true }));
     const controller = new AbortController();
     const steps: InstallStep[] = [];
-    const params = { cwd, signal: controller.signal, failure: (m: string) => Error(m), report: (s: InstallStep) => steps.push(s) };
+    const params = { cwd, python: "python", requirements: "locked.txt", signal: controller.signal, failure: (m: string) => Error(m), report: (s: InstallStep) => steps.push(s) };
     const log = () => readFile(join(cwd, "install-diagnostics.log"), "utf8");
     return { params, controller, steps, log };
 }
@@ -82,4 +82,44 @@ test("uv 不信任损坏的 wheel、旧版压缩包和残留程序，缓存读�
     await mkdir(join(params.cwd, archive));
     await assert.rejects(prepareUv(params), /缓存读取失败/);
     assert.equal(fetch.mock.callCount(), 1);
+});
+
+function uvError(stderr: string) {
+    return Object.assign(Error("private command"), { stderr });
+}
+
+test("依赖同步只使用当前源，网络问题、缺包切换，保留哈希及二进制限制", async t => {
+    const { params, log } = await setup(t);
+    const indexes: string[] = [];
+    await syncDependencies(params, async (args, env) => {
+        const index = args[args.indexOf("--default-index") + 1];
+        indexes.push(index);
+        assert.deepEqual(args, ["pip", "sync", "--python", "python", "--require-hashes", "--only-binary", ":all:", "--default-index", index, "locked.txt"]);
+        assert.deepEqual(env, { UV_HTTP_CONNECT_TIMEOUT: "10", UV_HTTP_TIMEOUT: "15", UV_HTTP_RETRIES: "0" });
+        if (indexes.length === 1) throw uvError("Failed to fetch: https://private.invalid");
+        if (indexes.length === 2) throw uvError("No solution found: there is no version of foo==1");
+    });
+    assert.deepEqual(indexes, ["https://pypi.tuna.tsinghua.edu.cn/simple/", "https://mirrors.cloud.tencent.com/pypi/simple/", "https://pypi.org/simple/"]);
+    assert.doesNotMatch(await log(), /private|foo/);
+});
+
+test("依赖网络失败和不兼容分别提示，哈希、磁盘、冲突、取消均不切源", async t => {
+    const { params, controller } = await setup(t);
+    for (const [stderr, count, expected] of [
+        ["Request failed: timed out", 3, /已尝试.*PyPI/],
+        ["HTTP status 503", 3, /已尝试.*PyPI/],
+        ["No solution found: has no usable wheels", 3, /预编译包/],
+        ["Failed to download: Hash mismatch", 1, /校验失败/],
+        ["Failed to download: No space left on device", 1, /磁盘空间/],
+        ["No solution found: conflicting requirements", 1, /依赖冲突/],
+        ["cancel", 1, /aborted/],
+    ] as const) {
+        let calls = 0;
+        await assert.rejects(syncDependencies(params, async () => {
+            calls++;
+            if (stderr === "cancel") controller.abort();
+            throw uvError(stderr);
+        }), expected);
+        assert.equal(calls, count);
+    }
 });
