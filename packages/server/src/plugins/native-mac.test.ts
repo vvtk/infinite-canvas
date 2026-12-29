@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
+import { CadClient } from "../autocad/client.js";
 import { nativeFailure } from "../native-operation.js";
 import { parseLine } from "../server/feedback-diagnostics.js";
 import { openMacModel } from "../sketchup/client.js";
@@ -63,6 +65,14 @@ test("SketchUp 拒绝打开、模板身份异常和状态查询断线均不重�
     assert.equal(calls, 2);
     await assert.rejects(openMacModel({ async call() { return { state: "active", templateDigest: "invalid" }; } },
         "copy", { ...request, blank: true }, true, signal, () => {}), { code: "wrong_document" });
+});
+
+test("AutoCAD 外层 MCP 先超时时保留失败环节，已派发请求不重试", async () => {
+    for (const [op, step] of [["launch", "startup"], ["open", "document_wait"], ["save", "receipt"]]) {
+        const cad = new CadClient(true);
+        Object.assign(cad, { client: { close: async () => {}, callTool: async () => { throw new McpError(ErrorCode.RequestTimeout, "private"); } } });
+        await assert.rejects(cad.call(op, "copy", {}, signal), { code: "busy", retryable: false, notStarted: op === "launch", diagnostic: { step } });
+    }
 });
 
 test("原生连接反馈仅保留受控阶段、匿名关联与派发回执状态", () => {

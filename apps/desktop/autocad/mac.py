@@ -125,9 +125,9 @@ def keystroke(*commands, opening=False):
     # Never send Escape, click dialogs, or type if focus has moved elsewhere.
     if opening:
         request_state['openDispatched'] = True
+    guard = f'if (unix id of first process whose frontmost is true) is not {process_id} then return "focus"'
     result = osa('keystroke', 'tell application "System Events"',
-                 f'if (unix id of first process whose frontmost is true) is not {process_id} then return "focus"',
-                 *commands, 'end tell')
+                 *[line for command in commands for line in (guard, command)], 'end tell')
     if result == 'focus':
         if opening:
             request_state['openDispatched'] = False
@@ -202,6 +202,8 @@ def lisp(code, timeout=60):
             if time.monotonic() >= until:
                 raise TimeoutError()
             pause('receipt')
+            if not mac.DONE.exists():
+                check_dialog()
         result = mac.OUT.read_text(encoding='utf-8', errors='replace').strip()
         if result.startswith('ERROR:'):
             raise RuntimeError('operation')
