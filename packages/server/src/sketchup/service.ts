@@ -13,7 +13,7 @@ import type { FsStorage } from "../storage/fs-storage.js";
 import { readDiskJson, writeDiskJson } from "../storage/records.js";
 import { requestSignal } from "../server/request-signal.js";
 import { nativeTrace, nativeFailure, nativePending } from "../native-operation.js";
-import { SketchupClient } from "./client.js";
+import { openMacModel, SketchupClient } from "./client.js";
 import { sketchupRoot, SketchupError } from "./install.js";
 import { connectSketchup, windowsTemplate } from "./desktop.js";
 
@@ -226,11 +226,11 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
                 await copyFile(target, dest, constants.COPYFILE_EXCL).catch(() => { throw new SketchupError("另存失败，请选择未占用的新文件名"); });
                 return void res.json({ ok: true });
             }
-            const dispatch = async (operation: string, data: unknown) => {
+            const dispatch = async (operation: string, data: unknown, deadline = signal) => {
                 await recheck();
                 if (operation !== "new") await checkSkp(target);
                 trace.stage = operation;
-                const dispatchTool = (ticket?: string) => client.call(operation, target, data, signal, ticket);
+                const dispatchTool = (ticket?: string) => client.call(operation, target, data, deadline, ticket);
                 const verifyFile = async () => {
                     await recheck();
                     const bytes = await checkSkp(target);
@@ -289,7 +289,12 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
                 connectSketchup(client, (op, fields) => ask(signal, op, { ...fields, session }), signal, owner.status, prepare, active?.path === target ? active.pid : undefined));
             if (!ready.launched) await prepare();
             const blank = prep && !prep.row.source && !(await barrier.lookup(operationId!, "new", {})).completed;
-            await dispatch(blank ? "new" : "open", {
+            if (process.platform === "darwin") {
+                const request = { operationId: operationId ?? randomUUID(), pid: ready.pid, blank: !!blank };
+                const { templateDigest, budget } = await openMacModel(client, target, request, false, signal, owner.status);
+                await recheck(); await checkSkp(target);
+                if (blank) await dispatch("new", { ...request, launched: true, templateDigest }, budget);
+            } else await dispatch(blank ? "new" : "open", {
                 launched: ready.launched || !!(blank && prep.row.templateDigest), templateDigest: prep?.row.templateDigest,
             });
             const info: SketchupModel = { id, name, origin: node };

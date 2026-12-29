@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { sketchupReadOnly, type SketchupOperation } from "@infinite-canvas/shared/sketchup";
 import { nativeMcpStatus } from "../python-bridge.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -10,6 +11,10 @@ const failures: Record<string, string> = {
     parameters: "SketchUp 参数无效，请核对实体、视角和工具参数。",
     authentication: "SketchUp 扩展认证或版本不匹配，请检查扩展并重启 SketchUp。",
     connection: "SketchUp 扩展连接中断，请检查扩展、端口和软件状态。",
+    open_rejected: "SketchUp 未能打开工作副本，请检查文件和软件状态。",
+    awaiting_target_activation: "工作副本尚未激活，请切换到对应的 SketchUp 模型窗口后继续。",
+    wrong_document: "当前模型不是目标工作副本，请检查已打开的模型。",
+    instance_changed: "SketchUp 实例已改变，请重新确认连接。",
     switched: "活动模型或实例已改变，请检查工作副本后在原对话继续。",
     busy: "SketchUp 有未保存的修改或正忙，请先在软件中处理。",
     save: "无法确认 SKP 已保存，请检查模型和写入权限。",
@@ -48,7 +53,7 @@ export class SketchupClient {
             if (!tools.tools.some(t => t.name === "canvas_sketchup")) throw new SketchupError(failures.authentication, "extension");
             const ready = await this.call("ready", "", { pid }, signal);
             if (ready.pid !== pid || typeof ready.instance !== "string" || !ready.instance || ready.version !== "0.5.0") throw new SketchupError(failures.authentication, "extension");
-            if (ready.guard !== 8) throw new SketchupError("请保存工作并重启 SketchUp，加载更新后的「无限画布 SketchUp」扩展。", "extension");
+            if (ready.guard !== 9) throw new SketchupError("请保存工作并重启 SketchUp，加载更新后的「无限画布 SketchUp」扩展。", "extension");
             this.instance = ready.instance;
             return ready;
         } catch (error) {
@@ -60,7 +65,7 @@ export class SketchupClient {
     async call(op: string, target: string, data: unknown, signal: AbortSignal, ticket?: string) {
         const client = this.client;
         if (!client) throw new SketchupError("SketchUp 连接已中断", "connection", true, true);
-        const timeout = op === "ready" ? 120_000 : ["open", "new", "save", "confirm_camera"].includes(op) ? 300_000 : 60_000;
+        const timeout = op === "ready" ? 120_000 : ["open_request", "open", "new", "save", "confirm_camera"].includes(op) ? 300_000 : 60_000;
         try {
             signal.throwIfAborted();
             const result = await client.callTool({ name: "canvas_sketchup", arguments: { op, target, ticket, data: op === "ready" ? data : { ...data as object, instance: this.instance } } }, undefined, { signal, timeout });
@@ -104,4 +109,30 @@ export class SketchupClient {
         this.mcp.set(failed ? "error" : "stopped");
         await client.close().catch(() => {});
     }
+}
+
+// Return to SketchUp’s UI loop between calls. Only the final, ticketed new may edit the model.
+export async function openMacModel(client: Pick<SketchupClient, "call">, target: string,
+    request: { operationId: string; pid: number; blank: boolean }, resume: boolean, signal: AbortSignal, status: (text: string) => void) {
+    const budget = AbortSignal.any([signal, AbortSignal.timeout(300_000)]);
+    let state = resume ? undefined : await client.call("open_request", target, request, budget);
+    const wait = AbortSignal.any([budget, AbortSignal.timeout(10_000)]);
+    try {
+        if (!state || state.state === "accepted") status("正在等待 SketchUp 激活工作副本");
+        while (state?.state !== "bound" && state?.state !== "active") {
+            if (state) await delay(250, undefined, { signal: wait });
+            wait.throwIfAborted();
+            state = await client.call("open_status", target, request, wait);
+        }
+    } catch (error) {
+        signal.throwIfAborted();
+        if (!wait.aborted) throw error;
+        const code = state?.state === "wrong_document" ? "wrong_document" : "awaiting_target_activation";
+        throw new SketchupError(failures[code], code);
+    }
+    status("正在确认 SketchUp 模型身份");
+    if (request.blank ? state.state !== "active" || !/^[a-f0-9]{64}$/.test(state.templateDigest) : state.state !== "bound") {
+        throw new SketchupError(failures.wrong_document, "wrong_document");
+    }
+    return { templateDigest: state.templateDigest as string | undefined, budget };
 }

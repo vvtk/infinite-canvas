@@ -8,16 +8,69 @@ module InfiniteCanvasSketchup
       File.identical?(model.path, target) && !File.symlink?(target) && File.stat(target).nlink == 1
     end
 
+    # macOS can activate the new document on a later UI turn. Never wait on this timer.
+    def open_on_mac(op, target, data, model)
+      request = data['operationId']
+      return { error: 'operation', not_started: true } unless request && data['pid'] == Process.pid
+      @opening ||= {}
+      entry = @opening[target]
+      if op == 'open_request' && (!entry || entry[:id] != request)
+        return { error: 'unsaved', not_started: true } if model && model.modified? && !same_model?(model, target)
+        if data['blank']
+          require 'digest/sha2'
+          template = Sketchup.template
+          return { error: 'template', not_started: true } unless template && File.file?(template)
+          return { error: 'wrong_document', not_started: true } if File.exist?(target)
+          File.open(target, 'wbx') { |file| IO.copy_stream(template, file) }
+          digest = Digest::SHA256.file(template).hexdigest
+          return { error: 'wrong_document' } unless Digest::SHA256.file(target).hexdigest == digest
+        end
+        stat = File.lstat(target)
+        return { error: 'wrong_document', not_started: true } unless stat.file? && stat.nlink == 1
+        return { error: 'permission', not_started: true } unless File.writable?(target)
+        entry = @opening[target] = { id: request, digest: digest, dev: stat.dev, ino: stat.ino }
+        unless same_model?(model, target)
+          unless Sketchup.open_file(target)
+            @opening.delete(target)
+            return { error: 'open_rejected' }
+          end
+          return { ok: true, value: { state: 'accepted' } }
+        end
+      end
+      return { error: 'instance_changed' } unless entry && entry[:id] == request
+      unless same_model?(model, target)
+        return { ok: true, value: { state: model && !model.path.empty? ? 'wrong_document' : 'waiting' } }
+      end
+      stat = File.stat(target)
+      return { error: 'wrong_document' } unless stat.dev == entry[:dev] && stat.ino == entry[:ino]
+      return { error: 'permission' } unless File.writable?(target)
+      if entry[:digest]
+        return { error: 'unsaved' } if model.modified?
+        return { ok: true, value: { state: 'active', templateDigest: entry[:digest] } }
+      end
+      @candidate = nil unless @bound_model.equal?(model)
+      @bound_model = model
+      { ok: true, value: { state: 'bound' } }
+    end
+
     # Dispatch runs on SketchUp's UI timer. No separate check/use round trip.
     def call_handler(tool, params)
       return { error: 'operation' } unless tool == 'canvas_sketchup'
       op, target, data = params.values_at('op', 'target', 'data')
       model = Sketchup.active_model
       if op == 'ready'
-        return { ok: true, value: { pid: Process.pid, instance: INSTANCE, guard: 8, version: Core::Compat::SERVER_VERSION,
+        return { ok: true, value: { pid: Process.pid, instance: INSTANCE, guard: 9, version: Core::Compat::SERVER_VERSION,
                                     major: Sketchup.version.to_i, screenshot: Sketchup::View.method_defined?(:write_image) } }
       end
-      return { error: 'switched', not_started: true } unless data.delete('instance') == INSTANCE
+      mac = Sketchup.platform == :platform_osx
+      return { error: mac ? 'instance_changed' : 'switched', not_started: true } unless data.delete('instance') == INSTANCE
+      return open_on_mac(op, target, data, model) if mac && %w[open_request open_status].include?(op)
+      if mac && op == 'new'
+        entry = @opening && @opening[target]
+        return { error: 'wrong_document', not_started: true } unless data['launched'] && entry && entry[:digest] &&
+          entry[:id] == data['operationId'] && entry[:digest] == data['templateDigest'] && data['pid'] == Process.pid &&
+          same_model?(model, target) && !model.modified? && File.stat(target).ino == entry[:ino] && File.stat(target).dev == entry[:dev]
+      end
       if op == 'active'
         return { ok: true, value: { path: model&.path, modified: !!model&.modified? } }
       end
@@ -49,6 +102,7 @@ module InfiniteCanvasSketchup
       case op
       when 'open', 'new'
         if op == 'new'
+          @opening.delete(target) if mac
           model.entities.clear! unless model.entities.length.zero?
           return { error: 'switched' } unless Sketchup.active_model.equal?(model) && same_model?(model, target)
           return { error: 'save' } unless model.entities.length.zero? && model.save && !model.modified?
