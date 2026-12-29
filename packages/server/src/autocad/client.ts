@@ -55,7 +55,7 @@ export class CadClient {
         }
     }
     async call(op: string, target: string, input: unknown, signal: AbortSignal, ticket?: string, report?: (info: CadDiagnostic) => void) {
-        if (!this.client) throw new CadError("AutoCAD 连接已中断", "connection", true, true);
+        if (!this.client || signal.aborted) throw new CadError("AutoCAD 连接已中断", "connection", true, true);
         try {
             const result = await this.client.callTool({ name: "canvas_cad", arguments: { op, target, ticket, input } }, undefined, { signal, timeout: deadlines[op] ?? 60_000 });
             const first = Array.isArray(result.content) && result.content[0];

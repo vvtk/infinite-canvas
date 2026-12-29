@@ -36,7 +36,10 @@ export async function nativeOpening(root: string, context: object, intent: Inten
     const key = createHash("sha256").update(JSON.stringify([context, model])).digest("hex");
     const path = join(root, "openings", `${key}.json`);
     const previous = await readDiskJson<Opening>(path);
-    const reuse = previous && (!model || previous.phase !== "bound" || previous.operationId === intent.operationId);
+    // A plain “continue” can follow a pick/blank request. An explicit change of source is a new intent.
+    const changedSource = intent.source && intent.source !== "auto" && intent.source !== previous?.source;
+    const reuse = previous && (previous.operationId === intent.operationId ||
+        (model ? previous.phase !== "bound" : !changedSource));
     const row: Opening = reuse ? previous : {
         operationId: intent.operationId ?? randomUUID(), source: intent.source, existing: intent.existing, phase: "prepared",
     };

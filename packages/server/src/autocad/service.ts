@@ -62,7 +62,7 @@ async function checkDwg(path: string) {
 }
 
 /** 仅挂在桌面凭证中间件之后。流连接持有整轮文件锁，刷新/退出/停止释放，不能跨会话借用。 */
-export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClient(), root = cadRoot) {
+export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClient(), root = cadRoot, mac = process.platform === "darwin") {
     type Owner = { id: string; session: string; signal: AbortSignal; busy?: Promise<void>; status: (text: string) => void; drawing?: string; pending?: { id: string; target: string; tool: CadAction; operationId: string } };
     let current: Owner | undefined;
     let queue = Promise.resolve();
@@ -145,7 +145,7 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
                 if (location.cwd !== cwd || location.project !== project || relative(cwd, await realpath(cwd))) throw unavailable();
             };
             const context = { session, project, cwd, node, action: creating ? action : "open" };
-            const opening = process.platform === "darwin" && (creating || action === "begin" || action === "resume")
+            const opening = mac && (creating || action === "begin" || action === "resume")
                 ? await nativeOpening(root, context, parsed.data, drawing) : undefined;
             const intent = opening?.row ?? parsed.data;
             if (opening) {
@@ -336,6 +336,8 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
             trace.stage = "open";
             const resume = opening && opening.row.phase !== "prepared";
             const inputFile = { blank: convert && blank, dxf: convert ? dxf : undefined };
+            signal.throwIfAborted();
+            const budget = opening ? AbortSignal.any([signal, AbortSignal.timeout(300_000)]) : signal;
             await opening?.save("sent");
             let note: string;
             try {
@@ -345,15 +347,19 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
                     trace.possibleDispatch = true;
                 }
                 note = await cad.call("open", target, opening ? { ...inputFile, operationId: intent.operationId, resume } : inputFile,
-                    signal, undefined, info => Object.assign(trace.flags, info));
+                    budget, undefined, info => Object.assign(trace.flags, info));
                 if (opening) trace.flags.targetMatched = true;
             } catch (error) {
-                if (!resume && error instanceof CadError && error.notStarted) await opening?.save("prepared");
+                if (opening && error instanceof CadError && error.notStarted) {
+                    if (resume) throw new CadError(error.message, error.code, false, false, error.diagnostic);
+                    await opening.save("prepared");
+                }
                 throw error;
             }
+            budget.throwIfAborted();
             if (convert) {
                 trace.stage = "convert";
-                await barrier.perform(intent.operationId, "convert", {}, ticket => trace.edit(() => cad.call("convert", target, { dxf }, signal, ticket)), () => checkDwg(target));
+                await barrier.perform(intent.operationId, "convert", {}, ticket => trace.edit(() => cad.call("convert", target, { dxf }, budget, ticket)), () => checkDwg(target));
             }
             await recheck();
             await checkDwg(target);
@@ -373,7 +379,7 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
             res.json({ drawing: cadDrawing, note, pending: !!await barrier.read() });
         } catch (error) {
             if (error instanceof AutoCadMissing && !signal.aborted) await ask(signal, "missing").catch(() => {});
-            if (process.platform === "darwin" && !signal.aborted && error instanceof CadError &&
+            if (mac && !signal.aborted && error instanceof CadError &&
                 (error.code === "automation" || error.code === "accessibility")) {
                 await ask(signal, error.code).catch(() => {});
             }

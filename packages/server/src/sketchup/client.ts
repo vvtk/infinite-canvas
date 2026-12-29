@@ -64,7 +64,7 @@ export class SketchupClient {
     }
     async call(op: string, target: string, data: unknown, signal: AbortSignal, ticket?: string) {
         const client = this.client;
-        if (!client) throw new SketchupError("SketchUp 连接已中断", "connection", true, true);
+        if (!client || signal.aborted) throw new SketchupError("SketchUp 连接已中断", "connection", true, true);
         const timeout = op === "ready" ? 120_000 : ["open_request", "open", "new", "save", "confirm_camera"].includes(op) ? 300_000 : 60_000;
         try {
             signal.throwIfAborted();
@@ -116,7 +116,9 @@ export class SketchupClient {
 export async function openMacModel(client: Pick<SketchupClient, "call">, target: string,
     request: { operationId: string; pid: number; blank: boolean }, resume: boolean, signal: AbortSignal, status: (text: string) => void, onOpen?: (dispatched: boolean) => void) {
     const budget = AbortSignal.any([signal, AbortSignal.timeout(300_000)]);
+    budget.throwIfAborted();
     let state = resume ? undefined : await client.call("open_request", target, request, budget);
+    if (!resume && !["accepted", "bound", "active"].includes(state?.state)) throw new SketchupError(failures.operation);
     if (state) onOpen?.(state.dispatched === true);
     const wait = AbortSignal.any([budget, AbortSignal.timeout(10_000)]);
     try {
@@ -125,6 +127,8 @@ export async function openMacModel(client: Pick<SketchupClient, "call">, target:
             if (state) await delay(250, undefined, { signal: wait });
             wait.throwIfAborted();
             state = await client.call("open_status", target, request, wait);
+            wait.throwIfAborted();
+            if (!["waiting", "wrong_document", "bound", "active"].includes(state?.state)) throw new SketchupError(failures.operation);
             onOpen?.(state.dispatched === true);
         }
     } catch (error) {
@@ -136,6 +140,7 @@ export async function openMacModel(client: Pick<SketchupClient, "call">, target:
         const code = state?.state === "wrong_document" ? "wrong_document" : "awaiting_target_activation";
         throw new SketchupError(failures[code], code);
     }
+    budget.throwIfAborted();
     status("正在确认 SketchUp 模型身份");
     if (request.blank ? state.state !== "active" || !/^[a-f0-9]{64}$/.test(state.templateDigest) : state.state !== "bound") {
         throw new SketchupError(failures.wrong_document, "wrong_document");

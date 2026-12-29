@@ -63,7 +63,7 @@ async function checkSkp(path: string) {
 }
 
 /** 仅挂在桌面凭证中间件之后。流连接持有整轮文件锁，刷新/退出/停止释放，不能跨会话借用。 */
-export function mountSketchup(app: Express, storage: FsStorage, client = new SketchupClient(), root = sketchupRoot) {
+export function mountSketchup(app: Express, storage: FsStorage, client = new SketchupClient(), root = sketchupRoot, mac = process.platform === "darwin") {
     type Owner = { id: string; session: string; signal: AbortSignal; model?: string; busy?: Promise<void>; status: (text: string) => void };
     let current: Owner | undefined;
     let active: { path: string; pid: number } | undefined;
@@ -147,7 +147,7 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
                 if (location.cwd !== cwd || location.project !== project || relative(cwd, await realpath(cwd))) throw unavailable();
             };
             const context = { session, project, cwd, node, action: creating ? action : "open" };
-            const opening = process.platform === "darwin" && (creating || action === "begin" || action === "resume")
+            const opening = mac && (creating || action === "begin" || action === "resume")
                 ? await nativeOpening(root, context, parsed.data, model) : undefined;
             const intent = opening?.row ?? parsed.data;
             if (opening) {
@@ -275,6 +275,7 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
                     name = `${source ? basename(source, extname(source)) : "未命名"}-${id.slice(0, 8)}.skp`;
                     target = join(folder, name);
                     await recheck();
+                    if (opening?.row.phase === "prepared") await opening.save("prepared");
                     if (!prep.row.copied) {
                         owner.status("正在创建工作副本");
                         const original = source || (launchYear ? await windowsTemplate(launchYear) : undefined);
@@ -300,7 +301,6 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
             const ready = await client.mcp.connect(signal, () =>
                 connectSketchup(client, (op, fields) => ask(signal, op, { ...fields, session }), signal, owner.status, prepare, opening?.row.pid ?? (active?.path === target ? active.pid : undefined), opening?.row.phase === "sent"));
             if (!ready.launched) await prepare();
-            if (prep && opening?.row.phase === "prepared") await opening.save("prepared");
             const blank = prep && !prep.row.source && !(await barrier.lookup(intent.operationId!, "new", {})).completed;
             if (opening) {
                 trace.stage = "open";
@@ -314,6 +314,7 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
                 trace.flags.instanceMatched = true;
                 row.pid = ready.pid; row.instance = ready.instance;
                 const request = { operationId: row.operationId, pid: ready.pid, blank: !!blank };
+                signal.throwIfAborted();
                 await opening.save("sent");
                 try {
                     trace.possibleDispatch = true;
@@ -325,6 +326,7 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
                     trace.flags.step = "document_identity";
                     trace.flags.targetMatched = true;
                     await recheck(); await checkSkp(target);
+                    budget.throwIfAborted();
                     if (blank) await dispatch("new", { ...request, launched: true, templateDigest }, budget);
                 } catch (error) {
                     if (error instanceof SketchupError && error.code === "open_rejected") trace.flags.openDispatched = true;

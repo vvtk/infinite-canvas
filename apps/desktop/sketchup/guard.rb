@@ -11,7 +11,8 @@ module InfiniteCanvasSketchup
     # macOS can activate the new document on a later UI turn. Never wait on this timer.
     def open_on_mac(op, target, data, model)
       request = data['operationId']
-      return { error: 'operation', not_started: true } unless request && data['pid'] == Process.pid
+      return { error: 'instance_changed', not_started: true } unless data['pid'] == Process.pid
+      return { error: 'operation', not_started: true } unless request
       @opening ||= {}
       entry = @opening[target]
       if op == 'open_request' && (!entry || entry[:id] != request)
@@ -70,7 +71,8 @@ module InfiniteCanvasSketchup
       return open_on_mac(op, target, data, model) if mac && %w[open_request open_status].include?(op)
       if mac && op == 'new'
         entry = @opening && @opening[target]
-        return { error: 'wrong_document', not_started: true } unless data['launched'] && entry && entry[:digest] &&
+        return { error: 'wrong_document', not_started: true } unless params['ticket'].to_s.match?(/\A[0-9a-f-]{36}\z/) &&
+          data['launched'] && entry && entry[:digest] &&
           !entry[:initializing] && entry[:id] == data['operationId'] && entry[:digest] == data['templateDigest'] && data['pid'] == Process.pid &&
           same_model?(model, target) && !model.modified? && File.stat(target).ino == entry[:ino] && File.stat(target).dev == entry[:dev]
       end

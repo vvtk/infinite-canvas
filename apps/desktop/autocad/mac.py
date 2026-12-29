@@ -102,13 +102,6 @@ def check_dialog():
         raise AutomationError('dialog', 'dialog')
 
 
-def check_focus():
-    if process_query('focus', 'return frontmost') != 'true':
-        check_dialog()
-        raise AutomationError('focus', 'focus')
-    return True
-
-
 def wait_focus():
     global focus_deadline
     focus_deadline = time.monotonic() + 3
@@ -188,9 +181,6 @@ def launch(expected_pid=None):
         check_dialog()
         pause('startup')
     wait_focus()
-    mac._running = check_focus
-    mac._open_docs = documents
-    mac._send_keys = send_keys
     return str(process_id)
 
 
@@ -212,7 +202,7 @@ def lisp(code, timeout=60):
             if time.monotonic() >= until:
                 raise TimeoutError()
             pause('receipt')
-        result = mac.OUT.read_text(encoding='utf-8', errors='replace')
+        result = mac.OUT.read_text(encoding='utf-8', errors='replace').strip()
         if result.startswith('ERROR:'):
             raise RuntimeError('operation')
         if result == '"IC_WRONG_DOCUMENT"':
@@ -267,14 +257,17 @@ def confirm_document(source, blank, before, previous, resume, proof):
     while True:
         check_dialog()
         titles = documents()
-        if not titles or (blank and not resume and titles == before):
+        if not titles:
             pause('document_wait')
             continue
         current = active()
         if blank:
+            if not resume and current == previous:
+                pause('document_wait')
+                continue
             if not resume and identity(Path(current).stem) in identity(before):
                 raise AutomationError('wrong_document', 'document_identity')
-            if current == previous or lisp('(getvar "DWGTITLED")') != '0' or lisp('(getvar "DBMOD")') != '0':
+            if lisp('(getvar "DWGTITLED")') != '0' or lisp('(getvar "DBMOD")') != '0':
                 raise AutomationError('wrong_document', 'document_identity')
             signature = hashlib.sha256(f'{process_id}:{current}'.encode()).hexdigest()
             if resume and (not proof.is_file() or proof.read_text() != signature):
@@ -405,7 +398,8 @@ def execute(op, target, data):
             raise RuntimeError('switched')
         current = pending[1]
         pending = None
-        lisp(f'(if (and (= {full_name} {quote(current)}) (= 1 (getvar "WRITESTAT"))) (command-s "_.SAVEAS" "" {quote(str(target))}) "IC_WRONG_DOCUMENT")', 300)
+        blank_guard = '' if data.get('dxf') else ' (= 0 (getvar "DWGTITLED")) (= 0 (getvar "DBMOD"))'
+        lisp(f'(if (and (= {full_name} {quote(current)}) (= 1 (getvar "WRITESTAT")){blank_guard}) (command-s "_.SAVEAS" "" {quote(str(target))}) "IC_WRONG_DOCUMENT")', 300)
         if identity(active()) != identity(target):
             raise RuntimeError('save')
         return
