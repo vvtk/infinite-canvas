@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { readDiskJson, writeDiskJson } from "./storage/records.js";
 
 export const cadDiagnostic = z.object({
-    step: z.enum(["permissions", "instance", "startup", "activate", "focus", "focus_wait", "dialog", "windows", "keystroke", "lisp"]),
+    step: z.enum(["permissions", "instance", "startup", "activate", "focus", "focus_wait", "dialog", "windows", "keystroke", "lisp", "open_request", "document_wait", "document_identity", "writable", "receipt"]),
+    openDispatched: z.boolean().optional(),
     appleScriptNumber: z.number().int().nullish(),
 });
 type CadDiagnostic = z.infer<typeof cadDiagnostic>;

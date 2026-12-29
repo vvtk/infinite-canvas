@@ -1,5 +1,5 @@
 import { isPreparing } from "../plugins/progress.js";
-import { nativePreparation } from "../native-preparation.js";
+import { nativeOpening, nativePreparation } from "../native-preparation.js";
 import { nativeTrace, nativeFailure, nativePending } from "../native-operation.js";
 import { createReadStream } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
@@ -143,7 +143,11 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
                 const location = await where();
                 if (location.cwd !== cwd || location.project !== project || relative(cwd, await realpath(cwd))) throw unavailable();
             };
-            const prep = creating ? await nativePreparation(root, parsed.data, { session, project, cwd, node, action }) : undefined;
+            const context = { session, project, cwd, node, action: creating ? action : "open" };
+            const opening = process.platform === "darwin" && (creating || action === "begin" || action === "resume")
+                ? await nativeOpening(root, context, parsed.data, drawing) : undefined;
+            const intent = opening?.row ?? parsed.data;
+            const prep = creating ? await nativePreparation(root, intent, context) : undefined;
             const id = binding?.id ?? prep!.row.id;
             trace.model = id;
             const folder = join(cwd, "AutoCAD", id);
@@ -156,7 +160,14 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
                 owner.status("正在连接 AutoCAD");
                 await cad.mcp.connect(signal, () => cad.connect(() => ask(signal, "install"), signal));
                 owner.status("正在启动或连接 AutoCAD");
-                await cad.call("launch", "", {}, signal);
+                const expectedPid = opening && opening.row.phase !== "prepared" ? opening.row.pid : undefined;
+                const pid = Number(await cad.call("launch", "", expectedPid ? { expectedPid } : {}, signal));
+                if (opening) {
+                    if (!Number.isSafeInteger(pid) || pid <= 0 || expectedPid && pid !== expectedPid) {
+                        throw new CadError("AutoCAD 实例已改变，请重新确认连接。", "instance_changed");
+                    }
+                    opening.row.pid = pid;
+                }
             };
             let connected = false;
             const source = await prep?.select(async () => {
@@ -311,11 +322,20 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
                 await prep.save();
             }
             if (relative(folder, await realpath(folder))) throw unavailable();
-            const convert = (dxf || blank) && !(await barrier.lookup(operationId!, "convert", {})).completed;
+            const convert = (dxf || blank) && !(await barrier.lookup(intent.operationId!, "convert", {})).completed;
             if (!convert) await checkDwg(target);
             trace.stage = "open";
-            const note = await cad.call("open", target, { blank: convert && blank, dxf: convert ? dxf : undefined }, signal);
-            if (convert) await barrier.perform(operationId, "convert", {}, ticket => cad.call("convert", target, { dxf }, signal, ticket), () => checkDwg(target));
+            const resume = opening && opening.row.phase !== "prepared";
+            const inputFile = { blank: convert && blank, dxf: convert ? dxf : undefined };
+            await opening?.save("sent");
+            let note: string;
+            try {
+                note = await cad.call("open", target, opening ? { ...inputFile, operationId: intent.operationId, resume } : inputFile, signal);
+            } catch (error) {
+                if (!resume && error instanceof CadError && error.notStarted) await opening?.save("prepared");
+                throw error;
+            }
+            if (convert) await barrier.perform(intent.operationId, "convert", {}, ticket => cad.call("convert", target, { dxf }, signal, ticket), () => checkDwg(target));
             await recheck();
             await checkDwg(target);
             const cadDrawing: CadDrawing = { id, name, origin: node };
@@ -328,6 +348,7 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
                 for (const kind of ["drawing", "layers", "entities"]) await cad.call("inspect", target, { kind }, signal);
                 await recheck();
             }
+            await opening?.save("bound");
             owner.drawing = id;
             res.json({ drawing: cadDrawing, note, pending: !!await barrier.read() });
         } catch (error) {
