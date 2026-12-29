@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import type { InstallStep } from "@infinite-canvas/shared/install-progress";
-import { prepareUv } from "../python-bridge.js";
+import { prepareUv, uvPlatform } from "../python-bridge.js";
 
 async function setup(t: TestContext) {
     const cwd = await mkdtemp(join(tmpdir(), "native-mirrors-"));
@@ -31,7 +31,7 @@ test("uv 按清华、腾讯云、GitHub 各请求一次，断流及 HTTP 错误�
     assert.match(urls[0], /uv-0\.11\.16-.*\.whl$/);
     assert.match(urls[2], /astral-sh\/uv\/releases\/download\/0\.11\.16\/uv-/);
     assert.doesNotMatch(await log(), /secret|https:/);
-    assert.ok(steps.every(s => s.progress == null));
+    assert.ok(steps.filter(s => s.status === "downloading").every(s => s.progress == null));
 });
 
 test("uv 等待响应和断流各计时 15 秒，未知长度的持续传输不受总时长限制", async t => {
@@ -68,4 +68,18 @@ test("uv 新包哈希不符或用户取消立即停止，不请求后续镜像",
     fetch.mock.mockImplementation(async () => { controller.abort(); throw Error("cancelled"); });
     await assert.rejects(prepareUv(params), { name: "AbortError" });
     assert.equal(fetch.mock.callCount(), 2);
+});
+
+test("uv 不信任损坏的 wheel、旧版压缩包和残留程序，缓存读取异常不切源", async t => {
+    const { params, log } = await setup(t);
+    const [archive, , wheel] = uvPlatform();
+    for (const file of [archive, basename(wheel), "uv.exe"]) await writeFile(join(params.cwd, file), "corrupt");
+    const fetch = t.mock.method(globalThis, "fetch", async () => new Response("invalid"));
+    await assert.rejects(prepareUv(params), /校验失败/);
+    assert.equal((await log()).match(/"cache":"invalid"/g)?.length, 2);
+    assert.equal(fetch.mock.callCount(), 1);
+    await rm(join(params.cwd, archive));
+    await mkdir(join(params.cwd, archive));
+    await assert.rejects(prepareUv(params), /缓存读取失败/);
+    assert.equal(fetch.mock.callCount(), 1);
 });

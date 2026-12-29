@@ -1,8 +1,8 @@
 import { installStep, readInstallBytes, type InstallReporter } from "@infinite-canvas/shared/install-progress";
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { NativeMcpSnapshot, NativeMcpState } from "@infinite-canvas/shared/agent-runtime";
-import { access, appendFile, chmod, mkdir, writeFile } from "node:fs/promises";
+import { access, appendFile, chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
 
@@ -114,9 +114,48 @@ export async function prepareUv({ cwd, signal, report, failure }: Installation) 
         ...mirrors.map(m => ({ ...m, url: m.base + wheelPath, file: basename(wheelPath), digest: wheelDigest })),
         { source: "github", name: "GitHub 官方源", url: `https://github.com/astral-sh/uv/releases/download/${uvVersion}/uv-${archive}`, file: archive, digest },
     ];
+    async function extract(file: string, info: { source: string; attempt?: number; cache?: string }) {
+        try {
+            signal.throwIfAborted();
+            const dir = dirname(uv);
+            await mkdir(dir, { recursive: true, mode: 0o700 });
+            const member = file.endsWith(".whl") ? `uv-${uvVersion}.data/scripts/${basename(uv)}`
+                : windows ? "uv.exe" : `${basename(dir)}/uv`;
+            const strip = member.split("/").length - 1;
+            await run(tar, ["-xf", file, "-C", dir, "--strip-components", String(strip), member], { signal, cwd, windowsHide: true });
+            if (!windows) await chmod(uv, 0o755);
+        } catch {
+            signal.throwIfAborted();
+            await recordBridgeDiagnostic(cwd, "download-uv-failed", { ...info, reason: "extract" });
+            throw failure("uv 解压失败，请检查目录权限和磁盘空间");
+        }
+        await recordBridgeDiagnostic(cwd, "download-uv-complete", info);
+        return uv;
+    }
+
+    signal.throwIfAborted();
+    report?.(installStep("checking", "正在检查 uv 本地缓存", 1, 9));
+    // 兼容已下载的官方压缩包。每次都重验并提取，不直接执行上次留下的程序。
+    for (const [file, expected] of [[basename(wheelPath), wheelDigest], [archive, digest]]) {
+        const path = join(cwd, file);
+        let bytes: Buffer;
+        try {
+            bytes = await readFile(path, { signal });
+        } catch (error) {
+            signal.throwIfAborted();
+            if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+            await recordBridgeDiagnostic(cwd, "download-uv-failed", { source: "cache", reason: "storage" });
+            throw failure("uv 缓存读取失败，请检查目录权限和磁盘空间");
+        }
+        if (createHash("sha256").update(bytes).digest("hex") === expected) {
+            report?.(installStep("verifying", "正在复用已下载的 uv 安装包", 2, 9));
+            return extract(file, { source: "cache", cache: "hit" });
+        }
+        await recordBridgeDiagnostic(cwd, "download-uv-failed", { source: "cache", cache: "invalid", reason: "checksum" });
+    }
     for (const [index, { source, name, url, file, digest }] of sources.entries()) {
         signal.throwIfAborted();
-        const info = { source, attempt: index + 1 };
+        const info = { source, attempt: index + 1, cache: "miss" };
         const stage = `正在下载 uv（${name} ${info.attempt}/${sources.length}）`;
         report?.(installStep("downloading", stage, 1, 9, 0));
         await recordBridgeDiagnostic(cwd, "download-uv-start", info);
@@ -163,23 +202,20 @@ export async function prepareUv({ cwd, signal, report, failure }: Installation) 
             await recordBridgeDiagnostic(cwd, "download-uv-failed", { ...info, reason: "checksum" });
             throw failure("uv 组件校验失败，未运行");
         }
+        const path = join(cwd, file);
+        const temporary = `${path}.${randomUUID()}.tmp`;
         try {
+            await writeFile(temporary, bytes, { signal, mode: 0o600, flag: "wx" });
             signal.throwIfAborted();
-            await writeFile(join(cwd, file), bytes, { signal });
-            const dir = dirname(uv);
-            await mkdir(dir, { recursive: true, mode: 0o700 });
-            const member = file.endsWith(".whl") ? `uv-${uvVersion}.data/scripts/${basename(uv)}`
-                : windows ? "uv.exe" : `${basename(dir)}/uv`;
-            const strip = member.split("/").length - 1;
-            await run(tar, ["-xf", file, "-C", dir, "--strip-components", String(strip), member], { signal, cwd, windowsHide: true });
-            if (!windows) await chmod(uv, 0o755);
+            await rename(temporary, path);
         } catch {
             signal.throwIfAborted();
-            await recordBridgeDiagnostic(cwd, "download-uv-failed", { ...info, reason: "extract" });
-            throw failure("uv 解压失败，请检查目录权限和磁盘空间");
+            await recordBridgeDiagnostic(cwd, "download-uv-failed", { ...info, reason: "storage" });
+            throw failure("uv 缓存写入失败，请检查目录权限和磁盘空间");
+        } finally {
+            await rm(temporary, { force: true });
         }
-        await recordBridgeDiagnostic(cwd, "download-uv-complete", info);
-        return uv;
+        return extract(file, info);
     }
     signal.throwIfAborted();
     throw failure("uv 下载失败，已尝试清华镜像、腾讯云镜像和 GitHub 官方源。请检查网络或代理设置后重试。");
