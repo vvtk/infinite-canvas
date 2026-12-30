@@ -262,7 +262,9 @@ export function mountAgents(app: Express, storage: FsStorage) {
             emit({type:"completed"});
         } catch (error) {
             const message = error instanceof Error && !(error instanceof z.ZodError) && !("code" in error) ? error.message : "本地操作失败，请检查安装、渠道与目录权限";
-            emit({ type:"error",message: message === "MODEL_CONFIG_MISSING" ? "原账号或渠道未授权，请检查 Codex 配置" : secret ? message.replaceAll(secret,"***") : message });
+            const tooLarge = /\b(?:unexpected status|HTTP)\s+413\b|\b413 (?:Payload|Request Entity|Content) Too Large\b/i.test(message);
+            emit({ type: "error", message: tooLarge ? "Codex 请求内容过大（HTTP 413）。请减少附图，或先压缩上下文；若仍失败，请新建对话继续。"
+                : message === "MODEL_CONFIG_MISSING" ? "原账号或渠道未授权，请检查 Codex 配置" : secret ? message.replaceAll(secret, "***") : message });
         } finally {
             for (const id of own) replies.delete(id);
             for (const [id, live] of threads) if (live.controller === controller) threads.delete(id);
