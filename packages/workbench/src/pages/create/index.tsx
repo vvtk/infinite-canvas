@@ -141,7 +141,7 @@ export default function CreatePage() {
         else updateConfig(key, value);
     }, [runtimeModel, updateConfig]);
     const generation = useCreateGeneration({ upsert, update, remove }, pageSignal, generationConfig);
-    const agent = useCreateAgent({ config: generationConfig, openConfigDialog, activeSessionId });
+    const agent = useCreateAgent({ config: generationConfig, generation, openConfigDialog, activeSessionId });
     const agentThread = agent.threads.find((thread) => thread.id === activeSessionId);
     const promptReferences = useMemo(() => {
         if (!agentMode || !agentThread) return references;

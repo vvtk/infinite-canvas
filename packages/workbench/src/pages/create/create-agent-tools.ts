@@ -1,3 +1,4 @@
+import type { AutoGenerate } from "./agent-generation";
 import { tool, zodSchema, type ToolSet } from "ai";
 import { z } from "zod";
 import { toolDescriptions, toolInputSchemas } from "@infinite-canvas/shared/canvas/tools/schemas";
@@ -18,7 +19,6 @@ const planStepSchema = z.object({
     status: z.enum(["pending", "in_progress", "completed"]),
 });
 
-/** 生成类工具只创建待确认卡片，真正的生成由用户确认后从卡片发起。 */
 const imageParams = {
     model: z.string().optional().describe("可选图片模型 ID，必须来自模型列表"),
     quality: z.string().optional().describe("图片质量，如 auto、low、medium、high"),
@@ -57,6 +57,7 @@ export function createCreateAgentTools(
     sessionId: string,
     currentProject?: () => CreativeProject,
     readArtifact?: ArtifactReader,
+    generate?: AutoGenerate,
 ) {
     const references = new Map(images.map(({ reference }) => [reference.id, reference]));
     function projectImage(id: string): ReferenceImage | undefined {
@@ -76,10 +77,14 @@ export function createCreateAgentTools(
         }
         return { chosen: [...selected.values()], unknown };
     }
-    function requestConfirmation(kind: "image" | "video", input: { referenceIds?: string[] }) {
-        const { chosen, unknown } = resolveImages(input.referenceIds ?? defaultReferenceIds);
+    function requestGeneration(kind: "image" | "video" | "audio", input: { prompt: string; model?: string; referenceIds?: string[] }, callId: string, signal?: AbortSignal) {
+        const { chosen, unknown } = resolveImages(kind === "audio" ? [] : input.referenceIds ?? defaultReferenceIds);
         if (unknown.length) return { ok: false, error: "参考图不可用，请从会话图片或当前项目的图片资产中重新选择。", invalidReferenceIds: unknown };
         for (const ref of chosen) references.set(ref.id, ref);
+        if (generate) return generate(kind, input, chosen, callId, signal).then(result => {
+            for (const { reference } of images) references.set(reference.id, reference);
+            return result;
+        });
         return { ok: true, status: "awaiting_confirmation", kind, ...input, referenceIds: chosen.map(ref => ref.id), message: "已创建生成卡片，等待用户确认。" };
     }
     const tools: ToolSet = {
@@ -116,19 +121,19 @@ export function createCreateAgentTools(
             },
         }),
         generate_image: tool({
-            description: "准备一次图片生成：只创建待确认的生成卡片，不会立即生成。prompt 写清楚要生成的内容；可以按需求给出 quality、ratio、scale、count 作为卡片默认值（例如九宫格表情包用 1:1、9 张），用户仍可在卡片里修改模型和参数。判断出要生成什么时直接调用，不要为可调细节先追问用户。",
+            description: generate ? "直接生成图片并返回结果，可能产生费用。按用户要求填写 prompt 和参数，不要重复提交。" : "准备一次图片生成：只创建待确认的生成卡片，不会立即生成。prompt 写清楚要生成的内容；可以按需求给出 quality、ratio、scale、count 作为卡片默认值（例如九宫格表情包用 1:1、9 张），用户仍可在卡片里修改模型和参数。判断出要生成什么时直接调用，不要为可调细节先追问用户。",
             inputSchema: zodSchema(z.object({ prompt: z.string().min(1), ...imageParams, referenceIds })),
-            execute: async (input) => requestConfirmation("image", input),
+            execute: async (input, { toolCallId, abortSignal }) => requestGeneration("image", input, toolCallId, abortSignal),
         }),
         generate_video: tool({
-            description: "准备一次视频生成：只创建待确认的生成卡片，不会立即生成。prompt 写清楚镜头、动作和氛围；可以按需求给出 ratio、resolution、seconds 等作为卡片默认值，用户仍可在卡片里修改模型和参数。",
+            description: generate ? "直接生成视频并返回结果，可能产生费用。按用户要求填写 prompt 和参数，不要重复提交。" : "准备一次视频生成：只创建待确认的生成卡片，不会立即生成。prompt 写清楚镜头、动作和氛围；可以按需求给出 ratio、resolution、seconds 等作为卡片默认值，用户仍可在卡片里修改模型和参数。",
             inputSchema: zodSchema(z.object({ prompt: z.string().min(1), ...videoParams, referenceIds })),
-            execute: async (input) => requestConfirmation("video", input),
+            execute: async (input, { toolCallId, abortSignal }) => requestGeneration("video", input, toolCallId, abortSignal),
         }),
         generate_audio: tool({
-            description: "准备一次音频生成：只创建待确认的生成卡片，不会立即生成。prompt 写清楚内容、语气和用途；可以按需求给出 voice、format、speed 作为卡片默认值，用户仍可在卡片里修改模型和参数。",
+            description: generate ? "直接生成音频并返回结果，可能产生费用。按用户要求填写 prompt 和参数，不要重复提交。" : "准备一次音频生成：只创建待确认的生成卡片，不会立即生成。prompt 写清楚内容、语气和用途；可以按需求给出 voice、format、speed 作为卡片默认值，用户仍可在卡片里修改模型和参数。",
             inputSchema: zodSchema(z.object({ prompt: z.string().min(1), ...audioParams })),
-            execute: async (input) => ({ ok: true, status: "awaiting_confirmation", kind: "audio", ...input, message: "已创建音频生成卡片，等待用户确认，尚未生成。" }),
+            execute: async (input, { toolCallId, abortSignal }) => requestGeneration("audio", input, toolCallId, abortSignal),
         }),
         update_plan: tool({
             description: "为需要多个步骤的任务建立或更新执行清单。第一次调用时列出全部步骤并全部标为 pending，开始某一步时改为 in_progress，完成后改为 completed；每次调用都提交完整的步骤列表，不要遗漏还没完成的步骤。步骤控制在 2–8 个，简单的一步请求不要调用。",
@@ -176,4 +181,4 @@ export function createCreateAgentTools(
 
 export const projectImagePrompt = "用户要求使用项目资产时，用 project_assets_search 搜索，空关键词可列出资产。需要辨认画面时用 view_project_image 查看候选图片，等看到画面再判断，不凭文件名或时间猜测。图片资产 ID 可直接按顺序写入图片或视频卡片的 referenceIds，无需重新上传。";
 
-export const createAgentSystemPrompt = "你是创作页的创作助手。用户要求发给我、找图给我看、展示或对比图片时，先确定目标图片，再调用 send_images 按顺序发送选中的图片。查看工具仅供你分析，只有 send_images 成功才可声称已发图，不能用文件名、ID 或表格代替发图。不展示无关候选图。用户只要求生成时直接创建生成卡片。用户随消息附带的图片可直接查看。用 list_session_images 查找当前会话之前上传和生成的图片，需要了解其实际内容时用 view_session_image。用户只要求分析或描述图片时，直接根据图片回答。用户要求生成时，先判断要图片、视频还是音频，再调用对应工具：generate_image、generate_video、generate_audio。这些工具只创建待确认的生成卡片，不会立即生成；调用时可按需求给出参数作为卡片默认值（图片 quality/ratio/scale/count，视频 ratio/resolution/seconds，音频 voice/format/speed），用户仍可在卡片里修改。调用后请用户确认卡片里的模型和参数，不要声称已经生成或已经提交。能判断出要生成什么时，立即调用对应工具创建卡片，不要先追问再创建——卡片本身就是确认步骤，用户确认并生成完成后会自动继续执行后续步骤，不要要求用户再发消息催你继续。风格、数量、比例、分辨率、参考图等细节都能在卡片里调整，不要为这些可调项反问用户；只有连要画什么或生成什么都不清楚时，才简短追问一句。遇到需要多个步骤完成的任务，先用 update_plan 列出步骤；之后每开始或完成一个步骤就再次调用 update_plan 提交完整的步骤列表，让新的规划卡片出现在当前进度位置，不要回头改写之前的规划。还没完成的步骤不要标成 completed。生成卡片等待确认期间不要再输出文字或调用其他工具，直接结束本次回复；用户确认或拒绝后会自动继续。用户要求用会话里的历史图片时，先确认其 ID，再通过 referenceIds 按用户指定的顺序写入图片或视频卡片。用户只想用某一张时只选该图；首尾帧依次填写首帧、尾帧。省略 referenceIds 则使用当轮附图，明确不用图时传空数组。参考图 ID 无效时查询并重新选择。需要模型列表用 list_models，需要现成提示词用 search_prompts 搜索，需要保存素材用 add_asset，已交付图片使用 artifact_list 返回的 id 作为 artifactId，不要传图片编码。工具生成的内容会自动出现在创作记录中，不要编造没有返回的结果或链接。工具失败时说明下一步建议，不要暴露密钥和内部错误。用中文回答，保持简洁。";
+export const createAgentSystemPrompt = (automatic = false) => `你是创作页的创作助手。用户要求发给我、找图给我看、展示或对比图片时，先确定目标图片，再调用 send_images 按顺序发送选中的图片。查看工具仅供你分析，只有 send_images 成功才可声称已发图，不能用文件名、ID 或表格代替发图。不展示无关候选图。用户只要求生成时直接调用对应工具。用户随消息附带的图片可直接查看。用 list_session_images 查找当前会话之前上传和生成的图片，需要了解其实际内容时用 view_session_image。用户只要求分析或描述图片时，直接根据图片回答。用户要求生成时，先判断要图片、视频还是音频，再调用对应工具：generate_image、generate_video、generate_audio。${automatic ? "工具将直接提交并等待结果，可能产生费用。仅执行用户要求的生成，不需要请用户批准。成功后继续后续步骤；失败或结果未知时向用户说明，不重试。" : "这些工具只创建待确认的生成卡片，不会立即生成；调用时可按需求给出参数作为卡片默认值（图片 quality/ratio/scale/count，视频 ratio/resolution/seconds，音频 voice/format/speed），用户仍可在卡片里修改。调用后请用户确认卡片里的模型和参数，不要声称已经生成或已经提交。能判断出要生成什么时，立即调用对应工具创建卡片，不要先追问再创建——卡片本身就是确认步骤，用户确认并生成完成后会自动继续执行后续步骤，不要要求用户再发消息催你继续。风格、数量、比例、分辨率、参考图等细节都能在卡片里调整，不要为这些可调项反问用户；只有连要画什么或生成什么都不清楚时，才简短追问一句。"}遇到需要多个步骤完成的任务，先用 update_plan 列出步骤；之后每开始或完成一个步骤就再次调用 update_plan 提交完整的步骤列表，让新的规划卡片出现在当前进度位置，不要回头改写之前的规划。还没完成的步骤不要标成 completed。${automatic ? "" : "生成卡片等待确认期间直接结束本次回复，用户确认或拒绝后会自动继续。"}用户要求用会话里的历史图片时，先确认其 ID，再通过 referenceIds 按用户指定的顺序写入图片或视频卡片。用户只想用某一张时只选该图；首尾帧依次填写首帧、尾帧。省略 referenceIds 则使用当轮附图，明确不用图时传空数组。参考图 ID 无效时查询并重新选择。需要模型列表用 list_models，需要现成提示词用 search_prompts 搜索，需要保存素材用 add_asset，已交付图片使用 artifact_list 返回的 id 作为 artifactId，不要传图片编码。工具生成的内容会自动出现在创作记录中，不要编造没有返回的结果或链接。工具失败时说明下一步建议，不要暴露密钥和内部错误。用中文回答，保持简洁。`;

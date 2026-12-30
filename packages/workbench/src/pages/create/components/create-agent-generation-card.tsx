@@ -11,8 +11,8 @@ import { ModelPicker } from "@workbench/components/model-picker";
 import { VideoSettingsPanel, videoResolutionLabel, videoSecondsLabel, videoSizeLabel } from "@workbench/components/video-settings-panel";
 import { audioFormatLabel, audioSpeedLabel, audioVoiceLabel } from "@workbench/lib/audio-generation";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
-import { selectableModelsByCapability, useConfigStore, useEffectiveConfig, type AiConfig } from "@workbench/stores/use-config-store";
-import { clampVideoSeconds, computeMediaSize, computeVideoSize } from "@workbench/lib/media-size";
+import { useConfigStore, useEffectiveConfig, type AiConfig } from "@workbench/stores/use-config-store";
+import { draftValues, generationParameters } from "../agent-generation";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import type { CreateAgentItem } from "@workbench/services/create/agent-logs";
 import type { CreateLog } from "@workbench/services/create/logs";
@@ -43,36 +43,6 @@ const statusMeta = {
 
 function kindOf(toolName: string): GenerationKind | null {
     return toolName === "generate_image" ? "image" : toolName === "generate_video" ? "video" : toolName === "generate_audio" ? "audio" : null;
-}
-
-function draftValues(kind: GenerationKind | null, input: unknown, config: AiConfig): Partial<AiConfig> {
-    if (!kind) return {};
-    const raw = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
-    const values: Partial<AiConfig> = {};
-    const model = typeof raw.model === "string" ? raw.model : "";
-    if (model && selectableModelsByCapability(config, kind).includes(model)) {
-        if (kind === "image") values.imageModel = model;
-        else if (kind === "video") values.videoModel = model;
-        else values.audioModel = model;
-    }
-    if (kind === "image") {
-        if (typeof raw.quality === "string" && raw.quality) values.quality = raw.quality;
-        if (typeof raw.ratio === "string" && raw.ratio) values.size = computeMediaSize(typeof raw.scale === "string" ? raw.scale : "auto", raw.ratio);
-        if (typeof raw.count === "number" && Number.isFinite(raw.count)) values.count = String(Math.max(1, Math.min(10, Math.floor(raw.count))));
-    } else if (kind === "video") {
-        const resolution = typeof raw.resolution === "string" ? raw.resolution : undefined;
-        if (resolution) values.vquality = resolution;
-        if (typeof raw.ratio === "string" && raw.ratio) values.videoSize = computeVideoSize(resolution ?? "720", raw.ratio);
-        if (typeof raw.seconds === "number" && Number.isFinite(raw.seconds)) values.videoSeconds = clampVideoSeconds(String(raw.seconds));
-        if (typeof raw.generateAudio === "boolean") values.videoGenerateAudio = String(raw.generateAudio);
-        if (typeof raw.watermark === "boolean") values.videoWatermark = String(raw.watermark);
-        if (raw.mode === "frames" || raw.mode === "reference") values.videoMode = raw.mode;
-    } else {
-        if (typeof raw.voice === "string" && raw.voice) values.audioVoice = raw.voice;
-        if (typeof raw.format === "string" && raw.format) values.audioFormat = raw.format;
-        if (typeof raw.speed === "string" && raw.speed) values.audioSpeed = raw.speed;
-    }
-    return values;
 }
 
 function readPrompt(input: unknown) {
@@ -191,11 +161,7 @@ export function CreateAgentGenerationCard({ item, config, log, actions, running,
                         <Button type="button" size="sm" disabled={disabled || !prompt.trim() || tooManyImages} title={tooManyImages ? `最多 ${maxImages} 张参考图，请移除多余图片` : undefined} aria-busy={busy || item.status === "generating"} onClick={async () => {
                             if (busy) return;
                             setBusy(true);
-                            const { quality, size, count, background, videoSize, vquality, videoSeconds, videoGenerateAudio, videoWatermark, videoMode, audioVoice, audioFormat, audioSpeed, audioInstructions } = panelConfig;
-                            const parameters = kind === "image" ? { quality, size, count, background }
-                                : kind === "video" ? { videoSize, vquality, videoSeconds, videoGenerateAudio, videoWatermark, videoMode }
-                                : { audioVoice, audioFormat, audioSpeed, audioInstructions };
-                            try { await onConfirm({ ...parameters, [meta.modelKey]: model }); } finally { setBusy(false); }
+                            try { await onConfirm(generationParameters(kind, panelConfig)); } finally { setBusy(false); }
                         }}>
                             {(busy || item.status === "running" || item.status === "generating") ? <LoaderCircle className="size-4 animate-spin" /> : null}
                             {item.status === "generating" ? "生成中…" : "确认生成"}

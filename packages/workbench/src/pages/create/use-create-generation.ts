@@ -30,7 +30,7 @@ type RecordsApi = {
     remove: (ids: string[]) => void;
 };
 
-export type LogOptions = { signal?: AbortSignal; prompt: string; sessionId: string; references: ReferenceImage[]; onStarted?: () => void; onLog?: (log: CreateLog) => void; overrides?: Partial<AiConfig> };
+export type LogOptions = { signal?: AbortSignal; prompt: string; sessionId: string; references: ReferenceImage[]; onStarted?: () => void; onLog?: (log: CreateLog) => void | Promise<void>; overrides?: Partial<AiConfig> };
 type ImageOutcome = { image: ImageLog["images"][number] } | { error: string };
 const savingVideoResults = new Set<string>();
 
@@ -169,7 +169,7 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
         }
         const count = Math.max(1, Math.min(10, Number(activeConfig.count) || 1));
         const log = buildImageLog(options.prompt, model, activeConfig, options.references, options.sessionId, count);
-        options.onLog?.(log);
+        await options.onLog?.(log);
         if (models.tasks) log.tasks = log.slots.map((slot) => ({ taskId: slot.id }));
         await runImageLog(log, async (slotId, signal) => {
             const requestOptions = log.tasks ? { taskId: slotId, signal, target: { page: "image" as const, recordId: log.id } } : signal ? { signal } : undefined;
@@ -256,8 +256,12 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
         if (generating.current.has(options.sessionId)) return;
         const requestConfig = buildVideoConfig({ ...activeConfig, size: activeConfig.videoSize }, model);
         const log = buildVideoLog(options.prompt, model, requestConfig, options.references, options.sessionId);
-        options.onLog?.(log);
         generating.current.add(options.sessionId);
+        try { await options.onLog?.(log); }
+        catch (error) {
+            generating.current.delete(options.sessionId);
+            throw error;
+        }
         const endRun = beginProjectRun(`session:${sessionIdOf(log)}`);
         const signal = options.signal ?? (models.tasks ? pageSignal.current.signal : undefined);
         const taskId = models.tasks ? log.id : undefined;
@@ -312,8 +316,12 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
         }
         if (generating.current.has(options.sessionId)) return;
         const log = buildAudioLog(options.prompt, model, activeConfig, options.sessionId);
-        options.onLog?.(log);
         generating.current.add(options.sessionId);
+        try { await options.onLog?.(log); }
+        catch (error) {
+            generating.current.delete(options.sessionId);
+            throw error;
+        }
         const endRun = beginProjectRun(`session:${sessionIdOf(log)}`);
         records.upsert(log);
         submittingRecords.add(log.id);

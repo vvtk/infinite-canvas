@@ -30,6 +30,8 @@ import { useThreads, agentTitle, readAgentThreads, saveAgentThread, type CameraE
 import { imageBlobDimensions, readImageBlob } from "@workbench/services/image-storage";
 import type { CreateLog } from "@workbench/services/create/logs";
 import { createAgentSystemPrompt, createCreateAgentTools, isGenerationConfirmation, projectImagePrompt } from "./create-agent-tools";
+import { automaticGeneration } from "./agent-generation";
+import type { CreateGeneration } from "./use-create-generation";
 import { collectCreateAgentImages, referenceSource } from "./create-agent-images";
 
 type SendOptions = { pendingFile?: CreateAgentThread["pendingFile"]; accepted?(): void; references: ReferenceImage[]; logs: CreateLog[]; model?: string };
@@ -37,7 +39,7 @@ type RunOptions = SendOptions & { mentionDraft?: string; queued?: import("@workb
 
 function sessionPrompt(thread: CreateAgentThread) {
     const mode = nativeFileMode(thread);
-    if (!mode) return createAgentSystemPrompt;
+    if (!mode) return createAgentSystemPrompt();
     const file = thread.cad ?? thread.sketchup;
     const instruction = file ? `${file.origin ? "画布节点已指定" : "本对话已绑定"}工作副本，只操作此文件，不得新建或切换文件。` : "";
     const image = thread.sketchupSaved?.pendingImage;
@@ -81,7 +83,7 @@ function commit(thread: CreateAgentThread, persist: boolean) {
 type Delegation = { intent?: import("@workbench/services/create/native-lease").NativeIntent; resume?: boolean; threadId?: string; attachments: AgentAttachment[]; signal: AbortSignal; approvalId?: string; report?: Parameters<NodeAgentRun>[3] };
 
 export async function runCreateTurn(sessionId: string, prompt: string, options: RunOptions,
-    delegate?: Delegation, config = useConfigStore.getState().config, openConfigDialog?: (prompt?: boolean) => void): Promise<NodeAgentResult | undefined> {
+    delegate?: Delegation, config = useConfigStore.getState().config, openConfigDialog?: (prompt?: boolean) => void, generation?: CreateGeneration): Promise<NodeAgentResult | undefined> {
         const documents = [...options.references.flatMap(ref => ref.document ?? []), ...(delegate?.attachments ?? []).flatMap(file =>
             file.storageKey && documentMime(file.name) ? [{ ...file, storageKey: file.storageKey }] : [])];
         options = { ...options, references: options.references.filter(item => !item.document) };
@@ -210,6 +212,19 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
                 update(latest.items.map(item => item.id === entry.id ? { ...item, artifacts } : item));
                 commit(latest, true);
             });
+            const autoGenerate = !fileMode && generation && await run.permission === "full"
+                ? automaticGeneration(generation, config, sessionId, signal, images, async (callId, log, references, input) => {
+                    // 工具执行可能早于流式 tool-call 到达。先持久化唯一的卡片和记录 ID，再允许提交。
+                    let id = toolItemIds.get(callId);
+                    if (!id) {
+                        id = nanoid();
+                        toolItemIds.set(callId, id);
+                        update([...latest.items, { id, role: "tool", toolName: `generate_${log.kind}`, input: persistentToolInput(`generate_${log.kind}`, input) ?? {}, status: "running", createdAt: Date.now() }]);
+                    }
+                    update(latest.items.map(item => item.id === id && item.role === "tool"
+                        ? { ...item, references, logId: log.id, status: "generating" } : item));
+                    await commit(latest, true);
+                }) : undefined;
             const creation = createCreateAgentTools(images, async (reference, abortSignal) => {
                 if (attachments.has(reference.id)) return true;
                 const attachment = await loadImage(reference, abortSignal);
@@ -218,7 +233,7 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
                 project.current?.();
                 attachments.set(reference.id, attachment);
                 return true;
-            }, [...attachments.keys()], sessionId, project.current, delivery.get);
+            }, [...attachments.keys()], sessionId, project.current, delivery.get, autoGenerate);
             if (fileMode) {
                 const connection = await nativeFileTools(run, thread, async opened => {
                     latest = bindNativeFile(latest, opened);
@@ -309,7 +324,7 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
                 },
                 stopAfterTool: nativeRound ? value => Boolean((value as { stop?: boolean })?.stop) : isGenerationConfirmation,
                 stopWhen: ({ steps }) => steps.at(-1)?.toolResults.some(({ output }) => nativeRound ? Boolean((output as { stop?: boolean })?.stop) : isGenerationConfirmation(output)) ?? false,
-                messages: [{ role: "system", content: (nativeRound ? [sessionPrompt(thread), project.prompt] : [createAgentSystemPrompt, deliveryInstruction, project.current && projectImagePrompt, generationSystemPrompt(agentConfig, model, "text"), project.prompt]).filter(Boolean).join("\n\n") }, ...messages],
+                messages: [{ role: "system", content: (nativeRound ? [sessionPrompt(thread), project.prompt] : [createAgentSystemPrompt(!!autoGenerate), deliveryInstruction, project.current && projectImagePrompt, generationSystemPrompt(agentConfig, model, "text"), project.prompt]).filter(Boolean).join("\n\n") }, ...messages],
                 contextTokens: latest.contextTokens,
                 signal,
                 onAgentCompacting: (compacting) => run.update({ compacting }),
@@ -356,6 +371,7 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
                     } else if (event.type === "text-delta") {
                         update(latest.items.map((item) => item.id === assistantId && item.role === "assistant" ? { ...item, text: item.text + event.text, phase: event.phase } : item));
                     } else if (event.type === "tool-call") {
+                        if (toolItemIds.has(event.toolCallId)) return;
                         // 每次 update_plan 都在当前时间线位置新增一张规划卡片，不回头改写之前的计划。
                         const id = nanoid();
                         toolItemIds.set(event.toolCallId, id);
@@ -374,7 +390,7 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
                             return reference ? [reference] : [];
                         }) : undefined;
                         update(latest.items.map((item) => item.id === id && item.role === "tool"
-                            ? { ...item, goalCard, status: failed ? "failed" : waiting ? "waiting" : "done", references, output: safeOutput(output) }
+                            ? { ...item, goalCard, status: failed ? "failed" : waiting ? "waiting" : "done", references: references ?? item.references, output: safeOutput(output) }
                             : item));
                         commit(latest, true);
                     } else if (event.type === "tool-error") {
@@ -429,7 +445,7 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
                         : error instanceof Error && error.message === "CHAT_COMPACTION_FAILED" ? "上下文压缩没有完成，本次运行已停止。可稍后重试，或新建对话继续。"
                             : error instanceof Error && error.message === "CHAT_CONTEXT_TOO_RECENT" ? "最近两轮内容需要保留，目前没有更早的内容可以压缩，请新建对话后继续。"
                                 : error instanceof LocalAgentError ? error.message : modelError instanceof Error ? modelError.message : "本次 Agent 运行没有完成，请检查模型与渠道设置后重试。";
-            const nextItems = latest.items.map((item) => (item.role === "assistant" || item.role === "tool") && item.status === "running" ? { ...item, status: "failed" as const } : item);
+            const nextItems = latest.items.map((item) => (item.role === "assistant" || item.role === "tool") && (item.status === "running" || item.status === "generating") ? { ...item, status: "failed" as const } : item);
             latest = { ...latest, items: [...nextItems, { id: nanoid(), role: "error", text: message, createdAt: Date.now() }] };
             commit(latest, true);
         } finally {
@@ -459,7 +475,8 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
         }
 }
 
-export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
+export function useCreateAgent({ config, generation, openConfigDialog, activeSessionId }: {
+    generation: CreateGeneration;
     activeSessionId: string;
     config: AiConfig;
     openConfigDialog: (shouldPromptContinue?: boolean) => void;
@@ -495,8 +512,8 @@ export function useCreateAgent({ config, openConfigDialog, activeSessionId }: {
     }, [commit]);
 
     const send = useCallback(async (sessionId: string, prompt: string, options: RunOptions) => {
-        await runCreateTurn(sessionId, prompt, options, undefined, config, openConfigDialog);
-    }, [config, openConfigDialog]);
+        await runCreateTurn(sessionId, prompt, options, undefined, config, openConfigDialog, generation);
+    }, [config, openConfigDialog, generation]);
 
     // 用户确认生成后带着结果继续同一轮对话，让 Agent 接着执行规划里的下一步。
     const continueGeneration = useCallback((sessionId: string, itemId: string, note: string, options: SendOptions) => {
