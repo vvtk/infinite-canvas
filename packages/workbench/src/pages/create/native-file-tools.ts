@@ -22,7 +22,7 @@ export async function nativeFileTools(run: AgentRun, thread: CreateAgentThread, 
     let error: LocalAgentError | undefined;
     async function connect(choice: NativeIntent, attempt?: number) {
         run.status("排队中");
-        const connection = await connectNativeFile(bound, signal, choice, attempt);
+        const connection = await connectNativeFile(bound, signal, choice, attempt, await run.permission === "full");
         try {
             if (bound.pendingFile) {
                 await bind(connection);

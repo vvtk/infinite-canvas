@@ -9,13 +9,13 @@ import { sketchupLease, sketchupStatus, useSketchupConnections } from "./sketchu
 export { nativeRetry } from "./native-lease";
 
 // 已处于工具恢复循环时只建立一次连接，避免每次重连再嵌套三次尝试。
-export function connectNativeFile(thread: CreateAgentThread, signal: AbortSignal, intent: NativeIntent = {}, recoveryAttempt?: number) {
+export function connectNativeFile(thread: CreateAgentThread, signal: AbortSignal, intent: NativeIntent = {}, recoveryAttempt?: number, allowInstall = false) {
     const operationId = crypto.randomUUID();
-    const open = (attempt: number) => openNativeFile(thread, signal, intent, attempt, operationId);
+    const open = (attempt: number) => openNativeFile(thread, signal, intent, attempt, operationId, allowInstall);
     return recoveryAttempt ? open(recoveryAttempt) : nativeRetry(signal, open);
 }
 
-async function openNativeFile(thread: CreateAgentThread, signal: AbortSignal, intent: NativeIntent, attempt: number, operationId: string) {
+async function openNativeFile(thread: CreateAgentThread, signal: AbortSignal, intent: NativeIntent, attempt: number, operationId: string, allowInstall: boolean) {
     const { id, cad, sketchup } = thread;
     const mode = nativeFileMode(thread);
     const file = cad ?? sketchup;
@@ -28,8 +28,8 @@ async function openNativeFile(thread: CreateAgentThread, signal: AbortSignal, in
         const progress = (text: string) => status(id, recovering ? `${recovering}：${text}` : text);
         lease = mode === "cad" ? await cadLease(id, signal, progress) : await sketchupLease(id, signal, progress);
         status(id, recovering ?? "正在连接");
-        const reply = file ? await lease.request("begin", { attempt, operationId, ...cad ? { drawing: file.id } : { model: file.id } })
-            : await lease.request("prepare", { source: intent.source ?? "auto", existing: intent.existing, origin: thread.pendingOrigin, operationId, attempt });
+        const reply = file ? await lease.request("begin", { allowInstall, attempt, operationId, ...cad ? { drawing: file.id } : { model: file.id } })
+            : await lease.request("prepare", { allowInstall, source: intent.source ?? "auto", existing: intent.existing, origin: thread.pendingOrigin, operationId, attempt });
         signal.throwIfAborted();
         if (reply.cancelled) throw Object.assign(new LocalAgentError("已取消选择文件，本轮未创建工作副本。"), { code: "cancelled" });
         const opened = "drawing" in reply ? reply.drawing : "model" in reply ? reply.model : undefined;
@@ -41,7 +41,7 @@ async function openNativeFile(thread: CreateAgentThread, signal: AbortSignal, in
             const state = (mode === "cad" ? useCadConnections : useSketchupConnections).getState()[id];
             if (state === "已连接" || state === "已恢复，继续执行") status(id, "工作副本就绪");
         };
-        return { lease, pending: !!reply.pending, bound: file ? thread : { ...thread, [mode]: opened, pendingFile: undefined, pendingOrigin: undefined }, file: opened, note: reply.note, screenshot: "screenshot" in reply && !!reply.screenshot };
+        return { lease, allowInstall, pending: !!reply.pending, bound: file ? thread : { ...thread, [mode]: opened, pendingFile: undefined, pendingOrigin: undefined }, file: opened, note: reply.note, screenshot: "screenshot" in reply && !!reply.screenshot };
     } catch (error) {
         lease?.close();
         (mode === "cad" ? cadStatus : sketchupStatus)(id, signal.aborted ? "已取消" : nativeErrorStatus(error));

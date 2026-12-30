@@ -108,17 +108,19 @@ export async function windowsTemplate(year: string) {
 // 权限扩大时同步更新安装提示并提升此版本。初版成功安装的回执已明确授权任意 Ruby。
 const permissionVersion = 1;
 const extensionReceipt = z.object({
-    source: z.string().min(1), guard: z.string().regex(/^[a-f0-9]{64}$/), permissionVersion: z.number().default(1),
+    source: z.string().min(1), guard: z.string().regex(/^[a-f0-9]{64}$/), permissionVersion: z.number().default(1), sessionOnly: z.boolean().optional(),
 });
 
 export async function prepareSketchupExtension(plugins: string, installed: string, approve: () => Promise<boolean>,
-    signal: AbortSignal, status: (text: string) => void, load = runtime) {
+    signal: AbortSignal, status: (text: string) => void, load = runtime, allowInstall = false) {
     const previous = extensionReceipt.safeParse(await readDiskJson(installed)).data;
     const root = join(plugins, "ic_sketchup");
     const marker = await readDiskJson<{ owner: string }>(join(root, "infinite-canvas.json"));
-    const authorized = previous?.permissionVersion === permissionVersion &&
+    const intact = previous?.permissionVersion === permissionVersion &&
         marker?.owner === "infinite-canvas" && await exists(join(plugins, "ic_sketchup.rb")) && await exists(join(root, "main.rb"));
-    let confirmed = authorized;
+    // 会话免询问不是本机永久授权。保留安装指纹，但不能替其他会话同意将来的更新。
+    const authorized = intact && !previous.sessionOnly;
+    let confirmed = authorized || allowInstall;
     async function confirm() {
         signal.throwIfAborted();
         if (!confirmed) confirmed = await approve();
@@ -130,7 +132,7 @@ export async function prepareSketchupExtension(plugins: string, installed: strin
     const hash = createHash("sha256");
     for (const file of ["camera.rb", "guard.rb", "ic_sketchup.rb"]) hash.update(await readFile(join(assets, file)));
     const guard = hash.digest("hex");
-    const updated = !authorized || previous?.source !== source || previous.guard !== guard;
+    const updated = !intact || previous.source !== source || previous.guard !== guard;
     if (updated) {
         if (!await confirm()) throw new SketchupError("已取消安装 SketchUp 扩展", "cancelled");
         try {
@@ -141,13 +143,16 @@ export async function prepareSketchupExtension(plugins: string, installed: strin
             await recordBridgeDiagnostic(launch.cwd, "extension-install-failed", bridgeErrorDetails(error));
             throw error;
         }
+        await writeDiskJson(installed, { source, guard, permissionVersion, sessionOnly: allowInstall && !authorized });
+    } else if (!authorized && !allowInstall) {
+        if (!await confirm()) throw new SketchupError("已取消授权 SketchUp 扩展", "cancelled");
         await writeDiskJson(installed, { source, guard, permissionVersion });
     }
     return { launch, updated };
 }
 
 export async function connectSketchup(client: SketchupClient, ask: Dialog, signal: AbortSignal, status: (text: string) => void,
-    prepareLaunch: (year: string) => Promise<string>, preferredPid?: number, requireRunning = false) {
+    prepareLaunch: (year: string) => Promise<string>, preferredPid?: number, requireRunning = false, allowInstall = false) {
     checkSketchupArchitecture();
     const saved = await readDiskJson<Installation>(preferred);
     let app = await detect(saved?.file, signal, preferredPid);
@@ -163,7 +168,7 @@ export async function connectSketchup(client: SketchupClient, ask: Dialog, signa
     const base = windows ? process.env.APPDATA! : join(homedir(), "Library/Application Support");
     const plugins = join(base, windows ? "SketchUp" : "", `SketchUp ${year}`, "SketchUp/Plugins");
     const installed = join(sketchupRoot, `extension-${year}.json`);
-    const { launch, updated } = await prepareSketchupExtension(plugins, installed, () => ask<boolean>("install", { name: year }), signal, status);
+    const { launch, updated } = await prepareSketchupExtension(plugins, installed, () => ask<boolean>("install", { name: year }), signal, status, runtime, allowInstall);
     if (updated && app.pid) throw new SketchupError("扩展已安装。请保存工作并重启 SketchUp，按提示启用「无限画布 SketchUp」后在原对话继续。", "extension", false, true, { step: "extension_version" });
     await writeDiskJson(preferred, { file, year });
     if (app.welcome) throw new SketchupError("SketchUp 正停在欢迎页，请退出 SketchUp 后重试，或选择模板进入建模界面后在原对话继续。");

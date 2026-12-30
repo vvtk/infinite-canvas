@@ -99,11 +99,12 @@ export function nativeNodeRunner(canvas: CanvasSession, kind: Kind): NodeAgentRu
             active.throwIfAborted();
             const node = current();
             if (!node) return { status: "failed", summary: "目标原生节点已移除。" };
+            const approvalId = parent?.startsWith("delegate:") ? chatKey(canvas.projectId, parent.slice("delegate:".length)) : undefined;
             const threadToDeliver = drawingThread(canvas.projectId, nodeId, kind);
             const savedKey = kind === "cad" ? "cadSaved" : "sketchupSaved";
             const saved = threadToDeliver?.[savedKey];
             if (resume && threadToDeliver && saved?.pendingDelivery) {
-                const connection = await connectNativeFile(threadToDeliver, active);
+                const connection = await connectNativeFile(threadToDeliver, active, undefined, undefined, !!approvalId && await agentRun(approvalId)?.permission === "full");
                 try {
                     const warning = await saveNativeNode(kind, connection, active);
                     const latest = drawingThread(canvas.projectId, nodeId, kind);
@@ -136,7 +137,6 @@ export function nativeNodeRunner(canvas: CanvasSession, kind: Kind): NodeAgentRu
             }));
             const texts = upstream.flatMap(n => n.type === "text" && n.metadata?.content ? [{ id: n.id, title: n.title, text: n.metadata.content }] : []);
             const task = (resume ? "继续上次任务，先核实当前状态。不得重复已完成或结果不明的修改。\n" : "") + prompt + formatAgentTextReferences(texts);
-            const approvalId = parent?.startsWith("delegate:") ? chatKey(canvas.projectId, parent.slice("delegate:".length)) : undefined;
             const { runCreateTurn } = await import("@workbench/pages/create/use-create-agent");
             active.throwIfAborted();
             const result = await runCreateTurn(thread.id, task, { logs: [], references }, { signal: active, approvalId, report, attachments, threadId: parent, resume, intent: { source, existing } });

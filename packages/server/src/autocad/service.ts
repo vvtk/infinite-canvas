@@ -19,6 +19,7 @@ import { cadRoot, CadError } from "./install.js";
 const request = z.object({
     operationId: z.string().uuid().optional(),
     attempt: z.number().int().min(1).max(3).optional(),
+    allowInstall: z.boolean().optional(),
     targetSession: z.string().uuid().optional(),
     action: z.enum(["fork", "create", "prepare", "resume", "begin", "tool", "confirm", "snapshot", "viewport", "reveal", "export"]),
     session: z.string().regex(/^[\w-]+$/), lease: z.string().uuid(), drawing: z.string().uuid().optional(),
@@ -99,6 +100,7 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
         });
         if (owner.busy || owner.session !== parsed.data.session) return void res.sendStatus(403);
         const { action, operationId, session, drawing, origin, op, input } = parsed.data;
+        const allowInstall = parsed.data.allowInstall === true && (action === "begin" || action === "prepare");
         const trace = nativeTrace(storage.directory, "autocad", action, drawing, parsed.data.attempt);
         if (operationId) trace.operationId = operationId;
         let failure: ReturnType<typeof nativeFailure> | undefined;
@@ -159,7 +161,7 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
             const connect = async () => {
                 trace.stage = "connect";
                 owner.status("正在连接 AutoCAD");
-                await cad.mcp.connect(signal, () => cad.connect(() => ask(signal, "install"), signal));
+                await cad.mcp.connect(signal, () => cad.connect(() => allowInstall ? Promise.resolve(true) : ask<boolean>(signal, "install"), signal));
                 owner.status(opening ? "正在等待 AutoCAD 窗口激活" : "正在启动或连接 AutoCAD");
                 const expectedPid = opening && opening.row.phase !== "prepared" ? opening.row.pid : undefined;
                 const pid = Number(await cad.call("launch", "", expectedPid ? { expectedPid } : {}, signal));

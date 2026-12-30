@@ -20,6 +20,7 @@ import { connectSketchup, windowsTemplate } from "./desktop.js";
 const request = z.object({
     operationId: z.string().uuid().optional(),
     attempt: z.number().int().min(1).max(3).optional(),
+    allowInstall: z.boolean().optional(),
     targetSession: z.string().uuid().optional(),
     action: z.enum(["fork", "create", "prepare", "resume", "begin", "tool", "snapshot", "reveal", "export"]),
     session: z.string().regex(/^[\w-]+$/), lease: z.string().uuid(), model: z.string().uuid().optional(),
@@ -102,6 +103,7 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
         });
         if (owner.busy || owner.session !== parsed.data.session) return void res.sendStatus(403);
         const { action, operationId, session, model, origin, op, input } = parsed.data;
+        const allowInstall = parsed.data.allowInstall === true && (action === "begin" || action === "prepare");
         const trace = nativeTrace(storage.directory, "sketchup", action, model, parsed.data.attempt);
         if (operationId) trace.operationId = operationId;
         let failure: ReturnType<typeof nativeFailure> | undefined;
@@ -289,7 +291,7 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
             };
             trace.stage = "connect";
             const ready = await client.mcp.connect(signal, () =>
-                connectSketchup(client, (op, fields) => ask(signal, op, { ...fields, session }), signal, owner.status, prepare, opening?.row.pid ?? (active?.path === target ? active.pid : undefined), opening?.row.phase === "sent"));
+                connectSketchup(client, (op, fields) => ask(signal, op, { ...fields, session }), signal, owner.status, prepare, opening?.row.pid ?? (active?.path === target ? active.pid : undefined), opening?.row.phase === "sent", allowInstall));
             if (!ready.launched) await prepare();
             const blank = prep && !prep.row.source && !(await barrier.lookup(intent.operationId!, "new", {})).completed;
             if (opening) {

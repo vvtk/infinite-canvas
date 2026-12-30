@@ -34,7 +34,7 @@ function readOutput(connection: Connection, signal: AbortSignal, action: "snapsh
     return nativeRetry(signal, async attempt => {
         if (attempt > 1) {
             connection.lease.close();
-            const next = await connectNativeFile(connection.bound, signal, undefined, attempt);
+            const next = await connectNativeFile(connection.bound, signal, undefined, attempt, connection.allowInstall);
             connection.lease = next.lease;
             connection.screenshot = next.screenshot;
         }

@@ -129,11 +129,11 @@ test("SketchUp 原生插件只在首次安装、权限变更或授权失效时�
     await writeFile(join(upstream, "main.rb"), "module MCPforSketchUp\n  # Hydrate Config");
     for (const file of ["camera.rb", "guard.rb", "ic_sketchup.rb", "LICENSE", "NOTICE"]) await writeFile(join(dir, file), file);
     let prompts = 0;
-    const prepare = (allow: boolean, installRuntime = false) => prepareSketchupExtension(plugins, receipt,
+    const prepare = (allow: boolean, installRuntime = false, allowInstall = false) => prepareSketchupExtension(plugins, receipt,
         async () => { prompts++; return allow; }, new AbortController().signal, () => {}, async confirm => {
             if (installRuntime) assert.equal(await confirm(), true);
             return { source: dir, assets: dir, launch: { command: "", args: [], cwd: dir } };
-        });
+        }, allowInstall);
     await assert.rejects(prepare(false), /已取消/);
     assert.equal(await readDiskJson(receipt), null);
     assert.equal((await prepare(true, true)).updated, true);
@@ -153,6 +153,11 @@ test("SketchUp 原生插件只在首次安装、权限变更或授权失效时�
     await rm(join(plugins, "ic_sketchup.rb"));
     await assert.rejects(prepare(false), /已取消/);
     assert.equal(prompts, 4);
+    assert.equal((await prepare(false, true, true)).updated, true);
+    assert.equal((await prepare(false, false, true)).updated, false);
+    assert.equal(prompts, 4);
+    await assert.rejects(prepare(false), /已取消/);
+    assert.equal(prompts, 5);
 });
 
 for (const mac of [false, true]) for (const cad of [true, false]) {
