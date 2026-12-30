@@ -23,6 +23,21 @@ test("SketchUp 激活滞后时只打开一次，等待期间仅查询，已激�
     assert.equal(calls.length, 4);
 });
 
+test("SketchUp 同一打开请求已在等待或仍显示其他模型时只查询状态", async () => {
+    for (const first of ["waiting", "wrong_document"]) {
+        const calls: string[] = [], progress: string[] = [];
+        const states = [first, "wrong_document", "bound"];
+        await openMacModel({ async call(op, target, data) {
+            assert.equal(target, "copy");
+            assert.equal(data, request);
+            calls.push(op);
+            return { state: states.shift(), dispatched: true };
+        } }, "copy", request, false, signal, text => progress.push(text));
+        assert.deepEqual(calls, ["open_request", "open_status", "open_status"]);
+        assert.match(progress[0], /等待/);
+    }
+});
+
 test("SketchUp 激活超时区分空窗口与错误模型，继续只查状态，取消不绑定", async t => {
     const deadlines: number[] = [];
     let timer: AbortController;

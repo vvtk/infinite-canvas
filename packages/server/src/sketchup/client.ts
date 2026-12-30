@@ -118,11 +118,11 @@ export async function openMacModel(client: Pick<SketchupClient, "call">, target:
     const budget = AbortSignal.any([signal, AbortSignal.timeout(300_000)]);
     budget.throwIfAborted();
     let state = resume ? undefined : await client.call("open_request", target, request, budget);
-    if (!resume && !["accepted", "bound", "active"].includes(state?.state)) throw new SketchupError(failures.operation);
+    if (!resume && !["accepted", "waiting", "wrong_document", "bound", "active"].includes(state?.state)) throw new SketchupError(failures.operation);
     if (state) onOpen?.(state.dispatched === true);
     const wait = AbortSignal.any([budget, AbortSignal.timeout(10_000)]);
     try {
-        if (!state || state.state === "accepted") status("正在等待 SketchUp 激活工作副本");
+        if (state?.state !== "bound" && state?.state !== "active") status("正在等待 SketchUp 激活工作副本");
         while (state?.state !== "bound" && state?.state !== "active") {
             if (state) await delay(250, undefined, { signal: wait });
             wait.throwIfAborted();
