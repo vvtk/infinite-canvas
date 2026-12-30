@@ -1,4 +1,4 @@
-import { documentAccept, documentMime } from "@infinite-canvas/shared/agent-document";
+import { documentAccept, documentMime, messageDocuments, type AgentDocument, type DocumentMessage } from "@infinite-canvas/shared/agent-document";
 export { documentAccept, documentMime, validateDocument, type AgentDocument } from "@infinite-canvas/shared/agent-document";
 import { nativeOriginal, nativeSourceDxf } from "./native-resource";
 import type { CanvasDocumentOp, CanvasNodeContext, PluginContext, ReadonlyCanvasNode, RunTextAgentInput } from "./types";
@@ -72,7 +72,7 @@ export function upstreamAttachments(nodes: readonly ReadonlyCanvasNode[]): Agent
 
         const attachments = (metadata.attachments ?? []).map(({ slot, storageKey }): AgentAttachment => {
             const name = /\.[^./\\]+$/.test(slot) ? slot : node.title;
-            return { ...source, id: `${id}:file:${slot}`, name, storageKey, mimeType: attachmentMimeType(name) };
+            return { ...source, id: `${id}:file:${slot}`, name, storageKey, mimeType: attachmentMimeType(name), ...(documentMime(name) && metadata.bytes !== undefined && { bytes: metadata.bytes }) };
         });
         const kind = node.type === "image" || node.type === "video" || node.type === "audio" ? node.type : metadata.mediaKind ?? (metadata.mimeType?.startsWith("image/") ? "image" : undefined);
         if (!kind) return attachments;
@@ -88,6 +88,27 @@ export function upstreamAttachments(nodes: readonly ReadonlyCanvasNode[]): Agent
             mimeType: mimeType?.startsWith(`${kind}/`) ? mimeType : `${kind}/*`,
         }, ...attachments];
     });
+}
+
+export async function uploadAgentDocument(file: File, media: PluginContext["media"], signal: AbortSignal): Promise<AgentAttachment> {
+    if (!media.saveDocument) throw Error("请更新画布以支持文档附件。");
+    const doc = await media.saveDocument(file);
+    signal.throwIfAborted();
+    return { ...doc, mentionId: doc.id, source: "upload" };
+}
+
+export function attachmentDocuments(turns: readonly (AttachmentRecord & DocumentMessage)[], current: readonly AgentAttachment[]): AgentDocument[] {
+    const docs = new Map<string, AgentDocument>();
+    function add({ id, storageKey, name, bytes }: AgentAttachment | AgentDocument) {
+        const mimeType = documentMime(name);
+        if (mimeType && storageKey) docs.set(id, { id, name, storageKey, mimeType, bytes });
+    }
+    for (const turn of turns) {
+        savedAttachments(turn).forEach(add);
+        messageDocuments(turn).forEach(add);
+    }
+    current.forEach(add);
+    return [...docs.values()];
 }
 
 export function attachmentDraftKey({ id, storageKey, url }: AgentAttachment) {

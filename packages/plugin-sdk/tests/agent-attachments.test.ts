@@ -124,3 +124,13 @@ test("文档附件按扩展名识别、限制原件大小，不进入图片输�
     assert.throws(() => validateDocument("../abc.pdf", 1));
     assert.throws(() => validateDocument("abc.xlsm", 1));
 });
+
+test("节点会话保留同名文档与已接收的补充，排除未确认、非文档和无原件附件", async () => {
+    const { attachmentDocuments } = await import("../src/agent-attachments");
+    const file = { id: "first", source: "upload" as const, name: "报价.xls", storageKey: "file:a", bytes: 12, mimeType: "application/vnd.ms-excel" };
+    const node = { id: "n", type: "file", title: "改过标题", metadata: { bytes: 30, attachments: [{ slot: file.name, storageKey: "file:b" }] } } as ReadonlyCanvasNode;
+    const docs = attachmentDocuments([{ attachments: [file, { ...file, name: "模型.skp" }], round: { supplements: [
+        { documents: [{ ...file, id: "extra", storageKey: "file:c" }] }, { unconfirmed: true, documents: [{ ...file, id: "unknown" }] },
+    ] } }], [...upstreamAttachments([node]), { ...file, id: "lost", storageKey: undefined }]);
+    assert.deepEqual(docs.map(d => [d.id, d.storageKey, d.bytes]), [["first", "file:a", 12], ["extra", "file:c", 12], ["upstream:n:file:报价.xls", "file:b", 30]]);
+});

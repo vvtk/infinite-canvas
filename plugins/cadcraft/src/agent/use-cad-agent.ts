@@ -2,7 +2,7 @@ import { toolDescriptions } from "./tool-descriptions";
 import { useNodeAgentSession } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
 import { useNodeConversation, useNodeAgentThreads } from "@infinite-canvas/plugin-sdk/ui/node-agent-threads";
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { withConversation, type NodeDispatch, createNodeAgentProgress, agentCanvasAttachmentAccept, attachmentImageReferences, removeAgentReference, agentTextReferences, buildAgentPromptSources, formatAgentTextReferences, formatAttachmentContext, resolveAgentPrompt, getAgentReferenceNodes, agentDisplaySnapshot, getAgentUsage, historicalFileAttachments, savedAttachments, upstreamAttachments, type AgentAttachment, type AgentTextReference, type CanvasInlinePanel, type NodeAgentRun, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult } from "@infinite-canvas/plugin-sdk";
+import { withConversation, type NodeDispatch, createNodeAgentProgress, agentCanvasAttachmentAccept, documentAccept, documentMime, uploadAgentDocument, attachmentDocuments, attachmentImageReferences, removeAgentReference, agentTextReferences, buildAgentPromptSources, formatAgentTextReferences, formatAttachmentContext, resolveAgentPrompt, getAgentReferenceNodes, agentDisplaySnapshot, getAgentUsage, historicalFileAttachments, savedAttachments, upstreamAttachments, type AgentAttachment, type AgentTextReference, type CanvasInlinePanel, type NodeAgentRun, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult } from "@infinite-canvas/plugin-sdk";
 import { network as networkCapability } from "@infinite-canvas/plugin-sdk/builtin";
 import { errorText } from "../editor/protocol";
 import { savedCad } from "../nodes/drawing";
@@ -180,7 +180,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
                     const webSearch = ctx.models.getTextAgentSettings?.({ model: draft.selectedModel })?.webSearch;
                     const projectConversation = { resumeGoal, messageId: entry.id, nodeId, threadId, delegated, userText: delegated ? "" : text, codexDraft: draft.codexDraft };
                     const system = delegated ? `${input.system}\n这是画布主 Agent 委派的执行任务。直接使用节点上游附件，按任务实际绘图、校核并保存。户型描图以可识别尺寸定标为毫米，分层绘制墙体、门窗和阳台，核查重复线、断线与轮廓闭合。缺定标依据时向主 Agent 列出缺项，禁止猜测。只报告已验证的项目和剩余问题。` : input.system;
-                    const reply = await ctx.models.runTextAgent(traceCadTools({ ...input, system, projectConversation }, active, progress.onTool, webSearch));
+                    const reply = await ctx.models.runTextAgent(traceCadTools({ ...input, documents: attachmentDocuments(turns, sent), system, projectConversation }, active, progress.onTool, webSearch));
                     entry.artifacts = reply.artifacts;
                     modelText = reply.finalText ?? reply.text;
                     metrics = { usage: reply.usage, outputTokensPerSecond: reply.outputTokensPerSecond };
@@ -230,7 +230,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         if (!session || agentSession.saving || agentSession.unavailable) return null;
         const resume = Boolean(task.current?.state.plan);
         try {
-            const draft = resolveAgentPrompt(input.trim(), promptSources, attachments, textReferences, id => ctx.getNode(id)?.title);
+            const draft = resolveAgentPrompt(input.trim() || (!resume && attachments.length ? "请查看本轮附件。" : ""), promptSources, attachments, textReferences, id => ctx.getNode(id)?.title);
             return { ...draft, resume, selectedModel, codexDraft };
         } catch (error) {
             setReferenceError(errorText(error));
@@ -267,7 +267,12 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
                 return;
             }
             for (const file of files) {
-                if (!file.type.startsWith("image/")) throw new Error("请选择参考图片");
+                if (documentMime(file.name)) {
+                    const doc = await uploadAgentDocument(file, ctx.media, signal);
+                    setUploads(list => [...list, doc]);
+                    continue;
+                }
+                if (!file.type.startsWith("image/")) throw new Error("请选择参考图片、PDF、Office 或 CSV 文档");
                 const image = await ctx.images.store(file, signal, { thumbnail: true });
                 URL.revokeObjectURL(image.url);
                 if (signal.aborted) return;
@@ -283,9 +288,9 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     }
 
     const conversation = useNodeConversation<Turn>(options.inline, history, {
-        model: selectedModel, session, disabled: uploading || !session || agentSession.saving || !prompt.trim() || !!session.missing,
+        model: selectedModel, session, disabled: uploading || !session || agentSession.saving || (!prompt.trim() && !attachments.length) || !!session.missing,
         draft: { text: prompt, attachments: attachments, textReferences },
-        snapshot: () => resolveAgentPrompt(prompt.trim(), promptSources, attachments, textReferences, id => ctx.getNode(id)?.title),
+        snapshot: () => resolveAgentPrompt(prompt.trim() || "请查看本轮附件。", promptSources, attachments, textReferences, id => ctx.getNode(id)?.title),
         original: turn => ({ text: turn.prompt, mentionDraft: turn.mentionDraft, attachments: savedAttachments(turn), textReferences: turn.textReferences ?? [] }),
         restore(draft) {
             setPrompt(draft.mentionDraft ?? draft.text);
@@ -362,14 +367,13 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
         submit() {
             if (task.current?.state.plan || task.current?.state.pendingSave) return;
             const text = prompt.trim();
-            if (!text || running.current || uploading || !ready || !history.canSend || !history.canWrite() || !options.canStart() || signal.aborted) return;
+            if ((!text && !attachments.length) || running.current || uploading || !ready || !history.canSend || !history.canWrite() || !options.canStart() || signal.aborted) return;
             const draft = snapshotDraft();
             if (draft) void start(draft.text, false, signal, false, draft).catch(() => {});
         },
-        fileTypes: options.uploadReferences ? agentCanvasAttachmentAccept : "image/*",
+        fileTypes: options.uploadReferences ? agentCanvasAttachmentAccept : `image/*,${documentAccept}`,
         addFiles,
         removeAttachment(attachment: AgentAttachment) {
-            if (running.current) return;
             setReferenceError("");
             if (attachment.source === "upstream" && attachment.nodeId) {
                 removeReferenceNode(attachment.nodeId);

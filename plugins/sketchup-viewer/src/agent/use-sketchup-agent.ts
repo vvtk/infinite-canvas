@@ -2,7 +2,7 @@ import { toolDescriptions } from "./tool-descriptions";
 import { useNodeAgentSession } from "@infinite-canvas/plugin-sdk/ui/node-agent-panel";
 import { useNodeConversation, useNodeAgentThreads } from "@infinite-canvas/plugin-sdk/ui/node-agent-threads";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { withConversation, type NodeDispatch, createNodeAgentProgress, agentCanvasAttachmentAccept, attachmentDraftKey, removeAgentReference, attachmentImageReferences, attachmentMimeType, agentTextReferences, buildAgentPromptSources, decodeDxfText, formatAgentTextReferences, formatAttachmentContext, getAgentReferenceNodes, agentDisplaySnapshot, getAgentUsage, markAgentAttachments, resolveAgentPrompt, retainAgentAttachmentVisibility,
+import { withConversation, type NodeDispatch, createNodeAgentProgress, agentCanvasAttachmentAccept, documentAccept, documentMime, uploadAgentDocument, attachmentDocuments, attachmentDraftKey, removeAgentReference, attachmentImageReferences, attachmentMimeType, agentTextReferences, buildAgentPromptSources, decodeDxfText, formatAgentTextReferences, formatAttachmentContext, getAgentReferenceNodes, agentDisplaySnapshot, getAgentUsage, markAgentAttachments, resolveAgentPrompt, retainAgentAttachmentVisibility,
     historicalFileAttachments, isFileAttachment, resolveAttachment, savedAttachments, upstreamAttachments,
     type AgentAttachment, type AgentAttachmentVisibility, type AgentTextReference, type CanvasInlinePanel, type CodexSelection, type NodeAgentRun, type CanvasNodeContext, type RunTextAgentInput, type RunTextAgentResult, type TextAgentToolResult } from "@infinite-canvas/plugin-sdk";
 import { z } from "zod";
@@ -239,8 +239,13 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
                 return;
             }
             for (const file of files) {
+                if (documentMime(file.name)) {
+                    const doc = await uploadAgentDocument(file, ctx.media, signal);
+                    setUploads(list => [...list, doc]);
+                    continue;
+                }
                 const extension = file.name.toLowerCase().match(/\.[^.]+$/)?.[0] ?? "";
-                if (!file.type.startsWith("image/") && ![".dxf", ".skp", ".glb"].includes(extension)) throw new Error("请选择图片、DXF、SKP 或 GLB 附件");
+                if (!file.type.startsWith("image/") && ![".dxf", ".skp", ".glb"].includes(extension)) throw new Error("请选择 PDF、Office、CSV、图片、DXF、SKP 或 GLB 附件");
                 const key = `sketchup-agent/${crypto.randomUUID()}/${file.name}`;
                 await ctx.plugin.files.write(key, file);
                 let modelStorageKey: string | undefined;
@@ -268,7 +273,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         if (!session || agentSession.saving || agentSession.unavailable) return null;
         const task = currentTask?.snapshot();
         try {
-            const draft = resolveAgentPrompt(prompt.trim() || (task && !task.done ? "继续任务" : ""), promptSources, references, textReferences, id => ctx.getNode(id)?.title);
+            const draft = resolveAgentPrompt(prompt.trim() || (task && !task.done ? "继续任务" : references.length ? "请查看本轮附件。" : ""), promptSources, references, textReferences, id => ctx.getNode(id)?.title);
             return { ...draft, selectedModel, codexDraft };
         } catch (error) {
             setReferenceError(errorText(error));
@@ -341,6 +346,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
                 system: delegated ? `${system}\n这是画布主 Agent 委派的执行任务。户型三维还原先读取上游 DXF 原件，核实单位、图层、墙体轮廓和门窗位置。依据已知高度建模并预留洞口，检查尺寸和空间关系。缺少必要高度时暂停并集中列出缺项，未经允许不得估算。不要把平面线稿转换当成三维还原。按计划导入、验收并保存 GLB 和视角预览。` : system,
                 history: contextMessages(contextTurns),
                 context: { summary: storedContext?.summary, tokens: storedContext?.tokens },
+                documents: attachmentDocuments(turns, turnReferences),
                 references: attachmentImageReferences(turnReferences),
                 tools: createTools(active, [...turnReferences, ...historyFiles].filter(isFileAttachment), task),
                 onProgress: progress.onProgress,
@@ -465,9 +471,9 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
     }
 
     const conversation = useNodeConversation<SketchupTurn>(options.inline, history, {
-        model: selectedModel, session, disabled: uploading || !session || agentSession.saving || !prompt.trim() || !!session.missing,
+        model: selectedModel, session, disabled: uploading || !session || agentSession.saving || (!prompt.trim() && !references.length) || !!session.missing,
         draft: { text: prompt, attachments: references, textReferences },
-        snapshot: () => resolveAgentPrompt(prompt.trim(), promptSources, references, textReferences, id => ctx.getNode(id)?.title),
+        snapshot: () => resolveAgentPrompt(prompt.trim() || "请查看本轮附件。", promptSources, references, textReferences, id => ctx.getNode(id)?.title),
         original: turn => ({ text: turn.prompt, mentionDraft: turn.mentionDraft, attachments: savedAttachments(turn), textReferences: turn.textReferences ?? [] }),
         restore(draft) {
             setPrompt(draft.mentionDraft ?? draft.text);
@@ -540,7 +546,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         isRunning: history.anyRunning,
         stop: () => options.inline?.agentRuns?.stop ? options.inline.agentRuns.stop(history.selected) : running.current?.abort(new Error("用户停止了 SketchUp Agent 任务")),
         submit() {
-            if (!prompt.trim() || running.current) return;
+            if ((!prompt.trim() && !references.length) || running.current) return;
             const draft = snapshotDraft();
             if (draft) void sendDraft(draft, signal).catch(() => {});
         },
@@ -548,10 +554,9 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
             if (running.current || turn.retryable !== true) return;
             void start(turn.prompt, signal, savedAttachments(turn), selectedModel, turn.textReferences ?? [], true).catch(() => {});
         },
-        fileTypes: options.uploadReferences ? agentCanvasAttachmentAccept : "image/*,.dxf,.skp,.glb",
+        fileTypes: options.uploadReferences ? agentCanvasAttachmentAccept : `image/*,.dxf,.skp,.glb,${documentAccept}`,
         addFiles,
         removeReference(ref: AgentAttachment) {
-            if (running.current) return;
             setReferenceError("");
             if (ref.source === "upstream" && ref.nodeId) {
                 removeReferenceNode(ref.nodeId);

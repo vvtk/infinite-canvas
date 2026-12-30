@@ -1,3 +1,4 @@
+import { documentMime } from "@infinite-canvas/shared/agent-document";
 import { createBranch } from "@workbench/services/agent/branch";
 import { useMessageQueue, verifyQueue, queueChoice } from "@workbench/components/agent/use-message-queue";
 import { messageQueue } from "@workbench/stores/use-agent-queue";
@@ -126,6 +127,10 @@ export function InlineNodeEditor({ node, record, visible, host, theme, activate,
                         try {
                             for (const file of message.attachments) {
                                 if (file.source === "current") continue;
+                                if (documentMime(file.name)) {
+                                    await ctx.media.read(file.storageKey, undefined, ctx.scope.signal);
+                                    continue;
+                                }
                                 if (file.source === "upload" && file.storageKey && !await ctx.plugin.files.read(file.storageKey)) throw Error();
                                 if (file.mimeType.startsWith("image/")) await ctx.images.read(file.modelStorageKey ?? file.storageKey, undefined, ctx.scope.signal);
                                 else if (file.source === "upstream") await ctx.media.read(file.storageKey, undefined, ctx.scope.signal);
@@ -139,7 +144,7 @@ export function InlineNodeEditor({ node, record, visible, host, theme, activate,
                             validateReferences(message);
                             const original = input.activeReferences?.();
                             const denied = Error("当前内容需要新的授权，请改为排队发送。");
-                            const files = message.attachments.filter(a => !a.mimeType.startsWith("image/")).map(a => {
+                            const files = message.attachments.filter(a => !a.mimeType.startsWith("image/") && !documentMime(a.name)).map(a => {
                                 const match = original?.attachments.find(f => f.storageKey === a.storageKey && f.nodeId === a.nodeId && f.mimeType === a.mimeType);
                                 if (!match) throw denied;
                                 return match;

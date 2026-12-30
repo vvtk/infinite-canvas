@@ -109,7 +109,7 @@ test("SketchUp Agent 识别上游图片、视频、音频主结果和文件附�
         ["seat.png", "image/png", "image:selected"],
         ["walk.mp4", "video/mp4", "https://example.test/walk.mp4"],
         ["sample.wav", "audio/*", "audio:sample"],
-        ["notes.pdf", "application/octet-stream", "file:notes"],
+        ["notes.pdf", "application/pdf", "file:notes"],
     ]);
     assert.deepEqual(attachmentImageReferences(attachments), [{ storageKey: "image:selected" }]);
     assert.deepEqual(attachments.filter(isFileAttachment).map(item => item.name), ["notes.pdf"]);

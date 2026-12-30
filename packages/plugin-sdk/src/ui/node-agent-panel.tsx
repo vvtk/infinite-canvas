@@ -247,7 +247,7 @@ export function NodeAgentPanel({ ctx, inline, agent, attachments, remove, fileTy
     const queue = agent.queue && (running || agent.queue.items.length && !canContinue && !retrySave) ? agent.queue : undefined;
     const disabled = (running && !queue) || agent.uploading || agent.settingsSaving;
     const { session, unavailable, error } = agent.agentSession;
-    const sendDisabled = !running && (disabled || !canSend || (!retrySave && (!session || unavailable || (!canContinue && !agent.prompt.trim()))));
+    const sendDisabled = !running && (disabled || !canSend || (!retrySave && (!session || unavailable || (!canContinue && !agent.prompt.trim() && !attachments.length))));
     const add = (files: File[]) => { if (!disabled && files.length) void agent.addFiles(files); };
     const submit = () => { if (queue) return queue.submit(); if (!running && !sendDisabled && !agent.missingSession) (retrySave ?? send)(); };
     const statusText = agent.referenceError || error;

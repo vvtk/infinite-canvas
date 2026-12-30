@@ -1,3 +1,5 @@
+import { documentMime, validateDocument } from "@infinite-canvas/shared/agent-document";
+import { saveDocument } from "@workbench/services/agent/documents";
 import { nanoid } from "nanoid";
 import type { CommandContext } from "@infinite-canvas/plugin-sdk";
 import { CanvasNodeType, type CanvasNodeData, type CanvasNodeMetadata } from "@infinite-canvas/shared/canvas/schema/canvas";
@@ -19,11 +21,14 @@ export async function uploadCanvasReferences(nodeId: string, files: readonly Fil
     if (!target) throw new PluginError("PLUGIN_NOT_FOUND");
     const references = files.flatMap((file) => {
         let kind: CanvasNodeType;
-        if (allowModelFiles && /\.(dxf|skp|glb)$/i.test(file.name)) kind = CanvasNodeType.File;
+        if (allowModelFiles && documentMime(file.name)) {
+            validateDocument(file.name, file.size);
+            kind = CanvasNodeType.File;
+        } else if (allowModelFiles && /\.(dxf|skp|glb)$/i.test(file.name)) kind = CanvasNodeType.File;
         else if (file.type.startsWith("image/")) kind = CanvasNodeType.Image;
         else if (file.type.startsWith("video/")) kind = CanvasNodeType.Video;
         else if (file.type.startsWith("audio/")) kind = CanvasNodeType.Audio;
-        else if (allowModelFiles) throw new Error(`不支持附件「${file.name}」。请选择图片、视频、音频、DXF、SKP 或 GLB 文件。`);
+        else if (allowModelFiles) throw new Error(`不支持附件「${file.name}」。请选择 PDF、Office、CSV、图片、视频、音频、DXF、SKP 或 GLB 文件。`);
         else return [];
         return [{ file, kind }];
     });
@@ -39,10 +44,10 @@ export async function uploadCanvasReferences(nodeId: string, files: readonly Fil
         let metadata: CanvasNodeMetadata;
         let size = { width, height };
         if (kind === CanvasNodeType.File) {
-            const { storageKey } = await uploadMediaFile(file, "file", context.signal);
+            const { storageKey } = documentMime(file.name) ? await saveDocument(file) : await uploadMediaFile(file, "file", context.signal);
             const { width, height } = NODE_DEFAULT_SIZE[CanvasNodeType.File];
             size = { width, height };
-            metadata = { attachments: [{ slot: file.name, storageKey }], status: "success" };
+            metadata = { bytes: file.size, attachments: [{ slot: file.name, storageKey }], status: "success" };
         } else if (kind === CanvasNodeType.Image) {
             metadata = { ...imageDefaults, ...imageMetadata(await prepareImage(file, context.signal)) };
         } else if (kind === CanvasNodeType.Audio) {
