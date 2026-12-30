@@ -3,6 +3,7 @@ import type { CreateMode } from "@workbench/services/create/logs";
 
 export type PendingCreateDraft = {
     type: CreateMode;
+    agentSessionId?: string;
     creativeProjectId?: string;
     nativeModel?: string;
     interaction?: import("@infinite-canvas/shared/agent-runtime").CodexSessionMode;

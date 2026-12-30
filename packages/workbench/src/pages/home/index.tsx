@@ -34,7 +34,8 @@ import { stageCreateDraft } from "@workbench/services/create/draft";
 import { greeting } from "@workbench/lib/greeting";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import { useConfigStore, useEffectiveConfig } from "@workbench/stores/use-config-store";
-import type { CreateMode } from "@workbench/services/create/logs";
+import { createSessionId, type CreateMode } from "@workbench/services/create/logs";
+import { createKey } from "@workbench/stores/use-agent-runs";
 import type { ReasoningEffort } from "@infinite-canvas/shared/model-execution";
 
 type HomeMode = "create" | "canvas";
@@ -48,6 +49,7 @@ export default function HomePage() {
     const engineState = useAgentEngine();
     const engineBinding = bindingFor();
     const [interaction, setInteraction] = useState<CodexSessionMode>();
+    const [draftId] = useState(createSessionId);
     const [draftModel, setDraftModel] = useState<string>();
     const nativeModels = nativeModelsFor(engineState, engineBinding);
     const nativeModel = engineBinding.engineId === "codex"
@@ -107,7 +109,7 @@ export default function HomePage() {
         try {
             for (const item of references) if (!item.document) await readReference(item, pageAbort());
             pageAbort().throwIfAborted();
-            stageCreateDraft({ type, prompt: agentMode ? text : undefined, references, creativeProjectId, interaction: agentMode && engineBinding.engineId === "codex" ? interaction : undefined, nativeModel: agentMode ? nativeModel : undefined });
+            stageCreateDraft({ type, agentSessionId: agentMode ? draftId : undefined, prompt: agentMode ? text : undefined, references, creativeProjectId, interaction: agentMode && engineBinding.engineId === "codex" ? interaction : undefined, nativeModel: agentMode ? nativeModel : undefined });
             navigate(`/create?${agentMode ? "" : `prompt=${encodeURIComponent(text)}&`}type=${type}&run=1${creativeProjectId ? `&project=${encodeURIComponent(creativeProjectId)}` : ""}`);
         } catch (error) {
             console.error("[home] prepare create", error);
@@ -151,6 +153,7 @@ export default function HomePage() {
 
             <motion.section key={mode} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2, ease: HOME_SECTION_EASE }} className="mt-8" aria-label={mode === "create" ? "开始创作" : "最近画布"}>
                 {mode === "create" ? <CreateComposer
+                    permissionSession={createKey(draftId)}
                     inline
                     commands={{
                         codexMode: engineBinding.engineId === "codex" ? { interaction, choose: setInteraction } : undefined,

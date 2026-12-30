@@ -100,6 +100,7 @@ export default function CreatePage() {
     const promptParam = searchParams.get("prompt");
     const runParam = searchParams.get("run");
     const requestedType = searchParams.get("type");
+    const homeAgent = useRef<string | undefined>(undefined);
     const appliedPrompt = useRef<string | null>(null);
     const [promptDialogOpen, setPromptDialogOpen] = useState(false);
     const [assetPickerOpen, setAssetPickerOpen] = useState(false);
@@ -202,12 +203,17 @@ export default function CreatePage() {
         const pending = takeCreateDraft();
         if (!pending) return;
         if (pending.creativeProjectId && pending.creativeProjectId !== draftProject) return;
+        const id = pending.agentSessionId ?? activeSessionId;
+        if (pending.agentSessionId) {
+            homeAgent.current = id;
+            setActiveSessionId(id);
+        }
         if (pending.type) setType(pending.type);
         if (pending.prompt) setPrompt(pending.prompt);
         const interaction = pending.interaction;
-        if (interaction) setDraftModes(current => ({ ...current, [activeSessionId]: interaction }));
+        if (interaction) setDraftModes(current => ({ ...current, [id]: interaction }));
         const model = pending.nativeModel;
-        if (model) setDraftModels(current => ({ ...current, [activeSessionId]: model }));
+        if (model) setDraftModels(current => ({ ...current, [id]: model }));
         setReferences(pending.references);
         // 首页带入的草稿只消费一次。
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -491,6 +497,8 @@ export default function CreatePage() {
     const autoRun = useRef(false);
     useEffect(() => {
         if (!runParam || autoRun.current || blocked || (!prompt && !(agentMode && references.length)) || promptParam) return;
+        // 只有首页在内存里交接的本次发送可以自动启动 Agent，不能通过链接调用已授权会话。
+        if (agentMode && homeAgent.current !== activeSessionId) return;
         autoRun.current = true;
         const next = new URLSearchParams(searchParams);
         next.delete("run");
@@ -500,7 +508,7 @@ export default function CreatePage() {
         generate();
         // 首页发送后直接提交，只执行一次。
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [runParam, blocked, promptParam, prompt, agentMode, references]);
+    }, [runParam, blocked, promptParam, prompt, agentMode, references, activeSessionId]);
 
     const saveImage = async (log: ImageLog, image: StoredOutputImage) => {
         try {
