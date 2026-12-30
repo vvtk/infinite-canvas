@@ -6,6 +6,7 @@
 + [修复] Windows 和 macOS 的 AutoCAD、SketchUp 在工作副本准备中断后可继续使用已校验的副本，避免目录冲突或覆盖已有文件。
 + [修复] macOS 连接 SketchUp 时不再因模型尚未激活而提前失败，等待扩展时显示操作提示并细分启动诊断。
 + [优化] macOS AutoCAD 减少识别图纸所需的命令回执，授权提示显示当前程序位置，问题反馈区分开图阶段与回执状态。
++ [新增] 内置 Agent 对话支持 PDF、Word、Excel、PowerPoint 和 CSV 附件，系统 Agent 按需读取，Codex 默认直接使用原件副本。
 
 ## v1.0.54 - 2026-12-29
 
