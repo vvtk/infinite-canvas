@@ -30,7 +30,7 @@ export function CadAgentPanel({ agent, ready, theme, open, panelRef, onClose, on
     const picker = useRef<HTMLInputElement>(null);
     const historyList = useRef<HTMLDivElement>(null);
     const focusHistory = useRef(false);
-    const threadId = agent.history.active?.id;
+    const threadId = agent.history.selected;
     const questions = open && agent.history.questions;
     const feed = useAgentFeed(open && tab === "chat", threadId);
     const busy = Boolean(agent.status);

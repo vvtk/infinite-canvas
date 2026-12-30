@@ -223,6 +223,7 @@ export function useNodeAgentThreads<Turn extends { id: string; parts?: unknown[]
             if (host?.removeQueue && !await host.removeQueue(id)) return false;
             if (saved !== current.current || busy(id)) return false;
             const threads = saved.threads.filter(t => t.id !== id);
+            if (draft.current === id) draft.current = crypto.randomUUID();
             const ok = await persist({ activeId: saved.activeId === id ? threads[0]?.id ?? null : saved.activeId, threads });
             if (ok) slots.current.delete(id);
             return ok;
