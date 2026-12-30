@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { access, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { z } from "zod";
+import { extensionStep, startupError } from "../native-operation.js";
 import { readDiskJson, writeDiskJson } from "../storage/records.js";
 import { checkSketchupArchitecture, SketchupError, runtime, sketchupRoot } from "./install.js";
 import { bridgeErrorDetails, recordBridgeDiagnostic } from "../python-bridge.js";
@@ -78,6 +79,7 @@ export async function installExtension(plugins: string, source: string, assets: 
             const end = code.indexOf("  # Hydrate Config");
             if (end < 0) throw new SketchupError("SketchUp 扩展入口与固定版本不匹配");
             code = code.slice(0, end) + "end\n" + await readFile(join(assets, "camera.rb"), "utf8") + "\n" + await readFile(join(assets, "guard.rb"), "utf8");
+            if (!windows) code = `InfiniteCanvasStartup.track(:extension_dependencies) do\n${code}\nend\n`;
         } else if (path.replaceAll("\\", "/") === "handlers/view.rb") {
             // Upstream scales the window, even when a camera has a fixed image frame.
             const scale = "scale = max_size.to_f / [vw, vh].max";
@@ -162,7 +164,7 @@ export async function connectSketchup(client: SketchupClient, ask: Dialog, signa
     const plugins = join(base, windows ? "SketchUp" : "", `SketchUp ${year}`, "SketchUp/Plugins");
     const installed = join(sketchupRoot, `extension-${year}.json`);
     const { launch, updated } = await prepareSketchupExtension(plugins, installed, () => ask<boolean>("install", { name: year }), signal, status);
-    if (updated && app.pid) throw new SketchupError("扩展已安装。请保存工作并重启 SketchUp，按提示启用「无限画布 SketchUp」后在原对话继续。", "extension");
+    if (updated && app.pid) throw new SketchupError("扩展已安装。请保存工作并重启 SketchUp，按提示启用「无限画布 SketchUp」后在原对话继续。", "extension", false, true, { step: "extension_version" });
     await writeDiskJson(preferred, { file, year });
     if (app.welcome) throw new SketchupError("SketchUp 正停在欢迎页，请退出 SketchUp 后重试，或选择模板进入建模界面后在原对话继续。");
     const startupFile = windows && !app.pid ? await prepareLaunch(year) : undefined;
@@ -188,17 +190,49 @@ export async function connectSketchup(client: SketchupClient, ask: Dialog, signa
     }
     if (!pid) throw new SketchupError("无法启动 SketchUp");
     status("正在连接");
-    // 在原有轮询中同时检查目标进程，只等待连接文件，不重发模型操作。
-    const endpoint = join(sketchupRoot, `instance-${pid}.json`);
-    while (!await exists(endpoint)) {
-        try { process.kill(pid, 0); }
-        catch { throw new SketchupError("SketchUp 在连接完成前已退出，请检查启动提示后重试。", "connection", true); }
-        try { await delay(250, undefined, { signal: startup }); }
-        catch {
-            signal.throwIfAborted();
-            throw new SketchupError("SketchUp 未加载连接扩展，请检查欢迎页、授权提示和「无限画布 SketchUp」扩展状态。", "extension");
-        }
-    }
+    const started = windows ? undefined : await run("/bin/ps", ["-p", String(pid), "-o", "lstart="], {
+        signal: startup, env: { LC_ALL: "C" },
+    }).then(({ stdout }) => Date.parse(stdout.trim()), () => NaN);
+    await waitForSketchupEndpoint(sketchupRoot, pid, started, startup, signal, status);
     const ready = await client.connect(launch, pid, startup);
     return { ...ready, launched: !!startupFile };
+}
+
+const startupRecord = z.object({ pid: z.number().int(), step: extensionStep, startupError: startupError.nullable() });
+
+async function endpointFailure(root: string, pid: number, started: number | undefined) {
+    const file = join(root, `startup-${pid}.json`);
+    const stat = Number.isFinite(started) && await lstat(file).catch(() => null);
+    const current = stat && stat.isFile() && stat.nlink === 1 && stat.mtimeMs >= started! &&
+        (!process.getuid || stat.uid === process.getuid());
+    const row = current ? startupRecord.safeParse(await readDiskJson(file).catch(() => null)).data : undefined;
+    const step = row?.pid === pid ? row.step : "extension_wait";
+    const failure = row?.pid === pid ? row.startupError ?? undefined : undefined;
+    const message = step === "extension_wait" ? "未检测到 SketchUp 扩展启动，请进入模型窗口，检查启动弹窗及扩展管理器是否已启用「无限画布 SketchUp」。"
+        : failure ? "SketchUp 连接扩展初始化失败，请检查扩展加载报错，保存工作并重启 SketchUp。"
+        : step === "extension_register" || step === "extension_loader" ? "SketchUp 扩展尚未加载，请进入模型窗口并在扩展管理器检查启用状态。"
+        : "SketchUp 扩展未发布可用的连接端点，请检查启动弹窗，保存工作并重启 SketchUp。";
+    return new SketchupError(message, "extension", false, true, { step, startupError: failure });
+}
+
+export async function waitForSketchupEndpoint(root: string, pid: number, started: number | undefined,
+    startup: AbortSignal, signal: AbortSignal, status: (text: string) => void) {
+    const endpoint = join(root, `instance-${pid}.json`);
+    const hintDue = performance.now() + 5_000;
+    let hinted = false;
+    while (true) {
+        signal.throwIfAborted();
+        if (startup.aborted) throw await endpointFailure(root, pid, started);
+        // A recycled PID may still have a file from a crashed process. The handshake is always required.
+        const stat = await lstat(endpoint).catch(() => null);
+        if (stat?.isFile() && (!Number.isFinite(started) || stat.mtimeMs >= started!)) return;
+        try { process.kill(pid, 0); }
+        catch { throw new SketchupError("SketchUp 在连接完成前已退出，请检查启动提示后重试。", "connection", true, true, { step: "extension_wait" }); }
+        if (started !== undefined && !hinted && performance.now() >= hintDue) {
+            status("SketchUp 已启动，连接扩展尚未就绪。请进入模型窗口，并检查扩展管理器及启动提示。本次连接将继续等待。");
+            hinted = true;
+        }
+        try { await delay(250, undefined, { signal: startup }); }
+        catch (error) { if (!startup.aborted) throw error; }
+    }
 }

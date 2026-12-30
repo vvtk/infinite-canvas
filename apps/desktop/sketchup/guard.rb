@@ -202,6 +202,7 @@ module InfiniteCanvasSketchup
   Handlers::Dispatch.singleton_class.prepend(Guard)
   INSTANCE = SecureRandom.uuid.freeze
   root = File.join(ENV['USERPROFILE'] || Dir.home, '.infinite-canvas', 'sketchup')
+  InfiniteCanvasStartup.record(:extension_auth) if defined?(InfiniteCanvasStartup)
   config = Core::Config
   config.load_from_defaults!
   config.host = '127.0.0.1'
@@ -209,11 +210,14 @@ module InfiniteCanvasSketchup
   config.eval_enabled = true
   config.log_to_file = false
   config.load_token!(File.join(root, 'auth_token'))
+  InfiniteCanvasStartup.record(:extension_listen) if defined?(InfiniteCanvasStartup)
   server = Core::Server.new
   server.start
+  InfiniteCanvasStartup.record(:extension_publish) if defined?(InfiniteCanvasStartup)
   port = server.instance_variable_get(:@server).local_address.ip_port
   endpoint = File.join(root, "instance-#{Process.pid}.json")
   File.write(endpoint + '.tmp', JSON.generate(port: port))
   File.rename(endpoint + '.tmp', endpoint)
+  InfiniteCanvasStartup.record(:extension_ready) if defined?(InfiniteCanvasStartup)
   at_exit { File.delete(endpoint) if File.exist?(endpoint) }
 end

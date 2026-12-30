@@ -100,7 +100,7 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
         t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
             const request = JSON.parse(String(init.body));
             if (url === `/api/agent/${app}/lock`) return new Response(new ReadableStream({ start(controller) {
-                controller.enqueue(new TextEncoder().encode("lease\n"));
+                controller.enqueue(new TextEncoder().encode("lease\n正在检查扩展\n"));
                 init.signal?.addEventListener("abort", () => controller.close(), { once: true });
             } }));
             assert.equal(url, `/api/agent/${app}`);
@@ -286,6 +286,7 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
         unsubscribe();
         assert.deepEqual(calls.slice(startConnect), ["begin", "begin", cad ? "inspect" : "get_model_info", "begin", "begin", "begin"]);
         assert.ok(states.includes("正在恢复连接（2/3）") && states.includes("正在恢复连接（3/3）"));
+        assert.ok(states.includes("正在恢复连接（2/3）：正在检查扩展"));
         assert.equal(states.at(-1), "自动恢复未成功");
         const first = nativeOriginal(target())!;
         const preview = target().metadata!.storageKey!;

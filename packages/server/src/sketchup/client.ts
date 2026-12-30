@@ -52,14 +52,20 @@ export class SketchupClient {
             const tools = await client.listTools({}, { signal, timeout: 120_000 });
             if (!tools.tools.some(t => t.name === "canvas_sketchup")) throw new SketchupError(failures.authentication, "extension");
             const ready = await this.call("ready", "", { pid }, signal);
-            if (ready.pid !== pid || typeof ready.instance !== "string" || !ready.instance || ready.version !== "0.5.0") throw new SketchupError(failures.authentication, "extension");
-            if (ready.guard !== 9) throw new SketchupError("请保存工作并重启 SketchUp，加载更新后的「无限画布 SketchUp」扩展。", "extension");
+            if (ready?.pid !== pid || typeof ready.instance !== "string" || !ready.instance) {
+                throw new SketchupError(failures.instance_changed, "instance_changed", false, true, { step: "instance" });
+            }
+            if (ready.version !== "0.5.0") throw new SketchupError(failures.authentication, "extension", false, true, { step: "extension_version" });
+            if (ready.guard !== 9) throw new SketchupError("请保存工作并重启 SketchUp，加载更新后的「无限画布 SketchUp」扩展。", "extension", false, true, { step: "extension_version" });
             this.instance = ready.instance;
             return ready;
         } catch (error) {
             await this.close(!signal.aborted || signal.reason?.name === "TimeoutError");
-            if (error instanceof SketchupError) throw error;
-            throw new SketchupError("SketchUp 未就绪，请检查启动窗口，确认已启用「无限画布 SketchUp」扩展并重启软件。", "connection", true);
+            if (error instanceof SketchupError && error.diagnostic) throw error;
+            const known = error instanceof SketchupError ? error : undefined;
+            const message = known && known.code !== "connection" ? known.message
+                : "SketchUp 扩展握手失败，请检查启动弹窗和扩展状态，保存工作并重启 SketchUp。";
+            throw new SketchupError(message, known?.code ?? "connection", known?.retryable ?? true, true, { step: "extension_handshake" });
         }
     }
     async call(op: string, target: string, data: unknown, signal: AbortSignal, ticket?: string) {

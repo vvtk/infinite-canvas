@@ -26,7 +26,7 @@ export async function nativeAction<T>(signal: AbortSignal, acquire: (status: (te
     const perform = async (attempt: number) => {
         const recovering = attempt > 1 ? `正在恢复连接（${attempt}/${nativeAttempts}）` : undefined;
         if (recovering) status(recovering);
-        const lease = await acquire(text => status(recovering ?? text));
+        const lease = await acquire(text => status(recovering ? `${recovering}：${text}` : text));
         try { return await lease.request(action, { ...args, operationId, attempt }); }
         finally { lease.close(); }
     };
@@ -45,7 +45,7 @@ export function nativeErrorStatus(error: unknown) {
         case "focus": return "无法确认 AutoCAD 前台窗口";
         case "applescript": return "自动化脚本执行失败";
         case "architecture": return "请换用 ARM64 版无限画布";
-        case "extension": case "authentication": return "扩展需要更新";
+        case "extension": case "authentication": return error.message;
         case "awaiting_target_activation": return "请激活 SketchUp 工作副本";
         case "open_rejected": return "工作副本打开失败";
         case "instance_changed": return "软件实例已改变，请重新确认";

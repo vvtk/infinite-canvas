@@ -1,16 +1,67 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { CadClient } from "../autocad/client.js";
 import { nativeFailure } from "../native-operation.js";
 import { parseLine } from "../server/feedback-diagnostics.js";
+import { waitForSketchupEndpoint } from "../sketchup/desktop.js";
 import { openMacModel } from "../sketchup/client.js";
 import { SketchupError } from "../sketchup/install.js";
 
 const request = { operationId: crypto.randomUUID(), pid: 42, blank: false };
 const signal = new AbortController().signal;
+
+test("SketchUp 扩展等待 5 秒提示一次，快连和取消不提示", async t => {
+    const root = await mkdtemp(join(tmpdir(), "sketchup-endpoint-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const endpoint = join(root, `instance-${process.pid}.json`);
+    const progress: string[] = [];
+    const wait = (stop = signal) => waitForSketchupEndpoint(root, process.pid, 0, stop, stop, text => progress.push(text));
+    await writeFile(endpoint, "{}");
+    await wait();
+    await rm(endpoint);
+    await assert.rejects(wait(AbortSignal.abort()), { name: "AbortError" });
+    assert.deepEqual(progress, []);
+    let now = 0;
+    t.mock.method(performance, "now", () => now);
+    const pending = wait();
+    now = 4999;
+    await new Promise(resolve => setTimeout(resolve, 300));
+    assert.deepEqual(progress, []);
+    now = 5000;
+    await new Promise(resolve => setTimeout(resolve, 550));
+    await writeFile(endpoint, "{}");
+    await pending;
+    assert.equal(progress.length, 1);
+    assert.match(progress[0], /模型窗口.*扩展管理器/);
+});
+
+test("SketchUp 连接超时仅接受同进程的新启动诊断，不用诊断替代握手", async t => {
+    const root = await mkdtemp(join(tmpdir(), "sketchup-startup-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const file = join(root, `startup-${process.pid}.json`);
+    const expired = (started = 0) => waitForSketchupEndpoint(root, process.pid, started, AbortSignal.abort(), signal, () => {});
+    const row = { pid: process.pid, step: "extension_listen", startupError: "system", secret: "private" };
+    await writeFile(file, JSON.stringify(row));
+    await assert.rejects(expired(), { code: "extension", message: /初始化失败/, diagnostic: { step: row.step, startupError: "system" } });
+    await assert.rejects(expired(Infinity), /未检测到/);
+    await assert.rejects(expired(Number.MAX_SAFE_INTEGER), /未检测到/);
+    for (const extra of [{ pid: process.pid + 1 }, { step: "private" }, { startupError: "private" }]) {
+        await writeFile(file, JSON.stringify({ ...row, ...extra }));
+        await assert.rejects(expired(), /未检测到/);
+    }
+    await writeFile(file, JSON.stringify({ ...row, step: "extension_ready", startupError: null }));
+    await assert.rejects(expired(), /连接端点/);
+    const detail = (startupError: string) => parseLine("native", JSON.stringify({ ...row, startupError, time: new Date().toISOString(),
+        software: "sketchup", stage: "connect", code: "extension", attempt: 1 }))!.detail;
+    assert.match(detail("system"), /step=extension_listen startupError=system/);
+    assert.doesNotMatch(detail("private"), /private|pid=/);
+});
 
 test("SketchUp 激活滞后时只打开一次，等待期间仅查询，已激活直接绑定", async () => {
     const calls: string[] = [], progress: string[] = [];

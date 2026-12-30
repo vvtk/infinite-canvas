@@ -56,6 +56,7 @@ export function parseLine(source: Source, line: string) {
         const number = diagnostic?.appleScriptNumber == null ? "" : ` osa=${diagnostic.appleScriptNumber}`;
         const fields = ["instanceMatched", "targetMatched", "openDispatched", "editDispatched", "receiptReceived"]
             .filter(key => typeof row[key] === "boolean").map(key => `${key}=${row[key]}`);
+        if (diagnostic?.startupError) fields.push(`startupError=${diagnostic.startupError}`);
         if (diagnostic?.windowState) fields.push(`window=${diagnostic.windowState}`);
         if (typeof row.operation === "string" && /^[a-f0-9]{16}$/.test(row.operation)) fields.push(`operation=${row.operation}`);
         if (Number.isSafeInteger(row.elapsedMs) && row.elapsedMs >= 0) fields.push(`elapsedMs=${row.elapsedMs}`);

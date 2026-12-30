@@ -25,7 +25,8 @@ async function openNativeFile(thread: CreateAgentThread, signal: AbortSignal, in
         const recovering = attempt > 1 ? `正在恢复连接（${attempt}/${nativeAttempts}）` : undefined;
         const status = mode === "cad" ? cadStatus : sketchupStatus;
         status(id, recovering ?? "正在检查工作副本");
-        lease = mode === "cad" ? await cadLease(id, signal, text => status(id, recovering ?? text)) : await sketchupLease(id, signal, text => status(id, recovering ?? text));
+        const progress = (text: string) => status(id, recovering ? `${recovering}：${text}` : text);
+        lease = mode === "cad" ? await cadLease(id, signal, progress) : await sketchupLease(id, signal, progress);
         status(id, recovering ?? "正在连接");
         const reply = file ? await lease.request("begin", { attempt, operationId, ...cad ? { drawing: file.id } : { model: file.id } })
             : await lease.request("prepare", { source: intent.source ?? "auto", existing: intent.existing, origin: thread.pendingOrigin, operationId, attempt });
