@@ -681,6 +681,27 @@ test("插件 Agent 将工具结果送回模型，并在停止时拦截同轮排�
     assert.equal(partial.contextTokens, undefined);
 });
 
+test("插件 Agent 的 Codex 请求只传文档标识与元数据，不从前端读取、解析或附加图片", async t => {
+    const { runAgent } = await import("../src/services/agent/runtime");
+    const { kind } = storage;
+    Object.assign(storage, { kind: "server" });
+    t.after(() => { Object.assign(storage, { kind }); });
+    const documents = [{ name: "同名.pdf", id: "one", storageKey: "file:one", mimeType: "application/pdf" }];
+    const reads = t.mock.method(storage.media, "getItem", async () => { throw Error("不应预读原件"); });
+    const request = t.mock.method(globalThis, "fetch", async (url, init) => {
+        assert.equal(url, "/api/agent/run");
+        const data = JSON.parse(String(init?.body));
+        assert.deepEqual(data.documents, documents);
+        assert.deepEqual(data.input, [{ type: "text", text: "比较文档" }]);
+        return new Response('{"type":"completed"}\n');
+    });
+    await runAgent({ documents, id: "plugin:cadcraft", binding: { engineId: "codex", groupId: "one", model: "one" }, save() {} }, {
+        capability: "text", messages: [{ role: "user", content: "比较文档" }], signal: new AbortController().signal,
+    });
+    assert.equal(request.mock.callCount(), 1);
+    assert.equal(reads.mock.callCount(), 0);
+});
+
 test("插件 Agent 的 Codex 回调跨工具返回累计全文，聊天事件仍逐段发送", async (t) => {
     const { runAgent } = await import("../src/services/agent/runtime");
     const { kind } = storage;
@@ -861,6 +882,36 @@ test("插件 Agent 复用模型设置并压缩上下文，保留最近两轮", a
     assert.equal(auto.text, "继续");
     assert.equal(auto.compaction?.keptTurns, 2);
     assert.equal(auto.contextTokens, 165);
+});
+
+test("Agent 文档调用协议仅发送清单，按工具请求读取指定单元格并拒绝其他会话 ID", async t => {
+    const { defaultConfig, resolveModelRequestConfig } = await import("../src/stores/use-config-store");
+    const { runAgent } = await import("../src/services/agent/runtime");
+    const { saveDocument } = await import("../src/services/agent/documents");
+    const model = "group::writer";
+    const config = resolveModelRequestConfig({ ...defaultConfig, textModel: model, channels: [{ id: "channel", name: "测试", baseUrl: "https://model.invalid",
+        groups: [{ id: "group", name: "组", apiKey: "test", models: [{ name: "writer", capability: "text", scriptId: "openai-chat-text" }] }],
+    }] }, model);
+    const doc = await saveDocument(new File(["项目,金额\n样例,1258"], "中文.csv"));
+    t.after(async () => { await storage.media.removeItem(doc.storageKey); });
+    let requests = 0;
+    t.mock.method(modelRuntime.models, "fetchText", async (_config, _protocol, _url, init: RequestInit) => {
+        const body = JSON.parse(String(init.body)), text = JSON.stringify(body.messages);
+        assert.match(text, /中文\.csv/);
+        assert.ok(!text.includes(doc.storageKey) && !text.includes("data:image/") && !text.includes("样例"));
+        const step = requests++;
+        if (!step) assert.doesNotMatch(text, /1258/);
+        if (step === 1) assert.match(text, /B2: 1258/);
+        if (step === 2) assert.match(text, /找不到此会话的附件/);
+        const args = { id: step === 0 ? doc.id : "foreign", range: "B2" };
+        const delta = step < 2 ? { tool_calls: [{ index: 0, id: `read-${step}`, type: "function", function: { name: "read_document", arguments: JSON.stringify(args) } }] } : { content: "完成" };
+        const chunk = (delta: object, finish_reason: string | null) => `data: ${JSON.stringify({ id: "reply", object: "chat.completion.chunk", model: "writer", created: 1, choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+        return new Response(chunk(delta, null) + chunk({}, step < 2 ? "tool_calls" : "stop") + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
+    });
+    await runAgent({ id: "doc-test", documents: [doc], binding: { engineId: "system", textModel: model }, save() {} }, {
+        config, capability: "text", signal: new AbortController().signal, messages: [{ role: "user", content: "核对金额" }],
+    });
+    assert.equal(requests, 3);
 });
 
 test("插件 Agent 将历史图片 storageKey 重新读取并作为图像内容送入模型", async (t) => {

@@ -562,10 +562,12 @@ export function runAgent(session: Session, scenario: AgentScenario) {
                 });
             } };
     }
+    let hasDocumentImage: (() => boolean) | undefined;
     if (!scenario.compactContext && session.documents && (session.documents.length || session.binding.engineId === "codex")) {
         const documents = [...new Map(session.documents.map(doc => [doc.id, doc])).values()];
         session = { ...session, documents };
         const access = documentTools(documents, session.binding.engineId === "codex", scenario.signal);
+        hasDocumentImage = access.hasImage;
         const map = scenario.mapAgentStepMessages;
         scenario = { ...scenario, tools: { ...scenario.tools, ...access.tools },
             mapAgentStepMessages: (messages, include) => access.map(map?.(messages, include) ?? messages, include) };
@@ -573,6 +575,10 @@ export function runAgent(session: Session, scenario: AgentScenario) {
     const run = session.snapshotRun ?? session.referenceRun ?? (!session.source && session.approvalId ? agentRun(session.approvalId) : undefined);
     const observer = run && observeRun(run, session.binding, scenario);
     return engines[session.binding.engineId].runtime.send(session, observer?.scenario ?? scenario).catch(error => {
+        if (hasDocumentImage?.() && error instanceof Error && /image|vision|multimodal|图片|视觉|图像/i.test(error.message)
+            && /unsupported|not support|not allowed|only supports? text|不支持/i.test(error.message)) {
+            error = new LocalAgentError("当前模型不支持文档图片输入。可继续读取文字，查看扫描页或图表请切换到支持视觉的模型。");
+        }
         observer?.fail(error);
         if (!scenario.signal.aborted) scenario.onAgentEvent?.({ type: "error", message: error instanceof LocalAgentError ? error.message : "执行失败" });
         throw error;
