@@ -208,14 +208,16 @@ function startDesktop() {
     for (const key of ["data-dir", "port"]) if (values[key] !== undefined) args.push(`--${key}`, values[key]);
     if (values["skip-plugins"]) args.push("--skip-plugins");
     const require = createRequire(import.meta.url);
-    const cli = app.isPackaged ? join(app.getAppPath(), "cli") : dirname(require.resolve("@basketikun/infinite-canvas/package.json"));
+    const appPath = app.getAppPath();
+    const runtime = appPath.endsWith(".asar") ? `${appPath}.unpacked` : appPath;
+    const cli = app.isPackaged ? join(runtime, "cli") : dirname(require.resolve("@basketikun/infinite-canvas/package.json"));
     host = fork(join(cli, app.isPackaged ? "dist/index.js" : "src/dev.ts"), args, {
         execPath: process.execPath,
         execArgv: app.isPackaged ? [] : ["--import", pathToFileURL(createRequire(join(cli, "package.json")).resolve("tsx")).href],
         env: {
             ...process.env, ELECTRON_RUN_AS_NODE: "1", INFINITE_CANVAS_DESKTOP_HOST: "1",
             INFINITE_CANVAS_DESKTOP_PLUGIN_STATE: join(app.getPath("userData"), "desktop-plugins.json"),
-            INFINITE_CANVAS_CAD: join(app.getAppPath(), "autocad"), INFINITE_CANVAS_SKETCHUP: join(app.getAppPath(), "sketchup"),
+            INFINITE_CANVAS_CAD: join(runtime, "autocad"), INFINITE_CANVAS_SKETCHUP: join(runtime, "sketchup"),
             INFINITE_CANVAS_ROSETTA: process.platform === "darwin" && app.runningUnderARM64Translation ? "1" : "0",
         },
         stdio: ["ignore", "inherit", "inherit", "ipc"],

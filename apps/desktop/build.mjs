@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { createReadStream } from 'node:fs';
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveInstalledBinary } from 'pnpm/native-binary.mjs';
 import { digest, filename, platforms } from './update/manifest.mjs';
@@ -16,9 +16,10 @@ const output = fileURLToPath(new URL('dist/', import.meta.url));
 const appId = 'com.infinitecanvas.desktop';
 const electronVersion = pkg.devDependencies.electron;
 const productName = pkg.productName;
+const semverDir = dirname(fileURLToPath(import.meta.resolve('semver')));
 
-async function copyRuntime(path) {
-    await cp(new URL('node_modules/semver/', import.meta.url), join(path, 'node_modules/semver'), { recursive: true, dereference: true });
+async function copyRuntime(path, archived = false) {
+    if (!archived) await cp(semverDir, join(path, 'node_modules/semver'), { recursive: true, dereference: true });
     // Windows 工作区的 pnpm 链接含绝对路径，发行目录需要可移动的独立依赖。
     execFileSync(resolveInstalledBinary(), ['--filter', '@basketikun/infinite-canvas', 'deploy', '--prod', '--ignore-scripts', '--node-linker=hoisted', join(path, 'cli')], { cwd: root, stdio: 'inherit' });
 }
@@ -39,13 +40,18 @@ async function installer() {
         targets: Platform.current().createTarget([mac ? 'dmg' : 'nsis'], archFromString(arch)),
         config: {
             appId, productName, electronVersion, artifactName, directories: { output },
-            asar: false, npmRebuild: false, forceCodeSigning: signed,
-            win: { executableName: productName, signtoolOptions: { certificateSha1: process.env.WIN_CERT_SHA1 } },
+            asar: !mac, npmRebuild: false, forceCodeSigning: signed,
+            win: {
+                executableName: productName, signtoolOptions: { certificateSha1: process.env.WIN_CERT_SHA1 },
+                // 主入口、更新器、验签公钥和 semver 一起替换，外部进程仍使用真实文件。
+                files: ['**/*', { from: semverDir, to: 'node_modules/semver' }],
+                asarUnpack: ['autocad/**/*', 'sketchup/**/*', 'native_receipt.py'],
+            },
             nsis: { oneClick: false, perMachine: false, deleteAppDataOnUninstall: false },
             mac: { extendInfo: { NSAppleEventsUsageDescription: '在您选择图纸后，允许工作台通过系统事件操作 AutoCAD 工作副本。' }, identity: signed ? undefined : '-', notarize: signed, hardenedRuntime: signed },
             afterPack: ({ appOutDir }) => {
                 macApp = join(appOutDir, `${productName}.app`);
-                return copyRuntime(mac ? join(macApp, 'Contents/Resources/app') : join(appOutDir, 'resources/app'));
+                return copyRuntime(mac ? join(macApp, 'Contents/Resources/app') : join(appOutDir, 'resources/app.asar.unpacked'), !mac);
             },
         },
     });
