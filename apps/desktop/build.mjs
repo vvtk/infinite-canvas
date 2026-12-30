@@ -30,6 +30,7 @@ async function installer() {
     const platform = `${process.platform}-${arch}`;
     if (!platforms.includes(platform)) throw Error(`不支持 ${platform}`);
     const mac = process.platform === 'darwin';
+    const installCheck = join(temporary, 'verify-install.nsh');
     const artifactName = filename(version, platform);
     const signed = Boolean(mac ? process.env.CSC_LINK : process.env.WIN_CSC_LINK || process.env.CSC_LINK || process.env.WIN_CERT_SHA1);
     if (!signed) process.env.CSC_IDENTITY_AUTO_DISCOVERY = 'false';
@@ -47,11 +48,18 @@ async function installer() {
                 files: ['**/*', { from: semverDir, to: 'node_modules/semver' }],
                 asarUnpack: ['autocad/**/*', 'sketchup/**/*', 'native_receipt.py'],
             },
-            nsis: { oneClick: false, perMachine: false, deleteAppDataOnUninstall: false },
+            nsis: { oneClick: false, perMachine: false, deleteAppDataOnUninstall: false, include: installCheck },
             mac: { extendInfo: { NSAppleEventsUsageDescription: '在您选择图纸后，允许工作台通过系统事件操作 AutoCAD 工作副本。' }, identity: signed ? undefined : '-', notarize: signed, hardenedRuntime: signed },
-            afterPack: ({ appOutDir }) => {
-                macApp = join(appOutDir, `${productName}.app`);
-                return copyRuntime(mac ? join(macApp, 'Contents/Resources/app') : join(appOutDir, 'resources/app.asar.unpacked'), !mac);
+            afterPack: async ({ appOutDir }) => {
+                if (mac) {
+                    macApp = join(appOutDir, `${productName}.app`);
+                    return copyRuntime(join(macApp, 'Contents/Resources/app'));
+                }
+                const archive = join(appOutDir, 'resources/app.asar');
+                await copyRuntime(`${archive}.unpacked`, true);
+                const { sha256 } = await digest(createReadStream(archive));
+                const check = await readFile(new URL('verify-install.nsh', import.meta.url), 'utf8');
+                await writeFile(installCheck, `\uFEFF!define CANVAS_ASAR_SHA256 "${sha256}"\n${check}`);
             },
         },
     });
