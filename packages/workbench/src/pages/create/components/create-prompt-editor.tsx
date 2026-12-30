@@ -46,9 +46,12 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
     slash?: SlashOptions;
 }) {
     const [expanded, setExpanded] = useState(false);
-    const candidates = useMemo(() => references.map((item, index) => ({
+    const candidates = useMemo(() => references.map((item, index) => item.document ? ({
+        id: item.id, nodeId: item.id, kind: "file" as const, active: true,
+        label: item.name, title: item.name, subtitle: item.id, promptToken: formatConfigReference(item.id),
+    }) : ({
         id: item.id, nodeId: item.id, kind: "image" as const, active: true,
-        label: imageReferenceLabel(index), title: item.name, promptToken: formatConfigReference(item.id),
+        label: imageReferenceLabel(references.slice(0, index).filter(ref => !ref.document).length), title: item.name, promptToken: formatConfigReference(item.id),
         storageKey: item.storageKey, sourceUrl: item.url || item.dataUrl,
     })), [references]);
     return (

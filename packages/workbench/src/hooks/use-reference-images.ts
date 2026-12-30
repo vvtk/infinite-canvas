@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type SetStateAction } from "react";
 import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
+import { documentMime, validateDocument } from "@infinite-canvas/shared/agent-document";
+import { documentDraft, saveDocument } from "@workbench/services/agent/documents";
 import { nanoid } from "nanoid";
 import { imageBlobDimensions, readImageBlob, saveImageBlob } from "@workbench/services/image-storage";
 import type { ReferenceImage } from "@workbench/types/image";
 import { registerProjectAsset } from "@workbench/services/projects/assets";
 
-export function useReferenceImages(limit?: number, options?: { registerAssets?: boolean; creativeProjectId?: string }) {
+export function useReferenceImages(limit?: number, options?: { documents?: boolean; registerAssets?: boolean; creativeProjectId?: string }) {
     const [references, display] = useState<ReferenceImage[]>([]);
     const current = useRef(references);
     const maxImages = useRef(limit);
@@ -24,6 +26,7 @@ export function useReferenceImages(limit?: number, options?: { registerAssets?: 
     async function saveReferences(inputs: (ReferenceImage | File)[], signal: AbortSignal) {
         const items = await Promise.all(inputs.map(async (input): Promise<ReferenceImage> => {
             if (!(input instanceof File)) return input;
+            if (options?.documents && documentMime(input.name)) return documentDraft(await saveDocument(input));
             const { width, height } = await imageBlobDimensions(input, signal);
             signal.throwIfAborted();
             const storageKey = await saveImageBlob(input);
@@ -80,9 +83,15 @@ export function useReferenceImages(limit?: number, options?: { registerAssets?: 
 
     async function addReferenceFiles(files: File[], signal: AbortSignal) {
         try {
-            const count = await add(files.filter((file) => file.type.startsWith("image/")), signal);
-            if (count && options?.registerAssets && !signal.aborted) toast.success(`已添加 ${count} 张参考图，可在「我的资产」查看`, workbenchMessageOptions.success);
-        } catch (error) { if (!signal.aborted) toast.error("参考图片未能添加，请确认可以读取并保存文件。", workbenchMessageOptions.error); }
+            const inputs = files.filter(file => {
+                if (!options?.documents) return file.type.startsWith("image/");
+                if (file.type.startsWith("image/") && !documentMime(file.name)) return true;
+                try { validateDocument(file.name, file.size); return true; }
+                catch (error) { toast.error((error as Error).message); return false; }
+            });
+            const count = await add(inputs, signal);
+            if (count && !inputs.some(file => documentMime(file.name)) && options?.registerAssets && !signal.aborted) toast.success(`已添加 ${count} 张参考图，可在「我的资产」查看`, workbenchMessageOptions.success);
+        } catch (error) { if (!signal.aborted) toast.error("附件未能添加，请确认可以读取并保存文件。", workbenchMessageOptions.error); }
     }
 
     async function pasteReferenceImages(signal: AbortSignal) {

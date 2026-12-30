@@ -1,4 +1,7 @@
 import { NativeFileCard } from "./cad-files";
+import { DocumentCard } from "@infinite-canvas/plugin-sdk/ui/agent-attachment";
+import { previewDocument } from "@workbench/components/agent/document-preview";
+import { messageDocuments } from "@infinite-canvas/shared/agent-document";
 import { displayReferences } from "@infinite-canvas/shared/agent-references";
 import { toolLabels } from "@workbench/lib/agent/tool-labels";
 import { ArtifactContext, ArtifactList } from "@workbench/components/agent/agent-files";
@@ -94,7 +97,7 @@ export function CreateAgentConversation({ insert, history, thread, logs, actions
                 ))}
             </ArtifactContext.Provider>
             {(thread.cad || thread.sketchup) && !questions && !confirming && <NativeFileCard key={`native-file:${thread.id}`} thread={thread} running={running} />}
-            {onRestore && agentMode && !running && !pending && request?.role === "user" && request.round?.outcome === "failed" && (request.mentionDraft || displayReferences(request.text) !== request.text) &&
+            {onRestore && agentMode && !running && !pending && request?.role === "user" && request.round?.outcome === "failed" && (request.documents?.length || request.mentionDraft || displayReferences(request.text) !== request.text) &&
                 <Button type="button" variant="ghost" size="xs" className="self-start" onClick={() => onRestore(request)}>恢复草稿重试</Button>}
             {!running && thread.binding?.engineId === "codex" && lastRound && !lastRound.endedAt &&
                 <p role="status" className="text-sm text-muted-foreground">上次任务已中断，请重新发送消息。</p>}
@@ -132,6 +135,7 @@ function AgentItem({ item, logs, config, actions, referencePicker, onConfirmGene
 }) {
     if (item.role === "user") return (
         <Message from="user" className="max-w-[85%]">
+            {messageDocuments(item).map(doc => <DocumentCard key={doc.id} file={doc} preview={previewDocument} />)}
             {item.references?.length ? (
                 <div role="group" aria-label="消息参考图" className="flex flex-wrap justify-end gap-2">
                     {item.references.map((reference) => (

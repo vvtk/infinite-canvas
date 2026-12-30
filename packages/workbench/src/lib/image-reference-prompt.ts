@@ -15,8 +15,10 @@ export function resolveImageMentions(text: string, images: readonly ReferenceIma
     return parseComposerTokens(text).map(token => {
         if (token.type === "text") return token.value;
         const index = images.findIndex(image => image.id === token.nodeId);
-        if (index < 0) throw Error("引用的图片已移除，请删除失效引用或重新选择。");
-        return `@${imageReferenceLabel(index)}`;
+        if (index < 0) throw Error("引用的附件已移除，请删除失效引用或重新选择。");
+        const doc = images[index].document;
+        if (doc) return `@${doc.name}（附件 ID：${doc.id}）`;
+        return `@${imageReferenceLabel(images.slice(0, index).filter(item => !item.document).length)}`;
     }).join("");
 }
 

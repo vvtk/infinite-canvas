@@ -46,6 +46,7 @@ import { useConfigStore, useEffectiveConfig, type AiConfig } from "@workbench/st
 import { nanoid } from "nanoid";
 import { nativeFileMode, type CodexSessionMode } from "@infinite-canvas/shared/agent-runtime";
 import { useCodexMode } from "@workbench/components/agent/use-codex-mode";
+import { documentDraft } from "@workbench/services/agent/documents";
 import { takeCreateDraft } from "@workbench/services/create/draft";
 import type { ReferenceImage } from "@workbench/types/image";
 import { greeting } from "@workbench/lib/greeting";
@@ -133,8 +134,8 @@ export default function CreatePage() {
         return { ...config, ...runtimeOptions[runtimeModel] };
     }, [effectiveConfig, runtimeOptions, runtimeModel, systemPreferences]);
     const { settings } = useVideoSettings({ ...generationConfig, model: generationConfig.videoModel || generationConfig.model });
-    const { references, setReferences, acceptReferences, addReferenceFiles, pasteReferenceImages, readReference } = useReferenceImages(type === "video" ? settings.maxImages : undefined, { registerAssets: true, creativeProjectId: savedProject?.id ?? draftProject });
-    useReferencePaste((files) => void addReferenceFiles(files, draftAbort()), () => void pasteReferenceImages(draftAbort()));
+    const { references, setReferences, acceptReferences, addReferenceFiles, pasteReferenceImages, readReference } = useReferenceImages(type === "video" ? settings.maxImages : undefined, { documents: agentMode, registerAssets: true, creativeProjectId: savedProject?.id ?? draftProject });
+    useReferencePaste((files) => void addReferenceFiles(files, draftAbort()), () => void pasteReferenceImages(draftAbort()), agentMode);
     const updateCreateConfig = useCallback(<K extends Exclude<keyof AiConfig, "channels">>(key: K, value: AiConfig[K]) => {
         if (isRuntimeOptionKey(key)) setRuntimeOptions((current) => ({ ...current, [runtimeModel]: { ...current[runtimeModel], [key]: value } }));
         else updateConfig(key, value);
@@ -295,7 +296,7 @@ export default function CreatePage() {
 
     const runGeneration = async (kind: CreateKind, text: string, onStarted?: () => void) => {
         touched.current = true;
-        const options = { prompt: text, sessionId: activeSessionId, references: kind === "audio" ? [] : references, onStarted };
+        const options = { prompt: text, sessionId: activeSessionId, references: kind === "audio" ? [] : references.filter(ref => !ref.document), onStarted };
         if (kind === "image") await generation.generateImage(options);
         else if (kind === "video") await generation.generateVideo(options);
         else await generation.generateAudio(options);
@@ -418,7 +419,7 @@ export default function CreatePage() {
         const logs = sessionLogs([...images.map(log => ({ ...log, kind: "image" as const })), ...videos.map(log => ({ ...log, kind: "video" as const })),
             ...audio.map(log => ({ ...log, kind: "audio" as const }))], id);
         const refs = queued.draft.references as ReferenceImage[];
-        await checkImages(refs);
+        await checkImages(refs.filter(ref => !ref.document));
         signal.throwIfAborted();
         const current = useThreads.getState().threads.find(t => t.id === id);
         if (activeSessionId !== id || !current || current.items.some(i => i.id === queued.id || i.role === "tool" && ["waiting", "generating"].includes(i.status))) throw new QueueBlocked("请先核对原任务及生成卡片。");
@@ -432,7 +433,7 @@ export default function CreatePage() {
         snapshot() {
             const text = resolveImageMentions(prompt, references);
             return { text, mentionDraft: text !== prompt ? prompt : undefined,
-                references: references.map(({ id, name, type, storageKey }) => ({ id, name, type, storageKey })) };
+                references: references.map(({ id, name, type, storageKey, document }) => ({ id, name, type, storageKey, document })) };
         },
         disabled: blocked || (!prompt.trim() && !references.length) || !!questions || !!proposal,
         restore(draft) { if (currentSession.current === activeSessionId) { setPrompt(typeof draft.mentionDraft === "string" ? draft.mentionDraft : draft.text); setReferences(draft.references as ReferenceImage[]); } },
@@ -446,7 +447,7 @@ export default function CreatePage() {
     const queueSend = agentMode && (agentRunning || !!queue.items.length || !!agentThread?.items.some(i => i.role === "tool" && ["waiting", "generating"].includes(i.status)));
     const generate = async () => {
         if (queueSend) return queue.submit();
-        if (!prompt.trim() || running || blocked || submitting.current) return;
+        if ((!prompt.trim() && !(agentMode && references.length)) || running || blocked || submitting.current) return;
         let text = prompt;
         if (agentMode) {
             try { text = resolveImageMentions(prompt, references); }
@@ -484,7 +485,7 @@ export default function CreatePage() {
 
     const autoRun = useRef(false);
     useEffect(() => {
-        if (!runParam || autoRun.current || blocked || !prompt || promptParam) return;
+        if (!runParam || autoRun.current || blocked || (!prompt && !(agentMode && references.length)) || promptParam) return;
         autoRun.current = true;
         const next = new URLSearchParams(searchParams);
         next.delete("run");
@@ -494,7 +495,7 @@ export default function CreatePage() {
         generate();
         // 首页发送后直接提交，只执行一次。
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [runParam, blocked, promptParam, prompt]);
+    }, [runParam, blocked, promptParam, prompt, agentMode, references]);
 
     const saveImage = async (log: ImageLog, image: StoredOutputImage) => {
         try {
@@ -632,7 +633,7 @@ export default function CreatePage() {
                 const target = { id, cad, sketchup, pendingFile: agentThread.pendingFile, title: `${agentThread.title} · 分支`, createdAt: now, updatedAt: now, origin, ...branchHistory(items, agentThread.messages, binding, position === "before" ? user.round : undefined) };
                 await saveAgentThread(target);
                 useThreads.setState(s => ({ threads: [target, ...s.threads.filter(t => t.id !== id)] }));
-                branchDrafts.current.set(id, position === "before" ? { text: user.mentionDraft ?? user.text, references: user.references ?? [] } : { text: "", references: [] });
+                branchDrafts.current.set(id, position === "before" ? { text: user.mentionDraft ?? user.text, references: [...user.references ?? [], ...(user.documents ?? []).map(documentDraft)] } : { text: "", references: [] });
                 if (currentSession.current !== agentThread.id || pageAbort().aborted) return;
                 openSession(id);
                 setType(nativeFileMode(target) ?? "agent");
@@ -816,7 +817,7 @@ export default function CreatePage() {
                             {agentThread ? (
                                 <CreateAgentConversation insert={agentMode ? text => setPrompt(value => value ? `${value}\n${text}` : text) : undefined} history={agentMode && !agentRunning ? history.actions : undefined} onRestore={prompt || references.length || missingSession ? undefined : item => {
                                     setPrompt(item.mentionDraft ?? item.text);
-                                    setReferences(item.references ?? []);
+                                    setReferences([...item.references ?? [], ...(item.documents ?? []).map(documentDraft)]);
                                 }} thread={agentThread} logs={entries} actions={actions} running={agentRunning} agentMode={agentMode} compacting={agent.compacting} snapshot={snapshot} config={generationConfig} onChangeCard={changeGenerationCard} onConfirmGeneration={confirmAgentGeneration} onRejectGeneration={rejectAgentGeneration} />
                             ) : (
                                 <div className="flex flex-col gap-10">

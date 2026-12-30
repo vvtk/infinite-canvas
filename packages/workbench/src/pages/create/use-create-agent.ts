@@ -1,4 +1,4 @@
-import { messageDocuments } from "@infinite-canvas/shared/agent-document";
+import { documentMime, messageDocuments } from "@infinite-canvas/shared/agent-document";
 import { refreshNativePreview, saveNativeNode } from "@workbench/services/create/native-node";
 import { toolLabels } from "@workbench/lib/agent/tool-labels";
 import { nativeFileTools } from "./native-file-tools";
@@ -82,7 +82,10 @@ type Delegation = { intent?: import("@workbench/services/create/native-lease").N
 
 export async function runCreateTurn(sessionId: string, prompt: string, options: RunOptions,
     delegate?: Delegation, config = useConfigStore.getState().config, openConfigDialog?: (prompt?: boolean) => void): Promise<NodeAgentResult | undefined> {
-        const text = prompt.trim() + (delegate ? formatAttachmentContext("节点与上游附件（工程原件仅在本机，不能把预览当作原件）", delegate.attachments) : "");
+        const documents = [...options.references.flatMap(ref => ref.document ?? []), ...(delegate?.attachments ?? []).flatMap(file =>
+            file.storageKey && documentMime(file.name) ? [{ ...file, storageKey: file.storageKey }] : [])];
+        options = { ...options, references: options.references.filter(item => !item.document) };
+        const text = (prompt.trim() || (documents.length ? "请查看本轮文档附件。" : options.references.length ? "请查看参考图片。" : "")) + (delegate ? formatAttachmentContext("节点与上游附件（工程原件仅在本机，不能把预览当作原件）", delegate.attachments) : "");
         if ((!text && !(options.queued && options.references.length)) || agentRun(createKey(sessionId))) return;
         const current = useThreads.getState().threads.find((item) => item.id === sessionId);
         const origin = current?.cad?.origin ?? current?.sketchup?.origin ?? current?.pendingOrigin;
@@ -101,7 +104,7 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
         }
         const entry: CreateAgentItem = options.visible === false
             ? { id: nanoid(), role: "notice", text: options.notice || "继续执行后续步骤。", createdAt: Date.now() }
-            : { id: options.queued?.id ?? nanoid(), role: "user", text, mentionDraft: options.mentionDraft, createdAt: Date.now(), references: options.references };
+            : { id: options.queued?.id ?? nanoid(), role: "user", text, mentionDraft: options.mentionDraft, createdAt: Date.now(), references: options.references, documents };
         entry.round = { startedAt: entry.createdAt };
         const items = [...(current?.items ?? []), entry];
         const message: ModelMessage = { role: "user", content: text };

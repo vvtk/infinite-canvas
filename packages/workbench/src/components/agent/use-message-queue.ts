@@ -78,10 +78,12 @@ export function useMessageQueue(key: string, target: AgentQueueTarget, selection
             if (queue.state.editing !== state.editing) return;
             if (!draft) throw Error("请核对输入和附件是否可用。");
             const files = draft.attachments as import("@infinite-canvas/plugin-sdk").AgentAttachment[] | undefined;
-            const images = (draft.images ?? draft.references ?? files?.filter(f => f.mimeType.startsWith("image/")).map(f => ({ storageKey: f.modelStorageKey ?? f.storageKey })) ?? []) as { storageKey?: string }[];
-            if (!draft.text.trim() && !images.length) return;
+            const references = draft.references as import("@workbench/types/image").ReferenceImage[] | undefined;
+            const images = (draft.images ?? references?.filter(ref => !ref.document) ?? files?.filter(f => f.mimeType.startsWith("image/")).map(f => ({ storageKey: f.modelStorageKey ?? f.storageKey })) ?? []) as { storageKey?: string }[];
+            if (!draft.text.trim() && !images.length && !references?.some(ref => ref.document) && !files?.length && !(draft.documents as unknown[])?.length) return;
             if (images.some(i => !i.storageKey)) throw Error("请等待附件保存完成或重新添加图片。");
             if (steer) {
+                if (references?.some(ref => ref.document)) throw Error("文档请排队发送。");
                 const text = compose.steerText?.(draft) ?? draft.text;
                 if (!live?.steer) throw Error("当前轮次已结束，请改为排队发送。");
                 const urls = await Promise.all(images.map(i => imageToDataUrl(i)));

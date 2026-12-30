@@ -38,6 +38,9 @@ const createTypes = [["agent", "Agent 模式", Bot], ["cad", "CAD 模式", Penci
 
 type UpdateAiConfig = <K extends Exclude<keyof AiConfig, "channels">>(key: K, value: AiConfig[K]) => unknown;
 
+import { DocumentCard } from "@infinite-canvas/plugin-sdk/ui/agent-attachment";
+import { previewDocument } from "@workbench/components/agent/document-preview";
+import { documentAccept } from "@infinite-canvas/shared/agent-document";
 import { QueueBar, QueueSend, queueEscape } from "@infinite-canvas/plugin-sdk/ui/agent-queue";
 export function CreateComposer({ queue, commands, engineLabel, nativeModel, nativeModels, onNativeModelChange, agentReasoningEffort, onAgentReasoningChange, boundModel, projectId, sessionId, onProjectChange, onCadOpen, blocked, type, onTypeChange, prompt, onPromptChange, references, running, config, updateConfig, onGenerate, onAddFiles, onRemoveReference, onPreviewReference, onOpenPrompts, onOpenAssets, openConfigDialog, onStop, inline = false }: {
     queue?: import("@infinite-canvas/plugin-sdk").AgentQueueControls;
@@ -86,18 +89,22 @@ export function CreateComposer({ queue, commands, engineLabel, nativeModel, nati
     const { openStatus, statusDialog } = useAgentStatus(createKey(sessionId ?? ""), agentMode ? snapshot : undefined);
     const fileAction = useDrawingAction();
     const maxImages = type === "video" ? settings.maxImages : undefined;
-    const disabled = fileAction.busy || (!prompt.trim() && !(queue && references.length)) || (running && !queue) || blocked || (maxImages !== undefined && references.length > maxImages);
+    const disabled = fileAction.busy || (!prompt.trim() && !(agentMode && references.length)) || (running && !queue) || blocked || (maxImages !== undefined && references.length > maxImages);
     const summary = agentMode ? "" : type === "image"
         ? `${imageSizeLabel(config.size).replace(/^(\d+)k/i, "$1K")} · ${Math.max(1, Math.min(10, Number(config.count) || 1))} 张`
         : type === "video"
             ? `${videoResolutionLabel(videoConfig.vquality)} · ${videoSizeLabel(videoConfig.videoSize)} · ${videoSecondsLabel(videoConfig.videoSeconds)}`
             : `${audioVoiceLabel(config.audioVoice)} · ${audioFormatLabel(config.audioFormat)} · ${audioSpeedLabel(config.audioSpeed)}`;
     const modelKey = agentMode ? "textModel" : type === "image" ? "imageModel" : type === "video" ? "videoModel" : "audioModel";
+    const pictures = references.filter(item => !item.document);
+    const addLabel = agentMode ? "添加附件" : "添加参考图";
     const fileMenu = nativeFile && <NativeFilePicker action={fileAction} sketchup={type === "sketchup"} key={`${type}:${sessionId || "draft"}`}
         session={sessionId} project={projectId} model={nativeModel} disabled={running || !!blocked} onOpen={onCadOpen} />;
     return (
         <div className={inline ? "relative w-full" : "pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-background via-background to-transparent px-3 pb-3 pt-12 sm:px-6 sm:pb-5"}>
-            <div data-agent-composer onKeyDown={e => queueEscape(e, queue)} className={cn("pointer-events-auto mx-auto max-w-[1000px] rounded-[24px] border bg-card px-3 pb-3 pt-3 sm:px-4 shadow-[0_16px_50px_rgba(0,0,0,0.09)]", (agentMode || onStop) && running && "max-h-[85dvh] overflow-y-auto")}>
+            <div data-agent-composer onDragOver={event => { if (agentMode && event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
+                onDrop={event => { if (agentMode && !event.defaultPrevented && event.dataTransfer.files.length) { event.preventDefault(); onAddFiles(Array.from(event.dataTransfer.files)); } }}
+                onKeyDown={e => queueEscape(e, queue)} className={cn("pointer-events-auto mx-auto max-w-[1000px] rounded-[24px] border bg-card px-3 pb-3 pt-3 sm:px-4 shadow-[0_16px_50px_rgba(0,0,0,0.09)]", (agentMode || onStop) && running && "max-h-[85dvh] overflow-y-auto")}>
                 <div className={nativeFile ? "relative pr-8" : "contents"}>
                     {fileMenu && <div className="absolute -right-1 -top-1 z-10">{fileMenu}</div>}
                     {sessionId && <AgentApprovals session={createKey(sessionId)} />}
@@ -115,19 +122,19 @@ export function CreateComposer({ queue, commands, engineLabel, nativeModel, nati
                         type="button"
                         className="grid h-[72px] w-14 shrink-0 -rotate-6 place-items-center rounded-sm border border-dashed bg-muted/60 text-muted-foreground transition hover:rotate-0 hover:bg-muted hover:text-foreground"
                         disabled={maxImages !== undefined && references.length >= maxImages}
-                        title={maxImages === undefined ? "添加参考图" : `最多 ${maxImages} 张参考图，当前 ${references.length} 张`}
+                        title={maxImages === undefined ? addLabel : `最多 ${maxImages} 张参考图，当前 ${references.length} 张`}
                         onClick={() => fileInput.current?.click()}
                     >
                         <Plus className="size-5" />
-                        <span className="sr-only">添加参考图</span>
+                        <span className="sr-only">{addLabel}</span>
                     </button>
                     {maxImages !== undefined && <span className="shrink-0 text-xs text-muted-foreground">参考图 {references.length}/{maxImages}</span>}
                     <TooltipProvider delayDuration={120}>
-                        {references.map((item, index) => (
+                        {pictures.map((item, index) => (
                             <Tooltip key={item.id}>
                                 <TooltipTrigger asChild>
                                     <div className="group relative h-[72px] w-14 shrink-0 overflow-hidden rounded-sm border">
-                                        <button type="button" className="block size-full cursor-zoom-in" aria-label={`查看${item.name}`} onClick={() => onPreviewReference(item, references)}>
+                                        <button type="button" className="block size-full cursor-zoom-in" aria-label={`查看${item.name}`} onClick={() => onPreviewReference(item, pictures)}>
                                             {item.storageKey
                                                 ? <ImageThumbnail storageKey={item.storageKey} alt={item.name} className="size-full" />
                                                 : item.url || item.dataUrl ? <img src={item.url || item.dataUrl} alt={item.name} className="size-full object-cover" /> : null}
@@ -148,13 +155,16 @@ export function CreateComposer({ queue, commands, engineLabel, nativeModel, nati
                                 </TooltipContent>
                             </Tooltip>
                         ))}
+                        {agentMode && references.map(item => item.document && <DocumentCard key={item.id} file={item.document} preview={previewDocument} onRemove={() => onRemoveReference(item.id)} />)}
                     </TooltipProvider>
                 </div>
                 <CreationPromptEditor
                     goalLine={<>{goalLine}{statusDialog}</>}
                     onCancelEdit={queue?.editing ? () => queue.edit() : undefined}
-                    expandedAction={fileMenu}
-                    expandedHeader={<><QueueBar queue={queue}/>{queue && (prompt || references.length > 0) && <QueueSend queue={queue}/>}</>}
+                    expandedAction={<>{agentMode && <Button type="button" variant="ghost" size="sm" onClick={() => fileInput.current?.click()}><Plus />添加附件</Button>}{fileMenu}</>}
+                    expandedHeader={<>{agentMode && <div className="flex gap-2 overflow-x-auto">
+                        {references.map(item => item.document && <DocumentCard key={item.id} file={item.document} preview={previewDocument} onRemove={() => onRemoveReference(item.id)} />)}
+                    </div>}<QueueBar queue={queue}/>{queue && (prompt || references.length > 0) && <QueueSend queue={queue}/>}</>}
                     slash={agentMode ? { scope: { cad: type === "cad", sketchup: type === "sketchup", projectId, groupId: commands.groupId, model: boundModel || config.textModel }, items: parent => agentCommands({
                         ...commands, codexMode, openStatus,
                         ...modelControls(config, engineLabel ? nativeModel || "" : boundModel || config.textModel, running || !!blocked,
@@ -173,6 +183,7 @@ export function CreateComposer({ queue, commands, engineLabel, nativeModel, nati
                     <Select disabled={fileAction.busy} value={type} onValueChange={value => {
                         const nextAgent = value === "cad" || value === "sketchup" || value === "agent";
                         if (agentMode && !nextAgent) {
+                            if (references.some(item => item.document)) { toast.info("请先移除文档附件再切换到生成模式。"); return; }
                             try { onPromptChange(displayReferences(resolveImageMentions(prompt, references))); }
                             catch (error) { toast.error((error as Error).message); return; }
                         } else if (!agentMode && nextAgent) onPromptChange(restoreImageMentions(prompt, references));
@@ -228,7 +239,7 @@ export function CreateComposer({ queue, commands, engineLabel, nativeModel, nati
             <input
                 ref={fileInput}
                 type="file"
-                accept="image/*"
+                accept={agentMode ? `image/*,${documentAccept}` : "image/*"}
                 multiple
                 className="hidden"
                 onChange={(event) => {

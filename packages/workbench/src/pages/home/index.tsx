@@ -76,9 +76,10 @@ export default function HomePage() {
     const pageSignal = useRef(new AbortController());
     const pageAbort = () => pageSignal.current.signal;
     const { settings } = useVideoSettings({ ...config, model: config.videoModel || config.model });
-    const { references, setReferences, acceptReferences, addReferenceFiles, pasteReferenceImages, readReference } = useReferenceImages(type === "video" ? settings.maxImages : undefined, { registerAssets: true, creativeProjectId });
+    const agentMode = type === "agent" || type === "cad" || type === "sketchup";
+    const { references, setReferences, acceptReferences, addReferenceFiles, pasteReferenceImages, readReference } = useReferenceImages(type === "video" ? settings.maxImages : undefined, { documents: agentMode, registerAssets: true, creativeProjectId });
     const { preview, open: openPreview } = useGroupedImagePreview();
-    useReferencePaste((files) => void addReferenceFiles(files, pageAbort()), () => void pasteReferenceImages(pageAbort()));
+    useReferencePaste((files) => void addReferenceFiles(files, pageAbort()), () => void pasteReferenceImages(pageAbort()), agentMode);
 
     useEffect(() => {
         const controller = new AbortController();
@@ -97,21 +98,20 @@ export default function HomePage() {
 
     const startCreate = async () => {
         const text = prompt.trim();
-        if (!text || preparing) return;
-        const agentMode = type === "agent" || type === "cad" || type === "sketchup";
+        if ((!text && !(agentMode && references.length)) || preparing) return;
         if (agentMode) {
             try { resolveImageMentions(text, references); }
             catch (error) { toast.error((error as Error).message); return; }
         }
         setPreparing(true);
         try {
-            for (const item of references) await readReference(item, pageAbort());
+            for (const item of references) if (!item.document) await readReference(item, pageAbort());
             pageAbort().throwIfAborted();
             stageCreateDraft({ type, prompt: agentMode ? text : undefined, references, creativeProjectId, interaction: agentMode && engineBinding.engineId === "codex" ? interaction : undefined, nativeModel: agentMode ? nativeModel : undefined });
             navigate(`/create?${agentMode ? "" : `prompt=${encodeURIComponent(text)}&`}type=${type}&run=1${creativeProjectId ? `&project=${encodeURIComponent(creativeProjectId)}` : ""}`);
         } catch (error) {
             console.error("[home] prepare create", error);
-            if (!pageAbort().aborted) toast.error("参考图暂时无法带入创作页，请重试。", workbenchMessageOptions.error);
+            if (!pageAbort().aborted) toast.error("附件暂时无法带入创作页，请重试。", workbenchMessageOptions.error);
         } finally {
             if (!pageAbort().aborted) setPreparing(false);
         }

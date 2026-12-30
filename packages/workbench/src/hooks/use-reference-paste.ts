@@ -1,15 +1,15 @@
 import { useEffect, useRef } from "react";
 
 /** 页面内粘贴图片时转成参考图，避免浏览器把原图直接贴进提示词输入框。 */
-export function useReferencePaste(addFiles: (files: File[]) => void, pasteImage: () => void) {
+export function useReferencePaste(addFiles: (files: File[]) => void, pasteImage: () => void, documents = false) {
     // 回调每次渲染都会变化，用 ref 保存最新的，粘贴监听只注册一次。
-    const handlers = useRef({ addFiles, pasteImage });
-    handlers.current = { addFiles, pasteImage };
+    const handlers = useRef({ addFiles, pasteImage, documents });
+    handlers.current = { addFiles, pasteImage, documents };
     useEffect(() => {
         const onPaste = (event: ClipboardEvent) => {
             const data = event.clipboardData;
             if (!data) return;
-            const files = Array.from(data.files).filter((file) => file.type.startsWith("image/"));
+            const files = Array.from(data.files).filter(file => handlers.current.documents || file.type.startsWith("image/"));
             if (files.length) {
                 event.preventDefault();
                 handlers.current.addFiles(files);

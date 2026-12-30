@@ -2,6 +2,10 @@ import { validateDocument, type AgentDocument } from "@infinite-canvas/shared/ag
 import { nanoid } from "nanoid";
 import { storage } from "@workbench/services/storage/runtime";
 
+export function documentDraft(doc: AgentDocument) {
+    return { id: doc.id, name: doc.name, type: doc.mimeType, document: doc };
+}
+
 export async function saveDocument(file: File): Promise<AgentDocument> {
     const mimeType = validateDocument(file.name, file.size);
     const id = nanoid(), storageKey = `file:${id}`;
