@@ -37,7 +37,7 @@ export async function publicSkills(signal: AbortSignal, publish: (items: SkillCh
     }
 }
 
-export async function resolveSkills(refs: AgentReference[], projectId: string | undefined, groupId: string | undefined, signal: AbortSignal) {
+export async function resolveSkills(refs: AgentReference[], projectId: string | undefined, groupId: string | undefined, signal: AbortSignal, full: boolean) {
     const ids = [...new Set(refs.filter(r => r.kind === "skill").map(r => r.id))];
     const publicIds = [...new Set(refs.filter(r => r.kind === "public").map(r => r.id))];
     const session = cloudSessionKey();
@@ -53,7 +53,7 @@ export async function resolveSkills(refs: AgentReference[], projectId: string | 
         });
         signal.throwIfAborted();
         const notice = native ? "将交给当前 Codex 使用；无法原生识别时，会把技能正文发送给当前模型。" : "技能正文将发送给当前模型，仅作为本轮上下文，不会自动运行本地脚本。";
-        if (!window.confirm(`使用本地技能 ${names.join("、")}？\n${notice}`)) return;
+        if (!full && !window.confirm(`使用本地技能 ${names.join("、")}？\n${notice}`)) return;
         if (!native) {
             const response = await localRequest("skills/read", { ...scope, ids }, signal);
             const skills: { name: string; body: string }[] = await response.json();

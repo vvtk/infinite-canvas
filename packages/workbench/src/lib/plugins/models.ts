@@ -326,7 +326,7 @@ export const workspaceModelMethods: ModelsCapability = {
                 resumeGoal: !!conversation?.resumeGoal && !!nodeRun && !nodeRun.delegated && !conversation.delegated && !!saved,
                 recordContext: saved && !nodeRun?.delegated && input.history?.length ? JSON.stringify(input.history.map(({ role, content }) => ({ role, content }))) : undefined,
                 binding, save, member: canvas ? `canvas:${canvas}` : undefined,
-                approvalId: parentRun?.key ?? nodeRun?.key, snapshotRun: nodeRun, referenceRun: project ? nodeRun : undefined, id: session?.sessionId ?? `plugin:${pluginId}:${crypto.randomUUID()}`,
+                pluginId, approvalId: parentRun?.key ?? nodeRun?.key, snapshotRun: nodeRun, referenceRun: project ? nodeRun : undefined, id: session?.sessionId ?? `plugin:${pluginId}:${crypto.randomUUID()}`,
                 source: pluginId === "cadcraft" ? "CAD Agent" : pluginId === "sketchup-viewer" ? "SketchUp Agent" : pluginId,
             }, {
                 capability: "text", config: call, messages, tools: { ...tools, ...project?.tools, ...delivery?.tools }, signal,

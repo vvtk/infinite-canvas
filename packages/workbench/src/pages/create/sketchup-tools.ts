@@ -69,7 +69,8 @@ export function startSketchupRound(run: AgentRun, connection: NativeFileTools, s
         if (op === "confirm_camera") {
             const next = framing.confirm(input);
             if (!next.ok || "skipped" in next) return next;
-            if (next.manual_review && !await requestApproval({ id: approvalId, source: "SketchUp" }, {
+            const permission = await run.permission;
+            if (permission !== "full" && (next.manual_review || permission === "ask") && !await requestApproval({ id: approvalId, source: "SketchUp" }, {
                 id: next.shot.nativeId, title: "确认机位", directory: next.name, detail: next.review, previewPng: next.shot.png,
             }, signal)) {
                 return issues.fail(op, Object.assign(new LocalAgentError("已取消机位确认，未保存该场景。"), { code: "cancelled" }));

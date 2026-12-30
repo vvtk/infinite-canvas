@@ -54,10 +54,10 @@ export async function prepareReferences(run: AgentRun, text: string, scope: Refe
                 return false;
             }
         }
-        const skills = await resolveSkills(refs, projectId, scope.groupId, signal);
+        const skills = await resolveSkills(refs, projectId, scope.groupId, signal, await run.permission === "full");
         if (!skills) return false;
         signal.throwIfAborted();
-        const intent = tools.length ? `本轮请使用以下工具：${tools.join("、")}。缺少参数请询问，不跳过确认和审批。` : "";
+        const intent = tools.length ? `本轮请使用以下工具：${tools.join("、")}。缺少参数请询问，权限审批由工作台处理，不另行询问。` : "";
         const context = [intent, ...skills.parts].filter(Boolean).join("\n\n");
         preparedReferences.set(run, { tools, context, skillIds: skills.skillIds, groupId: scope.groupId, projectId });
         return true;

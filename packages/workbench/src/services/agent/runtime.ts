@@ -1,3 +1,4 @@
+import { needsToolApproval } from "./tool-permission";
 import { documentTools } from "./document-tools";
 import type { AgentDocument } from "@infinite-canvas/shared/agent-document";
 import { getAgentUsage, systemCounts, type AgentTokenUsage } from "@infinite-canvas/plugin-sdk";
@@ -29,6 +30,7 @@ type AgentScenario = Omit<RunPluginArgs, "config" | "script" | "onAgentEvent" | 
     stopAfterTool?(output: unknown): boolean;
 };
 type Session = {
+    pluginId?: string;
     documents?: AgentDocument[];
     currentDocuments?: AgentDocument[];
     recordContext?: string;
@@ -511,7 +513,7 @@ type AgentEngineDefinition = {
     availability?(state: { unavailable: string; installed?: boolean }): { message: string; action: string };
 };
 export const engines: Record<AgentEngineId, AgentEngineDefinition> = {
-    system: { name: "系统 Agent", description: "使用系统内置 Agent 和现有模型渠道", runtime: system, capabilities: { approvals: false, nativeSession: false } },
+    system: { name: "系统 Agent", description: "使用系统内置 Agent 和现有模型渠道", runtime: system, capabilities: { approvals: true, nativeSession: false } },
     codex: {
         name: "Codex", description: "使用独立的 Codex CLI 执行对话、画布和专业插件任务", config: "codex", runtime: codex,
         capabilities: { approvals: true, nativeSession: true },
@@ -532,7 +534,7 @@ function withProgress(messages: ModelMessage[]) {
     if (first?.role !== "system" || first.content.includes(progressInstruction)) return messages;
     return [{ ...first, content: `${first.content}\n${progressInstruction}` }, ...messages.slice(1)];
 }
-export function runAgent(session: Session, scenario: AgentScenario) {
+export async function runAgent(session: Session, scenario: AgentScenario) {
     if (!scenario.compactContext) {
         const map = scenario.mapAgentStepMessages;
         const run = session.referenceRun;
@@ -574,6 +576,44 @@ export function runAgent(session: Session, scenario: AgentScenario) {
             mapAgentStepMessages: (messages, include) => access.map(map?.(messages, include) ?? messages, include) };
     }
     const run = session.snapshotRun ?? session.referenceRun ?? (!session.source && session.approvalId ? agentRun(session.approvalId) : undefined);
+    const owner = session.approvalId ? agentRun(session.approvalId) : run;
+    const permission = await (owner ?? run)?.permission ?? "ask";
+    scenario.signal.throwIfAborted();
+    if (!scenario.compactContext && permission !== "full") {
+        // 系统引擎会临时注入联网搜索；画布会在每一步刷新插件工具。只包装新定义，避免重复审批。
+        const refresh = scenario.prepareAgentTools;
+        const guarded = new WeakSet<object>();
+        const protect = (tools: ToolSet) => {
+            for (const [name, definition] of Object.entries(tools)) {
+                const execute = definition.execute;
+                if (!execute || guarded.has(definition)) continue;
+                const guardedTool: ToolSet[string] = { ...definition, async execute(input, options) {
+                    const signal = options.abortSignal ?? scenario.signal;
+                    signal.throwIfAborted();
+                    if (needsToolApproval(permission, name, input, session.pluginId)) {
+                        const source = session.source ?? (session.binding.engineId === "system" ? "系统 Agent" : "Codex");
+                        const allowed = await requestApproval({ ...session, source }, {
+                            id: crypto.randomUUID(), title: `调用 ${name}`, directory: session.member ?? "当前会话",
+                            detail: [definition.description, JSON.stringify(input, null, 2)].filter(Boolean).join("\n"),
+                        }, signal);
+                        signal.throwIfAborted();
+                        if (!allowed) {
+                            owner?.controller.abort();
+                            throw new LocalAgentError("已拒绝操作，本轮已停止。");
+                        }
+                    }
+                    return execute(input, options);
+                } };
+                guarded.add(guardedTool);
+                tools[name] = guardedTool;
+            }
+        };
+        scenario = { ...scenario, tools: { ...scenario.tools }, prepareAgentTools: async tools => {
+            await refresh?.(tools);
+            protect(tools);
+        } };
+        protect(scenario.tools!);
+    }
     const observer = run && observeRun(run, session.binding, scenario);
     return engines[session.binding.engineId].runtime.send(session, observer?.scenario ?? scenario).catch(error => {
         if (hasDocumentImage?.() && error instanceof Error && /image|vision|multimodal|图片|视觉|图像/i.test(error.message)
