@@ -1,7 +1,9 @@
+import { documentAccept, documentMime } from "@infinite-canvas/shared/agent-document";
+export { documentAccept, documentMime, validateDocument, type AgentDocument } from "@infinite-canvas/shared/agent-document";
 import { nativeOriginal, nativeSourceDxf } from "./native-resource";
 import type { CanvasDocumentOp, CanvasNodeContext, PluginContext, ReadonlyCanvasNode, RunTextAgentInput } from "./types";
 
-export const agentCanvasAttachmentAccept = "image/*,video/*,audio/*,.dwg,.dxf,.skp,.glb";
+export const agentCanvasAttachmentAccept = "image/*,video/*,audio/*,.dwg,.dxf,.skp,.glb," + documentAccept;
 
 export async function removeAgentReference(ctx: Pick<CanvasNodeContext, "node" | "getNode" | "getConnections" | "transact">, sourceNodeId: string) {
     const targetNodeId = ctx.node.id;
@@ -20,6 +22,7 @@ export type AgentAttachment = {
     id: string;
     // 回合存档会分配工具读取 ID，草稿引用仍绑定原上传项。
     mentionId?: string;
+    bytes?: number;
     name: string;
     mimeType: string;
     storageKey?: string;
@@ -38,7 +41,7 @@ const extensionMime: Record<string, string> = { ".dwg": "application/acad", ".dx
 
 export function attachmentMimeType(name: string, mimeType?: string) {
     const extension = name.toLowerCase().match(/\.[^.]+$/)?.[0] ?? "";
-    return extensionMime[extension] ?? (mimeType || "application/octet-stream");
+    return documentMime(name) ?? extensionMime[extension] ?? (mimeType || "application/octet-stream");
 }
 
 export function upstreamAttachments(nodes: readonly ReadonlyCanvasNode[]): AgentAttachment[] {

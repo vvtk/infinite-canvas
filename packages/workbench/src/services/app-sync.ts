@@ -5,6 +5,7 @@ import { applyOps } from "@infinite-canvas/shared/canvas/ops/apply";
 import { mapCanvasResources, mapWorkResources } from "@infinite-canvas/shared/canvas/ops/archive-resources";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { chatSyncRecordSchema, sameChatSyncRecord, sameWorkOwner, sameWorkSyncRecord, StorageError, workSyncRecordSchema, type ChatSyncRecord, type WorkSyncRecord } from "@infinite-canvas/shared/storage-data";
+import { messageDocuments } from "@infinite-canvas/shared/agent-document";
 import { chatImageKeys } from "@infinite-canvas/shared/chat";
 import { archiveResourceId, type ArchiveResource } from "@infinite-canvas/shared/work-archive";
 import { serializeAsset } from "@workbench/lib/asset-utils";
@@ -163,7 +164,10 @@ async function chats(parents: ReadonlyMap<string, string | null>, signal: AbortS
             return { id: row.id, projectId: row.projectId, updatedAt: Date.parse(row.updatedAt) > Date.parse(deletedAt) ? row.updatedAt : deletedAt, thread: null };
         },
         resources({ thread }) {
-            return thread ? Array.from(chatImageKeys(thread), (key) => ({ collection: "images" as const, key })) : [];
+            return thread ? [
+                ...Array.from(chatImageKeys(thread), key => ({ collection: "images" as const, key })),
+                ...thread.items.flatMap(messageDocuments).map(doc => ({ collection: "media" as const, key: doc.storageKey })),
+            ] : [];
         },
         async apply(records, _deleted, remoteIds, before) {
             const previous = new Map(before.records.map((row) => [row.id, row]));

@@ -1,3 +1,4 @@
+import { documentMime } from "@infinite-canvas/shared/agent-document";
 import type { PluginWorkInfo } from "@infinite-canvas/plugin-sdk";
 import type { ReadonlySnapshot } from "@infinite-canvas/plugin-sdk/readonly-snapshot";
 import { mapCanvasResources, mapWorkResources } from "@infinite-canvas/shared/canvas/ops/archive-resources";
@@ -58,8 +59,9 @@ async function collectCanvases(projects: readonly ReadonlySnapshot<CanvasProject
             const history = await storage.pluginData(pluginId).getItem<NodeDelivery>(deliveryHistoryKey(canvasId, node.id, pluginId));
             if (!history) continue;
             const saved = history.threads.map(({ id, updatedAt, turns }) => ({ id, updatedAt,
-                turns: turns.filter(t => t.artifacts?.length).map(({ id: turnId, prompt, delegated, result, artifacts }) => ({
-                    id: turnId, prompt, delegated, result: result && { summary: result.summary }, artifacts: mapArtifacts(artifacts, r => r.key, canvasId, id),
+                turns: turns.filter(t => t.artifacts?.length || t.attachments?.some(f => documentMime(f.name))).map(({ id: turnId, prompt, delegated, result, artifacts, attachments }) => ({
+                    attachments: attachments?.filter(f => documentMime(f.name) && f.storageKey),
+                    id: turnId, prompt, delegated, result: result && { summary: result.summary }, artifacts: mapArtifacts(artifacts ?? [], r => r.key, canvasId, id),
                 })),
             })).filter(t => t.turns.length);
             if (saved.length) nodeDeliveries.push({ nodeId: node.id, pluginId, threads: saved });
@@ -110,7 +112,7 @@ async function prepare(archive: WorkArchive, operation: "import" | "copy", signa
             const nodeDeliveries = entry.nodeDeliveries?.map(node => ({ ...node, threads: node.threads.map(thread => {
                 const parent = thread.id.startsWith("delegate:") && threadIds.get(thread.id.slice("delegate:".length));
                 const threadId = parent ? `delegate:${parent}` : crypto.randomUUID();
-                return { ...thread, id: threadId, turns: thread.turns.map(t => ({ ...t, artifacts: mapArtifacts(t.artifacts, remap, id, threadId) })) };
+                return { ...thread, id: threadId, turns: thread.turns.map(t => ({ ...t, attachments: t.attachments?.map(doc => ({ ...doc, storageKey: remap({ collection: "media", key: doc.storageKey }) })), artifacts: mapArtifacts(t.artifacts, remap, id, threadId) })) };
             }) }));
             next = { kind: "canvas", nodeDeliveries, document: { ...document, id, title: title ?? document.title, createdAt: now, updatedAt: now, nodes: document.nodes.map(cloneNodeForCopy) },
                 preferences: entry.preferences, activeThreadId: entry.activeThreadId && threadIds.get(entry.activeThreadId)!, threads: entry.threads.map(thread => mapArchiveThread(thread, remap, id, threadIds.get(thread.id)!)) };

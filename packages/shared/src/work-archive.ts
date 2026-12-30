@@ -1,3 +1,4 @@
+import { agentDocumentSchema, messageDocuments, type AgentDocument } from "./agent-document.js";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { z } from "zod";
 import { agentArtifactSchema, type AgentArtifact } from "./agent-artifact.js";
@@ -22,7 +23,7 @@ const nodeDelivery = z.object({
     pluginId: z.enum(["cadcraft", "sketchup-viewer"]), nodeId: id,
     threads: z.array(z.object({ id, updatedAt: z.number(), turns: z.array(z.object({
         id, prompt: z.string(), delegated: z.boolean().optional(), result: z.object({ summary: z.string() }).strict().optional(),
-        artifacts: z.array(agentArtifactSchema),
+        attachments: z.array(agentDocumentSchema.extend({ source: z.enum(["upload", "upstream", "current"]) })).optional(), artifacts: z.array(agentArtifactSchema),
     }).strict()) }).strict()),
 }).strict();
 export type NodeDelivery = z.infer<typeof nodeDelivery>;
@@ -63,6 +64,9 @@ export function mapArchiveThread(thread: ArchiveThread, map: (resource: ArchiveR
     const labels = new Map<string, string>();
     const keys = new Map([...chatImageKeys(thread)].map((key) => [key, map({ collection: "images", key })]));
     const items = thread.items.map((item) => {
+        const remap = (doc: AgentDocument) => ({ ...doc, storageKey: map({ collection: "media", key: doc.storageKey }) });
+        if (item.documents) item = { ...item, documents: item.documents.map(remap) };
+        if (item.round?.supplements) item = { ...item, round: { ...item.round, supplements: item.round.supplements.map(extra => ({ ...extra, documents: extra.documents?.map(remap) })) } };
         if (item.artifacts) item = { ...item, artifacts: mapArtifacts(item.artifacts, map, projectId, id) };
         if (!item.images?.length) return item;
         const images = item.images.map((image) => ({ ...image, storageKey: keys.get(image.storageKey)! }));
@@ -97,11 +101,11 @@ export function archiveResources(target: ArchiveTarget) {
     else {
         mapCanvasResources(target.document, visit);
         for (const thread of target.threads) {
-            for (const item of thread.items) for (const file of item.artifacts ?? []) visit({ collection: "media", key: file.storageKey });
+            for (const item of thread.items) for (const file of [...item.artifacts ?? [], ...messageDocuments(item)]) visit({ collection: "media", key: file.storageKey });
             for (const key of chatImageKeys(thread)) visit({ collection: "images", key });
         }
         for (const node of target.nodeDeliveries ?? []) for (const thread of node.threads) {
-            for (const turn of thread.turns) for (const file of turn.artifacts) visit({ collection: "media", key: file.storageKey });
+            for (const turn of thread.turns) for (const file of [...turn.artifacts, ...turn.attachments ?? []]) visit({ collection: "media", key: file.storageKey });
         }
     }
     return refs;

@@ -4,6 +4,7 @@ import { createReadStream } from "node:fs";
 import path from "node:path";
 import { creativeProjectSchema, type CreativeProject } from "@infinite-canvas/shared/creative-project";
 import { archiveResources } from "@infinite-canvas/shared/work-archive";
+import { messageDocuments, type DocumentMessage } from "@infinite-canvas/shared/agent-document";
 import { archiveThreadSchema, chatImageKeys } from "@infinite-canvas/shared/chat";
 import { canvasDocumentSchema } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { assetLibrarySchema, applyAssetEdits, assetResources, generationResources, portableGenerationRecord } from "@infinite-canvas/shared/sync-records";
@@ -54,12 +55,14 @@ function verifyReferences(index: Index, rows: StorageRecord[], library: unknown)
         } else if (c === "chats") {
             const thread = archiveThreadSchema.parse(value);
             if (thread.id !== k) throw Error("聊天编号不匹配");
+            for (const doc of thread.items.flatMap(messageDocuments)) required.push(keyOf("media", doc.storageKey));
             for (const image of chatImageKeys(thread)) required.push(keyOf("images",image));
         } else if (["imageRecords", "videoRecords", "audioRecords"].includes(c)) {
             const kind = c === "imageRecords" ? "image" : c === "audioRecords" ? "audio" : "video";
             for (const ref of generationResources(kind,portableGenerationRecord(kind,value))) required.push(keyOf(ref.collection,ref.key));
         } else if (c === "agentRecords") {
-            const items = (value as { items?: { references?: {storageKey?: string}[] }[] }).items;
+            const items = (value as { items?: (DocumentMessage & { references?: {storageKey?: string}[] })[] }).items;
+            for (const doc of (items ?? []).flatMap(messageDocuments)) required.push(keyOf("media", doc.storageKey));
             for (const item of items ?? []) for (const ref of item.references ?? []) if (ref.storageKey) required.push(keyOf("images",ref.storageKey));
         }
     }

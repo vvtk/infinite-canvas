@@ -110,3 +110,17 @@ test("原生 AutoCAD 与 SketchUp 节点同时输出预览和工程附件", () =
         ]);
     }
 });
+
+test("文档附件按扩展名识别、限制原件大小，不进入图片输入", async () => {
+    const { agentCanvasAttachmentAccept, attachmentMimeType, attachmentImageReferences, validateDocument } = await import("../src/agent-attachments");
+    for (const ext of ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv"]) {
+        const name = `同名.${ext.toUpperCase()}`;
+        assert.ok(agentCanvasAttachmentAccept.split(",").includes(`.${ext}`));
+        const mimeType = validateDocument(name, 50 * 1024 * 1024);
+        assert.equal(attachmentMimeType(name, "image/png"), mimeType);
+        assert.deepEqual(attachmentImageReferences([{ id: ext, source: "upload", name, mimeType, storageKey: ext }]), []);
+        assert.throws(() => validateDocument(name, 50 * 1024 * 1024 + 1), /50 MiB/);
+    }
+    assert.throws(() => validateDocument("../abc.pdf", 1));
+    assert.throws(() => validateDocument("abc.xlsm", 1));
+});

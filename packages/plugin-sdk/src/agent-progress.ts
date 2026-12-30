@@ -3,7 +3,7 @@ import type { AgentMessagePhase, QuestionRecord } from "@infinite-canvas/shared/
 export type AgentRound = {
     messageEnd?: number;
     selection?: { engine: "system"; model: string } | { engine: "codex"; model: string; effort?: string; mode?: "plan" | "goal" };
-    recordOnly?: boolean; roundId?: string; lastItemId?: string; supplements?: { id: string; text: string; unconfirmed?: boolean }[]; questions?: QuestionRecord[]; startedAt: number; endedAt?: number; outcome?: "done" | "failed" | "stopped" | "paused" };
+    recordOnly?: boolean; roundId?: string; lastItemId?: string; supplements?: { documents?: import("@infinite-canvas/shared/agent-document").AgentDocument[]; id: string; text: string; unconfirmed?: boolean }[]; questions?: QuestionRecord[]; startedAt: number; endedAt?: number; outcome?: "done" | "failed" | "stopped" | "paused" };
 export type AgentProgress =
     | { type: "step" }
     | { type: "text"; text: string; phase?: AgentMessagePhase }

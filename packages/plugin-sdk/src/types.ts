@@ -171,6 +171,7 @@ export type NodeAgentSession = {
 };
 
 export type RunTextAgentInput = GenerateTextInput & {
+    documents?: import("@infinite-canvas/shared/agent-document").AgentDocument[];
     /** 面向用户的分段文字和操作状态，不含推理或原始命令。 */
     onProgress?: (event: import("./agent-progress").AgentProgress) => void;
     onWebSearch?: (event: AgentWebSearchEvent) => void;
