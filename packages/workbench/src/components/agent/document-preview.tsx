@@ -62,6 +62,7 @@ function DocumentPages({ file }: { file: AgentDocument }) {
                 {reader.sheets && <form onSubmit={e => { e.preventDefault(); setRange(String(new FormData(e.currentTarget).get("range")).trim()); }}>
                     <input name="range" aria-label="表格区域" placeholder="A1:F20" className="w-24 rounded border bg-transparent px-2 py-1" />
                     <Button size="sm" variant="ghost" type="submit">查看区域</Button>
+                    <span className="text-muted-foreground">大表请分区查看</span>
                 </form>}
                 <Button variant="ghost" size="icon-sm" aria-label="缩小" onClick={() => setZoom(zoom / 1.25)}><ZoomOut /></Button>
                 <button type="button" title="适应窗口" onClick={() => setZoom(1)}>{Math.round(zoom * 100)}%</button>

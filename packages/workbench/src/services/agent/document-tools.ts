@@ -1,6 +1,7 @@
 import { tool, zodSchema, type ModelMessage, type ToolSet } from "ai";
 import { z } from "zod";
 import type { AgentDocument } from "@infinite-canvas/shared/agent-document";
+import { documentTextLimit } from "./documents";
 import type { DocumentReader, Selection } from "./document-reader";
 
 const id = z.object({ id: z.string() }).strict();
@@ -36,11 +37,11 @@ export function documentTools(documents: AgentDocument[], native: boolean, signa
         read_document: tool({ description: `读取文档文字和单元格（不计算公式），nextOffset 非空时用相同选区续读。${pageHelp}`,
             inputSchema: zodSchema(page.extend({ offset: z.number().int().nonnegative().default(0) })),
             execute: input => use(input, async reader => {
-                const text = await reader.read(input), start = input.offset;
-                let end = start + 12000;
+                const text = await reader.read(input);
+                let end = documentTextLimit;
                 if (/[\uD800-\uDBFF]/.test(text.charAt(end - 1))) end--;
-                return { page: input.page, count: reader.count, text: text.slice(start, end), nextOffset: end < text.length ? end : null,
-                    hint: text.trim() ? undefined : "没有可提取文字，扫描件请用 view_document 查看。" };
+                return { page: input.page, count: reader.count, text: text.slice(0, end), nextOffset: end < text.length ? input.offset + end : null,
+                    hint: text.trim() ? undefined : reader.sheets ? "选区没有更多数据，请核对工作表、区域或续读位置。" : "没有可提取文字，扫描件请用 view_document 查看。" };
             }) }),
         view_document: tool({ description: `查看一张扫描页、插图或表格视窗（从 range 左上角开始，大表须分区）。${pageHelp} region 为相对整图的 0 到 1 坐标和宽高。`,
             inputSchema: zodSchema(page.extend({ region: region.optional() })),
