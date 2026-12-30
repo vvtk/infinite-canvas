@@ -1,4 +1,4 @@
-import { network } from "@workbench/services/network/runtime";
+import { AgentVision, deferAgentImages, visionMiddleware } from "../agent/vision";
 import { experimental_streamTextLowMemory, tool, wrapLanguageModel, zodSchema, type ModelMessage } from "ai";
 import { z } from "zod";
 import { createOpenAI } from "@ai-sdk/openai";
@@ -8,10 +8,8 @@ import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { models } from "./models/runtime";
 import { modelCallMiddleware } from "./models/observe-text";
 import type { TextAgentProtocol } from "@infinite-canvas/shared/model-execution";
-import { isChatImageKey } from "@infinite-canvas/shared/chat";
 import type { RunPluginArgs } from "./model-plugin";
 import { compactAgentContext } from "./agent-context";
-import { getImageBlob } from "@workbench/services/image-storage";
 
 export type TextAgentSettings = Pick<Parameters<typeof experimental_streamTextLowMemory>[0], "providerOptions" | "maxOutputTokens">;
 
@@ -103,6 +101,7 @@ export function webSearchTool(config: Parameters<typeof models.searchWeb>[0], ar
  */
 export async function runTextAgent(protocol: TextAgentProtocol, args: RunPluginArgs, settings: TextAgentSettings = {}): Promise<TextAgentResult> {
     const { config, signal } = args;
+    const vision = args.vision ?? new AgentVision();
     const address = new URL(config.baseUrl);
     const version = protocol === "gemini" ? "v1beta" : "v1";
     if (!/\/v1(?:beta)?\/?$/.test(address.pathname)) address.pathname += `${address.pathname.endsWith("/") ? "" : "/"}${version}`;
@@ -111,6 +110,7 @@ export async function runTextAgent(protocol: TextAgentProtocol, args: RunPluginA
         baseURL: address.href.replace(/\/$/, ""),
         fetch: async (url: RequestInfo | URL, init?: RequestInit) => {
             const response = await models.fetchText(config, protocol, String(url), init);
+            if (response.status === 413) vision.tooLarge = true;
             return (protocol === "chat-completions" || protocol === "responses") && args.onReasoningDelta ? forwardReasoning(response, args.onReasoningDelta) : response;
         },
     };
@@ -118,8 +118,8 @@ export async function runTextAgent(protocol: TextAgentProtocol, args: RunPluginA
         : protocol === "anthropic" ? createAnthropic({ ...options, headers: { "anthropic-dangerous-direct-browser-access": "true" } })(config.model)
         : protocol === "responses" ? createOpenAI(options).responses(config.model)
         : createOpenAI(options).chat(config.model);
-    const model = args.tools ? wrapLanguageModel({ model: baseModel, middleware: modelCallMiddleware(config, "chat") }) : baseModel;
-    const summaryModel = wrapLanguageModel({ model: baseModel, middleware: modelCallMiddleware(config, "summary") });
+    const model = wrapLanguageModel({ model: baseModel, middleware: [visionMiddleware(vision), ...args.tools ? [modelCallMiddleware(config, "chat")] : []] });
+    const summaryModel = wrapLanguageModel({ model: baseModel, middleware: [visionMiddleware(vision, true), modelCallMiddleware(config, "summary")] });
     if (args.compactContext) {
         await compactAgentContext(summaryModel, args.messages as ModelMessage[], args);
         return { text: "", messages: [] };
@@ -138,6 +138,8 @@ export async function runTextAgent(protocol: TextAgentProtocol, args: RunPluginA
         // 沿用原先的串行执行方式；调用方可以指定在某个工具后暂停，不额外设置轮次上限。
         stopWhen: args.stopWhen ?? [],
         toolCallConcurrency: 1,
+        // fullStream 下方会抛出原错误；禁用 SDK 默认输出，避免把请求正文带进控制台。
+        onError: () => {},
         onStepStart: args.onAgentStepStart,
         onStepEnd: args.onAgentStepEnd,
         onEnd: ({ text, responseMessages }) => { completed = { text, messages: responseMessages }; },
@@ -158,18 +160,7 @@ export async function runTextAgent(protocol: TextAgentProtocol, args: RunPluginA
             }
             if (args.mapAgentStepMessages) return { messages: args.mapAgentStepMessages(messages, true) };
         },
-        experimental_download: async (requests) => Promise.all(requests.map(async ({ url, isUrlSupportedByModel }) => {
-            signal?.throwIfAborted();
-            if (isChatImageKey(url.href)) {
-                const blob = await getImageBlob(url.href);
-                if (!blob) throw new Error("CHAT_REFERENCE_MISSING");
-                return { data: new Uint8Array(await blob.arrayBuffer()), mediaType: blob.type };
-            }
-            if (isUrlSupportedByModel) return null;
-            const response = await fetch(network.url(url.href), { signal });
-            if (!response.ok) throw new Error("CHAT_REFERENCE_MISSING");
-            return { data: new Uint8Array(await response.arrayBuffer()), mediaType: response.headers.get("content-type") ?? undefined };
-        })),
+        experimental_download: deferAgentImages,
         providerOptions: settings.providerOptions,
     });
     let text = "";

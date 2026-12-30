@@ -27,7 +27,8 @@ import { toModelError } from "@infinite-canvas/model-runtime/execute";
 import type { FilePart, ModelMessage } from "ai";
 import type { ReferenceImage } from "@workbench/types/image";
 import { useThreads, agentTitle, readAgentThreads, saveAgentThread, type CameraExport, type CreateAgentItem, type CreateAgentThread } from "@workbench/services/create/agent-logs";
-import { imageBlobDimensions, readImageBlob } from "@workbench/services/image-storage";
+import { visionKey, VisionError } from "@workbench/services/agent/vision";
+import { imageBlobDimensions } from "@workbench/services/image-storage";
 import type { CreateLog } from "@workbench/services/create/logs";
 import { createAgentSystemPrompt, createCreateAgentTools, isGenerationConfirmation, projectImagePrompt } from "./create-agent-tools";
 import { automaticGeneration } from "./agent-generation";
@@ -179,35 +180,20 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
             if (requestConfig) requestConfig.reasoningEffort = requestConfig.agentSettings?.reasoningEffort ?? agentConfig.reasoningEffort;
             const images = collectCreateAgentImages(sessionId, items, options.logs);
             const attachments = new Map<string, { name: string; part: FilePart }>();
-            const loadImage = async (reference: ReferenceImage, imageSignal = signal) => {
-                const source = referenceSource(reference);
-                if (!source) return null;
-                try {
-                    const blob = await readImageBlob(reference.storageKey, reference.url || reference.dataUrl, { signal: imageSignal });
-                    const data = new Uint8Array(await blob.arrayBuffer());
-                    imageSignal.throwIfAborted();
-                    const part: FilePart = { type: "file", data, mediaType: blob.type.startsWith("image/") ? blob.type : reference.type || "image/*" };
-                    return { name: reference.name, part };
-                } catch {
-                    imageSignal.throwIfAborted();
-                    return null;
-                }
+            const attachment = (reference: ReferenceImage, source: "upload" | "history" | "project") => {
+                const data = reference.storageKey ? visionKey(reference.storageKey) : referenceSource(reference);
+                if (!data) throw new VisionError();
+                const part: FilePart = { type: "file", data, mediaType: reference.type || "image/*", providerOptions: { canvas: { [source]: true } } };
+                return { name: reference.name, part };
             };
-            const missing: string[] = [];
             const defaultImages: string[] = [];
             if (entry.role === "user") {
-                const loaded = await Promise.all(options.references.map((reference) => loadImage(reference)));
                 options.references.forEach((reference, index) => {
                     const image = images.find((image) => referenceSource(image.reference) === referenceSource(reference));
-                    defaultImages.push(image?.reference.id ?? reference.id);
-                    const attachment = loaded[index];
-                    if (image && attachment) attachments.set(image.reference.id, { ...attachment, name: `图片${index + 1} · ${attachment.name}` });
-                    else missing.push(reference.name);
+                    if (!image) throw new VisionError();
+                    defaultImages.push(image.reference.id);
+                    attachments.set(image.reference.id, { ...attachment(reference, "upload"), name: `图片${index + 1} · ${reference.name}` });
                 });
-                if (missing.length) {
-                    const notice: CreateAgentItem = { id: nanoid(), role: "notice", text: `部分参考图无法读取：${missing.join("、")}。请重新添加或换图。`, createdAt: Date.now() };
-                    update([...latest.items, notice]);
-                }
             }
             const project = await projectContext(`session:${sessionId}`, { agent: "创作 Agent", sessionId }, entry.role === "user" ? text : "", signal);
             const delivery = artifactTools({ threadId: sessionId }, entry.id, signal, items.flatMap(item => item.artifacts ?? []), artifacts => {
@@ -229,11 +215,11 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
                 }) : undefined;
             const creation = createCreateAgentTools(images, async (reference, abortSignal) => {
                 if (attachments.has(reference.id)) return true;
-                const attachment = await loadImage(reference, abortSignal);
-                if (!attachment) return false;
+                abortSignal?.throwIfAborted();
                 signal.throwIfAborted();
                 project.current?.();
-                attachments.set(reference.id, attachment);
+                const source = images.some(image => image.reference.id === reference.id) ? "history" : "project";
+                attachments.set(reference.id, attachment(reference, source));
                 return true;
             }, autoGenerate ? defaultImages : [...attachments.keys()], sessionId, project.current, delivery.get, autoGenerate);
             if (binding.engineId === "codex") {
@@ -246,7 +232,7 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
                         const id = (input as Record<string, string>)[key];
                         const part = attachments.get(id)?.part;
                         const receipt = { type: "json" as const, value: output as never };
-                        if (!(output as { ok: boolean }).ok || supplied.has(id) || !(part?.data instanceof Uint8Array)) return receipt;
+                        if (!(output as { ok: boolean }).ok || supplied.has(id) || typeof part?.data !== "string") return receipt;
                         supplied.add(id);
                         return { type: "content" as const, value: [{ type: "file" as const, mediaType: part.mediaType, data: { type: "data" as const, data: part.data } }] };
                     };
@@ -297,7 +283,7 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
                         }
                         return;
                     }
-                    attachments.set("sketchup-viewport", { name: "SketchUp 当前视口", part: { type: "file", mediaType: "image/png", data } });
+                    attachments.set("sketchup-viewport", { name: "SketchUp 当前视口", part: { type: "file", mediaType: "image/png", data, providerOptions: { canvas: { sketchup: true } } } });
                 }, approvalId, binding.engineId === "codex");
                 const pending = current?.sketchupSaved?.pendingImage;
                 if (delegate?.resume && pending && "redeliver" in nativeRound) {
@@ -326,17 +312,16 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
                     const preview = nativeRound && "preview" in nativeRound ? nativeRound.preview : undefined;
                     // Agent Loop feeds the previous prepared messages back into the next step.
                     // Rebuild even without references so a confirmed or skipped shot disappears.
-                    if (fileMode !== "sketchup" && !attachments.size && !missing.length) return messages;
+                    if (fileMode !== "sketchup" && !attachments.size) return messages;
                     const index = messages.findLastIndex((entry) => entry.role === "user");
                     if (index < 0) return messages;
                     const content = [{ type: "text" as const, text }];
-                    if (includeAttachments && missing.length) content.push({ type: "text", text: `以下参考图没有读到原件：${missing.join("、")}。` });
                     return messages.map((entry, at) => at !== index ? entry : {
                         role: "user", content: includeAttachments ? [...content, ...[...attachments.entries()].filter(([id]) => !preview || id !== "sketchup-viewport").flatMap(([id, { name, part }]) => [
                             { type: "text" as const, text: `参考图片 ${name}（ID: ${id}）` }, part,
                         ]), ...preview ? [
                             { type: "text" as const, text: "当前 SketchUp 试拍（不是参考图），请看图后决定，底部为候选 ID：" },
-                            { type: "file" as const, mediaType: "image/png", data: Uint8Array.from(atob(preview), c => c.charCodeAt(0)) },
+                            { type: "file" as const, mediaType: "image/png", data: preview, providerOptions: { canvas: { sketchup: true } } },
                         ] : []] : text,
                     });
                 },

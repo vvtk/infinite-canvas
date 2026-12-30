@@ -2,6 +2,7 @@ import { nativeRoundIssues, type NativeFileTools } from "./native-file-tools";
 import { requestApproval } from "@workbench/services/agent/runtime";
 import { tool, zodSchema, type ToolSet } from "ai";
 import type { CameraExport } from "@workbench/services/create/agent-logs";
+import { VisionError } from "@workbench/services/agent/vision";
 import { captureInput, confirmInput, framingSession, previewInput, visionError } from "./sketchup-framing";
 import { sketchupFramingPrompt, sketchupInputs, sketchupReadOnly, type SketchupOperation } from "@infinite-canvas/shared/sketchup";
 import { nativeErrorStatus } from "@workbench/services/create/native-lease";
@@ -44,6 +45,7 @@ export function startSketchupRound(run: AgentRun, connection: NativeFileTools, s
     const issues = nativeRoundIssues(connection);
     let tail = Promise.resolve();
     const framing = framingSession();
+    let visionFailure: VisionError | undefined;
     const captures = new Map<string, string>();
     async function execute(op: SketchupOperation, input: unknown, callId?: string) {
         signal.throwIfAborted();
@@ -134,14 +136,16 @@ export function startSketchupRound(run: AgentRun, connection: NativeFileTools, s
                     await screenshot(png_base64, exportName, (input as { scene_name?: string }).scene_name);
                 } catch {
                     signal.throwIfAborted();
+                    if (!exportName) throw new VisionError("未能读取 SketchUp 视口 PNG，已停止本次分析，请检查视口和存储状态。");
                     return issues.fail(op, new LocalAgentError("未能读取或交付 SketchUp 视口 PNG，请检查视口和存储状态。"));
                 }
-                if (callId && !exportName) captures.set(callId, png_base64);
+                if (codex && callId && !exportName) captures.set(callId, png_base64);
                 return { ok: true, value: metadata, exported: exportName };
             }
             return { ok: true, value: reply.value, bytes: reply.bytes, pending: reply.pending };
         } catch (error) {
             signal.throwIfAborted();
+            if (error instanceof VisionError) visionFailure = error;
             if (error instanceof LocalAgentError && error.code === "parameters" && (op === "preview_camera" || op === "confirm_camera")) return framing.retry(error.message);
             if (error instanceof LocalAgentError && !["parameters", "script", "delivery"].includes(error.code ?? "")) sketchupStatus(session, nativeErrorStatus(error));
             const imageOnly = op === "confirm_camera" && !framing.current && error instanceof LocalAgentError && error.code === "delivery";
@@ -154,6 +158,7 @@ export function startSketchupRound(run: AgentRun, connection: NativeFileTools, s
             description: sketchupDescriptions[op], inputSchema: zodSchema<unknown>(op === "get_viewport_screenshot" ? captureInput : op === "confirm_camera" ? confirmInput : op === "preview_camera" ? previewInput : sketchupInputs[op]),
             ...((op === "preview_camera" || op === "get_viewport_screenshot") && {
                 toModelOutput: ({ output, toolCallId }: { output: unknown; toolCallId: string }) => {
+                    if (visionFailure) throw visionFailure;
                     // System Agent receives only the latest image on its next user message.
                     const shot = framing.shot;
                     const png = op === "preview_camera" ? codex && shot?.callId === toolCallId && shot.image : captures.get(toolCallId);

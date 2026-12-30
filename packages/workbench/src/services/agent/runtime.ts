@@ -20,7 +20,7 @@ import type { ModelCall } from "@infinite-canvas/shared/model-execution";
 import { runModelCall, type RunPluginArgs } from "../api/model-plugin";
 import type { TextAgentResult } from "../api/text-agent";
 import { AgentVision, toolImageSource, VisionError, visionKey } from "./vision";
-import { LocalAgentError, localRequest, streamAgent } from "./local";
+import { LocalAgentError, localRequest, requestTooLarge, streamAgent } from "./local";
 
 type AgentScenario = Omit<RunPluginArgs, "config" | "script" | "onAgentEvent" | "messages" | "signal"> & {
     config?: ModelCall; messages: ModelMessage[]; signal: AbortSignal;
@@ -108,13 +108,17 @@ function enqueueQuestions(owner: AgentRun, session: Session, id: string, questio
 const system: AgentRuntime = {
     async send(_, scenario) {
         if (!scenario.config) throw Error("TEXT_CONFIG_MISSING");
-        const result = await runModelCall<TextAgentResult | string>({ ...scenario, config: scenario.config, script: scenario.config.script,
+        const vision = scenario.vision ?? new AgentVision();
+        const result = await runModelCall<TextAgentResult | string>({ ...scenario, vision, config: scenario.config, script: scenario.config.script,
             onAgentEvent(event) {
                 switch (event.type) {
                     case "start-step": case "finish-step": case "text-delta": case "reasoning-delta":
                     case "tool-call": case "tool-result": case "tool-error": scenario.onAgentEvent?.(event); break;
                 }
             },
+        }).catch(error => {
+            if (vision.tooLarge) throw Object.assign(new LocalAgentError(requestTooLarge), { status: 413 });
+            throw error;
         });
         scenario.onAgentEvent?.({ type: "completed" });
         return result;

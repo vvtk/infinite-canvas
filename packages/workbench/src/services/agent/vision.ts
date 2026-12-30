@@ -1,3 +1,4 @@
+import type { LanguageModelMiddleware } from "ai";
 import { isChatImageKey } from "@infinite-canvas/shared/chat";
 import { createImageThumbnail } from "@workbench/lib/image-thumbnail";
 import { blobToDataUrl, readImageBlob } from "../image-storage";
@@ -7,12 +8,21 @@ export type VisionSource = "upload" | "history" | "project" | "document" | "cad"
 type ImageInput = Blob | Uint8Array | ArrayBuffer | string | URL;
 
 export class VisionError extends LocalAgentError {
-    constructor() { super("图片读取或压缩失败，本次发送已停止。请检查原图或重新添加附件，已完成的操作不会自动重试。"); }
+    constructor(message = "图片读取或压缩失败，本次发送已停止。请检查原图或重新添加附件，已完成的操作不会自动重试。") {
+        super(message);
+        this.code = "vision";
+    }
+}
+
+export async function canvasPng(canvas: HTMLCanvasElement) {
+    const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/png"));
+    if (!blob?.size) throw new VisionError();
+    return new Uint8Array(await blob.arrayBuffer());
 }
 
 export function toolImageSource(name: string): VisionSource {
     if (name.startsWith("sketchup_")) return "sketchup";
-    if (name.startsWith("autocad_")) return "cad";
+    if (name.startsWith("autocad_") || name.startsWith("cad_")) return "cad";
     if (name === "canvas_view_image") return "canvas";
     if (name === "view_document") return "document";
     if (name === "view_session_image") return "history";
@@ -37,6 +47,7 @@ async function original(input: Exclude<ImageInput, URL>, mediaType: string, sign
 
 // 每次运行独占缓存；不同尺寸的查看请求不能互相替代。只缓存模型副本，不写回素材和会话。
 export class AgentVision {
+    tooLarge = false;
     private readonly copies = new Map<number, Map<ImageInput, Promise<string>>>();
 
     async image(input: unknown, mediaType: string, source: VisionSource, signal?: AbortSignal) {
@@ -71,4 +82,47 @@ export class AgentVision {
             throw new VisionError();
         }
     }
+}
+
+// 存储键和远程图片由本轮缓存按需读取，避免 SDK 每步先下载一次原件。
+export const deferAgentImages = async (requests: unknown[]) => requests.map(() => null);
+
+// SDK 已将输入转换为独立的 provider prompt。只替换这里的文件，不改历史、工具回执或摘要保留的原消息。
+export function visionMiddleware(vision: AgentVision, summary = false): LanguageModelMiddleware {
+    return {
+        async transformParams({ params }) {
+            const prompt: typeof params.prompt = [];
+            const last = summary ? undefined : params.prompt.findLast(m => m.role === "user");
+            const convert = async (file: { data: unknown; mediaType: string }, source: VisionSource) => {
+                const url = await vision.image(file.data, file.mediaType, source, params.abortSignal);
+                return { type: "file" as const, mediaType: url.slice(5, url.indexOf(";")),
+                    data: { type: "data" as const, data: url.slice(url.indexOf(",") + 1) } };
+            };
+            for (const message of params.prompt) {
+                prompt.push(message);
+                if (message.role === "system") continue;
+                const images = [];
+                for (const part of message.content) {
+                    if (part.type === "file" && part.mediaType.startsWith("image")) {
+                        const tag = part.providerOptions?.canvas;
+                        const source = tag?.document ? "document" : tag?.sketchup ? "sketchup" : tag?.project ? "project"
+                            : tag?.history || message !== last ? "history" : "upload";
+                        Object.assign(part, await convert(part, source));
+                    }
+                    if (part.type !== "tool-result" || part.output.type !== "content") continue;
+                    // Chat Completions 会把工具文件序列化为文本。保留工具配对，图片另作视觉消息。
+                    const rest = [];
+                    for (const item of part.output.value) {
+                        if (item.type === "file" && item.mediaType.startsWith("image")) {
+                            images.push(await convert(item, toolImageSource(part.toolName)));
+                        } else rest.push(item);
+                    }
+                    if (rest.length !== part.output.value.length) part.output = rest.length
+                        ? { type: "content", value: rest } : { type: "text", value: "查看结果见随附图片。" };
+                }
+                if (images.length) prompt.push({ role: "user", content: images });
+            }
+            return { ...params, prompt };
+        },
+    };
 }

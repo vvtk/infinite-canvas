@@ -80,7 +80,7 @@ export function nativeRoundIssues(connection: NativeFileTools) {
         get cancelled() { return cancelled; },
         fail(op: string, cause: unknown) {
             const error = cause instanceof LocalAgentError ? cause : new LocalAgentError("操作未完成，请检查工作副本和交付状态。");
-            if (pauseRound(error)) cancelled = error.message;
+            if (error.code === "vision" || pauseRound(error)) cancelled = error.message;
             else errors.set(op, error.message);
             return { ok: false as const, ...(cancelled && { stop: true }), error: error.message,
                 correctable: error.code === "parameters" || error.code === "script", outcome: error.outcome };

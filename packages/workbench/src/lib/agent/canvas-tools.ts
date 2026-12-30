@@ -13,7 +13,8 @@ import { canvasToolError } from "@infinite-canvas/shared/canvas/tools/errors";
 import type { CanvasAgentOp } from "@infinite-canvas/shared/canvas/tools/types";
 import { z } from "zod";
 import type { CanvasDelivery } from "@workbench/services/agent/artifacts";
-import { agentAssetTool, isSiteTool, readViewImage, runSiteTool } from "./agent-site-tools";
+import { visionKey } from "@workbench/services/agent/vision";
+import { agentAssetTool, isSiteTool, runSiteTool } from "./agent-site-tools";
 import { listNodeDefinitions } from "@workbench/lib/canvas/node-registry";
 import { delegateNodeType } from "./professional-agents";
 import { discoverAgentTools } from "./plugin-tools";
@@ -94,8 +95,8 @@ export async function createCanvasTools(projectId: string, signal?: AbortSignal,
             toModelOutput: async ({ output }: { output: unknown }) => {
                 const { ok, result } = output as { ok: boolean; result?: { storageKey: string } };
                 if (!ok || !result) return { type: "json" as const, value: output as never };
-                const image = await readViewImage(result.storageKey);
-                return { type: "content" as const, value: [{ type: "file" as const, mediaType: image.mimeType, data: { type: "data" as const, data: image.data } }] };
+                const url = new URL(visionKey(result.storageKey));
+                return { type: "content" as const, value: [{ type: "file" as const, mediaType: "image/*", data: { type: "url" as const, url } }] };
             },
         }),
         execute: async (input, { abortSignal }) => {

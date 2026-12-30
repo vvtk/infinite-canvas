@@ -63,8 +63,8 @@ function mockReviewCanvas(t: TestContext) {
     t.mock.method(globalThis, "createImageBitmap", async () => ({ width: 400, height: 225, close() {} }));
     t.mock.method(document, "createElement", () => ({
         getContext: () => ({ drawImage() {}, fillRect() {}, fillText(label: string) { id = label.slice(3); } }),
-        toBlob: (done: BlobCallback, type: string, quality: number) => done(quality === 0.85 ? new Blob(["webp"], { type }) : null),
-        toDataURL: () => `data:image/png;base64,${png}`,
+        toBlob: (done: BlobCallback, type: string, quality: number) => done(type === "image/png"
+            ? new Blob([Buffer.from(png, "base64")], { type }) : quality === 0.85 ? new Blob(["webp"], { type }) : null),
     }));
     return () => id;
 }
@@ -229,7 +229,7 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
                 assert.ok(!JSON.stringify(output).includes(nativeId));
                 assert.match(readId(), /^\d{6}$/);
                 const rendered = await preview.toModelOutput!({ input: camera, output, toolCallId });
-                assert.deepEqual(rendered, { type: "content", value: [{ type: "file", mediaType: "image/png", data: { type: "data", data: png } }] });
+                assert.deepEqual(rendered, { type: "content", value: [{ type: "file", mediaType: "image/png", data: { type: "data", data: Uint8Array.from(Buffer.from(png, "base64")) } }] });
                 const step = (attach: boolean) => JSON.stringify(scenario.mapAgentStepMessages!(scenario.messages, attach).at(-1));
                 assert.match(step(true), /当前 SketchUp 试拍（不是参考图）/);
                 assert.doesNotMatch(step(false), /试拍|"type":"file"/);
@@ -509,7 +509,7 @@ test("SketchUp 系统 Agent 的实际请求仅携带最新试拍，调整再确�
     });
     assert.equal(result?.artifacts?.[0].name, "次卧.png", JSON.stringify(result));
     assert.deepEqual(ops, ["begin", "preview_camera", "preview_camera", "confirm_camera", "get_viewport_screenshot"]);
-    assert.deepEqual(requests.map(body => body.split(`data:image/png;base64,${png}`).length - 1), [0, 1, 1, 0]);
+    assert.deepEqual(requests.map(body => body.split("data:image/webp;base64,d2VicA==").length - 1), [0, 1, 1, 0]);
     assert.doesNotMatch(JSON.stringify(useThreads.getState().threads[0].messages), /iVBOR|sketchup_preview_camera/);
 });
 
@@ -550,12 +550,50 @@ test("SketchUp 试拍通过 Codex 动态工具的 inputImage 返回，文本中�
     assert.deepEqual(image, { type: "inputImage", imageUrl: "data:image/webp;base64,d2VicA==" });
 });
 
+test("插件模型协议均使用视觉副本，HTTP 413 不自动重发，编码失败不调用模型", async t => {
+    const runtime = await import("../src/services/api/models/runtime");
+    const unused = async () => { throw Error("不应调用其他模型"); };
+    if (!runtime.models) runtime.initializeModels({ generateText: unused, generateImages: unused, generateAudio: unused, createVideoTask: unused, queryVideoTask: unused, searchWeb: unused, fetchText: unused });
+    const { models } = runtime;
+    const { defaultConfig, resolveModelRequestConfig } = await import("../src/stores/use-config-store");
+    mockReviewCanvas(t);
+    const bodies: string[] = [];
+    t.mock.method(models, "fetchText", async (_config, _protocol, _url, init: RequestInit) => {
+        bodies.push(String(init.body));
+        return new Response("<html>Payload Too Large</html>", { status: 413 });
+    });
+    const model = "group::writer";
+    await storage.images.setItem("image:test-protocol", new Blob([Buffer.from(png, "base64")], { type: "image/png" }));
+    t.after(() => storage.images.removeItem("image:test-protocol"));
+    const send = (scriptId: string) => engines.system.runtime.send({ id: "vision", binding: { engineId: "system", textModel: model }, save() {} }, {
+        capability: "text", tools: {}, signal: new AbortController().signal,
+        config: resolveModelRequestConfig({ ...defaultConfig, textModel: model, channels: [{ id: "channel", name: "测试", baseUrl: "https://model.invalid",
+            groups: [{ id: "group", name: "组", apiKey: "test", models: [{ name: "writer", capability: "text", scriptId }] }],
+        }] }, model),
+        messages: [
+            { role: "user", content: [{ type: "text", text: "查看" }, { type: "file", data: png, mediaType: "image/png" }] },
+            { role: "assistant", content: [{ type: "tool-call", toolCallId: "call-1", toolName: "canvas_view_image", input: {} }] },
+            { role: "tool", content: [{ type: "tool-result", toolName: "canvas_view_image", toolCallId: "call-1",
+                output: { type: "content", value: [{ type: "file", mediaType: "image/*", data: { type: "url", url: new URL("image:test-protocol") } }] } }] },
+        ],
+    });
+    for (const script of ["openai-text", "openai-chat-text", "anthropic-text", "gemini-text"]) {
+        await assert.rejects(send(script), /413.*减少附图.*压缩上下文.*新建对话/);
+        assert.match(bodies.at(-1)!, /image\/webp/);
+        assert.equal(bodies.at(-1)!.split("d2VicA==").length - 1, 2);
+        assert.doesNotMatch(bodies.at(-1)!, /iVBORw0/);
+    }
+    t.mock.method(document, "createElement", () => ({ getContext: () => null }));
+    await assert.rejects(send("openai-text"), /图片读取或压缩失败/);
+    assert.equal(bodies.length, 4);
+});
+
 test("SketchUp 只接受最新试拍，拒绝并行确认、越过当前机位、重复写入和超限导出", async t => {
     const { round, calls, invoke, preview, confirm, readId } = await cameraRound(t);
     const [first, parallel] = await Promise.all([preview(), confirm()]);
     assert.equal(first.attempt, 1);
     assert.match(parallel.error!, /单独试拍/);
-    assert.equal(round.preview, png);
+    assert.equal(Buffer.from(round.preview!).toString("base64"), png);
     const output = await round.tools.sketchup_preview_camera.toModelOutput!({ toolCallId: "preview_camera", input: camera, output: first });
     assert.equal(output.type, "json"); // 系统 Agent 只从下一步用户消息取图
     const previous_id = readId();
@@ -607,8 +645,8 @@ test("SketchUp 仅显式人工确认才请求审批，拒绝不落盘", async t 
 
 test("SketchUp 传图失败及用户停止后不再派发", async t => {
     const { round, calls, preview, confirm, controller } = await cameraRound(t);
-    assert.notEqual((await preview({ scene_name: "坏图" })).stop, true);
-    assert.notEqual((await confirm()).stop, true);
+    assert.equal((await preview({ scene_name: "坏图" })).stop, true);
+    assert.equal((await confirm()).stop, true);
     assert.match((await round.finish())!, /支持图片输入/);
     controller.abort();
     await assert.rejects(preview(), { name: "AbortError" });

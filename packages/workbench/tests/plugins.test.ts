@@ -615,6 +615,10 @@ test("跨项目操作不能写回；订阅自动清理，模型响应不能跨�
 });
 
 test("插件 Agent 将工具结果送回模型，并在停止时拦截同轮排队的工具", async (t) => {
+    const { useApprovals } = await import("../src/services/agent/runtime");
+    t.after(useApprovals.subscribe(({ requests }) => {
+        for (const request of requests) if (request.workbench) queueMicrotask(() => request.decide(true));
+    }));
     const { defaultConfig, useConfigStore } = await import("../src/stores/use-config-store");
     const previousConfig = useConfigStore.getState().config;
     const model = "group::writer";
@@ -925,6 +929,28 @@ test("插件 Agent 将历史图片 storageKey 重新读取并作为图像内容�
         groups: [{ id: "group", name: "组", apiKey: "test", models: [{ name: "writer", capability: "text", scriptId: "openai-chat-text" }] }],
     }] } });
     t.after(() => useConfigStore.setState({ config: previousConfig }));
+    const originals = { document: globalThis.document, createImageBitmap: globalThis.createImageBitmap, FileReader: globalThis.FileReader };
+    t.after(() => { Object.assign(globalThis, originals); });
+    let encodes = 0;
+    Object.assign(globalThis, {
+        createImageBitmap: async () => ({ width: 8192, height: 4096, close() {} }),
+        document: { createElement: () => ({
+            getContext: () => ({ drawImage() {} }),
+            toBlob(this: HTMLCanvasElement, done: BlobCallback, type: string, quality: number) {
+                assert.deepEqual([this.width, this.height, type, quality], [2048, 1024, "image/webp", 0.85]);
+                encodes++;
+                done(new Blob(["webp"], { type }));
+            },
+        }) },
+        FileReader: class {
+            result = "";
+            onload?: () => void;
+            async readAsDataURL(blob: Blob) {
+                this.result = `data:${blob.type};base64,${Buffer.from(await blob.arrayBuffer()).toString("base64")}`;
+                this.onload?.();
+            }
+        },
+    });
     const storageKey = "image:cad-history-reference";
     await storage.images.setItem(storageKey, new Blob([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], { type: "image/png" }));
     let requests = 0;
@@ -934,20 +960,27 @@ test("插件 Agent 将历史图片 storageKey 重新读取并作为图像内容�
         const historical = body.messages.find((message: { role: string; content: unknown }) => message.role === "user" && JSON.stringify(message.content).includes("这张图是什么"));
         assert.ok(historical);
         const content = JSON.stringify(historical.content);
-        assert.match(content, /data:image\/png;base64,iVBORw0KGgo=/);
+        assert.match(content, /data:image\/webp;base64,d2VicA==/);
+        assert.doesNotMatch(String(init.body), /iVBORw0KGgo|cad-history-reference/);
         const chunk = (delta: object, finish_reason: string | null) => `data: ${JSON.stringify({ id: "reply", object: "chat.completion.chunk", model: "writer", created: 1, choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
         return new Response(chunk({ content: "这是平面图" }, null) + chunk({}, "stop") + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
     });
     const handle = pluginRegistry.getCapability(points.models, workspaceBinding)!;
-    const result = await handle.runTextAgent({ model, prompt: "之前上传的图片是什么？", history: [
+    const result = await handle.runTextAgent({ model, prompt: "之前上传的图片是什么？", references: [{ storageKey }], history: [
         { role: "user", content: "这张图是什么？", references: [{ storageKey }] },
         { role: "assistant", content: "任务已停止。" },
     ], tools: { read: { description: "读取图纸", inputSchema: z.object({}), execute: async () => ({ ok: true as const, result: "空白图纸" }) } } });
     assert.equal(result.text, "这是平面图");
+    assert.equal(encodes, 1);
+    assert.equal((await storage.images.getItem<Blob>(storageKey))?.type, "image/png");
     assert.equal(requests, 1);
 });
 
 test("插件 Agent 按模型开关注册联网搜索，并在搜索失败后继续回答", async (t) => {
+    const { useApprovals } = await import("../src/services/agent/runtime");
+    t.after(useApprovals.subscribe(({ requests }) => {
+        for (const request of requests) if (request.workbench) queueMicrotask(() => request.decide(true));
+    }));
     const { defaultConfig, useConfigStore } = await import("../src/stores/use-config-store");
     const { config } = useConfigStore.getState();
     const model = "group::writer";

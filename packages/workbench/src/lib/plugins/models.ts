@@ -18,7 +18,8 @@ import { temporaryTool } from "@workbench/services/api/agent-context";
 import { callScriptsReady } from "@workbench/stores/use-call-script-store";
 import { requestEdit, requestGeneration, requestImageQuestion } from "@workbench/services/api/image";
 import { requestVideoGeneration, storeGeneratedVideo } from "@workbench/services/api/video";
-import { imageToDataUrl, readImageBlob } from "@workbench/services/image-storage";
+import { visionKey } from "@workbench/services/agent/vision";
+import { imageToDataUrl } from "@workbench/services/image-storage";
 import { channelWrites, getModelConfigIssue, getTextAgentSettings, modelOptionLabel, resolveModelRequestConfig, selectableModelsByCapability, setTextAgentSettings, useConfigStore, type AiConfig } from "@workbench/stores/use-config-store";
 import { buildGenerationConfig } from "@workbench/lib/canvas/canvas-generation-helpers";
 import { usePluginStore } from "@workbench/stores/use-plugin-store";
@@ -261,18 +262,14 @@ export const workspaceModelMethods: ModelsCapability = {
         const call = native ? undefined : resolveModelRequestConfig(config, model);
         if (call && choice?.engine === "system") call.agentSettings = choice.settings;
         if (call) call.reasoningEffort = (choice?.engine === "system" ? choice.settings?.reasoningEffort : input.reasoningEffort) ?? call.agentSettings?.reasoningEffort ?? config.reasoningEffort;
-        const images = await Promise.all((input.references ?? []).map(async ({ storageKey, url }) => {
-            const blob = await readImageBlob(storageKey, url, { signal });
-            return { type: "file" as const, mediaType: blob.type || "image/png", data: new Uint8Array(await blob.arrayBuffer()) };
-        }));
-        const history: ModelMessage[] = await Promise.all((native ? [] : input.history ?? []).map(async message => {
+        const file = ({ storageKey, url }: { storageKey?: string; url?: string }) => ({
+            type: "file" as const, mediaType: "image/*", data: storageKey ? visionKey(storageKey) : url || "",
+        });
+        const images = (input.references ?? []).map(file);
+        const history: ModelMessage[] = (native ? [] : input.history ?? []).map(message => {
             if (message.role !== "user" || !message.references?.length) return { role: message.role, content: message.content };
-            const files = await Promise.all(message.references.map(async ({ storageKey, url }) => {
-                const blob = await readImageBlob(storageKey, url, { signal });
-                return { type: "file" as const, mediaType: blob.type || "image/png", data: new Uint8Array(await blob.arrayBuffer()) };
-            }));
-            return { role: "user" as const, content: [{ type: "text" as const, text: message.content }, ...files] };
-        }));
+            return { role: "user", content: [{ type: "text", text: message.content }, ...message.references.map(file)] };
+        });
         const messages: ModelMessage[] = [
             { role: "system", content: [generationSystemPrompt(config, model, "text"), input.system].filter(Boolean).join("\n") },
             ...(!native && input.context?.summary ? [{ role: "system" as const, content: input.context.summary }] : []),

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { sketchupInputs } from "@infinite-canvas/shared/sketchup";
 import { artifactName } from "@infinite-canvas/shared/agent-artifact";
-import { LocalAgentError } from "@workbench/services/agent/local";
+import { canvasPng, VisionError } from "@workbench/services/agent/vision";
 
 const pngName = artifactName.refine(name => /\.png$/i.test(name));
 const review = z.string().trim().min(1);
@@ -33,7 +33,7 @@ async function reviewImage(png: string, id: string) {
         ctx.fillStyle = "black";
         ctx.font = "bold 24px monospace";
         ctx.fillText(`ID ${id}`, 10, image.height + 26);
-        return canvas.toDataURL("image/png").split(",")[1];
+        return await canvasPng(canvas);
     } finally { image.close(); }
 }
 
@@ -45,7 +45,7 @@ export function framingSession() {
     const exports = new Set<string>();
     const skipped: string[] = [];
     let current: { name: string; attempt: number } | undefined;
-    let shot: { id: string; nativeId: string; png: string; image: string; callId: string } | undefined;
+    let shot: { id: string; nativeId: string; png: string; image: Uint8Array; callId: string } | undefined;
     function finish(reason?: string) {
         if (!current) return;
         done.add(current.name);
@@ -83,12 +83,12 @@ export function framingSession() {
         },
         async receive(value: unknown, callId: string) {
             const { png_base64, candidate_id, ...metadata } = (value ?? {}) as { png_base64: string; candidate_id: string; scene_name: string };
-            if (!current || metadata.scene_name !== current.name || !candidate_id || !png_base64?.startsWith("iVBORw0KGgo")) throw new LocalAgentError(visionError);
+            if (!current || metadata.scene_name !== current.name || !candidate_id || !png_base64?.startsWith("iVBORw0KGgo")) throw new VisionError(visionError);
             let id: string;
             do { id = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, "0"); } while (issued.has(id));
             issued.add(id);
             const image = await reviewImage(png_base64, id).catch(() => undefined);
-            if (!image) throw new LocalAgentError(visionError);
+            if (!image) throw new VisionError(visionError);
             shot = { id, nativeId: candidate_id, png: png_base64, image, callId };
             return { ok: true, value: metadata, attempt: current.attempt, next: "看图后读取底部六位 ID。满意则确认；不满意则调整，第三次仍不满意用 skip=true。看不到图立即停止。" };
         },
