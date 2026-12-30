@@ -48,7 +48,7 @@ export function useCadAgent(ctx: CanvasNodeContext, options: {
     const referenceNodes = useMemo(() => getAgentReferenceNodes(upstream, snapshot.nodes, nodeId, snapshot.connections), [upstream, snapshot.nodes, snapshot.connections, nodeId]);
     const defaults = useMemo(() => upstreamAttachments(referenceNodes), [referenceNodes]);
     const attachments = useMemo(() => [...defaults, ...uploads], [defaults, uploads]);
-    const promptSources = useMemo(() => buildAgentPromptSources(upstream, snapshot.nodes, nodeId, snapshot.connections, undefined, attachments), [upstream, snapshot.nodes, snapshot.connections, nodeId, attachments]);
+    const promptSources = useMemo(() => buildAgentPromptSources(upstream, snapshot.nodes, nodeId, snapshot.connections, undefined, attachments, attachmentDocuments(turns, [])), [upstream, snapshot.nodes, snapshot.connections, nodeId, attachments, turns]);
     const textReferences = referenceNodes.flatMap(agentTextReferences);
     const materialNetwork = ctx.plugin.capabilities.get(networkCapability, ctx.plugin.scope);
     const materialLibrary = materialNetwork ? createMaterialLibrary(materialNetwork) : undefined;

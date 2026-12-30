@@ -46,7 +46,7 @@ import { useConfigStore, useEffectiveConfig, type AiConfig } from "@workbench/st
 import { nanoid } from "nanoid";
 import { nativeFileMode, type CodexSessionMode } from "@infinite-canvas/shared/agent-runtime";
 import { useCodexMode } from "@workbench/components/agent/use-codex-mode";
-import { documentDraft } from "@workbench/services/agent/documents";
+import { documentDraft, historicalDocuments } from "@workbench/services/agent/documents";
 import { takeCreateDraft } from "@workbench/services/create/draft";
 import type { ReferenceImage } from "@workbench/types/image";
 import { greeting } from "@workbench/lib/greeting";
@@ -143,6 +143,11 @@ export default function CreatePage() {
     const generation = useCreateGeneration({ upsert, update, remove }, pageSignal, generationConfig);
     const agent = useCreateAgent({ config: generationConfig, openConfigDialog, activeSessionId });
     const agentThread = agent.threads.find((thread) => thread.id === activeSessionId);
+    const promptReferences = useMemo(() => {
+        if (!agentMode || !agentThread) return references;
+        const history = historicalDocuments(agentThread.items, references.flatMap(ref => ref.document ?? []));
+        return [...references, ...history.map(documentDraft)];
+    }, [agentMode, agentThread?.items, references]);
     const agentSessions = useMemo(() => agent.threads.map(agentSession), [agent.threads]);
     const sessions = useMemo(() => mergeSessions(createSessions(logs), agentSessions), [logs, agentSessions]);
     const entries = useMemo(() => sessionLogs(logs, activeSessionId), [logs, activeSessionId]);
@@ -431,7 +436,7 @@ export default function CreatePage() {
         recorded: id => !!useThreads.getState().threads.find(t => t.id === activeSessionId)?.items.some(i => i.id === id && i.role === "user"),
         draft: { text: prompt, references },
         snapshot() {
-            const text = resolveImageMentions(prompt, references);
+            const text = resolveImageMentions(prompt, promptReferences);
             return { text, mentionDraft: text !== prompt ? prompt : undefined,
                 references: references.map(({ id, name, type, storageKey, document }) => ({ id, name, type, storageKey, document })) };
         },
@@ -450,7 +455,7 @@ export default function CreatePage() {
         if ((!prompt.trim() && !(agentMode && references.length)) || running || blocked || submitting.current) return;
         let text = prompt;
         if (agentMode) {
-            try { text = resolveImageMentions(prompt, references); }
+            try { text = resolveImageMentions(prompt, promptReferences); }
             catch (error) { toast.error((error as Error).message); return; }
         }
         const fileMode = nativeFile ? type : undefined;
@@ -757,7 +762,7 @@ export default function CreatePage() {
         },
         prompt,
         onPromptChange: setPrompt,
-        references,
+        references, promptReferences,
         running,
         config: generationConfig,
         updateConfig: updateCreateConfig,

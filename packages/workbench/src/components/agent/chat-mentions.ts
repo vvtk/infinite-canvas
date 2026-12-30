@@ -6,7 +6,7 @@ import type { AgentChatImage, AgentChatItem } from "@workbench/stores/use-agent-
 import { getNodeSpec } from "@workbench/lib/canvas/node-registry";
 import { agentPromptChips } from "@workbench/components/canvas/canvas-agent-prompt-input";
 
-export function chatMentions(nodes: readonly ReadonlyCanvasNode[], uploads: AgentChatImage[], documents: AgentDocument[] = []) {
+export function chatMentions(nodes: readonly ReadonlyCanvasNode[], uploads: AgentChatImage[], documents: AgentDocument[] = [], history: AgentDocument[] = []) {
     const byId = new Map(nodes.map(node => [node.id, node]));
     const references = new Map<string, AgentPromptReference>();
     const titles = new Map<string, number>();
@@ -41,7 +41,7 @@ export function chatMentions(nodes: readonly ReadonlyCanvasNode[], uploads: Agen
         references.delete(nodeId);
         return { ...node, keywords: `${node.keywords} ${image.name}` };
     });
-    const docs = documents.map(({ id, name }): AgentPromptReference => ({ id: `document:${id}`, token: formatConfigReference(`document:${id}`), title: name, subtitle: id, kind: "file" }));
+    const docs = [...documents, ...history].map(({ id, name }): AgentPromptReference => ({ id: `document:${id}`, token: formatConfigReference(`document:${id}`), title: name, subtitle: id, kind: "file" }));
     const candidates = agentPromptChips([...uploadsFirst, ...docs, ...references.values()]);
     for (const [index, upload] of agentPromptChips(aliases).entries()) {
         if (upload.id !== candidates[index].id) candidates.push({ ...upload, hidden: true });

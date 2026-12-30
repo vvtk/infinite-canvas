@@ -1,5 +1,6 @@
 import { documentAccept, messageDocuments } from "@infinite-canvas/shared/agent-document";
 import { DocumentCard } from "@infinite-canvas/plugin-sdk/ui/agent-attachment";
+import { historicalDocuments } from "@workbench/services/agent/documents";
 import { previewDocument } from "./document-preview";
 import { Supplements } from "@infinite-canvas/plugin-sdk/ui/agent-process";
 import { branchActions, branchHistory, createBranch } from "@workbench/services/agent/branch";
@@ -79,7 +80,7 @@ export function AgentChat() {
     useVisibleAgent(panelOpen ? key : undefined);
     const { images, documents, adding, error: imageError, addImages, removeImage, restoreImages, capture } = useAgentImages(projectId, threadId, draftThread);
     const nodes = useAgentStore(state => state.canvasContext?.snapshot.projectId === projectId ? state.canvasContext.snapshot.nodes : undefined);
-    const mentions = useMemo(() => chatMentions(nodes ?? [], images, documents), [nodes, images, documents]);
+    const mentions = useMemo(() => chatMentions(nodes ?? [], images, documents, historicalDocuments(thread?.items, documents)), [nodes, images, documents, thread?.items]);
     const preparing = useRef(false);
     const fileRef = useRef<HTMLInputElement>(null);
     const activeImagePreview = useRef<(() => void) | null>(null);

@@ -42,7 +42,7 @@ import { DocumentCard } from "@infinite-canvas/plugin-sdk/ui/agent-attachment";
 import { previewDocument } from "@workbench/components/agent/document-preview";
 import { documentAccept } from "@infinite-canvas/shared/agent-document";
 import { QueueBar, QueueSend, queueEscape } from "@infinite-canvas/plugin-sdk/ui/agent-queue";
-export function CreateComposer({ queue, commands, engineLabel, nativeModel, nativeModels, onNativeModelChange, agentReasoningEffort, onAgentReasoningChange, boundModel, projectId, sessionId, onProjectChange, onCadOpen, blocked, type, onTypeChange, prompt, onPromptChange, references, running, config, updateConfig, onGenerate, onAddFiles, onRemoveReference, onPreviewReference, onOpenPrompts, onOpenAssets, openConfigDialog, onStop, inline = false }: {
+export function CreateComposer({ queue, commands, engineLabel, nativeModel, nativeModels, onNativeModelChange, agentReasoningEffort, onAgentReasoningChange, boundModel, projectId, sessionId, onProjectChange, onCadOpen, blocked, type, onTypeChange, prompt, onPromptChange, references, promptReferences, running, config, updateConfig, onGenerate, onAddFiles, onRemoveReference, onPreviewReference, onOpenPrompts, onOpenAssets, openConfigDialog, onStop, inline = false }: {
     queue?: import("@infinite-canvas/plugin-sdk").AgentQueueControls;
     commands: AgentCommandControls & { recent: RecentConversations };
     engineLabel?: string;
@@ -62,6 +62,7 @@ export function CreateComposer({ queue, commands, engineLabel, nativeModel, nati
     prompt: string;
     onPromptChange: (prompt: string) => void;
     references: ReferenceImage[];
+    promptReferences?: ReferenceImage[];
     running: boolean;
     config: AiConfig;
     updateConfig: UpdateAiConfig;
@@ -173,7 +174,7 @@ export function CreateComposer({ queue, commands, engineLabel, nativeModel, nati
                         project: running || blocked || nativeFile && !!sessionId ? undefined : { id: projectId, choose: id => chooseProject.current?.(id) },
                     }, parent) } : undefined}
                     value={prompt}
-                    references={references}
+                    references={promptReferences ?? references}
                     placeholder={queue && running ? "输入补充要求或下一条任务…" : type === "sketchup" ? "描述你希望 SketchUp 完成的建模或修改任务…" : type === "cad" ? "描述你希望 AutoCAD 完成的绘图或修改任务…" : agentMode ? "描述你想完成的任务，Agent 会先给出生成卡片，确认后再生成…" : type === "image" ? "描述画面主体、风格、构图、光线和用途，输入 @ 引用参考图…" : type === "video" ? "描述镜头运动、主体动作、场景氛围和画面风格，输入 @ 引用参考图…" : "描述要生成的声音内容、语气和用途，例如温暖自然的中文旁白…"}
                     onChange={onPromptChange}
                     onSubmit={() => { if (disabled) return false; onGenerate(); }}

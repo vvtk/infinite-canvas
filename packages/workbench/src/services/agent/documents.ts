@@ -1,8 +1,14 @@
-import { validateDocument, type AgentDocument } from "@infinite-canvas/shared/agent-document";
+import { messageDocuments, validateDocument, type AgentDocument, type DocumentMessage } from "@infinite-canvas/shared/agent-document";
 import { nanoid } from "nanoid";
 import { storage } from "@workbench/services/storage/runtime";
 
 export const documentTextLimit = 12000;
+
+export function historicalDocuments(items: readonly DocumentMessage[] = [], current: readonly AgentDocument[] = []) {
+    const history = new Map(items.flatMap(messageDocuments).map(doc => [doc.id, doc]));
+    for (const doc of current) history.delete(doc.id);
+    return [...history.values()];
+}
 
 export function documentDraft(doc: AgentDocument) {
     return { id: doc.id, name: doc.name, type: doc.mimeType, document: doc };

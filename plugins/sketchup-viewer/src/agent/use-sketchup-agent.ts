@@ -95,8 +95,8 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         ...defaultReferences.filter(reference => !hiddenDefaults.has(attachmentDraftKey(reference))),
         ...uploads,
     ], [defaultReferences, hiddenDefaults, uploads]);
-    const promptSources = useMemo(() => buildAgentPromptSources(upstream, snapshot.nodes, ctx.node.id, snapshot.connections, hiddenDefaults, references),
-        [upstream, snapshot.nodes, snapshot.connections, ctx.node.id, hiddenDefaults, references]);
+    const promptSources = useMemo(() => buildAgentPromptSources(upstream, snapshot.nodes, ctx.node.id, snapshot.connections, hiddenDefaults, references, attachmentDocuments(turns, [])),
+        [upstream, snapshot.nodes, snapshot.connections, ctx.node.id, hiddenDefaults, references, turns]);
     const usage = useMemo(() => selection ? undefined : getAgentUsage(turns.flatMap(turn => turn.metrics?.usage ? [turn.metrics.usage] : [])), [!!selection, turns]);
     const latestMetrics = turns.findLast(turn => turn.metrics)?.metrics;
     const saved = options.inline?.agentRuns?.snapshot?.(history.selected);
@@ -310,7 +310,7 @@ export function useSketchupAgent(ctx: CanvasNodeContext, options: { bridge: Reac
         setCompactNotice("");
         setStatus("生成中");
         try {
-            const turnReferences = retry ? draftReferences : draftReferences.map((attachment, index) => ({ ...attachment, id: `${entry.id}:${index + 1}` }));
+            const turnReferences = retry ? draftReferences : draftReferences.map((attachment, index) => ({ ...attachment, id: documentMime(attachment.name) ? attachment.id : `${entry.id}:${index + 1}` }));
             entry.attachments = turnReferences;
             if (!delegated && run.prepare && !await run.prepare(text, runModel, session?.codex?.groupId, toolDescriptions)) throw new Error("本轮引用未确认");
             if (!await record(entry, "submit", undefined, delegated)) throw new Error("SketchUp Agent 消息尚未保存");

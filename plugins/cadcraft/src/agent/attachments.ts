@@ -1,7 +1,7 @@
-import type { AgentAttachment, PluginContext } from "@infinite-canvas/plugin-sdk";
+import { documentMime, type AgentAttachment, type PluginContext } from "@infinite-canvas/plugin-sdk";
 
 export function snapshotAttachments(turnId: string, attachments: readonly AgentAttachment[]) {
-    return attachments.map((attachment, index) => ({ ...attachment, id: `${turnId}:${index + 1}` }));
+    return attachments.map((attachment, index) => ({ ...attachment, id: documentMime(attachment.name) ? attachment.id : `${turnId}:${index + 1}` }));
 }
 
 export function readCadAttachments(attachments: readonly AgentAttachment[], readMedia: PluginContext["media"]["read"]) {

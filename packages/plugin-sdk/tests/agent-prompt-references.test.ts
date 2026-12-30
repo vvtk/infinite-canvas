@@ -147,3 +147,14 @@ test("历史回合重新编号后恢复上传引用，文本引用读取当前�
     assert.deepEqual(retry.attachments, saved);
     assert.equal(retry.textReferences[0].text, "新正文");
 });
+
+test("同名文档使用附件 ID 区分，引用历史文档不重复附加原件", () => {
+    const previous = { id: "previous", storageKey: "file:previous", name: "方案.pdf", mimeType: "application/pdf" };
+    const file = { ...previous, id: "new", storageKey: "file:new", source: "upload" as const };
+    const sources = buildAgentPromptSources([], [], targetId, [], undefined, [file], [previous, file]);
+    const prompt = [...sources.values()].map(source => source.token).join(" 和 ");
+    const result = resolveAgentPrompt(prompt, sources, [file], [], () => undefined);
+    assert.equal(result.text, "@方案.pdf（附件 ID：new） 和 @方案.pdf（附件 ID：previous）");
+    assert.deepEqual(result.attachments, [file]);
+    assert.throws(() => resolveAgentPrompt(prompt, buildAgentPromptSources([], [], targetId, [], undefined, [file]), [file], [], () => undefined));
+});

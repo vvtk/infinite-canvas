@@ -39,3 +39,8 @@ test("CAD 已发送的旧参考图使用原存储键读取缩略图", async () =
         async read() { assert.fail("命中缓存时不读取原图"); },
     }, async () => assert.fail("参考图存放在宿主图片存储"), new AbortController().signal), preview);
 });
+
+test("CAD 文档引用保持发送前的附件 ID，不按回合重新编号", () => {
+    const doc = { id: "selected", source: "upload" as const, name: "预算.xls", storageKey: "file:selected", mimeType: "application/vnd.ms-excel" };
+    assert.equal(snapshotAttachments("turn", [doc])[0].id, doc.id);
+});
