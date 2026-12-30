@@ -104,7 +104,7 @@ enabled = false
     ] : full ? ['approval_policy="never"'] : [files];
     // 只给本次进程传入权限，不能把完全访问写进同渠道共享的配置。
     settingsForRun.push(`default_permissions="${permissions}"`);
-    if (restricted) settingsForRun.push('web_search="disabled"');
+    if (!full) settingsForRun.push('web_search="disabled"');
     if (target && !native) settingsForRun.push("features.goals=false");
     if (mode === "run") settingsForRun.push("features.default_mode_request_user_input=true");
     if (run.effort && run.effort !== "auto") settingsForRun.push(`model_reasoning_effort=${JSON.stringify(run.effort)}`);

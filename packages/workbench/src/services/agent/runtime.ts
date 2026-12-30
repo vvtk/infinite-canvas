@@ -582,6 +582,12 @@ export async function runAgent(session: Session, scenario: AgentScenario) {
             mapAgentStepMessages: (messages, include) => access.map(map?.(messages, include) ?? messages, include) };
     }
     if (!scenario.compactContext && permission !== "full") {
+        // 原生搜索无法在提交查询前显示工作台审批，非完全访问时改用当前渠道的受控搜索。
+        if (session.binding.engineId === "codex" && !scenario.tools?.autocad_inspect && !scenario.tools?.sketchup_get_model_info) {
+            const { webSearchTool } = await import("../api/text-agent");
+            const { groupId, model } = session.binding;
+            scenario = { ...scenario, tools: { ...scenario.tools, web_search: webSearchTool({ groupId, model }, scenario) } };
+        }
         // 系统引擎会临时注入联网搜索；画布会在每一步刷新插件工具。只包装新定义，避免重复审批。
         const refresh = scenario.prepareAgentTools;
         const guarded = new WeakSet<object>();

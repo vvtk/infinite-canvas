@@ -46,7 +46,10 @@ function browserRun(call: ModelCall, options?: ModelRequestOptions) {
 
 export function createBrowserModels(): ModelAdapter {
     return observeModels({
-        searchWeb: (config, query, signal) => searchWeb(config, query, signal, network.url),
+        async searchWeb(config, query, signal) {
+            if (!("baseUrl" in config)) throw new ModelExecutionError("MODEL_CONFIG_MISSING");
+            return searchWeb(config, query, signal, network.url);
+        },
         async fetchText(config, protocol, url, init) {
             const target = network.url(url);
             try { return await fetch(target, init); }
