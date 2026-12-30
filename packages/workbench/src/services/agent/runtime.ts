@@ -19,7 +19,7 @@ import type { QuestionRecord, CodexAnswers, CodexQuestion, AgentApproval, AgentE
 import type { ModelCall } from "@infinite-canvas/shared/model-execution";
 import { runModelCall, type RunPluginArgs } from "../api/model-plugin";
 import type { TextAgentResult } from "../api/text-agent";
-import { blobToDataUrl, imageToDataUrl } from "../image-storage";
+import { AgentVision, toolImageSource, VisionError, visionKey } from "./vision";
 import { LocalAgentError, localRequest, streamAgent } from "./local";
 
 type AgentScenario = Omit<RunPluginArgs, "config" | "script" | "onAgentEvent" | "messages" | "signal"> & {
@@ -120,19 +120,22 @@ const system: AgentRuntime = {
         return result;
     },
 };
-async function inputs(scenario: AgentScenario) {
+async function inputs(scenario: AgentScenario, vision: AgentVision) {
     const messages = scenario.mapAgentStepMessages?.(scenario.messages, true) ?? scenario.messages;
     const content = messages.findLast(m => m.role === "user")?.content ?? "";
     if (typeof content === "string") return [{ type: "text", text: content }];
-    return Promise.all(content.map(async part => {
-        if (part.type === "text") return { type: "text", text: part.text };
-        const data = part.type === "image" ? part.image : part.data;
-        const url = typeof data === "string" ? await imageToDataUrl({ storageKey: data }, { signal: scenario.signal })
-            : await blobToDataUrl(new Blob([new Uint8Array(data as Uint8Array)], { type: part.mediaType || "image/png" }));
-        return { type: "image", url };
-    }));
+    const input = [];
+    for (const part of content) {
+        if (part.type === "text") input.push({ type: "text", text: part.text });
+        else {
+            const data = part.type === "image" ? part.image : part.data;
+            const url = await vision.image(data, part.mediaType || "image/*", "upload", scenario.signal);
+            input.push({ type: "image", url });
+        }
+    }
+    return input;
 }
-async function callTool(event: { name: string; args: { name: string; input: unknown }; callId: string }, scenario: AgentScenario, tools: ToolSet) {
+async function callTool(event: { name: string; args: { name: string; input: unknown }; callId: string }, scenario: AgentScenario, tools: ToolSet, vision: AgentVision) {
     const { signal, onAgentEvent: emit } = scenario;
     const text = (value: unknown) => ({ type: "inputText", text: JSON.stringify(value) });
     const { name, input } = event.args ?? {};
@@ -164,11 +167,15 @@ async function callTool(event: { name: string; args: { name: string; input: unkn
         const contentItems: unknown[] = [text(output)];
         const rendered = await tool.toModelOutput?.({ toolCallId, input, output });
         if (rendered?.type === "content") for (const item of rendered.value) {
-            if (item.type === "file" && item.data.type === "data") contentItems.push({ type: "inputImage", imageUrl: `data:${item.mediaType};base64,${item.data.data}` });
+            if (item.type === "file" && item.mediaType.startsWith("image")) {
+                const imageUrl = await vision.image(item.data, item.mediaType, toolImageSource(name), signal);
+                contentItems.push({ type: "inputImage", imageUrl });
+            }
         }
         return { success: output?.ok !== false, contentItems, stop: scenario.stopAfterTool?.(output) };
     } catch (error) {
         signal.throwIfAborted();
+        if (error instanceof VisionError) throw error;
         emit?.({ type: "tool-error", toolCallId: event.callId, toolName: name, error });
         return { success: false, contentItems: [text("工具不可用或参数错误，请检查工具列表和参数")] };
     }
@@ -231,6 +238,7 @@ const codex: AgentRuntime = {
                 throw new LocalAgentError(status ? "目标已完成，未重复执行" : "原生目标不存在，请重新设置目标");
             }
         }
+        const vision = scenario.vision ?? new AgentVision();
         let current = binding;
         let followUp: { text: string; adoptGoal?: boolean } | undefined;
         for (;;) {
@@ -240,7 +248,7 @@ const codex: AgentRuntime = {
                 if (next.engineId !== "codex") throw new LocalAgentError("Codex 会话绑定无效");
                 current = next;
                 await session.save(next);
-            } }, scenario, followUp);
+            } }, scenario, vision, followUp);
             if (preview && owner && (result.clarification || !result.finalText.trim())) owner.outcome = "paused";
             if (!preview || !owner || result.clarification || !result.finalText.trim()) {
                 scenario.onAgentEvent?.({ type: "completed" });
@@ -272,7 +280,7 @@ const codex: AgentRuntime = {
     },
 };
 
-async function codexTurn(session: Session & { binding: CodexBinding }, scenario: AgentScenario, followUp?: { text: string; adoptGoal?: boolean }) {
+async function codexTurn(session: Session & { binding: CodexBinding }, scenario: AgentScenario, vision: AgentVision, followUp?: { text: string; adoptGoal?: boolean }) {
     const { binding } = session;
     const { signal, compactContext, tools = {} } = scenario;
     let needsStep = false, hasContent = false, clarification = false;
@@ -304,7 +312,7 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
     const pending = new Map<string, () => void>();
     const owner = agentRun(session.approvalId ?? session.id);
     const instructions = scenario.messages.filter(m => m.role === "system").map(m => m.content).join("\n");
-    const input = compactContext ? [] : session.resumeGoal ? [{ type: "text", text: session.goalResult ?? "继续当前目标。" }] : followUp ? [{ type: "text", text: followUp.text }] : await inputs(scenario);
+    const input = compactContext ? [] : session.resumeGoal ? [{ type: "text", text: session.goalResult ?? "继续当前目标。" }] : followUp ? [{ type: "text", text: followUp.text }] : await inputs(scenario, vision);
     const skillIds = !compactContext && !followUp && session.referenceRun ? preparedReferences.get(session.referenceRun)?.skillIds : undefined;
     const target = binding.interaction?.mode === "goal" && binding.interaction.goal && !compactContext && !binding.interaction.editingGoal
         && (followUp?.adoptGoal || session.resumeGoal) ? binding.interaction : undefined;
@@ -362,12 +370,20 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
             const messageId = crypto.randomUUID();
             run.update({ steering: true });
             submitting = (async () => {
-                const input = images.map(url => ({ type: "image", url } as const));
+                const input = [];
+                for (const key of images) {
+                    const url = await vision.image(visionKey(key), "image/*", "supplement", active);
+                    input.push({ type: "image", url } as const);
+                }
+                active.throwIfAborted();
                 const content: import("@infinite-canvas/shared/agent-runtime").AgentSteerInput = text.trim()
                     ? [{ type: "text", text: displayReferences(text) }, ...input]
                     : input;
                 const response = await localRequest("steer", { sessionId: session.id, groupId: binding.groupId, nativeThreadId: event.threadId,
-                    expectedTurnId: event.turnId, controlId, messageId, input: content, documents }, active).then(r => r.json()).catch(() => undefined);
+                    expectedTurnId: event.turnId, controlId, messageId, input: content, documents }, active).then(r => r.json()).catch(error => {
+                        if (error instanceof LocalAgentError && error.status === 413) throw error;
+                        return undefined;
+                    });
                 if (response?.result === "accepted" || echoes.has(messageId)) {
                     authorize(documents);
                     run.supplements = [...(run.supplements ?? []), { id: messageId, text: displayText, documents }];
@@ -477,7 +493,7 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
                 const approval = { toolName: "codex_approval", toolCallId: `approval:${event.id}` };
                 if (event.type === "approval") emit({ type: "tool-call", ...approval, input: {} });
                 const response = event.type === "approval" ? requestApproval(session, event, active)
-                    : callTool(event, { ...scenario, signal: active, onAgentEvent: emit }, tools);
+                    : callTool(event, { ...scenario, signal: active, onAgentEvent: emit }, tools, vision);
                 void response.then(result => {
                     active.throwIfAborted();
                     if (event.type === "approval") emit({ type: "tool-result", ...approval, output: { ok: result === true } });

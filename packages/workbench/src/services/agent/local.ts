@@ -1,5 +1,7 @@
 import { storage } from "../storage/runtime";
 
+export const requestTooLarge = "请求内容过大（HTTP 413）。请减少附图，或先压缩上下文；若仍失败，请新建对话继续。";
+
 export class LocalAgentError extends Error {
     status?: number;
     code?: string;
@@ -18,7 +20,7 @@ export async function localRequest(action: string, body?: unknown, signal?: Abor
         if (action === "show-credential" && response.status === 404 && !data?.message) {
             throw new LocalAgentError("当前本地服务不支持查看渠道信息，请退出并重新启动桌面客户端");
         }
-        throw Object.assign(new LocalAgentError(data?.message || "本地服务请求失败，请检查连接"), {
+        throw Object.assign(new LocalAgentError(response.status === 413 ? requestTooLarge : data?.message || "本地服务请求失败，请检查连接"), {
             status: response.status, code: data?.code, stage: data?.stage, retryable: data?.retryable === true, outcome: data?.outcome,
         });
     }

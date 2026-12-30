@@ -9,7 +9,7 @@ import { getModelConfigIssue, getTextAgentSettings, useConfigStore } from "@work
 import { ownerOf } from "@workbench/stores/use-creative-project-store";
 import { nativeModelsFor, useAgentEngine } from "@workbench/stores/use-agent-engine";
 import { generationDefaults } from "@workbench/features/llmroam/system-channel";
-import { imageToDataUrl, readImageBlob } from "@workbench/services/image-storage";
+import { readImageBlob } from "@workbench/services/image-storage";
 
 export function queueChoice(binding: AgentSessionBinding, model: string, mode?: "plan" | "goal"): AgentQueueSelection {
     if (binding.engineId === "codex") return { engine: "codex", groupId: binding.groupId, model: binding.model, effort: binding.effort, mode: mode ?? "chat" };
@@ -88,8 +88,8 @@ export function useMessageQueue(key: string, target: AgentQueueTarget, selection
                     ?? files?.flatMap(file => file.storageKey && documentMime(file.name) ? [{ ...file, storageKey: file.storageKey }] : []);
                 const text = compose.steerText?.(draft) ?? draft.text;
                 if (!live?.steer) throw Error("当前轮次已结束，请改为排队发送。");
-                const urls = await Promise.all(images.map(i => imageToDataUrl(i)));
-                await live.steer(text || (documents?.length ? "请查看补充文档。" : ""), urls, draft.text, documents);
+                const keys = images.map(i => i.storageKey!);
+                await live.steer(text || (documents?.length ? "请查看补充文档。" : ""), keys, draft.text, documents);
             } else if (state.editing) {
                 await queue.replace(state.editing, draft, selected);
                 cancel();

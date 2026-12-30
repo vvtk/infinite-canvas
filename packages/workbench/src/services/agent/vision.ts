@@ -39,9 +39,14 @@ async function original(input: Exclude<ImageInput, URL>, mediaType: string, sign
 export class AgentVision {
     private readonly copies = new Map<number, Map<ImageInput, Promise<string>>>();
 
-    async image(input: ImageInput, mediaType: string, source: VisionSource, signal?: AbortSignal) {
+    async image(input: unknown, mediaType: string, source: VisionSource, signal?: AbortSignal) {
         signal?.throwIfAborted();
+        if (input && typeof input === "object" && "type" in input) {
+            if (input.type === "data" && "data" in input) input = input.data;
+            else if (input.type === "url" && "url" in input) input = input.url;
+        }
         const key = input instanceof URL ? input.href : input;
+        if (typeof key !== "string" && !(key instanceof Blob || key instanceof Uint8Array || key instanceof ArrayBuffer)) throw new VisionError();
         const edge = source === "sketchup" ? 1600 : source === "canvas" ? 1024 : 2048;
         let cache = this.copies.get(edge);
         if (!cache) this.copies.set(edge, cache = new Map());

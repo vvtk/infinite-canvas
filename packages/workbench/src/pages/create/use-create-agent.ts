@@ -27,7 +27,7 @@ import { toModelError } from "@infinite-canvas/model-runtime/execute";
 import type { FilePart, ModelMessage } from "ai";
 import type { ReferenceImage } from "@workbench/types/image";
 import { useThreads, agentTitle, readAgentThreads, saveAgentThread, type CameraExport, type CreateAgentItem, type CreateAgentThread } from "@workbench/services/create/agent-logs";
-import { blobToDataUrl, imageBlobDimensions, readImageBlob } from "@workbench/services/image-storage";
+import { imageBlobDimensions, readImageBlob } from "@workbench/services/image-storage";
 import type { CreateLog } from "@workbench/services/create/logs";
 import { createAgentSystemPrompt, createCreateAgentTools, isGenerationConfirmation, projectImagePrompt } from "./create-agent-tools";
 import { automaticGeneration } from "./agent-generation";
@@ -247,10 +247,8 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
                         const part = attachments.get(id)?.part;
                         const receipt = { type: "json" as const, value: output as never };
                         if (!(output as { ok: boolean }).ok || supplied.has(id) || !(part?.data instanceof Uint8Array)) return receipt;
-                        const url = await blobToDataUrl(new Blob([new Uint8Array(part.data)], { type: part.mediaType }));
-                        if (supplied.has(id)) return receipt;
                         supplied.add(id);
-                        return { type: "content" as const, value: [{ type: "file" as const, mediaType: part.mediaType, data: { type: "data" as const, data: url.slice(url.indexOf(",") + 1) } }] };
+                        return { type: "content" as const, value: [{ type: "file" as const, mediaType: part.mediaType, data: { type: "data" as const, data: part.data } }] };
                     };
                 }
             }
@@ -582,7 +580,7 @@ export function useCreateAgent({ config, generation, openConfigDialog, activeSes
             await commit(latest, true);
         } catch (error) {
             completed = false;
-            if (!signal.aborted) toast.error(error instanceof Error && error.message === "CHAT_CONTEXT_TOO_RECENT" ? "最近两轮需要保留，目前没有更早的内容。" : "压缩上下文未完成，请稍后重试。");
+            if (!signal.aborted) toast.error(error instanceof LocalAgentError ? error.message : error instanceof Error && error.message === "CHAT_CONTEXT_TOO_RECENT" ? "最近两轮需要保留，目前没有更早的内容。" : "压缩上下文未完成，请稍后重试。");
         } finally { run.finish(completed ? "已完成" : "失败"); }
     };
 

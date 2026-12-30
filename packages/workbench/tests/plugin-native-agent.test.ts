@@ -31,6 +31,14 @@ const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQU
 Object.assign(storage, { kind: "server" });
 Object.assign(navigator, { locks: { request: async (_key: string, _options: unknown, run: () => Promise<void>) => run() } });
 Object.assign(globalThis, {
+    FileReader: class {
+        result = "";
+        onload?: () => void;
+        async readAsDataURL(blob: Blob) {
+            this.result = `data:${blob.type};base64,${Buffer.from(await blob.arrayBuffer()).toString("base64")}`;
+            this.onload?.();
+        }
+    },
     Image: class {
         naturalWidth = 1; naturalHeight = 1;
         onload?: () => void;
@@ -43,12 +51,19 @@ await setEngineOptions({ engine: "codex" });
 await useCanvasStore.getState().load();
 
 const camera = { scene_name: "次卧", eye: [8500, 4050, 1400], target: [10150, 2120, 800], aspect_ratio: 16 / 9 };
+// 这两组用例模拟已确认的委派/取景流程；拒绝审批由独立用例验证。
+function acceptReview(t: TestContext) {
+    const unsubscribe = useApprovals.subscribe(({ requests }) => {
+        for (const request of requests) queueMicrotask(() => request.decide(true));
+    });
+    t.after(unsubscribe);
+}
 function mockReviewCanvas(t: TestContext) {
     let id = "";
     t.mock.method(globalThis, "createImageBitmap", async () => ({ width: 400, height: 225, close() {} }));
     t.mock.method(document, "createElement", () => ({
         getContext: () => ({ drawImage() {}, fillRect() {}, fillText(label: string) { id = label.slice(3); } }),
-        toBlob: (done: BlobCallback) => done(null),
+        toBlob: (done: BlobCallback, type: string, quality: number) => done(quality === 0.85 ? new Blob(["webp"], { type }) : null),
         toDataURL: () => `data:image/png;base64,${png}`,
     }));
     return () => id;
@@ -56,6 +71,7 @@ function mockReviewCanvas(t: TestContext) {
 
 for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", "dwg"], ["sketchup", sketchup, "sketchup:model", "skp"]] as const) {
     test(`${app} 后台委派绑定副本，确认保存后输出工程附件与预览，失败不误用历史结果`, async t => {
+        acceptReview(t);
         const cad = app === "autocad";
         const key = cad ? "drawing" : "model";
         const store = useCanvasStore.getState();
@@ -447,6 +463,7 @@ test("SketchUp 不支持截图时报告未完成而不派发相机操作", async
 });
 
 test("SketchUp 系统 Agent 的实际请求仅携带最新试拍，调整再确认后移除图片", async t => {
+    acceptReview(t);
     const { initializeModels } = await import("../src/services/api/models/runtime");
     const { initializeNetwork } = await import("../src/services/network/runtime");
     const { useThreads } = await import("../src/services/create/agent-logs");
@@ -530,7 +547,7 @@ test("SketchUp 试拍通过 Codex 动态工具的 inputImage 返回，文本中�
     assert.equal(text.type, "inputText");
     assert.doesNotMatch(text.text, /png_base64|iVBOR|candidate_id/);
     assert.ok(!text.text.includes(readId()));
-    assert.deepEqual(image, { type: "inputImage", imageUrl: `data:image/png;base64,${png}` });
+    assert.deepEqual(image, { type: "inputImage", imageUrl: "data:image/webp;base64,d2VicA==" });
 });
 
 test("SketchUp 只接受最新试拍，拒绝并行确认、越过当前机位、重复写入和超限导出", async t => {
