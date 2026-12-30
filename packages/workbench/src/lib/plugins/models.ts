@@ -3,7 +3,8 @@ import { artifactTools, deliveryInstruction, saveArtifact } from "@workbench/ser
 import { agentRun, chatKey, runKey } from "@workbench/stores/use-agent-runs";
 import type { ModelMessage } from "ai";
 import type { CodexSelection, GenerateVideoInput, ModelsCapability, ModelCapability, RunTextAgentResult, TasksCapability } from "@infinite-canvas/plugin-sdk";
-import { getAgentUsage, type AgentTokenUsage } from "@infinite-canvas/plugin-sdk";
+import type { DocumentMessage } from "@infinite-canvas/shared/agent-document";
+import { attachmentDocuments, getAgentUsage, type AgentAttachment, type AgentArtifact, type AgentTokenUsage } from "@infinite-canvas/plugin-sdk";
 import type { CapabilityCallContext } from "@infinite-canvas/plugin-sdk/runtime";
 import type { AiTextMessage } from "@infinite-canvas/shared/model-execution";
 import { DEFAULT_PLUGIN_REGISTRY, PluginError, pluginJsonSchema } from "@infinite-canvas/shared/plugins";
@@ -303,16 +304,25 @@ export const workspaceModelMethods: ModelsCapability = {
             ? await officialAgentContext(context, input.projectConversation, signal) : undefined;
         try {
             const prior = project && conversation?.messageId && canvas ? await storage.pluginData(pluginId).getItem<{
-                threads: { id: string; turns: { artifacts?: import("@infinite-canvas/plugin-sdk").AgentArtifact[] }[] }[];
+                threads: { id: string; turns: (DocumentMessage & { id: string; attachments?: AgentAttachment[]; artifacts?: AgentArtifact[] })[] }[];
             }>(`${pluginId === "cadcraft" ? "agent-history" : "sketchup-agent-history"}:${JSON.stringify([canvas, conversation.nodeId])}`) : undefined;
+            const turns = prior?.threads.find(t => t.id === conversation?.threadId)?.turns ?? [];
+            const current = turns.find(t => t.id === conversation?.messageId);
+            // 仅授权本次已落盘的节点会话中确实存在的文档，不信任调用方传入的文件键。
+            const authorized = new Map(attachmentDocuments(turns, []).map(doc => [doc.id, doc]));
+            const documents = project && input.documents?.map(file => {
+                const doc = authorized.get(file.id);
+                if (!current || !doc || doc.name !== file.name || doc.storageKey !== file.storageKey) throw Error("文档与当前节点会话不匹配，请重新添加附件。");
+                return doc;
+            });
             const delivery = project && canvas && conversation?.messageId && (pluginId === "cadcraft" || pluginId === "sketchup-viewer")
                 ? artifactTools({ canvasId: canvas, pluginId, nodeId: conversation.nodeId, threadId: conversation.threadId }, conversation.messageId,
-                    signal, prior?.threads.find(t => t.id === conversation.threadId)?.turns.flatMap(t => t.artifacts ?? []) ?? [], files => { agentContext.artifacts = files; }, () => stopped) : undefined;
+                    signal, turns.flatMap(t => t.artifacts ?? []), files => { agentContext.artifacts = files; }, () => stopped) : undefined;
             if (delivery) messages[0] = { role: "system", content: `${messages[0].content}\n${deliveryInstruction}` };
             if (project?.prompt) messages[0] = { role: "system", content: `${messages[0].content}\n${project.prompt}` };
             let started = false;
             const result = await runAgent({
-                documents: project ? input.documents : undefined,
+                documents, currentDocuments: current && attachmentDocuments([current], []),
                 resumeGoal: !!conversation?.resumeGoal && !!nodeRun && !nodeRun.delegated && !conversation.delegated && !!saved,
                 recordContext: saved && !nodeRun?.delegated && input.history?.length ? JSON.stringify(input.history.map(({ role, content }) => ({ role, content }))) : undefined,
                 binding, save, member: canvas ? `canvas:${canvas}` : undefined,
