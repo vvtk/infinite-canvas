@@ -27,7 +27,7 @@ import { toModelError } from "@infinite-canvas/model-runtime/execute";
 import type { FilePart, ModelMessage } from "ai";
 import type { ReferenceImage } from "@workbench/types/image";
 import { useThreads, agentTitle, readAgentThreads, saveAgentThread, type CameraExport, type CreateAgentItem, type CreateAgentThread } from "@workbench/services/create/agent-logs";
-import { imageBlobDimensions, readImageBlob } from "@workbench/services/image-storage";
+import { blobToDataUrl, imageBlobDimensions, readImageBlob } from "@workbench/services/image-storage";
 import type { CreateLog } from "@workbench/services/create/logs";
 import { createAgentSystemPrompt, createCreateAgentTools, isGenerationConfirmation, projectImagePrompt } from "./create-agent-tools";
 import { automaticGeneration } from "./agent-generation";
@@ -234,6 +234,24 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
                 attachments.set(reference.id, attachment);
                 return true;
             }, [...attachments.keys()], sessionId, project.current, delivery.get, autoGenerate);
+            if (binding.engineId === "codex") {
+                // 本轮附图已随用户消息发送。只有查看工具需要向模型补交指定图片。
+                const supplied = new Set(attachments.keys());
+                for (const [name, key] of [["view_session_image", "imageId"], ["view_project_image", "assetId"]] as const) {
+                    const tool = creation.tools[name];
+                    if (!tool) continue;
+                    tool.toModelOutput = async ({ input, output }: { input: unknown; output: unknown }) => {
+                        const id = (input as Record<string, string>)[key];
+                        const part = attachments.get(id)?.part;
+                        const receipt = { type: "json" as const, value: output as never };
+                        if (!(output as { ok: boolean }).ok || supplied.has(id) || !(part?.data instanceof Uint8Array)) return receipt;
+                        const url = await blobToDataUrl(new Blob([new Uint8Array(part.data)], { type: part.mediaType }));
+                        if (supplied.has(id)) return receipt;
+                        supplied.add(id);
+                        return { type: "content" as const, value: [{ type: "file" as const, mediaType: part.mediaType, data: { type: "data" as const, data: url.slice(url.indexOf(",") + 1) } }] };
+                    };
+                }
+            }
             if (fileMode) {
                 const connection = await nativeFileTools(run, thread, async opened => {
                     latest = bindNativeFile(latest, opened);

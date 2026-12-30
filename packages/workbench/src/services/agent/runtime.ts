@@ -166,9 +166,6 @@ async function callTool(event: { name: string; args: { name: string; input: unkn
         if (rendered?.type === "content") for (const item of rendered.value) {
             if (item.type === "file" && item.data.type === "data") contentItems.push({ type: "inputImage", imageUrl: `data:${item.mediaType};base64,${item.data.data}` });
         }
-        if (name === "send_images") for (const image of await inputs(scenario)) {
-            if (image.type === "image" && "url" in image) contentItems.push({ type: "inputImage", imageUrl: image.url });
-        }
         return { success: output?.ok !== false, contentItems, stop: scenario.stopAfterTool?.(output) };
     } catch (error) {
         signal.throwIfAborted();
