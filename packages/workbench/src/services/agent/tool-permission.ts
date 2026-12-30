@@ -6,17 +6,17 @@ const reads = new Set([
     "generation_get_status", "assets_list", "artifact_list", "project_assets_search", "project_memory_search", "project_history_search",
     "list_documents", "inspect_document", "read_document", "view_document", "list_session_images", "view_session_image",
     "view_project_image", "send_images", "list_models", "update_plan", "autocad_inspect", "autocad_zoom",
-    "cad_get_view", "cad_capture_view", "cad_inspect", "cad_read_dxf", "cad_inspect_model", "cad_list_model_parts",
+    "cad_get_view", "cad_inspect", "cad_read_dxf", "cad_inspect_model", "cad_list_model_parts",
     "cad_find_model_surfaces", "cad_extract_model_edges", "cad_clip_model_edges", "cad_project_model_edges", "cad_read_geometry",
     "cad_plan", "cad_pause", "sketchup_plan", "sketchup_complete_analysis", "sketchup_pause", "sketchup_inspect_model",
-    "sketchup_probe_geometry", "sketchup_inspect_materials", "sketchup_read_dxf", "sketchup_get_view", "sketchup_capture_view",
+    "sketchup_probe_geometry", "sketchup_inspect_materials", "sketchup_read_dxf", "sketchup_get_view", "sketchup_search_materials",
 ]);
 const edits = new Set([
     "canvas_insert_media", "canvas_create_text_nodes", "artifact_create", "artifact_register", "artifact_package",
     "project_memory_save", "project_memory_update", "prepare_working_file", "autocad_draw", "autocad_layer", "autocad_save",
     "sketchup_create_layer", "sketchup_create_component", "sketchup_transform_component", "sketchup_set_material",
     "sketchup_chamfer_edges", "sketchup_fillet_edges", "sketchup_create_mortise_tenon", "sketchup_save",
-    "cad_set_view", "cad_finish_plan", "cad_render_png", "sketchup_edit_materials", "sketchup_generate_glb",
+    "cad_set_view", "cad_capture_view", "sketchup_capture_view", "cad_finish_plan", "cad_render_png", "sketchup_edit_materials", "sketchup_generate_glb",
     "sketchup_convert_dxf_to_glb", "sketchup_merge_models", "sketchup_import_model", "sketchup_set_view",
     "plugin_call_cadcraft_delegate", "plugin_call_sketchup-viewer_delegate", "plugin_call_autocad_delegate", "plugin_call_sketchup_delegate",
 ]);

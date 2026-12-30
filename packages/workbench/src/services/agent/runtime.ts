@@ -1,8 +1,9 @@
+import { toolLabels } from "@workbench/lib/agent/tool-labels";
 import { needsToolApproval } from "./tool-permission";
 import { documentTools } from "./document-tools";
 import type { AgentDocument } from "@infinite-canvas/shared/agent-document";
 import { getAgentUsage, systemCounts, type AgentTokenUsage } from "@infinite-canvas/plugin-sdk";
-import type { AgentRuntimeSnapshot, AgentTokenCounts } from "@infinite-canvas/shared/agent-runtime";
+import type { AgentPermissionMode, AgentRuntimeSnapshot, AgentTokenCounts } from "@infinite-canvas/shared/agent-runtime";
 import { readPlanSteps } from "@workbench/lib/agent/plan";
 import { displayReferences, referencesIn } from "@infinite-canvas/shared/agent-references";
 import { preparedReferences } from "./references";
@@ -30,6 +31,7 @@ type AgentScenario = Omit<RunPluginArgs, "config" | "script" | "onAgentEvent" | 
     stopAfterTool?(output: unknown): boolean;
 };
 type Session = {
+    permission?: AgentPermissionMode;
     pluginId?: string;
     documents?: AgentDocument[];
     currentDocuments?: AgentDocument[];
@@ -43,9 +45,9 @@ interface AgentRuntime {
     canResume?(binding: AgentSessionBinding, sessionId: string, signal: AbortSignal): Promise<boolean>;
     archive?(binding: AgentSessionBinding, sessionId: string): Promise<void>;
 }
-type Approval = AgentApproval & { previewPng?: string; session: string; source?: string; decide(allow: boolean): void };
+type Approval = AgentApproval & { workbench?: boolean; previewPng?: string; session: string; source?: string; decide(allow: boolean): void };
 export const useApprovals = create<{ requests: Approval[] }>(() => ({ requests: [] }));
-export function requestApproval(session: Pick<Session, "id" | "approvalId" | "source">, event: AgentApproval & { previewPng?: string }, signal: AbortSignal) {
+export function requestApproval(session: Pick<Session, "id" | "approvalId" | "source">, event: AgentApproval & { workbench?: boolean; previewPng?: string }, signal: AbortSignal) {
     return new Promise<boolean>(resolve => {
         signal.throwIfAborted();
         const key = session.approvalId ?? session.id;
@@ -407,7 +409,7 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
     const single = target?.execution === "single";
     if (single) input.push({ type: "text", text: `仅执行一轮，当前目标：${target.goal}` });
     const run = {
-        permission: await owner?.permission ?? "ask",
+        permission: session.permission,
         binding, skillIds, controlId, roundId: controlled?.roundId, reconcile: scenario.reconcile, resumeGoal: !single && session.resumeGoal, goalResult: single ? undefined : session.goalResult,
         adoptGoal: !single && followUp?.adoptGoal, sessionId: session.id, member: session.member,
         mode: compactContext ? "compact" : "run", instructions, input, documents: compactContext ? undefined : session.documents, effort: binding.effort,
@@ -531,12 +533,17 @@ export async function canResumeAgent(binding: AgentSessionBinding, sessionId: st
     return runtime.canResume(binding, sessionId, signal).catch(() => false);
 }
 const progressInstruction = "多步骤任务开始前简要说明准备进行的操作。完成关键阶段后，说明已经确认的结果和下一步。遇到错误或需要用户确认时及时说明情况，最后单独总结成果。只说面向用户的进度，不输出私密推理、凭据、内部提示或原始命令输出。简单问题直接回答。";
-function withProgress(messages: ModelMessage[]) {
+function withProgress(messages: ModelMessage[], permission: AgentPermissionMode) {
     const first = messages[0];
     if (first?.role !== "system" || first.content.includes(progressInstruction)) return messages;
-    return [{ ...first, content: `${first.content}\n${progressInstruction}` }, ...messages.slice(1)];
+    const policy = permission === "full" ? "本轮可用工具已授权，无需再逐项请求批准。授权不替代计划或目标草案确认、文件选择和系统安全授权。" : "操作审批由工作台处理，无需在对话中重复请求授权。";
+    return [{ ...first, content: `${first.content}\n${progressInstruction}\n${policy}` }, ...messages.slice(1)];
 }
 export async function runAgent(session: Session, scenario: AgentScenario) {
+    const run = session.snapshotRun ?? session.referenceRun ?? (!session.source && session.approvalId ? agentRun(session.approvalId) : undefined);
+    const permission = await run?.permission ?? "ask";
+    scenario.signal.throwIfAborted();
+    session = { ...session, permission };
     if (!scenario.compactContext) {
         const map = scenario.mapAgentStepMessages;
         const run = session.referenceRun;
@@ -549,9 +556,9 @@ export async function runAgent(session: Session, scenario: AgentScenario) {
                 throw new LocalAgentError("引用的工具已不可用，请重新选择。");
             }
         }
-        scenario = { ...scenario, messages: withProgress(scenario.messages),
+        scenario = { ...scenario, messages: withProgress(scenario.messages, permission),
             mapAgentStepMessages: !map && !refs ? undefined : (messages, attachments) => {
-                const result = withProgress(map?.(messages, attachments) ?? messages);
+                const result = withProgress(map?.(messages, attachments) ?? messages, permission);
                 if (!attachments || !refs) return result;
                 const index = result.findLastIndex(message => message.role === "user");
                 return result.map((message, i) => {
@@ -577,10 +584,6 @@ export async function runAgent(session: Session, scenario: AgentScenario) {
         scenario = { ...scenario, tools: { ...scenario.tools, ...access.tools },
             mapAgentStepMessages: (messages, include) => access.map(map?.(messages, include) ?? messages, include) };
     }
-    const run = session.snapshotRun ?? session.referenceRun ?? (!session.source && session.approvalId ? agentRun(session.approvalId) : undefined);
-    const owner = session.approvalId ? agentRun(session.approvalId) : run;
-    const permission = await (owner ?? run)?.permission ?? "ask";
-    scenario.signal.throwIfAborted();
     if (!scenario.compactContext && permission !== "full") {
         // 系统引擎会临时注入联网搜索；画布会在每一步刷新插件工具。只包装新定义，避免重复审批。
         const refresh = scenario.prepareAgentTools;
@@ -589,23 +592,24 @@ export async function runAgent(session: Session, scenario: AgentScenario) {
             for (const [name, definition] of Object.entries(tools)) {
                 const execute = definition.execute;
                 if (!execute || guarded.has(definition)) continue;
-                const guardedTool: ToolSet[string] = { ...definition, async execute(input, options) {
-                    const signal = options.abortSignal ?? scenario.signal;
+                const guardedTool = { ...definition };
+                guardedTool.execute = async (input, options) => {
+                    const signal = options.abortSignal ? AbortSignal.any([scenario.signal, options.abortSignal]) : scenario.signal;
                     signal.throwIfAborted();
                     if (needsToolApproval(permission, name, input, session.pluginId)) {
                         const source = session.source ?? (session.binding.engineId === "system" ? "系统 Agent" : "Codex");
                         const allowed = await requestApproval({ ...session, source }, {
-                            id: crypto.randomUUID(), title: `调用 ${name}`, directory: session.member ?? "当前会话",
+                            workbench: true, id: crypto.randomUUID(), title: toolLabels[name] ?? `调用 ${name}`, directory: name,
                             detail: [definition.description, JSON.stringify(input, null, 2)].filter(Boolean).join("\n"),
                         }, signal);
                         signal.throwIfAborted();
                         if (!allowed) {
-                            owner?.controller.abort();
+                            run?.controller.abort();
                             throw new LocalAgentError("已拒绝操作，本轮已停止。");
                         }
                     }
-                    return execute(input, options);
-                } };
+                    return execute(input, { ...options, abortSignal: signal });
+                };
                 guarded.add(guardedTool);
                 tools[name] = guardedTool;
             }

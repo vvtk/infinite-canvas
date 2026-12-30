@@ -1,3 +1,4 @@
+import type { AgentRun } from "@workbench/stores/use-agent-runs";
 import type { AgentReference, LocalSkill } from "@infinite-canvas/shared/agent-references";
 import { fetchLibraryItem, queryPath, type LibraryList } from "../cloud/admin";
 import { assertCloudSession, cloudRequest, cloudSessionKey, getCloudWeb } from "../cloud/runtime";
@@ -37,7 +38,8 @@ export async function publicSkills(signal: AbortSignal, publish: (items: SkillCh
     }
 }
 
-export async function resolveSkills(refs: AgentReference[], projectId: string | undefined, groupId: string | undefined, signal: AbortSignal, full: boolean) {
+export async function resolveSkills(refs: AgentReference[], projectId: string | undefined, groupId: string | undefined, run: AgentRun) {
+    const { signal } = run.controller;
     const ids = [...new Set(refs.filter(r => r.kind === "skill").map(r => r.id))];
     const publicIds = [...new Set(refs.filter(r => r.kind === "public").map(r => r.id))];
     const session = cloudSessionKey();
@@ -53,7 +55,13 @@ export async function resolveSkills(refs: AgentReference[], projectId: string | 
         });
         signal.throwIfAborted();
         const notice = native ? "将交给当前 Codex 使用；无法原生识别时，会把技能正文发送给当前模型。" : "技能正文将发送给当前模型，仅作为本轮上下文，不会自动运行本地脚本。";
-        if (!full && !window.confirm(`使用本地技能 ${names.join("、")}？\n${notice}`)) return;
+        if (await run.permission !== "full") {
+            const { requestApproval } = await import("./runtime");
+            if (!await requestApproval({ id: run.key, source: native ? "Codex" : "系统 Agent" }, {
+                id: crypto.randomUUID(), workbench: true, title: "使用本地技能", directory: names.join("、"), detail: notice,
+            }, signal)) return;
+        }
+        signal.throwIfAborted();
         if (!native) {
             const response = await localRequest("skills/read", { ...scope, ids }, signal);
             const skills: { name: string; body: string }[] = await response.json();
