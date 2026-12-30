@@ -1,6 +1,9 @@
 import { agentDocumentSchema } from "./agent-document.js";
 import { z } from "zod";
 
+export const agentPermissionSchema = z.enum(["ask", "auto", "full"]);
+export type AgentPermissionMode = z.infer<typeof agentPermissionSchema>;
+
 export const agentSettingsKey = "agent-engine-v2";
 
 export const nativeGoalStatusSchema = z.enum(["active", "paused", "blocked", "usageLimited", "budgetLimited", "complete"]);

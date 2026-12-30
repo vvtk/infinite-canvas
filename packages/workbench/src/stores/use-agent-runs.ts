@@ -1,8 +1,9 @@
 import { branching, isQueueDeleting, messageQueue, nodeRemoved } from "./use-agent-queue";
-import type { AgentDispatchOutcome } from "@infinite-canvas/shared/agent-runtime";
+import { agentPermissionSchema, type AgentPermissionMode, type AgentDispatchOutcome } from "@infinite-canvas/shared/agent-runtime";
 import type { PendingQuestionState } from "@workbench/components/agent/codex-questions";
 import type { AgentRuntimeSnapshot, CodexGoal, CodexSessionMode, QuestionRecord } from "@infinite-canvas/shared/agent-runtime";
 import { create } from "zustand";
+import { storage } from "@workbench/services/storage/runtime";
 import { useLayoutEffect } from "react";
 import { toast } from "sonner";
 import { getSession, getSessionSignal, subscribe } from "@workbench/features/llmroam/session-context";
@@ -31,6 +32,7 @@ export function useVisibleAgent(key?: string) {
     }, [key]);
 }
 export type AgentRun = Target & {
+    permission: Promise<AgentPermissionMode>;
     selection?: import("@infinite-canvas/shared/agent-runtime").AgentQueueSelection;
     outcome?: AgentDispatchOutcome;
     roundId?: string;
@@ -64,10 +66,29 @@ type State = {
     statuses: Record<string, Status | undefined>;
 };
 export const useAgentRuns = create<State>(() => ({ runs: {}, live: {}, statuses: {}, snapshots: {} }));
+// 权限仅保存在本机偏好，不写入可分享的会话、队列或原生线程绑定。
+const permissionWrites = new Map<string, Promise<AgentPermissionMode>>();
+const permissionKey = (key: string) => `agent-permission:${JSON.stringify([getSession().userId, key])}`;
+export async function readAgentPermission(key: string): Promise<AgentPermissionMode> {
+    const pending = permissionWrites.get(key);
+    if (pending) return pending;
+    const value = await (storage.workspacePreferences ?? storage.preferences).getItem(permissionKey(key));
+    return agentPermissionSchema.safeParse(value).data ?? "ask";
+}
+export function saveAgentPermission(key: string, mode: AgentPermissionMode) {
+    if (agentRun(key) || permissionWrites.has(key)) throw Error("会话正在运行或保存权限");
+    const records = storage.workspacePreferences ?? storage.preferences;
+    const write = records.setItem(permissionKey(key), mode).finally(() => {
+        if (permissionWrites.get(key) === write) permissionWrites.delete(key);
+    });
+    permissionWrites.set(key, write);
+    return write;
+}
 let sessionKey = getSession().key;
 subscribe(() => {
     if (sessionKey === getSession().key) return;
     sessionKey = getSession().key;
+    permissionWrites.clear();
     useAgentRuns.setState({ snapshots: {}, statuses: {} });
 });
 export const agentRun = (key: string) => useAgentRuns.getState().runs[key];
@@ -80,7 +101,7 @@ export async function stopAgentRun(run?: AgentRun) {
 }
 export const canvasRuns = (id?: string) => Object.values(useAgentRuns.getState().runs).filter((run): run is AgentRun => !!run?.projectId && (!id || run.projectId === id));
 
-export function startAgentRun(target: Target, title: string, controller = new AbortController()): AgentRun {
+export function startAgentRun(target: Target, title: string, controller = new AbortController(), parentKey?: string): AgentRun {
     const key = runKey(target);
     // 委派任务没有自己的消息队列，也不能在删除期间重新启动。
     if (isQueueDeleting(key)) throw Error("正在删除，无法启动任务。");
@@ -104,6 +125,11 @@ export function startAgentRun(target: Target, title: string, controller = new Ab
         : `/create?session=${encodeURIComponent(threadId)}`;
     const run: AgentRun = {
         ...target, key, controller, done,
+        permission: target.delegated ? (parentKey && agentRun(parentKey)?.permission || Promise.resolve("ask" as const))
+            : readAgentPermission(key).catch(() => {
+                if (!controller.signal.aborted) toast.error("权限读取失败，本轮使用请求批准。");
+                return "ask" as const;
+            }),
         update(patch) {
             if (agentRun(key) !== run) return;
             useAgentRuns.setState(s => ({ live: { ...s.live, [key]: { ...s.live[key], ...patch } } }));

@@ -192,7 +192,8 @@ export function InlineNodeEditor({ node, record, visible, host, theme, activate,
                     return snapshot && goal ? { ...snapshot, goal } : snapshot;
                 },
                 start: (id, controller, delegated, dispatchId) => {
-                    const run = startAgentRun({ ...target(id), delegated }, node.title, controller);
+                    const parent = delegated && id.startsWith("delegate:") ? runKey({ projectId, threadId: id.slice("delegate:".length) }) : undefined;
+                    const run = startAgentRun({ ...target(id), delegated }, node.title, controller, parent);
                     const head = queueFor(id).state.items[0];
                     if (!delegated && head?.state === "dispatching" && dispatchId === head.id) run.selection = head.selection;
                     return { ...run, round(roundId) { run.roundId = roundId; return run.supplements; },

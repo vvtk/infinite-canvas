@@ -133,7 +133,7 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
             commit(latest, false);
         };
         delegate?.signal.throwIfAborted();
-        const run = startAgentRun({ threadId: sessionId, delegated: !!delegate }, thread.title);
+        const run = startAgentRun({ threadId: sessionId, delegated: !!delegate }, thread.title, undefined, delegate?.approvalId);
         const cancel = () => run.controller.abort();
         delegate?.signal.addEventListener("abort", cancel, { once: true });
         const approvalId = delegate?.approvalId ?? run.key;
