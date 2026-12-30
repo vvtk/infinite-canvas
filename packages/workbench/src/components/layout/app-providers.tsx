@@ -1,3 +1,4 @@
+import { DocumentPreview } from "@workbench/components/agent/document-preview";
 import { PluginApprovals } from "../agent/agent-approvals";
 import { useEffect } from "react";
 import { useSystemChannelStore } from "@workbench/features/llmroam/system-channel";
@@ -73,6 +74,7 @@ export function AppProviders({ children }: { children: ReactNode }) {
                 <ClientRootInit>{children}</ClientRootInit>
                 <Toaster />
                 <PluginApprovals />
+                <DocumentPreview />
             </TooltipProvider>
         </QueryClientProvider>
     );

@@ -373,6 +373,14 @@ function createPluginInstance(pkg: PluginPackage, scope: PluginScope, registry =
             }),
         },
         media: {
+            saveDocument: file => tracked(scope, async () => {
+                assertEnabled();
+                return (await import("@workbench/services/agent/documents")).saveDocument(file);
+            }),
+            previewDocument(doc) {
+                assertEnabled();
+                void import("@workbench/components/agent/document-preview").then(m => { assertEnabled(); m.previewDocument(doc); });
+            },
             read: async (key, url, signal) => tracked(scope, async () => {
                 assertEnabled();
                 const { readMediaBlob } = await import("@workbench/services/file-storage");

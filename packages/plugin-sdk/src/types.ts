@@ -689,6 +689,8 @@ export type PluginContext = {
         read(storageKey: string | undefined, url: string | undefined, signal: AbortSignal): Promise<Blob>;
     };
     media: {
+        saveDocument?(file: File): Promise<import("@infinite-canvas/shared/agent-document").AgentDocument>;
+        previewDocument?(doc: import("@infinite-canvas/shared/agent-document").AgentDocument): void;
         read(storageKey: string | undefined, url: string | undefined, signal: AbortSignal): Promise<Blob>;
     };
     id: string;
