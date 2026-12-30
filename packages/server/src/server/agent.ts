@@ -1,3 +1,5 @@
+import { agentDocumentSchema } from "@infinite-canvas/shared/agent-document";
+import { documentCopies, verifyDocuments } from "../codex/documents.js";
 import { mountArtifacts } from "./agent-artifacts.js";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
@@ -5,7 +7,7 @@ import { realpath, mkdir } from "node:fs/promises";
 import path from "node:path";
 import type { Express } from "express";
 import { z } from "zod";
-import { nativeFileMode, type NativeFileSession, agentBindingSchema, agentInputSchema, forkSchema, steerSchema, codexAnswersSchema } from "@infinite-canvas/shared/agent-runtime";
+import { proposalMode, nativeFileMode, type NativeFileSession, agentBindingSchema, agentInputSchema, forkSchema, steerSchema, codexAnswersSchema } from "@infinite-canvas/shared/agent-runtime";
 import { accountChannelPrefix } from "@infinite-canvas/shared/models";
 import { desktopChannels, findChannelGroup } from "../models/channels.js";
 import type { FsStorage } from "../storage/fs-storage.js";
@@ -23,7 +25,7 @@ const body = z.object({
     sessionId: z.string().min(1).optional(), binding: agentBindingSchema, member: z.string().regex(/^(canvas|session):.+/).optional(),
     fork: forkSchema.optional(),
     mode: z.enum(["fork", "run", "archive", "check", "test", "compact", "goal"]),
-    input: agentInputSchema.default([]),
+    input: agentInputSchema.default([]), documents: z.array(agentDocumentSchema).optional(),
     instructions: z.string().default(""), effort: z.enum(["auto","low","medium","high","xhigh"]).optional(),
 });
 const inside = (base: string, child: string) => {
@@ -141,6 +143,7 @@ export function mountAgents(app: Express, storage: FsStorage) {
     });
     app.post(["/api/agent/install", "/api/agent/run", "/api/agent/fork", "/api/agent/goal"], async (req,res) => {
         const controller = new AbortController();
+        const copies = documentCopies(storage);
         const own = new Set<string>();
         const connection = AbortSignal.any([controller.signal,requestSignal(res)]);
         res.type("application/x-ndjson");
@@ -236,11 +239,18 @@ export function mountAgents(app: Express, storage: FsStorage) {
                 const creation = input.sessionId && member === `session:${input.sessionId}`
                     ? (await storage.read<NativeFileSession>("agentRecords", input.sessionId))?.value : undefined;
                 const fileMode = nativeFileMode(creation);
-                await runCodex({ ...input, cad: fileMode === "cad", sketchup: fileMode === "sketchup", binding, cwd, workspace: storage.directory, baseUrl: channel.baseUrl, apiKey: secret, signal, ask,
+                const preview = !!proposalMode(binding.interaction);
+                if (input.mode === "run" && input.documents?.length) await verifyDocuments(storage, input.sessionId!, member, input.documents);
+                const documentContext = input.mode === "run" ? await copies.prepare(cwd, input.documents, preview, signal) : undefined;
+                await runCodex({ ...input, documentContext, cad: fileMode === "cad", sketchup: fileMode === "sketchup", binding, cwd, workspace: storage.directory, baseUrl: channel.baseUrl, apiKey: secret, signal, ask,
                     emit, claimThread: claim,
                     controlTurn: input.controlId && input.sessionId && !delegatedSession(input.sessionId) ? (id, steer) => {
                         const live = threads.get(id);
-                        if (live?.controller === controller) live.steer = steer;
+                        if (live?.controller === controller) live.steer = !steer ? undefined : async data => {
+                            const note = await copies.prepare(cwd, data.documents, preview, signal);
+                            if (note) data.input.push({ type: "text", text: note });
+                            return steer(data);
+                        };
                     } : undefined,
                     controlGoal(control) {
                         const live = threads.get(binding.nativeThreadId!);
@@ -255,6 +265,7 @@ export function mountAgents(app: Express, storage: FsStorage) {
         } finally {
             for (const id of own) replies.delete(id);
             for (const [id, live] of threads) if (live.controller === controller) threads.delete(id);
+            await copies.dispose();
             activeProjects.delete(controller);
             running.delete(controller);
             res.end();

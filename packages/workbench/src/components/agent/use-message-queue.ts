@@ -1,3 +1,4 @@
+import { documentMime, type AgentDocument } from "@infinite-canvas/shared/agent-document";
 import { useEffect, useRef } from "react";
 import { toast } from "sonner";
 import type { AgentQueueControls } from "@infinite-canvas/plugin-sdk";
@@ -83,11 +84,12 @@ export function useMessageQueue(key: string, target: AgentQueueTarget, selection
             if (!draft.text.trim() && !images.length && !references?.some(ref => ref.document) && !files?.length && !(draft.documents as unknown[])?.length) return;
             if (images.some(i => !i.storageKey)) throw Error("请等待附件保存完成或重新添加图片。");
             if (steer) {
-                if (references?.some(ref => ref.document)) throw Error("文档请排队发送。");
+                const documents = draft.documents as AgentDocument[] | undefined ?? references?.flatMap(ref => ref.document ?? [])
+                    ?? files?.flatMap(file => file.storageKey && documentMime(file.name) ? [{ ...file, storageKey: file.storageKey }] : []);
                 const text = compose.steerText?.(draft) ?? draft.text;
                 if (!live?.steer) throw Error("当前轮次已结束，请改为排队发送。");
                 const urls = await Promise.all(images.map(i => imageToDataUrl(i)));
-                await live.steer(text, urls, draft.text);
+                await live.steer(text || (documents?.length ? "请查看补充文档。" : ""), urls, draft.text, documents);
             } else if (state.editing) {
                 await queue.replace(state.editing, draft, selected);
                 cancel();

@@ -1,3 +1,4 @@
+import { agentDocumentSchema } from "./agent-document.js";
 import { z } from "zod";
 
 export const agentSettingsKey = "agent-engine-v2";
@@ -114,6 +115,7 @@ export const agentInputSchema = z.array(z.discriminatedUnion("type", [
     z.object({ type: z.literal("image"), url: z.string().startsWith("data:image/") }),
 ]));
 export const steerSchema = z.object({
+    documents: z.array(agentDocumentSchema).optional(),
     sessionId: z.string().min(1), groupId: z.string(), nativeThreadId: z.string().min(1),
     controlId: z.string().uuid(), expectedTurnId: z.string().min(1), messageId: z.string().uuid(), input: agentInputSchema.min(1),
 });

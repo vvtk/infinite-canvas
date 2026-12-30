@@ -16,7 +16,7 @@ import { codexSystemErrorMessage, parseCodexSystemError } from "./errors.js";
 
 export const digest = (id: string) => createHash("sha256").update(id).digest("hex");
 export type Run = {
-    roundId?: string; fork?: AgentFork; member?: string;
+    documentContext?: string; roundId?: string; fork?: AgentFork; member?: string;
     controlTurn?(id: string, steer?: (request: AgentSteerRequest) => Promise<AgentSteerResult>): void;
     reconcile?: boolean; resumeGoal?: boolean; goalResult?: string;
     claimThread?(id: string): void;
@@ -314,6 +314,7 @@ enabled = false
             return;
         }
         const input = [...run.input];
+        if (run.documentContext) input.push({ type: "text", text: run.documentContext });
         if (mode === "run" && run.skillIds?.length) {
             const selected = selectedSkills(await discoverSkills(cwd, home, signal), run.skillIds);
             const list = await rpc("skills/list", { cwds: [cwd], forceReload: true }).catch(() => undefined);
@@ -425,8 +426,9 @@ enabled = false
                     await rpc("thread/goal/set", { threadId, status: "paused", origin: "user" });
                 }
                 if (goals.goal && run.adoptGoal) await rpc("thread/goal/clear", { threadId, origin: "user" });
-                if (run.goalResult) await rpc("thread/inject_items", { threadId, items: [{
-                    type: "message", role: "user", content: [{ type: "input_text", text: run.goalResult }],
+                const context = [run.goalResult, run.documentContext].filter(Boolean).join("\n");
+                if (context) await rpc("thread/inject_items", { threadId, items: [{
+                    type: "message", role: "user", content: [{ type: "input_text", text: context }],
                 }] });
                 // Setting an active goal on an idle thread starts the turn. Never also call turn/start.
                 signal.throwIfAborted();

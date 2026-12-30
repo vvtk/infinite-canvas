@@ -325,10 +325,15 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
             });
         }
     }
+    function authorize(files?: AgentDocument[]) {
+        const docs = session.documents;
+        if (docs) for (const doc of files ?? []) if (!docs.some(item => item.id === doc.id)) docs.push(doc);
+    }
     function confirmSupplement(id: string) {
         echoes.add(id);
         const item = controlled?.supplements?.find(item => item.id === id && item.unconfirmed);
         if (!controlled || !item) return;
+        authorize(item.documents);
         controlled.supplements = controlled.supplements!.map(entry => entry === item ? { ...entry, unconfirmed: undefined } : entry);
         if (controlled.outcome === "unconfirmed") controlled.outcome = undefined;
         controlled.update({ uncertain: undefined, supplements: [...controlled.supplements!] });
@@ -340,7 +345,7 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
         const run = controlled;
         if (!run || active.aborted) return;
         if (event.state === "completed") return run.update({ steer: undefined });
-        const steer = async (text: string, images: string[], displayText = text) => {
+        const steer = async (text: string, images: string[], displayText = text, documents?: AgentDocument[]) => {
             const state = useAgentRuns.getState();
             const live = state.live[run.key];
             const snapshot = state.snapshots[run.key]?.value;
@@ -360,15 +365,16 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
                     ? [{ type: "text", text: displayReferences(text) }, ...input]
                     : input;
                 const response = await localRequest("steer", { sessionId: session.id, groupId: binding.groupId, nativeThreadId: event.threadId,
-                    expectedTurnId: event.turnId, controlId, messageId, input: content }, active).then(r => r.json()).catch(() => undefined);
+                    expectedTurnId: event.turnId, controlId, messageId, input: content, documents }, active).then(r => r.json()).catch(() => undefined);
                 if (response?.result === "accepted" || echoes.has(messageId)) {
-                    run.supplements = [...(run.supplements ?? []), { id: messageId, text: displayText }];
+                    authorize(documents);
+                    run.supplements = [...(run.supplements ?? []), { id: messageId, text: displayText, documents }];
                     run.update({ supplements: run.supplements });
                     return saveSupplements(run);
                 }
                 if (response?.result === "rejected") throw Error("当前轮次无法接收补充，可以改为排队发送。");
                 run.outcome ??= "unconfirmed";
-                run.supplements = [...(run.supplements ?? []), { id: messageId, text: displayText, unconfirmed: true }];
+                run.supplements = [...(run.supplements ?? []), { id: messageId, text: displayText, documents, unconfirmed: true }];
                 run.update({ uncertain: messageId, supplements: run.supplements });
                 await saveSupplements(run);
                 if (echoes.has(messageId)) return;
@@ -400,7 +406,7 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
     const run = {
         binding, skillIds, controlId, roundId: controlled?.roundId, reconcile: scenario.reconcile, resumeGoal: !single && session.resumeGoal, goalResult: single ? undefined : session.goalResult,
         adoptGoal: !single && followUp?.adoptGoal, sessionId: session.id, member: session.member,
-        mode: compactContext ? "compact" : "run", instructions, input, effort: binding.effort,
+        mode: compactContext ? "compact" : "run", instructions, input, documents: compactContext ? undefined : session.documents, effort: binding.effort,
     };
     scenario.onAgentStepStart?.();
     if (compactContext) scenario.onAgentCompacting?.(true);
