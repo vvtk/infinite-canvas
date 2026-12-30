@@ -6,6 +6,7 @@ import { ownerOf } from "@workbench/stores/use-creative-project-store";
 import { storage } from "@workbench/services/storage/runtime";
 import type { AgentSessionBinding } from "@infinite-canvas/shared/agent-runtime";
 import { getAgentReferenceNodes, upstreamAttachments, formatAttachmentContext, formatAgentTextReferences, type NodeQueueDraft } from "@infinite-canvas/plugin-sdk";
+import { AgentPermissionField } from "@workbench/components/agent/agent-permission-field";
 import { prepareReferences } from "@workbench/services/agent/references";
 import { CodexQuestions, QuestionWaiting } from "@workbench/components/agent/codex-questions";
 import { AgentApprovals, pluginApprovalHostId } from "@workbench/components/agent/agent-approvals";
@@ -111,6 +112,7 @@ export function InlineNodeEditor({ node, record, visible, host, theme, activate,
             delegation: record.delegation,
             subscribeAgentSettings,
             agentRuns: {
+                permission: (id, busy) => <AgentPermissionField key={id} session={runKey(target(id))} busy={busy} />,
                 enqueue: record.enqueue,
                 useQueue(input) {
                     const { id, model, session, draft, clear, restore, disabled } = input;

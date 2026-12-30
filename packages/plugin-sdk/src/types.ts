@@ -363,6 +363,7 @@ export type CanvasInlinePanel = {
     delegation?: NodeAgentDelegation;
     subscribeAgentSettings?(refresh: () => void): () => void;
     agentRuns?: {
+        permission?(threadId: string, busy: boolean): ReactNode;
         useQueue?(input: NodeQueueInput): AgentQueueControls;
         removeQueue?(id: string): Promise<boolean>;
         branch?(input: NodeBranchInput): Promise<void>;

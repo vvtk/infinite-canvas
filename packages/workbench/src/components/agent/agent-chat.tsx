@@ -351,7 +351,7 @@ export function AgentChat() {
                     <div key={draftThread} className={`${agentComposerToolbar} -mx-1`}>
                         <input ref={fileRef} type="file" accept={`image/*,${documentAccept}`} multiple hidden onChange={(event) => { void addImages(Array.from(event.target.files!)); event.target.value = ""; }} />
                         <Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label="添加附件" title="添加附件，也可粘贴或拖入" disabled={saving || threadLocked || adding || !ready || storageError} onClick={() => fileRef.current?.click()}><Upload className="size-4" /></Button>
-                        <AgentChatSettings theme={theme} model={codex?.model ?? model} busy={!!settingsDisabled} compact={compact}
+                        <AgentChatSettings session={key} theme={theme} model={codex?.model ?? model} busy={!!settingsDisabled} compact={compact}
                             native={codex && { snapshot, effort: codex.effort, change: effort => updateCodex({ effort }) }} />
                         <div className="min-w-0 flex-1">
                             {codex ? <ModelPickerControl className={modelTrigger} value={codex.model} options={nativeModelsFor(engineState, codex)} label={name => name}

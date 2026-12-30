@@ -11,7 +11,7 @@ import { Switch } from "./switch";
 
 export const effortLabels: Record<ReasoningEffort, string> = { auto: "自动", low: "低", medium: "中", high: "高", xhigh: "极高" };
 
-export function AgentModelSettingsPopover({ native, settings, theme, open, busy, canCompact, update, onCompact, onOpenChange, children, compactDisabledReason, settingsError, triggerLabel, triggerClassName, canvasTrigger }: {
+export function AgentModelSettingsPopover({ native, settings, theme, open, busy, canCompact, update, onCompact, onOpenChange, permission, children, compactDisabledReason, settingsError, triggerLabel, triggerClassName, canvasTrigger }: {
     native?: { model?: string; effort?: string; snapshot?: AgentRuntimeSnapshot };
     settings?: AgentModelSettings & { reasoningEffort: ReasoningEffort; gemini: boolean };
     theme: CanvasTheme;
@@ -21,6 +21,7 @@ export function AgentModelSettingsPopover({ native, settings, theme, open, busy,
     update(patch: Partial<AgentModelSettings>): void;
     onCompact(): void;
     onOpenChange?(open: boolean): void;
+    permission?: ReactNode;
     children?: ReactNode;
     compactDisabledReason?: string;
     settingsError?: string;
@@ -84,6 +85,7 @@ export function AgentModelSettingsPopover({ native, settings, theme, open, busy,
                         </SelectContent>
                     </Select>
                 </div>}
+                {permission}
                 {native ? <>
                     {snapshot?.search && <p className="text-sm">搜索：{statuses[snapshot.search.status]}</p>}
                     {snapshot?.compaction && <p className="text-sm">上下文压缩：{statuses[snapshot.compaction.status]}</p>}

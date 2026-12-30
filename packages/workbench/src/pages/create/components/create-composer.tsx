@@ -42,7 +42,7 @@ import { DocumentCard } from "@infinite-canvas/plugin-sdk/ui/agent-attachment";
 import { previewDocument } from "@workbench/components/agent/document-preview";
 import { documentAccept } from "@infinite-canvas/shared/agent-document";
 import { QueueBar, QueueSend, queueEscape } from "@infinite-canvas/plugin-sdk/ui/agent-queue";
-export function CreateComposer({ queue, commands, engineLabel, nativeModel, nativeModels, onNativeModelChange, agentReasoningEffort, onAgentReasoningChange, boundModel, projectId, sessionId, onProjectChange, onCadOpen, blocked, type, onTypeChange, prompt, onPromptChange, references, promptReferences, running, config, updateConfig, onGenerate, onAddFiles, onRemoveReference, onPreviewReference, onOpenPrompts, onOpenAssets, openConfigDialog, onStop, inline = false }: {
+export function CreateComposer({ permissionSession, queue, commands, engineLabel, nativeModel, nativeModels, onNativeModelChange, agentReasoningEffort, onAgentReasoningChange, boundModel, projectId, sessionId, onProjectChange, onCadOpen, blocked, type, onTypeChange, prompt, onPromptChange, references, promptReferences, running, config, updateConfig, onGenerate, onAddFiles, onRemoveReference, onPreviewReference, onOpenPrompts, onOpenAssets, openConfigDialog, onStop, inline = false }: {
     queue?: import("@infinite-canvas/plugin-sdk").AgentQueueControls;
     commands: AgentCommandControls & { recent: RecentConversations };
     engineLabel?: string;
@@ -53,6 +53,7 @@ export function CreateComposer({ queue, commands, engineLabel, nativeModel, nati
     onAgentReasoningChange?: (effort: ReasoningEffort) => void;
     boundModel?: string;
     projectId?: string;
+    permissionSession: string;
     sessionId?: string;
     blocked?: boolean;
     onProjectChange: (id: string) => void;
@@ -207,7 +208,7 @@ export function CreateComposer({ queue, commands, engineLabel, nativeModel, nati
                         className="min-w-28 max-w-[min(100%,220px)] flex-1 sm:flex-none"
                         onMissingConfig={() => openConfigDialog(false)}
                     />}
-                    {agentMode ? <AgentChatSettings model={engineLabel ? nativeModel ?? "" : boundModel || config.textModel} theme={theme}
+                    {agentMode ? <AgentChatSettings session={permissionSession} model={engineLabel ? nativeModel ?? "" : boundModel || config.textModel} theme={theme}
                         busy={running || !!blocked} compact={commands.compact} native={engineLabel ? {
                             effort: agentReasoningEffort, change: onAgentReasoningChange, snapshot,
                         } : undefined} /> : <Popover>

@@ -69,6 +69,7 @@ export function useNodeAgentSession(ctx: CanvasNodeContext, history: {
         : unavailable ? "模型不可用，请检查 Codex 配置" : "";
     return {
         session, selection, updateCodex, error, saving, unavailable,
+        permission: inline?.agentRuns?.permission,
         codexDraft: !thread ? selection : undefined,
     };
 }
@@ -209,9 +210,10 @@ export function NodeAgentModelControls({ agent, theme, busy, canvas = false, con
         onChange={selection ? model => void updateCodex({ model }) : agent.setModel} options={session?.codex?.models ?? [...models.keys()]}
         label={value => models.get(value)?.name ?? value} description={value => models.get(value)?.description ?? ""}
         triggerTitle={selection?.model || undefined} unavailableLabel={selection?.model ? `${selection.model}（当前不可用）` : undefined} />;
-    const settings = selection ? <AgentModelSettingsPopover theme={theme} open canvasTrigger={canvas} busy={disabled || unavailable}
+    const permission = agent.agentSession.permission?.(agent.artifactScope.threadId, disabled);
+    const settings = selection ? <AgentModelSettingsPopover permission={permission} theme={theme} open canvasTrigger={canvas} busy={disabled || unavailable}
         native={{ ...selection, snapshot: agent.snapshot }} canCompact={agent.canCompact} onCompact={agent.compact}
-        update={patch => { if (patch.reasoningEffort) void updateCodex({ effort: patch.reasoningEffort }); }} /> : <AgentModelSettingsPopover settings={agent.settings} theme={theme} open busy={disabled} canCompact={agent.canCompact} settingsError={agent.settingsError}
+        update={patch => { if (patch.reasoningEffort) void updateCodex({ effort: patch.reasoningEffort }); }} /> : <AgentModelSettingsPopover permission={permission} settings={agent.settings} theme={theme} open busy={disabled} canCompact={agent.canCompact} settingsError={agent.settingsError}
         canvasTrigger={canvas} compactDisabledReason={canvas ? undefined : "至少需要三轮有效对话，且聊天记录可用。"}
         update={agent.updateSettings} onCompact={agent.compact} onOpenChange={open => { if (open) agent.refreshSettings(); }}>
         {agent.model && <PopoverClose asChild><Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={() => agent.setModel("")}>跟随画布文本模型</Button></PopoverClose>}

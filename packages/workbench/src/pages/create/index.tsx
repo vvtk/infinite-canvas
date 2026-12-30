@@ -714,6 +714,7 @@ export default function CreatePage() {
     const modelOrigin = agentThread?.sketchup?.origin ?? (agentThread?.pendingFile === "sketchup" ? agentThread.pendingOrigin : undefined);
     const drawingOrigin = agentThread?.cad?.origin ?? (agentThread?.pendingFile === "cad" ? agentThread.pendingOrigin : undefined);
     const composerProps = {
+        permissionSession: createKey(activeSessionId),
         queue: queueSend ? queue : undefined,
         commands: {
             codexMode, queue, fork: history.fork,
