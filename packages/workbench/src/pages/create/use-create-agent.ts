@@ -194,10 +194,12 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
                 }
             };
             const missing: string[] = [];
+            const defaultImages: string[] = [];
             if (entry.role === "user") {
                 const loaded = await Promise.all(options.references.map((reference) => loadImage(reference)));
                 options.references.forEach((reference, index) => {
                     const image = images.find((image) => referenceSource(image.reference) === referenceSource(reference));
+                    defaultImages.push(image?.reference.id ?? reference.id);
                     const attachment = loaded[index];
                     if (image && attachment) attachments.set(image.reference.id, { ...attachment, name: `图片${index + 1} · ${attachment.name}` });
                     else missing.push(reference.name);
@@ -233,7 +235,7 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
                 project.current?.();
                 attachments.set(reference.id, attachment);
                 return true;
-            }, [...attachments.keys()], sessionId, project.current, delivery.get, autoGenerate);
+            }, autoGenerate ? defaultImages : [...attachments.keys()], sessionId, project.current, delivery.get, autoGenerate);
             if (binding.engineId === "codex") {
                 // 本轮附图已随用户消息发送。只有查看工具需要向模型补交指定图片。
                 const supplied = new Set(attachments.keys());
@@ -400,6 +402,7 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
                         if (!id) return;
                         const output = event.output;
                         const failed = output && typeof output === "object" && "ok" in output && output.ok === false;
+                        const generationError = event.toolName.startsWith("generate_") && failed && typeof output === "object" && output && "error" in output && typeof output.error === "string" ? output.error : undefined;
                         const waiting = isGenerationConfirmation(output);
                         const goalCard = waiting && !!run.pauseGoal;
                         if (goalCard) waitingIds.push(id);
@@ -408,7 +411,7 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
                             return reference ? [reference] : [];
                         }) : undefined;
                         update(latest.items.map((item) => item.id === id && item.role === "tool"
-                            ? { ...item, goalCard, status: failed ? "failed" : waiting ? "waiting" : "done", references: references ?? item.references, output: safeOutput(output) }
+                            ? { ...item, goalCard, status: failed ? "failed" : waiting ? "waiting" : "done", references: references ?? item.references, resultNote: generationError, output: safeOutput(output) }
                             : item));
                         commit(latest, true);
                     } else if (event.type === "tool-error") {

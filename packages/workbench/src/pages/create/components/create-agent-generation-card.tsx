@@ -90,7 +90,7 @@ export function CreateAgentGenerationCard({ item, config, log, actions, running,
     // 有生成记录时以记录状态为准，避免旧会话快照把已生成的卡片显示成「失败」或一直「生成中」。
     const displayStatus = log ? (log.status === "success" ? "done" : log.status === "failed" || log.status === "interrupted" ? "failed" : "generating") : item.status;
     const status = statusMeta[displayStatus];
-    const compact = Boolean(log) || item.status === "rejected";
+    const compact = Boolean(log) || item.status !== "waiting";
     const StatusIcon = status.icon;
     const Icon = meta.icon;
     const disabled = busy || running || item.status !== "waiting";
@@ -138,6 +138,7 @@ export function CreateAgentGenerationCard({ item, config, log, actions, running,
                     maxImages={maxImages}
                     frames={kind === "video" && panelConfig.videoMode !== "reference"} onPreview={actions.onPreviewReference}
                     references={item.references ?? []} images={images} editable={editableReferences} compact={compact} onChange={references => onChange({ references })} /> : null}
+                {!log && item.status === "failed" && item.resultNote && <p className="text-sm wrap-anywhere text-destructive">{item.resultNote}</p>}
                 {compact ? (item.status === "rejected" ? <p className="text-xs text-muted-foreground">已拒绝这张生成卡片，等 Agent 调整后续操作。</p> : null) : <>
                 <div className="flex flex-wrap items-center gap-2">
                     <ModelPicker config={config} value={model} capability={meta.capability} className="max-w-[220px]"

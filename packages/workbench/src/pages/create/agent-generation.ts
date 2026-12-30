@@ -72,7 +72,6 @@ export function automaticGeneration(generation: CreateGeneration, config: AiConf
         const max = video?.settings.maxImages;
         if (max !== undefined && references.length > max) return { ok: false, error: `最多支持 ${max} 张参考图，未提交。` };
         for (const ref of references) {
-            if (!ref.storageKey) continue;
             try { await readImageBlob(ref.storageKey, ref.url || ref.dataUrl, { signal: active }); }
             catch { active.throwIfAborted(); return { ok: false, error: `参考图无法读取：${ref.name}，未提交。` }; }
         }
