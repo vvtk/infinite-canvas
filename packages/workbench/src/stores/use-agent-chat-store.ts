@@ -16,7 +16,7 @@ import type { AgentPart, AgentRound, AgentTokenUsage } from "@infinite-canvas/pl
 
 export type AgentChatImage = { mentionId?: string; storageKey: string; name: string; width: number; height: number; bytes: number; mimeType: string };
 export type AgentChatItem = {
-    mentions?: { draft: string; uploadCount: number; nodeIds: string[]; context?: string };
+    mentions?: { draft: string; uploadCount: number; documentCount?: number; nodeIds: string[]; context?: string };
     documents?: import("@infinite-canvas/shared/agent-document").AgentDocument[]; questions?: import("@infinite-canvas/shared/agent-runtime").QuestionRecord; artifacts?: import("@infinite-canvas/shared/agent-artifact").AgentArtifact[]; round?: AgentRound; phase?: AgentMessagePhase; childParts?: AgentPart[]; id: string; role: "user" | "assistant" | "tool" | "error" | "notice"; text: string; images?: AgentChatImage[]; toolName?: string; toolInput?: unknown; toolOutput?: unknown; status?: "running" | "done" | "failed"; usage?: AgentTokenUsage; outputTokensPerSecond?: number };
 export type AgentThread = { origin?: ArchiveThread["origin"]; binding?: AgentSessionBinding; id: string; projectId: string; title: string; updatedAt: string; items: AgentChatItem[]; messages: ModelMessage[]; contextMessages?: ModelMessage[]; contextTokens?: number };
 type ChatStore = {
@@ -80,7 +80,7 @@ export async function confirmChatSubmission(submission: ChatSubmission, signal: 
         // 同一请求重放、保存回执延迟时，都从真记录确认最初的消息。后加的正文不能被旧回复覆盖。
         const saved = await chatStorage.getItem<AgentThread>(threadId);
         const user = saved?.items.find((row) => row.id === item.id);
-        const fields = ["storageKey", "name", "width", "height", "bytes", "mimeType"];
+        const fields = ["id", "storageKey", "name", "width", "height", "bytes", "mimeType"];
         if (useAgentChatStore.getState().threads.find((t) => t.id === threadId) !== local) throw new PluginError("PLUGIN_CONFLICT");
         if (saved?.projectId === projectId) receiveThread(threadId, saved);
         if (!saved || saved.projectId !== projectId || user?.role !== "user") throw new PluginError("PLUGIN_CONFLICT");

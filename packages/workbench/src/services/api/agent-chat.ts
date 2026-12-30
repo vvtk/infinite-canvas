@@ -31,10 +31,10 @@ const instructions = "你是无限画布助手。先用 canvas_get_state 读取�
 type AgentMessageOptions = { queued?: import("@workbench/stores/use-agent-queue").Queued; saved?(): Promise<void>; resumeGoal?: boolean; images?: AgentChatImage[]; compact?: boolean; submission?: ChatSubmission; signal?: AbortSignal; onSaved?: (state: "current" | "advanced" | "previous") => void; onSaveError?: (error: unknown) => void };
 
 
-export function createChatSubmission(projectId: string, prompt: string, images?: AgentChatImage[], reservedThread?: string, previous?: ChatSubmission, mentions?: AgentChatItem["mentions"]): ChatSubmission {
+export function createChatSubmission(projectId: string, prompt: string, images?: AgentChatImage[], reservedThread?: string, previous?: ChatSubmission, mentions?: AgentChatItem["mentions"], documents?: AgentChatItem["documents"]): ChatSubmission {
     const selected = useAgentChatStore.getState().activeThreadIds[projectId];
     return {
-        projectId, selected, threadId: selected ?? reservedThread ?? nanoid(), item: { id: previous?.item.id ?? nanoid(), role: "user", text: prompt, mentions, round: { startedAt: Date.now() }, images: images?.map((image) => ({ ...image })) },
+        projectId, selected, threadId: selected ?? reservedThread ?? nanoid(), item: { id: previous?.item.id ?? nanoid(), role: "user", text: prompt, mentions, documents, round: { startedAt: Date.now() }, images: images?.map((image) => ({ ...image })) },
         previous: previous?.item, base: previous?.write?.before,
         message: { role: "user", content: images?.length || mentions?.context ? [
             { type: "text", text: images?.length ? formatChatImagePrompt(prompt, images) : prompt },
@@ -55,7 +55,7 @@ export async function sendAgentMessage(projectId: string, prompt: string, option
     const context = agent.canvasContext;
     const history = useAgentChatStore.getState();
     const selected = options.queued?.target.sessionId ?? history.activeThreadIds[projectId];
-    if ((!prompt && !options.images?.length && !options.compact && !options.resumeGoal) || history.receiving.has(selected) || history.deletions.has(selected) || !useCanvasStore.getState().openProject(projectId)) return;
+    if ((!prompt && !options.images?.length && !options.submission?.item.documents?.length && !options.compact && !options.resumeGoal) || history.receiving.has(selected) || history.deletions.has(selected) || !useCanvasStore.getState().openProject(projectId)) return;
     if (!options.queued && (!context || context.snapshot.projectId !== projectId || context.signal.aborted || options.signal?.aborted)) return;
     const view = options.queued ? undefined : context;
     const submission = options.compact || options.resumeGoal ? undefined : options.submission ?? createChatSubmission(projectId, prompt, options.images);
