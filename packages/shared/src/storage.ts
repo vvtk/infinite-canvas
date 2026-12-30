@@ -62,6 +62,8 @@ export interface StorageAdapter {
         projectMemoryRevisions: StorageCollection;
         projectConversationIndex: StorageCollection;
     };
+    /** 仅浏览器本地的最近一轮图片统计，不属于业务记录。 */
+    readonly agentVision?: StorageCollection;
     readonly agentRecords: StorageCollection;
     readonly chats: StorageCollection & {
         syncRecords(): Promise<ChatSyncRecord[]>;

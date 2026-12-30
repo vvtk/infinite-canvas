@@ -3,11 +3,11 @@ import { documentCopies, verifyDocuments } from "../codex/documents.js";
 import { mountArtifacts } from "./agent-artifacts.js";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
-import { realpath, mkdir } from "node:fs/promises";
+import { appendFile, realpath, mkdir } from "node:fs/promises";
 import path from "node:path";
 import type { Express } from "express";
 import { z } from "zod";
-import { agentPermissionSchema, proposalMode, nativeFileMode, type NativeFileSession, agentBindingSchema, agentInputSchema, forkSchema, steerSchema, codexAnswersSchema } from "@infinite-canvas/shared/agent-runtime";
+import { agentVisionSchema, agentPermissionSchema, proposalMode, nativeFileMode, type NativeFileSession, agentBindingSchema, agentInputSchema, forkSchema, steerSchema, codexAnswersSchema } from "@infinite-canvas/shared/agent-runtime";
 import { accountChannelPrefix } from "@infinite-canvas/shared/models";
 import { desktopChannels, findChannelGroup } from "../models/channels.js";
 import type { FsStorage } from "../storage/fs-storage.js";
@@ -15,6 +15,7 @@ import { requestSignal } from "./request-signal.js";
 import { bundle, install, installed, platform, root, runtime } from "../codex/install.js";
 import { version } from "../codex/packages.js";
 import { discoverSkills, selectedSkills } from "../codex/skills.js";
+import { codexRequestTooLarge } from "../codex/errors.js";
 import { type Run, channelHome, clearAuth, ownsThread, runCodex } from "../codex/process.js";
 
 const skillIds = z.array(z.string().regex(/^[a-f0-9]{64}$/));
@@ -65,6 +66,17 @@ export function mountAgents(app: Express, storage: FsStorage) {
     const activeProjects = new Map<AbortController,string>();
     const accountSignals = new WeakSet<AbortSignal>();
     const folders = storage.folders;
+    app.post("/api/agent/vision-diagnostics", async (req, res) => {
+        const report = agentVisionSchema.safeParse(req.body);
+        if (!report.success) return void res.sendStatus(400);
+        try {
+            const directory = path.join(storage.directory, "private");
+            await mkdir(directory, { recursive: true, mode: 0o700 });
+            const entry = { time: new Date().toISOString(), event: "agent-vision", ...report.data };
+            await appendFile(path.join(directory, "agent-diagnostics.log"), JSON.stringify(entry) + "\n", { mode: 0o600 });
+            res.sendStatus(204);
+        } catch { res.sendStatus(500); }
+    });
     app.get("/api/agent/status", async (_,res) => {
         const account = desktopChannels.get(storage);
         res.json({ installed: Boolean(bundle.sha256) && await installed(), supported: Boolean(bundle.sha256), version, platform, runtime,
@@ -262,7 +274,7 @@ export function mountAgents(app: Express, storage: FsStorage) {
             emit({type:"completed"});
         } catch (error) {
             const message = error instanceof Error && !(error instanceof z.ZodError) && !("code" in error) ? error.message : "本地操作失败，请检查安装、渠道与目录权限";
-            const tooLarge = /\b(?:unexpected status|HTTP)\s+413\b|\b413 (?:Payload|Request Entity|Content) Too Large\b/i.test(message);
+            const tooLarge = codexRequestTooLarge(message);
             emit({ type: "error", message: tooLarge ? "Codex 请求内容过大（HTTP 413）。请减少附图，或先压缩上下文；若仍失败，请新建对话继续。"
                 : message === "MODEL_CONFIG_MISSING" ? "原账号或渠道未授权，请检查 Codex 配置" : secret ? message.replaceAll(secret, "***") : message });
         } finally {

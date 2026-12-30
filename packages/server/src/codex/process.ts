@@ -12,7 +12,7 @@ import { version } from "./packages.js";
 import type { AgentPermissionMode, AgentFork, AgentSteerRequest, AgentSteerResult } from "@infinite-canvas/shared/agent-runtime";
 import { nativeFilePrompt, nativeGoalStatusSchema, type NativeGoalStatus, codexQuestionSchema, proposalMode, type CodexQuestion, type CodexBinding } from "@infinite-canvas/shared/agent-runtime";
 import { appendFile } from "node:fs/promises";
-import { codexSystemErrorMessage, parseCodexSystemError } from "./errors.js";
+import { codexRequestTooLarge, codexSystemErrorMessage, parseCodexSystemError } from "./errors.js";
 
 export const digest = (id: string) => createHash("sha256").update(id).digest("hex");
 export type Run = {
@@ -216,6 +216,13 @@ enabled = false
         if (turnId && p?.turnId && p.turnId !== turnId) return;
         if (method === "turn/completed" && (!inTurn || turnId !== p.turn.id)) return;
         if (id === undefined && p?.turnId && !inTurn && method !== "serverRequest/resolved") return;
+        // 不改变网络中断等错误的重试策略。一旦原生进程明确报告 413，立即打断本轮重发。
+        const failure = method === "error" ? p.error : method === "turn/completed" ? p.turn.error : undefined;
+        if (failure && codexRequestTooLarge(failure)) {
+            stopping = true;
+            if (p.willRetry) interrupt();
+            return fail(Error("HTTP 413"));
+        }
         if (method === "error") retrying = !!p.willRetry;
         if (["item/started", "item/completed", "item/agentMessage/delta"].includes(method)) {
             retrying = false;

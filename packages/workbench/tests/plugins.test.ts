@@ -693,6 +693,7 @@ test("插件 Agent 的 Codex 请求只传文档标识与元数据，不从前端
     const documents = [{ name: "同名.pdf", id: "one", storageKey: "file:one", mimeType: "application/pdf" }];
     const reads = t.mock.method(storage.media, "getItem", async () => { throw Error("不应预读原件"); });
     const request = t.mock.method(globalThis, "fetch", async (url, init) => {
+        if (url === "/api/agent/vision-diagnostics") return new Response(null, { status: 204 });
         assert.equal(url, "/api/agent/run");
         const data = JSON.parse(String(init?.body));
         assert.deepEqual(data.documents, documents);
@@ -702,7 +703,7 @@ test("插件 Agent 的 Codex 请求只传文档标识与元数据，不从前端
     await runAgent({ documents, id: "plugin:cadcraft", binding: { engineId: "codex", groupId: "one", model: "one" }, save() {} }, {
         capability: "text", messages: [{ role: "user", content: "比较文档" }], signal: new AbortController().signal,
     });
-    assert.equal(request.mock.callCount(), 1);
+    assert.equal(request.mock.calls.filter(call => call.arguments[0] === "/api/agent/run").length, 1);
     assert.equal(reads.mock.callCount(), 0);
 });
 
@@ -743,6 +744,9 @@ test("插件 Agent 的 Codex 草稿、续聊和委派按会话隔离，禁止越
     const { settings } = useAgentEngine.getState();
     const { runs } = useAgentRuns.getState();
     const canvas = canvasFixture("plugin-codex");
+    const diagnostics = createMemoryCollection();
+    Object.assign(storage, { agentVision: diagnostics });
+    t.after(() => { Reflect.deleteProperty(storage, "agentVision"); });
     const previousWindow = globalThis.window;
     Object.assign(globalThis, { window: {} });
     t.after(async () => {
@@ -808,6 +812,16 @@ test("插件 Agent 的 Codex 草稿、续聊和委派按会话隔离，禁止越
     await assert.rejects(handle.setCodexSession({ ...target, selection: first }));
     write.mock.restore();
     assert.equal((await handle.getAgentSession(target)).model, "one");
+    const records = async () => {
+        const rows: unknown[] = [];
+        await diagnostics.iterate(value => { rows.push(value); });
+        return rows;
+    };
+    const rows = await records();
+    assert.equal(rows.length, 2); // 主对话多次发送只保留一条，委派单独记录。
+    assert.doesNotMatch(JSON.stringify(rows), /绘制|private|native|one-plus/);
+    await handle.archiveAgentSession!(target);
+    assert.equal((await records()).length, 1);
 });
 
 test("插件 Agent 保存系统渠道模型设置，保存失败恢复上一组设置", async (t) => {

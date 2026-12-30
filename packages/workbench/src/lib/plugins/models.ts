@@ -18,6 +18,7 @@ import { temporaryTool } from "@workbench/services/api/agent-context";
 import { callScriptsReady } from "@workbench/stores/use-call-script-store";
 import { requestEdit, requestGeneration, requestImageQuestion } from "@workbench/services/api/image";
 import { requestVideoGeneration, storeGeneratedVideo } from "@workbench/services/api/video";
+import { removeVisionReport } from "@workbench/services/agent/vision-diagnostics";
 import { visionKey } from "@workbench/services/agent/vision";
 import { imageToDataUrl } from "@workbench/services/image-storage";
 import { channelWrites, getModelConfigIssue, getTextAgentSettings, modelOptionLabel, resolveModelRequestConfig, selectableModelsByCapability, setTextAgentSettings, useConfigStore, type AiConfig } from "@workbench/stores/use-config-store";
@@ -212,10 +213,10 @@ export const workspaceModelMethods: ModelsCapability = {
     async archiveAgentSession({ nodeId, threadId }, context) {
         const session = pluginSession(context, nodeId, threadId);
         const binding = await session.bindings.getItem<AgentSessionBinding>(session.key);
-        if (!binding) return;
         context.signal.throwIfAborted();
-        await session.bindings.removeItem(session.key);
-        archiveAgent(session.sessionId, binding);
+        if (binding) await session.bindings.removeItem(session.key);
+        await removeVisionReport(session.sessionId);
+        archiveAgent(session.sessionId, binding ?? undefined);
     },
     getTextAgentSettings({ model }, { signal }) {
         signal.throwIfAborted();
@@ -323,7 +324,7 @@ export const workspaceModelMethods: ModelsCapability = {
                 resumeGoal: !!conversation?.resumeGoal && !!nodeRun && !nodeRun.delegated && !conversation.delegated && !!saved,
                 recordContext: saved && !nodeRun?.delegated && input.history?.length ? JSON.stringify(input.history.map(({ role, content }) => ({ role, content }))) : undefined,
                 binding, save, member: canvas ? `canvas:${canvas}` : undefined,
-                pluginId, approvalId: parentRun?.key ?? nodeRun?.key, snapshotRun: nodeRun, referenceRun: project ? nodeRun : undefined, id: session?.sessionId ?? `plugin:${pluginId}:${crypto.randomUUID()}`,
+                pluginId, transient: !session, approvalId: parentRun?.key ?? nodeRun?.key, snapshotRun: nodeRun, referenceRun: project ? nodeRun : undefined, id: session?.sessionId ?? `plugin:${pluginId}:${crypto.randomUUID()}`,
                 source: pluginId === "cadcraft" ? "CAD Agent" : pluginId === "sketchup-viewer" ? "SketchUp Agent" : pluginId,
             }, {
                 capability: "text", config: call, messages, tools: { ...tools, ...project?.tools, ...delivery?.tools }, signal,

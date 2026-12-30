@@ -32,6 +32,17 @@ export const agentBindingSchema = z.discriminatedUnion("engineId", [
 export type AgentSessionBinding = z.infer<typeof agentBindingSchema>;
 export type CodexBinding = Extract<AgentSessionBinding, { engineId: "codex" }>;
 export type AgentEngineId = AgentSessionBinding["engineId"];
+const visionCount = z.number().int().nonnegative().safe();
+const visionSource = z.enum(["upload", "history", "project", "document", "cad", "sketchup", "canvas", "supplement", "tool"]);
+export type VisionSource = z.infer<typeof visionSource>;
+// 仅工作台交给引擎的图片，不包含 Codex 原生线程、HTTP 包装或正文。
+export const agentVisionSchema = z.object({
+    scope: z.literal("workbench-image-input"), engine: z.enum(["system", "codex"]),
+    sources: z.record(visionSource, visionCount), sentImages: visionCount,
+    originalBytes: visionCount, copyBytes: visionCount, base64Bytes: visionCount, savedRatio: z.number().finite(),
+    processed: visionCount, reused: visionCount, deduplicated: visionCount, failed: visionCount, tooLarge: z.boolean(),
+}).strict();
+export type AgentVisionReport = z.infer<typeof agentVisionSchema>;
 export type AgentApproval = { id: string; title: string; detail: string; directory: string };
 export type AgentMessagePhase = "commentary" | "final_answer" | "plan" | "goal";
 export type QuestionRecord = { source?: string; entries: ({ hidden: true } | { question: string; options?: CodexQuestion["options"]; selected?: number; answer?: string })[] };

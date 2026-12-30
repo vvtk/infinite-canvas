@@ -4,7 +4,7 @@ import { collectStringValues } from "@infinite-canvas/shared/resource-references
 import { StorageError } from "@infinite-canvas/shared/storage-data";
 import { storageCategoryInfo, type StorageCategoryUsage, type StorageEntry } from "@infinite-canvas/shared/storage-inspection";
 import type { StorageInspectionAdapter } from "./runtime";
-import { browserStores as stores, localforageBlobProbe, pluginVideoTaskStore } from "../storage/browser-stores";
+import { agentVisionStore, browserStores as stores, localforageBlobProbe, pluginVideoTaskStore } from "../storage/browser-stores";
 import { browserResourceReferences } from "../storage/browser-references";
 
 const unreferencedStores = ["images", "previews", "media", "promptCache"];
@@ -18,7 +18,7 @@ export function createBrowserStorageInspection(): StorageInspectionAdapter {
             const categories: StorageCategoryUsage[] = [];
             for (const [contents, pluginData] of [[application, false], [plugins, true], [pluginFiles, true]] as const) {
                 for (const store of contents) {
-                    const id = pluginData ? "pluginData" : Object.keys(stores).find((key) => stores[key] === store.name) ?? (["channels", "workspace_config", pluginVideoTaskStore].includes(store.name) ? "private" : "other");
+                    const id = pluginData ? "pluginData" : Object.keys(stores).find((key) => stores[key] === store.name) ?? (["channels", "workspace_config", pluginVideoTaskStore, agentVisionStore].includes(store.name) ? "private" : "other");
                     let category = categories.find((item) => item.id === id);
                     if (!category) {
                         category = { id, ...storageCategoryInfo[id as keyof typeof storageCategoryInfo], bytes: 0, records: 0 };

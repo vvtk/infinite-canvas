@@ -109,6 +109,7 @@ export async function runTextAgent(protocol: TextAgentProtocol, args: RunPluginA
         apiKey: config.apiKey,
         baseURL: address.href.replace(/\/$/, ""),
         fetch: async (url: RequestInfo | URL, init?: RequestInit) => {
+            vision.submitModelInput?.();
             const response = await models.fetchText(config, protocol, String(url), init);
             if (response.status === 413) vision.tooLarge = true;
             return (protocol === "chat-completions" || protocol === "responses") && args.onReasoningDelta ? forwardReasoning(response, args.onReasoningDelta) : response;

@@ -27,7 +27,7 @@ import { toModelError } from "@infinite-canvas/model-runtime/execute";
 import type { FilePart, ModelMessage } from "ai";
 import type { ReferenceImage } from "@workbench/types/image";
 import { useThreads, agentTitle, readAgentThreads, saveAgentThread, type CameraExport, type CreateAgentItem, type CreateAgentThread } from "@workbench/services/create/agent-logs";
-import { visionKey, VisionError } from "@workbench/services/agent/vision";
+import { AgentVision, visionKey, VisionError } from "@workbench/services/agent/vision";
 import { imageBlobDimensions } from "@workbench/services/image-storage";
 import type { CreateLog } from "@workbench/services/create/logs";
 import { createAgentSystemPrompt, createCreateAgentTools, isGenerationConfirmation, projectImagePrompt } from "./create-agent-tools";
@@ -179,6 +179,7 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
             if (requestConfig && choice?.engine === "system") requestConfig.agentSettings = choice.settings;
             if (requestConfig) requestConfig.reasoningEffort = requestConfig.agentSettings?.reasoningEffort ?? agentConfig.reasoningEffort;
             const images = collectCreateAgentImages(sessionId, items, options.logs);
+            const vision = new AgentVision();
             const attachments = new Map<string, { name: string; part: FilePart }>();
             const attachment = (reference: ReferenceImage, source: "upload" | "history" | "project") => {
                 const data = reference.storageKey ? visionKey(reference.storageKey) : referenceSource(reference);
@@ -232,7 +233,8 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
                         const id = (input as Record<string, string>)[key];
                         const part = attachments.get(id)?.part;
                         const receipt = { type: "json" as const, value: output as never };
-                        if (!(output as { ok: boolean }).ok || supplied.has(id) || typeof part?.data !== "string") return receipt;
+                        if (!(output as { ok: boolean }).ok || typeof part?.data !== "string") return receipt;
+                        if (supplied.has(id)) { vision.deduplicated++; return receipt; }
                         supplied.add(id);
                         return { type: "content" as const, value: [{ type: "file" as const, mediaType: part.mediaType, data: { type: "data" as const, data: part.data } }] };
                     };
@@ -301,7 +303,7 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
                 source: delegate && (fileMode === "cad" ? "AutoCAD" : "SketchUp"), member: `session:${sessionId}`,
                 save: async binding => { latest = { ...latest, binding }; await commit(latest, true); },
             }, {
-                capability: "text",
+                capability: "text", vision,
                 config: requestConfig,
                 tools: nativeRound ? {
                     ...project.tools, ...nativeRound.tools,

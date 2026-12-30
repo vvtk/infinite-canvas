@@ -1,3 +1,4 @@
+import { removeVisionReport } from "../agent/vision-diagnostics";
 import type { StorageAdapter } from "@infinite-canvas/shared/storage";
 import { canCompareChatSync, chatSyncRecordSchema, ordinaryChatWrite, sameChatSyncRecord, storedChatSyncRecord, StorageError, type ChatSyncRecord } from "@infinite-canvas/shared/storage-data";
 import type { ArchiveThread } from "@infinite-canvas/shared/chat";
@@ -22,6 +23,7 @@ export function createBrowserChats(rows: LocalForage, projects: LocalForage): St
         if (expected === undefined) accepted = ordinaryChatWrite(current, next);
         else if (next && (!next.thread || (await projects.getItem<{ id: string }>(next.projectId))?.id === next.projectId) && canCompareChatSync(current, expected, next)) accepted = next;
         if (accepted && (!current || !sameChatSyncRecord(current, accepted))) await rows.setItem(id, accepted.thread ?? accepted);
+        if (accepted && !accepted.thread) await removeVisionReport(`canvas:${id}`);
         return accepted;
     }
     async function syncRecords() {

@@ -115,6 +115,7 @@ for (const [app, plugin, type, ext] of [["autocad", autocad, "autocad:drawing", 
         let failCapture = false;
         t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
             const request = JSON.parse(String(init.body));
+            if (url === "/api/agent/vision-diagnostics") return new Response(null, { status: 204 });
             if (url === `/api/agent/${app}/lock`) return new Response(new ReadableStream({ start(controller) {
                 controller.enqueue(new TextEncoder().encode("lease\n正在检查扩展\n"));
                 init.signal?.addEventListener("abort", () => controller.close(), { once: true });
@@ -475,7 +476,12 @@ test("SketchUp 系统 Agent 的实际请求仅携带最新试拍，调整再确�
     useThreads.setState({ threads: [{ id, sketchup: model, title: model.name, createdAt: 1, updatedAt: 1, items: [], messages: [], binding: { engineId: "system", textModel: "group::writer" } }] });
     t.after(() => useThreads.setState({ threads: previous }));
     const ops: string[] = [];
+    const diagnostics: unknown[] = [];
     t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+        if (url === "/api/agent/vision-diagnostics") {
+            diagnostics.push(JSON.parse(String(init.body)));
+            return new Response(null, { status: 500 }); // 诊断失败不得影响交付
+        }
         if (url === "/api/agent/sketchup/lock") return new Response(new ReadableStream({ start(c) {
             c.enqueue(new TextEncoder().encode("lease\n"));
             init.signal?.addEventListener("abort", () => c.close(), { once: true });
@@ -510,6 +516,10 @@ test("SketchUp 系统 Agent 的实际请求仅携带最新试拍，调整再确�
     assert.equal(result?.artifacts?.[0].name, "次卧.png", JSON.stringify(result));
     assert.deepEqual(ops, ["begin", "preview_camera", "preview_camera", "confirm_camera", "get_viewport_screenshot"]);
     assert.deepEqual(requests.map(body => body.split("data:image/webp;base64,d2VicA==").length - 1), [0, 1, 1, 0]);
+    const originalBytes = Buffer.from(png, "base64").length * 2;
+    assert.deepEqual(diagnostics, [{ scope: "workbench-image-input", engine: "system", sources: { sketchup: 2 },
+        sentImages: 2, originalBytes, copyBytes: 8, base64Bytes: 16, savedRatio: 1 - 8 / originalBytes,
+        processed: 2, reused: 0, deduplicated: 0, failed: 0, tooLarge: false }]);
     assert.doesNotMatch(JSON.stringify(useThreads.getState().threads[0].messages), /iVBOR|sketchup_preview_camera/);
 });
 
@@ -550,6 +560,40 @@ test("SketchUp 试拍通过 Codex 动态工具的 inputImage 返回，文本中�
     assert.deepEqual(image, { type: "inputImage", imageUrl: "data:image/webp;base64,d2VicA==" });
 });
 
+test("插件 Codex 保留合规小图，同轮重复查看画布图只交一次并记录去重", async t => {
+    const { runAgent } = await import("../src/services/agent/runtime");
+    const { tool, zodSchema } = await import("ai");
+    const { z } = await import("zod");
+    const key = "image:codex-preview";
+    await storage.images.setItem(key, new Blob(["png"], { type: "image/png" }));
+    t.after(() => storage.images.removeItem(key));
+    mockReviewCanvas(t);
+    const replies: unknown[][] = [];
+    const reports: unknown[] = [];
+    let stream: ReadableStreamDefaultController<Uint8Array>;
+    const event = (value: object) => stream.enqueue(new TextEncoder().encode(JSON.stringify(value) + "\n"));
+    const view = (id: string) => event({ type: "tool", name: "call_canvas_tool", args: { name: "canvas_view_image", input: {} }, callId: id, id });
+    t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+        const request = JSON.parse(String(init.body));
+        if (url === "/api/agent/vision-diagnostics") { reports.push(request); return Response.json({}); }
+        if (url === "/api/agent/run") return new Response(new ReadableStream({ start(c) { stream = c; view("a"); } }));
+        assert.equal(url, "/api/agent/reply");
+        replies.push(request.result.contentItems);
+        if (replies.length === 1) view("b");
+        else { event({ type: "completed" }); stream.close(); }
+        return Response.json({});
+    });
+    await runAgent({ id: "view", binding: { engineId: "codex", model: "test", groupId: "test" }, save() {} }, {
+        capability: "text", messages: [{ role: "user", content: "查看两次" }], signal: new AbortController().signal,
+        tools: { canvas_view_image: tool({ inputSchema: zodSchema(z.object({})), execute: async () => ({ ok: true }),
+            toModelOutput: () => ({ type: "content", value: [{ type: "file", mediaType: "image/*", data: { type: "url", url: new URL(key) } }] }) }) },
+    });
+    assert.deepEqual(replies.map(items => items.length), [2, 1]);
+    assert.deepEqual(replies[0][1], { type: "inputImage", imageUrl: "data:image/png;base64,cG5n" });
+    assert.deepEqual(reports, [{ engine: "codex", scope: "workbench-image-input", sentImages: 1, sources: { canvas: 1 },
+        originalBytes: 3, copyBytes: 3, base64Bytes: 4, savedRatio: 0, processed: 1, reused: 0, deduplicated: 1, failed: 0, tooLarge: false }]);
+});
+
 test("插件模型协议均使用视觉副本，HTTP 413 不自动重发，编码失败不调用模型", async t => {
     const runtime = await import("../src/services/api/models/runtime");
     const unused = async () => { throw Error("不应调用其他模型"); };
@@ -565,7 +609,14 @@ test("插件模型协议均使用视觉副本，HTTP 413 不自动重发，编�
     const model = "group::writer";
     await storage.images.setItem("image:test-protocol", new Blob([Buffer.from(png, "base64")], { type: "image/png" }));
     t.after(() => storage.images.removeItem("image:test-protocol"));
-    const send = (scriptId: string) => engines.system.runtime.send({ id: "vision", binding: { engineId: "system", textModel: model }, save() {} }, {
+    const { runAgent } = await import("../src/services/agent/runtime");
+    const { agentVisionSchema } = await import("@infinite-canvas/shared/agent-runtime");
+    const reports: unknown[] = [];
+    t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+        if (url === "/api/agent/vision-diagnostics") reports.push(JSON.parse(String(init.body)));
+        return new Response(null, { status: 204 });
+    });
+    const send = (scriptId: string) => runAgent({ id: "vision", binding: { engineId: "system", textModel: model }, save() {} }, {
         capability: "text", tools: {}, signal: new AbortController().signal,
         config: resolveModelRequestConfig({ ...defaultConfig, textModel: model, channels: [{ id: "channel", name: "测试", baseUrl: "https://model.invalid",
             groups: [{ id: "group", name: "组", apiKey: "test", models: [{ name: "writer", capability: "text", scriptId }] }],
@@ -586,6 +637,13 @@ test("插件模型协议均使用视觉副本，HTTP 413 不自动重发，编�
     t.mock.method(document, "createElement", () => ({ getContext: () => null }));
     await assert.rejects(send("openai-text"), /图片读取或压缩失败/);
     assert.equal(bodies.length, 4);
+    const stats = reports.map(item => agentVisionSchema.parse(item));
+    assert.equal(stats.length, 5);
+    assert.ok(stats.slice(0, 4).every(item => item.tooLarge && item.sentImages === 2 && item.sources.canvas === 1));
+    assert.equal(stats[4].failed, 1);
+    assert.equal(stats[4].sentImages, 0);
+    assert.equal(stats[4].tooLarge, false);
+    assert.ok(!agentVisionSchema.safeParse({ ...stats[0], text: "敏感正文" }).success);
 });
 
 test("SketchUp 只接受最新试拍，拒绝并行确认、越过当前机位、重复写入和超限导出", async t => {

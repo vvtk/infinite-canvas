@@ -6,7 +6,7 @@ import { applyAssetEdits, assetLibraryEditsSchema, assetLibraryKey } from "@infi
 import { canCompareWorkSync, nextRecordUpdatedAt, sameWorkOwner, serializeStandaloneWork, storedWorkSyncRecord, StorageError, workSyncChangeSchema } from "@infinite-canvas/shared/storage-data";
 import { appDatabase, browserStorageTransaction, lockBrowserDataNamespace, pluginDataDatabase, pluginFilesDatabase, readIDBRequest } from "@workbench/utils/indexed-db";
 import { createBrowserChats } from "./browser-chats";
-import { browserStores, pluginOwnerStore, pluginVideoTaskStore, prepareBrowserStorage } from "./browser-stores";
+import { agentVisionStore, browserStores, pluginOwnerStore, pluginVideoTaskStore, prepareBrowserStorage } from "./browser-stores";
 import { readPluginVideoReceipt, savePluginVideoReceipt } from "./browser-plugin-video-tasks";
 import { installBrowserArchive } from "./browser-archive";
 
@@ -123,6 +123,7 @@ export function createBrowserStorage(): StorageAdapter {
             projectMemoryRevisions: app("projectMemoryRevisions"),
             projectConversationIndex: app("projectConversationIndex"),
         },
+        agentVision: open(appDatabase, agentVisionStore),
         agentRecords: app("agentRecords") as StorageCollection,
         chats: createBrowserChats(chats, projects),
         installArchive: installBrowserArchive({ projects, works, chats, preferences, images, media, pluginFiles, pluginData }),

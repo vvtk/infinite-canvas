@@ -3,6 +3,7 @@ import { create } from "zustand";
 import { displayReferences } from "@infinite-canvas/shared/agent-references";
 import type { ModelMessage } from "ai";
 import type { AgentRound, AgentTokenUsage } from "@infinite-canvas/plugin-sdk";
+import { removeVisionReport } from "../agent/vision-diagnostics";
 import { storage } from "@workbench/services/storage/runtime";
 import type { ReferenceImage } from "@workbench/types/image";
 import { notifyCreateSessionsChanged } from "@workbench/lib/create-sessions-events";
@@ -65,7 +66,8 @@ export function saveAgentThread(thread: CreateAgentThread) {
 
 export function deleteAgentThread(id: string) {
     sessionSummaries.delete(id);
-    return storage.agentRecords.removeItem(id).then(() => {
+    return storage.agentRecords.removeItem(id).then(async () => {
+        await removeVisionReport(`create:${id}`);
         useThreads.setState(s => ({ threads: s.threads.filter(t => t.id !== id) }));
         notifyCreateSessionsChanged();
     });

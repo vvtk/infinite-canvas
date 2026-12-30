@@ -19,6 +19,7 @@ import type { QuestionRecord, CodexAnswers, CodexQuestion, AgentApproval, AgentE
 import type { ModelCall } from "@infinite-canvas/shared/model-execution";
 import { runModelCall, type RunPluginArgs } from "../api/model-plugin";
 import type { TextAgentResult } from "../api/text-agent";
+import { beginVisionReport } from "./vision-diagnostics";
 import { AgentVision, toolImageSource, VisionError, visionKey } from "./vision";
 import { LocalAgentError, localRequest, requestTooLarge, streamAgent } from "./local";
 
@@ -31,6 +32,7 @@ type AgentScenario = Omit<RunPluginArgs, "config" | "script" | "onAgentEvent" | 
     stopAfterTool?(output: unknown): boolean;
 };
 type Session = {
+    transient?: boolean;
     permission?: AgentPermissionMode;
     pluginId?: string;
     documents?: AgentDocument[];
@@ -124,7 +126,8 @@ const system: AgentRuntime = {
         return result;
     },
 };
-async function inputs(scenario: AgentScenario, vision: AgentVision) {
+type VisionBatch = ReturnType<AgentVision["batch"]>;
+async function inputs(scenario: AgentScenario, vision: VisionBatch, supplied: Set<string>) {
     const messages = scenario.mapAgentStepMessages?.(scenario.messages, true) ?? scenario.messages;
     const content = messages.findLast(m => m.role === "user")?.content ?? "";
     if (typeof content === "string") return [{ type: "text", text: content }];
@@ -133,13 +136,14 @@ async function inputs(scenario: AgentScenario, vision: AgentVision) {
         if (part.type === "text") input.push({ type: "text", text: part.text });
         else {
             const data = part.type === "image" ? part.image : part.data;
+            if (typeof data === "string") supplied.add(data);
             const url = await vision.image(data, part.mediaType || "image/*", "upload", scenario.signal);
             input.push({ type: "image", url });
         }
     }
     return input;
 }
-async function callTool(event: { name: string; args: { name: string; input: unknown }; callId: string }, scenario: AgentScenario, tools: ToolSet, vision: AgentVision) {
+async function callTool(event: { name: string; args: { name: string; input: unknown }; callId: string }, scenario: AgentScenario, tools: ToolSet, vision: VisionBatch) {
     const { signal, onAgentEvent: emit } = scenario;
     const text = (value: unknown) => ({ type: "inputText", text: JSON.stringify(value) });
     const { name, input } = event.args ?? {};
@@ -172,6 +176,9 @@ async function callTool(event: { name: string; args: { name: string; input: unkn
         const rendered = await tool.toModelOutput?.({ toolCallId, input, output });
         if (rendered?.type === "content") for (const item of rendered.value) {
             if (item.type === "file" && item.mediaType.startsWith("image")) {
+                if (name === "canvas_view_image" && item.data.type === "url" && vision.alreadySupplied(item.data.url.href)) continue;
+                if ((name === "view_project_image" || name === "view_session_image") && item.data.type === "data"
+                    && typeof item.data.data === "string" && vision.alreadySupplied(item.data.data)) continue;
                 const imageUrl = await vision.image(item.data, item.mediaType, toolImageSource(name), signal);
                 contentItems.push({ type: "inputImage", imageUrl });
             }
@@ -316,7 +323,8 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
     const pending = new Map<string, () => void>();
     const owner = agentRun(session.approvalId ?? session.id);
     const instructions = scenario.messages.filter(m => m.role === "system").map(m => m.content).join("\n");
-    const input = compactContext ? [] : session.resumeGoal ? [{ type: "text", text: session.goalResult ?? "继续当前目标。" }] : followUp ? [{ type: "text", text: followUp.text }] : await inputs(scenario, vision);
+    const batch = vision.batch();
+    const input = compactContext ? [] : session.resumeGoal ? [{ type: "text", text: session.goalResult ?? "继续当前目标。" }] : followUp ? [{ type: "text", text: followUp.text }] : await inputs(scenario, batch, vision.supplied);
     const skillIds = !compactContext && !followUp && session.referenceRun ? preparedReferences.get(session.referenceRun)?.skillIds : undefined;
     const target = binding.interaction?.mode === "goal" && binding.interaction.goal && !compactContext && !binding.interaction.editingGoal
         && (followUp?.adoptGoal || session.resumeGoal) ? binding.interaction : undefined;
@@ -374,21 +382,24 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
             const messageId = crypto.randomUUID();
             run.update({ steering: true });
             submitting = (async () => {
+                const batch = vision.batch();
                 const input = [];
                 for (const key of images) {
-                    const url = await vision.image(visionKey(key), "image/*", "supplement", active);
+                    const url = await batch.image(visionKey(key), "image/*", "supplement", active);
                     input.push({ type: "image", url } as const);
                 }
                 active.throwIfAborted();
                 const content: import("@infinite-canvas/shared/agent-runtime").AgentSteerInput = text.trim()
                     ? [{ type: "text", text: displayReferences(text) }, ...input]
                     : input;
+                batch.submit();
                 const response = await localRequest("steer", { sessionId: session.id, groupId: binding.groupId, nativeThreadId: event.threadId,
                     expectedTurnId: event.turnId, controlId, messageId, input: content, documents }, active).then(r => r.json()).catch(error => {
-                        if (error instanceof LocalAgentError && error.status === 413) throw error;
+                        if (error instanceof LocalAgentError && error.status === 413) { vision.tooLarge = true; throw error; }
                         return undefined;
                     });
                 if (response?.result === "accepted" || echoes.has(messageId)) {
+                    for (const key of images) vision.supplied.add(visionKey(key));
                     authorize(documents);
                     run.supplements = [...(run.supplements ?? []), { id: messageId, text: displayText, documents }];
                     run.update({ supplements: run.supplements });
@@ -434,6 +445,8 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
     scenario.onAgentStepStart?.();
     if (compactContext) scenario.onAgentCompacting?.(true);
     try {
+        active.throwIfAborted();
+        batch.submit();
         await streamAgent("run", run, async event => {
             if (event.type === "manual-review") { toast.info("当前 Codex 渠道不支持自动审核，本轮原生权限申请改为手动批准。"); return; }
             if (event.type === "turn-control") return setControl(event);
@@ -496,11 +509,13 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
                 // 保持读取连接，账号撤销或进程退出时立即取消待审批和运行中的工具。
                 const approval = { toolName: "codex_approval", toolCallId: `approval:${event.id}` };
                 if (event.type === "approval") emit({ type: "tool-call", ...approval, input: {} });
+                const replyImages = vision.batch();
                 const response = event.type === "approval" ? requestApproval(session, event, active)
-                    : callTool(event, { ...scenario, signal: active, onAgentEvent: emit }, tools, vision);
+                    : callTool(event, { ...scenario, signal: active, onAgentEvent: emit }, tools, replyImages);
                 void response.then(result => {
                     active.throwIfAborted();
                     if (event.type === "approval") emit({ type: "tool-result", ...approval, output: { ok: result === true } });
+                    replyImages.submit();
                     return localRequest("reply", { id: event.id, result }, active);
                 }).catch(error => controller.abort(error));
             }
@@ -643,8 +658,14 @@ export async function runAgent(session: Session, scenario: AgentScenario) {
         } };
         protect(scenario.tools!);
     }
+    const vision = scenario.vision ?? new AgentVision();
+    scenario = { ...scenario, vision };
+    const key = session.pluginId ? session.id : `${session.member?.startsWith("canvas:") ? "canvas" : "create"}:${session.id}`;
+    const saveReport = session.transient ? undefined : beginVisionReport(key);
     const observer = run && observeRun(run, session.binding, scenario);
     return engines[session.binding.engineId].runtime.send(session, observer?.scenario ?? scenario).catch(error => {
+        if (error instanceof VisionError && !vision.failed) vision.failed++;
+        if (error instanceof LocalAgentError && (error.status === 413 || /HTTP 413\b/.test(error.message))) vision.tooLarge = true;
         if (hasDocumentImage?.() && error instanceof Error && /image|vision|multimodal|图片|视觉|图像/i.test(error.message)
             && /unsupported|not support|not allowed|only supports? text|不支持/i.test(error.message)) {
             error = new LocalAgentError("当前模型不支持文档图片输入。可继续读取文字，查看扫描页或图表请切换到支持视觉的模型。");
@@ -652,7 +673,7 @@ export async function runAgent(session: Session, scenario: AgentScenario) {
         observer?.fail(error);
         if (!scenario.signal.aborted) scenario.onAgentEvent?.({ type: "error", message: error instanceof LocalAgentError ? error.message : "执行失败" });
         throw error;
-    });
+    }).finally(() => { saveReport?.(vision.report(session.binding.engineId)); });
 }
 export function archiveAgent(id: string, binding?: AgentSessionBinding) {
     if (binding) void engines[binding.engineId].runtime.archive?.(binding, id).catch(() => toast.error("Codex 原生会话未能归档"));

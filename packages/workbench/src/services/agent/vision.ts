@@ -1,10 +1,10 @@
+import type { AgentEngineId, AgentVisionReport, VisionSource } from "@infinite-canvas/shared/agent-runtime";
 import type { LanguageModelMiddleware } from "ai";
 import { isChatImageKey } from "@infinite-canvas/shared/chat";
 import { createImageThumbnail } from "@workbench/lib/image-thumbnail";
 import { blobToDataUrl, readImageBlob } from "../image-storage";
 import { LocalAgentError } from "./local";
 
-export type VisionSource = "upload" | "history" | "project" | "document" | "cad" | "sketchup" | "canvas" | "supplement" | "tool";
 type ImageInput = Blob | Uint8Array | ArrayBuffer | string | URL;
 
 export class VisionError extends LocalAgentError {
@@ -48,9 +48,54 @@ async function original(input: Exclude<ImageInput, URL>, mediaType: string, sign
 // 每次运行独占缓存；不同尺寸的查看请求不能互相替代。只缓存模型副本，不写回素材和会话。
 export class AgentVision {
     tooLarge = false;
-    private readonly copies = new Map<number, Map<ImageInput, Promise<string>>>();
+    submitModelInput?: () => void;
+    deduplicated = 0;
+    failed = 0;
+    private processed = 0;
+    private reused = 0;
+    private sentImages = 0;
+    private originalBytes = 0;
+    private copyBytes = 0;
+    private base64Bytes = 0;
+    private readonly sources: Partial<Record<VisionSource, number>> = {};
+    readonly supplied = new Set<string>();
+    private readonly copies = new Map<number, Map<ImageInput, Promise<{ url: string; original: number; bytes: number }>>>();
 
-    async image(input: unknown, mediaType: string, source: VisionSource, signal?: AbortSignal) {
+    report(engine: AgentEngineId): AgentVisionReport {
+        const { sources, sentImages, originalBytes, copyBytes, base64Bytes, processed, reused, deduplicated, failed, tooLarge } = this;
+        return { scope: "workbench-image-input", engine, sources: { ...sources }, sentImages, originalBytes, copyBytes, base64Bytes,
+            savedRatio: originalBytes ? 1 - copyBytes / originalBytes : 0, processed, reused, deduplicated, failed, tooLarge };
+    }
+
+    // 消息内任一张失败都不会发出。批次只保存计数，交给引擎时才一起计入发送量。
+    batch() {
+        const pending: { source: VisionSource; original: number; bytes: number; encoded: number }[] = [];
+        return {
+            // 仅供 Codex 查看工具使用；同一不可变键的并发回执也只附图一次。
+            alreadySupplied: (key: string) => {
+                if (this.supplied.has(key)) { this.deduplicated++; return true; }
+                this.supplied.add(key);
+                return false;
+            },
+            image: async (input: unknown, mediaType: string, source: VisionSource, signal?: AbortSignal) => {
+                const { url, original, bytes } = await this.image(input, mediaType, source, signal);
+                pending.push({ source, original, bytes, encoded: url.length - url.indexOf(",") - 1 });
+                return url;
+            },
+            submit: () => {
+                for (const { source, original, bytes, encoded } of pending) {
+                    this.sources[source] = (this.sources[source] ?? 0) + 1;
+                    this.sentImages++;
+                    this.originalBytes += original;
+                    this.copyBytes += bytes;
+                    this.base64Bytes += encoded;
+                }
+                pending.length = 0;
+            },
+        };
+    }
+
+    private async image(input: unknown, mediaType: string, source: VisionSource, signal?: AbortSignal) {
         signal?.throwIfAborted();
         if (input && typeof input === "object" && "type" in input) {
             if (input.type === "data" && "data" in input) input = input.data;
@@ -68,17 +113,21 @@ export class AgentVision {
                 signal?.throwIfAborted();
                 const image = await createImageThumbnail(blob, edge, "image/webp", 0.85, true);
                 if (!image) throw new VisionError();
-                return blobToDataUrl(image);
+                const url = await blobToDataUrl(image);
+                if (!url.startsWith(`data:${image.type};base64,`)) throw new VisionError();
+                this.processed++;
+                return { url, original: blob.size, bytes: image.size };
             })();
             cache.set(key, copy);
-        }
+        } else this.reused++;
         try {
-            const url = await copy;
+            const result = await copy;
             signal?.throwIfAborted();
-            return url;
+            return result;
         } catch {
             cache.delete(key);
             signal?.throwIfAborted();
+            this.failed++;
             throw new VisionError();
         }
     }
@@ -91,10 +140,11 @@ export const deferAgentImages = async (requests: unknown[]) => requests.map(() =
 export function visionMiddleware(vision: AgentVision, summary = false): LanguageModelMiddleware {
     return {
         async transformParams({ params }) {
+            const batch = vision.batch();
             const prompt: typeof params.prompt = [];
             const last = summary ? undefined : params.prompt.findLast(m => m.role === "user");
             const convert = async (file: { data: unknown; mediaType: string }, source: VisionSource) => {
-                const url = await vision.image(file.data, file.mediaType, source, params.abortSignal);
+                const url = await batch.image(file.data, file.mediaType, source, params.abortSignal);
                 return { type: "file" as const, mediaType: url.slice(5, url.indexOf(";")),
                     data: { type: "data" as const, data: url.slice(url.indexOf(",") + 1) } };
             };
@@ -122,6 +172,8 @@ export function visionMiddleware(vision: AgentVision, summary = false): Language
                 }
                 if (images.length) prompt.push({ role: "user", content: images });
             }
+            params.abortSignal?.throwIfAborted();
+            vision.submitModelInput = batch.submit;
             return { ...params, prompt };
         },
     };

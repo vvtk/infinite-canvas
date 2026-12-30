@@ -42,6 +42,14 @@ export function parseCodexSystemError(status: unknown): CodexSystemError {
     };
 }
 
+export function codexRequestTooLarge(value: unknown) {
+    const error = asRecord(value);
+    const message = typeof value === "string" ? value : text(error.message) ?? "";
+    return /\b(?:unexpected status|HTTP)\s+413\b|\b413 (?:Payload|Request Entity|Content) Too Large\b/i.test(message)
+        || parseCodexSystemError(error).statusCode === 413
+        || Object.values(asRecord(error.codexErrorInfo)).some(detail => parseCodexSystemError(detail).statusCode === 413);
+}
+
 export function codexSystemErrorMessage(error: CodexSystemError) {
     const suffix = [error.reason, error.requestId && `追踪 ID：${error.requestId}`].filter(Boolean).join("；");
     const detail = suffix ? `：${suffix}` : "";
