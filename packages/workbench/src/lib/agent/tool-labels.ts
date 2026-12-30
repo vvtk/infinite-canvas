@@ -1,6 +1,7 @@
 import { autoCadTool, nativeSketchupTool, cadTool, sketchupTool } from "./professional-agents";
 
 export const toolLabels: Record<string, string> = {
+    list_documents: "列出文档", inspect_document: "查看文档结构", read_document: "读取文档", view_document: "查看文档页面",
     prepare_working_file: "准备工作副本",
     sketchup_get_model_info: "查看模型", sketchup_list_components: "列出组件", sketchup_find_components: "查找组件",
     sketchup_get_component_info: "查看组件", sketchup_get_selection: "查看选择", sketchup_list_layers: "查看标签", sketchup_create_layer: "创建标签",

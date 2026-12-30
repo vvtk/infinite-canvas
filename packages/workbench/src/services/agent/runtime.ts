@@ -1,3 +1,5 @@
+import { documentTools } from "./document-tools";
+import type { AgentDocument } from "@infinite-canvas/shared/agent-document";
 import { getAgentUsage, systemCounts, type AgentTokenUsage } from "@infinite-canvas/plugin-sdk";
 import type { AgentRuntimeSnapshot, AgentTokenCounts } from "@infinite-canvas/shared/agent-runtime";
 import { readPlanSteps } from "@workbench/lib/agent/plan";
@@ -27,6 +29,7 @@ type AgentScenario = Omit<RunPluginArgs, "config" | "script" | "onAgentEvent" | 
     stopAfterTool?(output: unknown): boolean;
 };
 type Session = {
+    documents?: AgentDocument[];
     recordContext?: string;
     resumeGoal?: boolean; goalResult?: string;
     binding: AgentSessionBinding; id: string; approvalId?: string; snapshotRun?: AgentRun; referenceRun?: AgentRun; member?: string; source?: string;
@@ -552,6 +555,14 @@ export function runAgent(session: Session, scenario: AgentScenario) {
                     return { ...message, content };
                 });
             } };
+    }
+    if (!scenario.compactContext && session.documents && (session.documents.length || session.binding.engineId === "codex")) {
+        const documents = [...new Map(session.documents.map(doc => [doc.id, doc])).values()];
+        session = { ...session, documents };
+        const access = documentTools(documents, session.binding.engineId === "codex", scenario.signal);
+        const map = scenario.mapAgentStepMessages;
+        scenario = { ...scenario, tools: { ...scenario.tools, ...access.tools },
+            mapAgentStepMessages: (messages, include) => access.map(map?.(messages, include) ?? messages, include) };
     }
     const run = session.snapshotRun ?? session.referenceRun ?? (!session.source && session.approvalId ? agentRun(session.approvalId) : undefined);
     const observer = run && observeRun(run, session.binding, scenario);

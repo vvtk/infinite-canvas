@@ -1,3 +1,4 @@
+import { messageDocuments } from "@infinite-canvas/shared/agent-document";
 import { refreshNativePreview, saveNativeNode } from "@workbench/services/create/native-node";
 import { toolLabels } from "@workbench/lib/agent/tool-labels";
 import { nativeFileTools } from "./native-file-tools";
@@ -273,6 +274,7 @@ export async function runCreateTurn(sessionId: string, prompt: string, options: 
             }
             const result = await runAgent({
                 resumeGoal: options.resumeGoal, goalResult: options.goalResult,
+                documents: items.flatMap(messageDocuments),
                 binding, recordContext: current?.origin?.kind === "record" ? JSON.stringify(visibleMessages(current.items)) : undefined, id: sessionId, approvalId, referenceRun: run, snapshotRun: delegate && run,
                 source: delegate && (fileMode === "cad" ? "AutoCAD" : "SketchUp"), member: `session:${sessionId}`,
                 save: async binding => { latest = { ...latest, binding }; await commit(latest, true); },

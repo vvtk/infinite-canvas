@@ -312,6 +312,7 @@ export const workspaceModelMethods: ModelsCapability = {
             if (project?.prompt) messages[0] = { role: "system", content: `${messages[0].content}\n${project.prompt}` };
             let started = false;
             const result = await runAgent({
+                documents: project ? input.documents : undefined,
                 resumeGoal: !!conversation?.resumeGoal && !!nodeRun && !nodeRun.delegated && !conversation.delegated && !!saved,
                 recordContext: saved && !nodeRun?.delegated && input.history?.length ? JSON.stringify(input.history.map(({ role, content }) => ({ role, content }))) : undefined,
                 binding, save, member: canvas ? `canvas:${canvas}` : undefined,

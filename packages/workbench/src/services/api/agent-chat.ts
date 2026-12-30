@@ -1,3 +1,4 @@
+import { messageDocuments } from "@infinite-canvas/shared/agent-document";
 import { roundSelection, visibleMessages } from "@workbench/services/agent/branch";
 import { displayReferences } from "@infinite-canvas/shared/agent-references";
 import { prepareReferences, referenceScope } from "@workbench/services/agent/references";
@@ -182,6 +183,7 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
         let tools = { ...await canvasTools(), ...project?.tools, ...delivery?.tools };
         const systemPrompt = () => `${instructions}\n${delivery ? deliveryInstruction : ""}\n${delegationInstructions(tools)}\n当前画布 ID：${projectId}\n${generationSystemPrompt(config, model, "text")}\n${project?.prompt ?? ""}`;
         const result = await runAgent({
+            documents: items.flatMap(messageDocuments),
             resumeGoal: options.resumeGoal, binding, recordContext: thread.origin?.kind === "record" ? JSON.stringify(visibleMessages(thread.items.filter(item => item.id !== submitted?.id))) : undefined, id: threadId, approvalId: run.key, referenceRun: run, member: `canvas:${projectId}`,
             save: async binding => { history.updateThread(threadId, { binding }); await history.flush(projectId); },
         }, {
