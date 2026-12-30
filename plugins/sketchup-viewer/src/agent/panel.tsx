@@ -142,7 +142,7 @@ export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClos
                     <input ref={picker} type="file" accept={agent.fileTypes} multiple hidden onChange={event => { referenceInput(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
                     <Button type="button" variant="ghost" size="icon-sm" className="agent-panel-action" aria-label="添加附件" title="添加附件，也可粘贴或拖入" disabled={uploadDisabled} onClick={() => picker.current?.click()}><Upload className="size-4" /></Button>
                     {open && <NodeAgentModelControls key={agent.history.selected} agent={agent} theme={theme} container={container} busy={busy || agent.history.saving} />}
-                    {queue && agent.prompt && <QueueSend queue={queue}/>}
+                    {queue && (agent.prompt || agent.references.length > 0) && <QueueSend queue={queue}/>}
                     {agent.missingSession ? <Button size="sm" disabled={busy} onClick={agent.fromRecord}>基于此记录新建对话</Button> :
                     (!queue || busy) && <AgentSend running={busy} disabled={!busy && (agent.history.saving || modelPending || (!ready || !agent.history.canSend || agent.task?.retrySave || (!agent.prompt.trim() && !agent.references.length)))} onClick={busy ? agent.stop : agent.submit} />}
                 </div>

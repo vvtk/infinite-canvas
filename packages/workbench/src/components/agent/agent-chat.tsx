@@ -333,7 +333,7 @@ export function AgentChat() {
             <div className="grid max-h-[85%] min-h-0 grid-cols-1 overflow-y-auto px-3 pb-3">
                 {saveError || storageError ? <p role="alert" className="mb-2 text-xs" style={{ color: theme.node.muted }}>{saveError || "聊天记录暂时无法读取或保存，请检查存储后重试。"}{storageError && <Button type="button" variant="ghost" size="xs" onClick={() => void useAgentChatStore.getState().flush().catch((error) => console.error("[agent] retry chat storage", error))}>重试聊天记录</Button>}</p> : null}
                 {!questions && <><AgentUsageBar theme={theme} snapshot={snapshot} onOpen={openStatus} />
-                {imageError || adding ? <p role="status" className="mb-2 text-xs" style={{ color: theme.node.muted }}>{adding ? "正在添加图片…" : imageError}</p> : null}
+                {imageError || adding ? <p role="status" className="mb-2 text-xs" style={{ color: theme.node.muted }}>{adding ? "正在添加附件…" : imageError}</p> : null}
                 </>}
                 <div key={key} className="thin-scrollbar min-h-24 overflow-y-auto empty:hidden">
                     <AgentApprovals session={key} />

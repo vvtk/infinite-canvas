@@ -282,7 +282,7 @@ export function NodeAgentPanel({ ctx, inline, agent, attachments, remove, fileTy
         {activity && <p role="status" className="truncate text-xs" style={{ color: theme.node.muted }}>{activity}</p>}
         <AgentUsageBar theme={theme} snapshot={agent.snapshot} onOpen={openStatus} />
         <QueueBar queue={agent.queue} theme={theme}/>
-        {queue && agent.prompt && <QueueSend queue={queue}/>}
+        {queue && (agent.prompt || attachments.length > 0) && <QueueSend queue={queue}/>}
         <NodeAgentPrompt compact commands={nodeAgentCommands(agent)} Input={PromptInput} value={agent.prompt} references={agent.promptReferences} signal={agent.signal}
             readOnly={running && !queue} onChange={agent.setPrompt} onSend={submit} />
         <div className="mt-2 grid min-w-0 grid-cols-[auto_minmax(0,1fr)_minmax(0,1.15fr)] items-center gap-2">
