@@ -407,6 +407,7 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
     const single = target?.execution === "single";
     if (single) input.push({ type: "text", text: `仅执行一轮，当前目标：${target.goal}` });
     const run = {
+        permission: await owner?.permission ?? "ask",
         binding, skillIds, controlId, roundId: controlled?.roundId, reconcile: scenario.reconcile, resumeGoal: !single && session.resumeGoal, goalResult: single ? undefined : session.goalResult,
         adoptGoal: !single && followUp?.adoptGoal, sessionId: session.id, member: session.member,
         mode: compactContext ? "compact" : "run", instructions, input, documents: compactContext ? undefined : session.documents, effort: binding.effort,
@@ -415,6 +416,7 @@ async function codexTurn(session: Session & { binding: CodexBinding }, scenario:
     if (compactContext) scenario.onAgentCompacting?.(true);
     try {
         await streamAgent("run", run, async event => {
+            if (event.type === "manual-review") { toast.info("当前 Codex 渠道不支持自动审核，本轮原生权限申请改为手动批准。"); return; }
             if (event.type === "turn-control") return setControl(event);
             if (event.type === "steer-accepted") return confirmSupplement(event.messageId);
             if (event.type === "binding") {

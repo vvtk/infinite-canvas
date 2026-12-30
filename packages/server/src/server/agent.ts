@@ -7,7 +7,7 @@ import { realpath, mkdir } from "node:fs/promises";
 import path from "node:path";
 import type { Express } from "express";
 import { z } from "zod";
-import { proposalMode, nativeFileMode, type NativeFileSession, agentBindingSchema, agentInputSchema, forkSchema, steerSchema, codexAnswersSchema } from "@infinite-canvas/shared/agent-runtime";
+import { agentPermissionSchema, proposalMode, nativeFileMode, type NativeFileSession, agentBindingSchema, agentInputSchema, forkSchema, steerSchema, codexAnswersSchema } from "@infinite-canvas/shared/agent-runtime";
 import { accountChannelPrefix } from "@infinite-canvas/shared/models";
 import { desktopChannels, findChannelGroup } from "../models/channels.js";
 import type { FsStorage } from "../storage/fs-storage.js";
@@ -21,6 +21,7 @@ const skillIds = z.array(z.string().regex(/^[a-f0-9]{64}$/));
 const body = z.object({
     reconcile: z.boolean().optional(), skillIds: skillIds.optional(), adoptGoal: z.boolean().optional(), resumeGoal: z.boolean().optional(),
     goalResult: z.string().optional(), goalAction: z.enum(["probe", "read", "pause", "clear"]).optional(),
+    permission: agentPermissionSchema.default("ask"),
     controlId: z.string().uuid().optional(), roundId: z.string().min(1).optional(),
     sessionId: z.string().min(1).optional(), binding: agentBindingSchema, member: z.string().regex(/^(canvas|session):.+/).optional(),
     fork: forkSchema.optional(),

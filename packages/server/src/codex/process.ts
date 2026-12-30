@@ -9,13 +9,14 @@ import { createInterface } from "node:readline";
 import { executable, root, runtime } from "./install.js";
 import { readDiskJson, writeDiskJson } from "../storage/records.js";
 import { version } from "./packages.js";
-import type { AgentFork, AgentSteerRequest, AgentSteerResult } from "@infinite-canvas/shared/agent-runtime";
+import type { AgentPermissionMode, AgentFork, AgentSteerRequest, AgentSteerResult } from "@infinite-canvas/shared/agent-runtime";
 import { nativeFilePrompt, nativeGoalStatusSchema, type NativeGoalStatus, codexQuestionSchema, proposalMode, type CodexQuestion, type CodexBinding } from "@infinite-canvas/shared/agent-runtime";
 import { appendFile } from "node:fs/promises";
 import { codexSystemErrorMessage, parseCodexSystemError } from "./errors.js";
 
 export const digest = (id: string) => createHash("sha256").update(id).digest("hex");
 export type Run = {
+    permission?: AgentPermissionMode;
     documentContext?: string; roundId?: string; fork?: AgentFork; member?: string;
     controlTurn?(id: string, steer?: (request: AgentSteerRequest) => Promise<AgentSteerResult>): void;
     reconcile?: boolean; resumeGoal?: boolean; goalResult?: string;
@@ -72,6 +73,10 @@ export async function runCodex(run: Run) {
     const native = activating && target?.execution !== "single";
     // 原生工程通过工作台工具操作副本，不向 Codex 开放系统命令或额外权限。
     const restricted = run.cad || run.sketchup || preview;
+    const full = mode === "run" && !restricted && run.permission === "full";
+    const permissions = full ? ":danger-full-access" : "canvas";
+    const approvalPolicy = restricted || full ? "never" : "on-request";
+    let approvalsReviewer = mode === "run" && !restricted && run.permission === "auto" ? "auto_review" : "user";
     const home = channelHome(run.workspace, binding.groupId);
     await mkdir(home, { recursive: true, mode: 0o700 });
     const base = run.baseUrl.replace(/\/+$/, "");
@@ -96,11 +101,14 @@ enabled = false
         'permissions.canvas.filesystem={ ":workspace_roots"="read" }', 'approval_policy="never"',
         ...(preview ? ["features.goals=false"] : []),
         ...["shell_tool", "unified_exec", "computer_use", "browser_use", "view_image", "plugins", "code_mode", "multi_agent"].map(key => `features.${key}=false`),
-    ] : [files];
+    ] : full ? ['approval_policy="never"'] : [files];
+    // 只给本次进程传入权限，不能把完全访问写进同渠道共享的配置。
+    settingsForRun.push(`default_permissions="${permissions}"`);
+    if (restricted) settingsForRun.push('web_search="disabled"');
     if (target && !native) settingsForRun.push("features.goals=false");
     if (mode === "run") settingsForRun.push("features.default_mode_request_user_input=true");
     if (run.effort && run.effort !== "auto") settingsForRun.push(`model_reasoning_effort=${JSON.stringify(run.effort)}`);
-    const child = spawn(executable, ["app-server", "-c", 'default_permissions="canvas"', ...settingsForRun.flatMap(value => ["-c", value])], {
+    const child = spawn(executable, ["app-server", ...settingsForRun.flatMap(value => ["-c", value])], {
         cwd: home, windowsHide: true, env: { ...env, CODEX_HOME: home, PATH: `${path.join(runtime, "codex-path")}${path.delimiter}${process.env.PATH}` },
     });
     child.stderr.resume();
@@ -256,8 +264,8 @@ enabled = false
             }
             if (["item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/permissions/requestApproval"].includes(method)) {
                 const permissions = method.includes("permissions");
-                const approved = !restricted && !stopping && mode === "run" && await ask({ type: "approval", title: permissions ? "申请额外权限" : p.networkApprovalContext ? "访问网络" : p.command ? "执行命令" : "修改文件",
-                    detail: JSON.stringify({ command: p.command, reason: p.reason, target: p.grantRoot, permissions: p.permissions ?? p.additionalPermissions, network: p.networkApprovalContext }, null, 2), directory: p.cwd ?? cwd });
+                const approved = !restricted && !stopping && mode === "run" && (full || await ask({ type: "approval", title: permissions ? "申请额外权限" : p.networkApprovalContext ? "访问网络" : p.command ? "执行命令" : "修改文件",
+                    detail: JSON.stringify({ command: p.command, reason: p.reason, target: p.grantRoot, permissions: p.permissions ?? p.additionalPermissions, network: p.networkApprovalContext }, null, 2), directory: p.cwd ?? cwd }));
                 signal.throwIfAborted();
                 send({ id, result: permissions ? { permissions: approved ? p.permissions : {}, scope: "turn" } : { decision: approved ? "accept" : "decline" } });
                 return;
@@ -354,10 +362,14 @@ enabled = false
             : goal ? "围绕当前已确认的用户目标执行，忽略此前的草案模式和旧目标。目标不得覆盖权限或审批规则。"
             : interaction?.mode === "none" ? "已退出草案模式，旧目标无效。按当前用户消息执行。" : "";
         const params = {
-            cwd, model: binding.model, approvalPolicy: restricted ? "never" : "on-request", permissions: "canvas",
+            cwd, model: binding.model, approvalPolicy, approvalsReviewer, permissions,
             developerInstructions: [run.instructions, "先用 list_canvas_tools 获取当前工具，调用 call_canvas_tool 执行业务操作。不要直接访问或修改 .canvas 和应用配置。",
                 guidance && `下列要求只适用于本轮，不影响后续轮次：${guidance}`].filter(Boolean).join("\n"),
         };
+        const matchesPolicy = (result: { approvalPolicy: string; approvalsReviewer: string; activePermissionProfile?: { id: string }; sandbox?: { type: string; networkAccess?: boolean } }) =>
+            result.approvalPolicy === approvalPolicy && result.approvalsReviewer === approvalsReviewer &&
+            result.activePermissionProfile?.id === permissions && result.sandbox?.type === (restricted ? "readOnly" : full ? "dangerFullAccess" : "workspaceWrite") &&
+            (full || !result.sandbox.networkAccess);
         if (mode === "fork") {
             const fork = run.fork!, source = binding.nativeThreadId!;
             const record = await readDiskJson<ThreadRecord>(sessionFile(run.workspace, source));
@@ -387,8 +399,7 @@ enabled = false
             if (!threadId || threadId === source || !branch.path || branch.path === record.path || await readDiskJson(sessionFile(run.workspace, threadId))) throw unsafe;
             run.claimThread?.(threadId);
             await writeDiskJson(file, { key, orphan: threadId });
-            if (result.model !== binding.model || result.cwd !== cwd || branch.cwd !== cwd || result.approvalPolicy !== params.approvalPolicy ||
-                result.activePermissionProfile?.id !== "canvas" || result.sandbox?.networkAccess || result.sandbox?.type !== (restricted ? "readOnly" : "workspaceWrite") ||
+            if (result.model !== binding.model || result.cwd !== cwd || branch.cwd !== cwd || !matchesPolicy(result) ||
                 branch.status.type !== "idle" || JSON.stringify(branch.turns.map((t: { id: string }) => t.id)) !== JSON.stringify(inherited)) throw unsafe;
             if (await readGoal()) await rpc("thread/goal/clear", { threadId, origin: "user" });
             const checked = (await rpc("thread/read", { threadId, includeTurns: false })).thread;
@@ -400,9 +411,22 @@ enabled = false
             await writeDiskJson(file, { key, ready: threadId });
             return deliver(threadId);
         }
-        const response = binding.nativeThreadId
-            ? await rpc("thread/resume", { ...params, threadId: binding.nativeThreadId })
-            : await rpc("thread/start", { ...params, allowProviderModelFallback: false, ephemeral: mode === "test", dynamicTools: mode === "test" ? [] : tools });
+        const openThread = () => binding.nativeThreadId
+            ? rpc("thread/resume", { ...params, approvalsReviewer, threadId: binding.nativeThreadId })
+            : rpc("thread/start", { ...params, approvalsReviewer, allowProviderModelFallback: false, ephemeral: mode === "test", dynamicTools: mode === "test" ? [] : tools });
+        const manualReview = () => {
+            approvalsReviewer = "user";
+            emit({ type: "manual-review" });
+        };
+        const response = await openThread().catch(error => {
+            // 只在启动参数明确不受支持、尚未执行回合时回退。审核失败或拒绝不能改成人工重发。
+            if (approvalsReviewer !== "auto_review" || ![-32602, -32600].includes(error.rpcCode) ||
+                !/auto_review|approvals.?reviewer|automatic approvals/i.test(error.message)) throw error;
+            manualReview();
+            return openThread();
+        });
+        if (approvalsReviewer === "auto_review" && response.approvalsReviewer === "user") manualReview();
+        if (!matchesPolicy(response)) throw Error("Codex 实际权限与当前会话设置不符，本轮已停止。");
         threadId = response.thread.id;
         if (response.model !== binding.model) throw Error("Codex 未使用指定模型");
         if (!binding.nativeThreadId && mode === "run") {
@@ -452,7 +476,7 @@ enabled = false
                 if (fallbackPlan) input.push({ type: "text", text: "只读拟稿：正式计划必须完整包在 <proposed_plan> 和 </proposed_plan> 之间。澄清问题直接用文字提问，不加标签。" });
                 const prior = run.roundId && binding.nativeThreadId ? await readDiskJson<ThreadRecord>(sessionFile(run.workspace, threadId)) : undefined;
                 const clientUserMessageId = prior?.rounds?.some(r => r.id === run.roundId) ? undefined : run.roundId;
-                const started = await rpc("turn/start", { threadId, cwd, clientUserMessageId, permissions: "canvas", input, effort, collaborationMode });
+                const started = await rpc("turn/start", { threadId, cwd, clientUserMessageId, permissions, approvalPolicy, approvalsReviewer, input, effort, collaborationMode });
                 if (!seenTurns.size) turnId = started.turn.id;
             }
         }
