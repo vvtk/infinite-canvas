@@ -1,3 +1,4 @@
+import { messageDocuments } from "@infinite-canvas/plugin-sdk";
 import { QueueBar, QueueSend, queueEscape, BranchSource, HistoryMenu } from "@infinite-canvas/plugin-sdk/ui/agent-queue";
 import { Supplements } from "@infinite-canvas/plugin-sdk/ui/agent-process";
 import { ChevronDown, History, ImagePlus, MessageSquare, PanelRightClose, Plus, Trash2, Upload } from "lucide-react";
@@ -103,7 +104,7 @@ export function SketchupAgentPanel({ agent, ready, theme, open, panelRef, onClos
                 <BranchSource origin={origin} open={origin && agent.history.threads.some(t => t.id === origin.sourceSessionId) ? () => void agent.selectChat(origin.sourceSessionId) : undefined}/>
                 {agent.turns.map(turn => {
                     const parts = turn.parts ?? (turn.id === agent.liveTurn?.id ? agent.liveTurn.parts : undefined);
-                    const attachments = savedAttachments(turn);
+                    const attachments = [...savedAttachments(turn), ...messageDocuments(turn).map(doc => ({ ...doc, source: "upload" as const }))];
                     return <div key={turn.id} className="group/history relative space-y-2">
                         <HistoryMenu actions={agent.conversation.actions.get(turn.id)}/>
                         {attachments.length ? <div className="ml-auto flex max-w-[85%] flex-wrap justify-end gap-2">{attachments.map(attachment => <AttachmentCard key={attachment.id} attachment={attachment} images={agent.images} media={agent.media} readAttachmentFile={agent.readAttachmentFile} signal={agent.signal} />)}</div> : null}

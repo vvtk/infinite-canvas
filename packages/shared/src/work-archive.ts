@@ -66,7 +66,7 @@ export function mapArchiveThread(thread: ArchiveThread, map: (resource: ArchiveR
     const items = thread.items.map((item) => {
         const remap = (doc: AgentDocument) => ({ ...doc, storageKey: map({ collection: "media", key: doc.storageKey }) });
         if (item.documents) item = { ...item, documents: item.documents.map(remap) };
-        if (item.round?.supplements) item = { ...item, round: { ...item.round, supplements: item.round.supplements.map(extra => ({ ...extra, documents: extra.documents?.map(remap) })) } };
+        if (item.round?.supplements) item = { ...item, round: { ...item.round, supplements: item.round.supplements.map(extra => ({ ...extra, documents: extra.unconfirmed ? undefined : extra.documents?.map(remap) })) } };
         if (item.artifacts) item = { ...item, artifacts: mapArtifacts(item.artifacts, map, projectId, id) };
         if (!item.images?.length) return item;
         const images = item.images.map((image) => ({ ...image, storageKey: keys.get(image.storageKey)! }));

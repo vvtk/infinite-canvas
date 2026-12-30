@@ -1,5 +1,5 @@
 import { documentAccept, documentMime, messageDocuments, type AgentDocument, type DocumentMessage } from "@infinite-canvas/shared/agent-document";
-export { documentAccept, documentMime, validateDocument, type AgentDocument } from "@infinite-canvas/shared/agent-document";
+export { documentAccept, documentMime, messageDocuments, validateDocument, type AgentDocument } from "@infinite-canvas/shared/agent-document";
 import { nativeOriginal, nativeSourceDxf } from "./native-resource";
 import type { CanvasDocumentOp, CanvasNodeContext, PluginContext, ReadonlyCanvasNode, RunTextAgentInput } from "./types";
 

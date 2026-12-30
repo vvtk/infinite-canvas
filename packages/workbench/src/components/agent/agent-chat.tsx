@@ -1,4 +1,4 @@
-import { documentAccept } from "@infinite-canvas/shared/agent-document";
+import { documentAccept, messageDocuments } from "@infinite-canvas/shared/agent-document";
 import { DocumentCard } from "@infinite-canvas/plugin-sdk/ui/agent-attachment";
 import { previewDocument } from "./document-preview";
 import { Supplements } from "@infinite-canvas/plugin-sdk/ui/agent-process";
@@ -282,7 +282,7 @@ export function AgentChat() {
             </div>
         ) : item.role === "user" ? (
             <Message key={item.id} from="user" className="max-w-[85%]">
-                {item.documents?.map(doc => <DocumentCard key={doc.id} file={doc} preview={previewDocument} />)}
+                {messageDocuments(item).map(doc => <DocumentCard key={doc.id} file={doc} preview={previewDocument} />)}
                 {item.images?.length ? <AgentChatImages key={`${projectId}:${threadId}`} images={item.images} activePreview={activeImagePreview} /> : null}
                 {item.text ? <MessageContent className="whitespace-pre-wrap break-words leading-7">{displayReferences(item.text)}</MessageContent> : null}
                 <Supplements insert={text => setPrompt(value => value ? `${value}\n${text}` : text)} items={item.round?.supplements ?? (localRun?.roundId === item.id && !item.round?.endedAt ? live?.supplements : undefined)}/>

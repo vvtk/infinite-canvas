@@ -26,7 +26,7 @@ export function referenceCollections(resource: ArchiveResource): string[] {
     if (!archiveResourceSchema.safeParse(resource).success) throw new StorageError("STORAGE_INVALID");
     if (resource.collection === "plugin-files") return ["projects", "works", "plugin:" + resource.owner];
     if (resource.collection === "media" && resource.key.startsWith("artifact:")) return ["chats", "agentRecords", "plugin:cadcraft", "plugin:sketchup-viewer"];
-    if (resource.collection === "media") return ["projects", "library", "videoRecords", "audioRecords", "chats", "agentRecords", "plugin:cadcraft", "plugin:sketchup-viewer"];
+    if (resource.collection === "media") return ["projects", "library", "videoRecords", "audioRecords", "state", "preferences", "chats", "agentRecords", "plugin:cadcraft", "plugin:sketchup-viewer"];
     return ["projects", "chats", "library", "imageRecords", "videoRecords"];
 }
 
@@ -54,6 +54,12 @@ export function collectStorageReferences(resource: ArchiveResource, collection: 
                 if (key !== thread.id) throw new StorageError("STORAGE_INVALID");
                 const found = resource.collection === "media" ? thread.items.some(item => [...item.artifacts ?? [], ...messageDocuments(item)].some(file => file.storageKey === resource.key)) : chatImageKeys(thread).has(resource.key);
                 return found ? [{ kind: "chat", id: key, projectId: thread.projectId, title: thread.title }] : [];
+            }
+            case "state":
+            case "preferences": {
+                if (!key.startsWith("agent-queue:") || !Array.isArray(value)) return [];
+                return value.filter(item => item?.target?.sessionId && collectStringValues(item.draft).has(resource.key))
+                    .map(item => ({ kind: "chat" as const, id: item.target.sessionId, projectId: item.target.canvasId, title: "待发送消息" }));
             }
             case "agentRecords":
                 return collectStringValues(value).has(resource.key) ? [{ kind: "chat", id: key }] : [];

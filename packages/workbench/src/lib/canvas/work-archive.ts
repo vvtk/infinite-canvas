@@ -1,4 +1,4 @@
-import { documentMime } from "@infinite-canvas/shared/agent-document";
+import { documentMime, messageDocuments, type DocumentMessage } from "@infinite-canvas/shared/agent-document";
 import type { PluginWorkInfo } from "@infinite-canvas/plugin-sdk";
 import type { ReadonlySnapshot } from "@infinite-canvas/plugin-sdk/readonly-snapshot";
 import { mapCanvasResources, mapWorkResources } from "@infinite-canvas/shared/canvas/ops/archive-resources";
@@ -59,10 +59,16 @@ async function collectCanvases(projects: readonly ReadonlySnapshot<CanvasProject
             const history = await storage.pluginData(pluginId).getItem<NodeDelivery>(deliveryHistoryKey(canvasId, node.id, pluginId));
             if (!history) continue;
             const saved = history.threads.map(({ id, updatedAt, turns }) => ({ id, updatedAt,
-                turns: turns.filter(t => t.artifacts?.length || t.attachments?.some(f => documentMime(f.name))).map(({ id: turnId, prompt, delegated, result, artifacts, attachments }) => ({
-                    attachments: attachments?.filter(f => documentMime(f.name) && f.storageKey),
-                    id: turnId, prompt, delegated, result: result && { summary: result.summary }, artifacts: mapArtifacts(artifacts ?? [], r => r.key, canvasId, id),
-                })),
+                turns: turns.flatMap(turn => {
+                    const { prompt, delegated, result, artifacts } = turn;
+                    const attachments = [
+                        ...turn.attachments?.filter(f => documentMime(f.name) && f.storageKey) ?? [],
+                        ...messageDocuments(turn as DocumentMessage).map(doc => ({ ...doc, source: "upload" as const })),
+                    ];
+                    if (!artifacts?.length && !attachments.length) return [];
+                    return [{ id: turn.id, prompt, delegated, attachments, result: result && { summary: result.summary },
+                        artifacts: mapArtifacts(artifacts ?? [], r => r.key, canvasId, id) }];
+                }),
             })).filter(t => t.turns.length);
             if (saved.length) nodeDeliveries.push({ nodeId: node.id, pluginId, threads: saved });
         }
