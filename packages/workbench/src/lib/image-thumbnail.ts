@@ -5,18 +5,23 @@ export function getThumbnailDimensions(width: number, height: number, maxEdge = 
     return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
 }
 
-export async function createImageThumbnail(blob: Blob, maxEdge = CANVAS_IMAGE_PREVIEW_MAX_EDGE, mimeType = "image/webp") {
+export async function createImageThumbnail(blob: Blob, maxEdge = CANVAS_IMAGE_PREVIEW_MAX_EDGE, mimeType = "image/webp", quality = 0.86, keepSmallerOriginal = false) {
     const bitmap = await createImageBitmap(blob);
     const { width, height } = getThumbnailDimensions(bitmap.width, bitmap.height, maxEdge);
+    const fits = width === bitmap.width && height === bitmap.height;
     const canvas = document.createElement("canvas");
-    canvas.width = width;
-    canvas.height = height;
-    const context = canvas.getContext("2d");
-    if (!context) {
-        bitmap.close();
-        return undefined;
+    try {
+        canvas.width = width;
+        canvas.height = height;
+        const context = canvas.getContext("2d");
+        if (!context) return undefined;
+        context.drawImage(bitmap, 0, 0, width, height);
+    } finally { bitmap.close(); }
+    const result = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, mimeType, quality));
+    if (!result) return undefined;
+    if (keepSmallerOriginal) {
+        if (!result.size || result.type !== mimeType) return undefined;
+        if (fits && blob.size < result.size && ["image/png", "image/jpeg", "image/webp"].includes(blob.type)) return blob;
     }
-    context.drawImage(bitmap, 0, 0, width, height);
-    bitmap.close();
-    return new Promise<Blob | undefined>((resolve) => canvas.toBlob((result) => resolve(result || undefined), mimeType, 0.86));
+    return result;
 }
