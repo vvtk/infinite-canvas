@@ -1,4 +1,4 @@
-import { dialog, shell } from "electron";
+import { app, dialog, shell } from "electron";
 
 // Only the service can request native file paths. No path-taking API is exposed to the renderer.
 export async function cadDialog(window, { action, file, name }) {
@@ -27,9 +27,11 @@ export async function cadDialog(window, { action, file, name }) {
         const path = `系统设置 → 隐私与安全性 → ${name}`;
         const result = await dialog.showMessageBox(window, {
             type: "info", defaultId: 0, cancelId: 0, buttons: ["取消", `打开${name}设置`],
-            message: automation ? "请允许无限画布控制系统事件或 AutoCAD，授权完成后返回原对话继续。"
-                : "无限画布需要辅助功能权限，才能操作 AutoCAD 工作副本。请在系统设置中允许无限画布使用辅助功能。",
-            detail: path,
+            message: `本次 AutoCAD 控制未通过${name}检查。`,
+            detail: [path, automation ? "请允许无限画布控制系统事件或 AutoCAD。" : "请允许无限画布使用辅助功能。",
+                `当前运行版本：${app.getVersion()}\n程序位置：${app.getPath("exe")}`,
+                "如果开关已打开，请核对是否为上面这份应用。保存工作后，完全退出无限画布，从同一位置重开并在原对话继续。无需重置所有权限。",
+            ].join("\n\n"),
         });
         if (result.response === 1 && !window.isDestroyed()) {
             try {

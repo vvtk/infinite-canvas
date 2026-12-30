@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import test from "node:test";
+import { runInNewContext } from "node:vm";
 import { fileURLToPath } from "node:url";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { CadClient } from "../autocad/client.js";
@@ -131,6 +132,30 @@ test("SketchUp 拒绝打开、模板身份异常和状态查询断线均不重�
     assert.equal(calls, 2);
     await assert.rejects(openMacModel({ async call() { return { state: "active", templateDigest: "invalid" }; } },
         "copy", { ...request, blank: true }, true, signal, () => {}), { code: "wrong_document" });
+});
+
+test("AutoCAD 权限提示显示实际运行程序，取消不跳转，确认只打开对应设置", async () => {
+    const source = await readFile(new URL("../../../../apps/desktop/autocad/dialog.mjs", import.meta.url), "utf8");
+    const opened: string[] = [];
+    let response = 0;
+    let prompt: { message: string; detail: string; cancelId: number };
+    const show = runInNewContext(source.replace(/^import .* from "electron";/, "").replace("export async", "async") + "\ncadDialog", {
+        process: { platform: "darwin" }, app: { getVersion: () => "1.2.3", getPath: (name: string) => `/private/${name}` },
+        dialog: { showMessageBox(_: unknown, options: typeof prompt) { prompt = options; return { response }; } },
+        shell: { openExternal: (url: string) => opened.push(url) },
+    });
+    const parent = { isDestroyed: () => false };
+    for (const [action, label, target] of [["accessibility", "辅助功能", "Accessibility"], ["automation", "自动化", "Automation"]]) {
+        response = 0;
+        await show(parent, { action });
+        assert.equal(prompt!.cancelId, 0);
+        assert.ok(prompt!.message.includes(label) && prompt!.detail.includes(`隐私与安全性 → ${label}`));
+        assert.match(prompt!.detail, /1\.2\.3.*\/private\/exe/s);
+        assert.equal(opened.length, 0);
+        response = 1;
+        await show(parent, { action });
+        assert.ok(opened.pop()?.endsWith(`?Privacy_${target}`));
+    }
 });
 
 test("AutoCAD 已派发但仅有输出时保留诊断，不判定完成或重发", async () => {
