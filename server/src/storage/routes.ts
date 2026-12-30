@@ -8,7 +8,7 @@ import { encrypt } from "../crypto.js";
 import { transaction } from "../db.js";
 import { audit, fail } from "../management.js";
 import { previewRestore, readBackup } from "./backups.js";
-import { clientFor, controlLock, initializeStorage, poolReferenced, poolSchema, publicPool, readPool } from "./pools.js";
+import { clientFor, controlLock, initializeStorage, mixedUploadEndpoint, poolReferenced, poolSchema, publicPool, readPool } from "./pools.js";
 import { createStorageTask, idleMaintenance, storageTaskRunner } from "./tasks.js";
 
 const paramsId = z.object({ id: z.string().min(1) });
@@ -34,6 +34,7 @@ export async function storageRoutes(app: FastifyInstance, pool: Pool, config: Co
     });
     app.post("/api/admin/storage/pools", async request => {
         const actor = await requireSuperAdmin(request), input = poolSchema.parse(request.body), id = randomUUID();
+        if (input.writable && mixedUploadEndpoint(config, input.publicEndpoint)) fail(400, "HTTPS 站点的浏览器访问 Endpoint 必须使用 HTTPS");
         if (!input.accessKey || !input.secretKey) fail(400, "请填写完整的存储凭据");
         await transaction(pool, async db => {
             await controlLock(db);
@@ -54,7 +55,12 @@ export async function storageRoutes(app: FastifyInstance, pool: Pool, config: Co
             const old = await readPool(db, id);
             if (Number(old.revision) !== input.revision) fail(409, "存储池已修改，请刷新");
             const endpoint = new URL(input.endpoint).origin, publicEndpoint = new URL(input.publicEndpoint).origin, prefix = input.prefix.replace(/\/+$/, "");
-            const locationChanged = old.provider !== input.provider || old.endpoint !== endpoint || old.public_endpoint !== publicEndpoint || old.bucket !== input.bucket || old.prefix !== prefix || old.region !== input.region || old.path_style !== input.pathStyle;
+            const publicChanged = new URL(old.public_endpoint).href !== new URL(publicEndpoint).href;
+            if (input.writable && (publicChanged || !old.writable) && mixedUploadEndpoint(config, publicEndpoint)) fail(400, "HTTPS 站点的浏览器访问 Endpoint 必须使用 HTTPS");
+            // 同一存储位置可改用 HTTPS 直传入口，不需要迁移已有对象。
+            const locationChanged = old.provider !== input.provider || new URL(old.endpoint).href !== new URL(endpoint).href
+                || old.bucket !== input.bucket || old.prefix !== prefix || old.region !== input.region || old.path_style !== input.pathStyle
+                || (publicChanged && !publicEndpoint.startsWith("https://"));
             if (locationChanged && await poolReferenced(db, id)) fail(409, "存储池已有媒体、备份或任务引用，请新建池并迁移");
             if ((await db.query("SELECT 1 FROM canvas_storage_pools WHERE id<>$1 AND endpoint=$2 AND bucket=$3 AND prefix=$4", [id, endpoint, input.bucket, prefix])).rowCount) fail(409, "相同地址、Bucket 和前缀的存储池已存在");
             if (!input.writable && policy.default_pool_id === id) fail(409, "请先切换默认池，再停止此池写入");

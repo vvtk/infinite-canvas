@@ -42,7 +42,7 @@ export default function PoolEditor({ open, pool, onClose, onSaved }: { open: boo
             <Field label="服务端 Endpoint"><Input name="endpoint" required type="url" defaultValue={initial?.endpoint} placeholder="https://…"/></Field>
             <p className="text-xs text-muted-foreground">{provider==="oss"?"填写区域 Endpoint，不含 Bucket 前缀。":"后端可访问的 HTTP(S) 服务地址，不带对象路径。"}</p>
             <Field label="浏览器访问 Endpoint"><Input name="publicEndpoint" required type="url" defaultValue={initial?.publicEndpoint} placeholder="https://…"/></Field>
-            <p className="text-xs text-muted-foreground">填写浏览器可访问、且不含 Bucket 前缀的区域地址。</p>
+            <p className="text-xs text-muted-foreground">HTTPS 站点请填写指向同一存储服务的 HTTPS 地址，不含 Bucket 或路径。仅更换为 HTTPS 入口无需迁移。</p>
             <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Region"><Input name="region" required defaultValue={initial?.region} placeholder={provider==="oss"?"oss-cn-hangzhou":"us-east-1"}/></Field>
                 <Field label="Bucket"><Input name="bucket" required defaultValue={initial?.bucket}/></Field>

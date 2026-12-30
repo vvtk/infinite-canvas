@@ -9,6 +9,9 @@ import { storageClient, type PoolRow } from "./provider.js";
 
 export type Database = Pick<Pool | PoolClient, "query">;
 const origin = httpUrl.refine(value => { const url = new URL(value); return url.pathname === "/" && !url.search && !url.hash; }, "请填写不带路径的服务地址");
+export function mixedUploadEndpoint(config: Config, publicEndpoint: string) {
+    return new URL(config.PUBLIC_URL).protocol === "https:" && new URL(publicEndpoint).protocol === "http:";
+}
 export const poolSchema = z.object({
     name: z.string().trim().min(1), provider: z.enum(["s3", "oss"]), endpoint: origin, publicEndpoint: origin,
     region: z.string().trim().min(1), bucket: z.string().trim().min(1),
