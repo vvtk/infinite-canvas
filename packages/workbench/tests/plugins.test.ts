@@ -893,11 +893,14 @@ test("Agent 文档调用协议仅发送清单，按工具请求读取指定单�
         groups: [{ id: "group", name: "组", apiKey: "test", models: [{ name: "writer", capability: "text", scriptId: "openai-chat-text" }] }],
     }] }, model);
     const doc = await saveDocument(new File(["项目,金额\n样例,1258"], "中文.csv"));
-    t.after(async () => { await storage.media.removeItem(doc.storageKey); });
+    const old = await saveDocument(new File(["不可预读的历史内容"], doc.name));
+    t.after(async () => { await Promise.all([doc, old].map(file => storage.media.removeItem(file.storageKey))); });
     let requests = 0;
     t.mock.method(modelRuntime.models, "fetchText", async (_config, _protocol, _url, init: RequestInit) => {
         const body = JSON.parse(String(init.body)), text = JSON.stringify(body.messages);
         assert.match(text, /中文\.csv/);
+        assert.ok(text.includes(old.id) && !text.includes("不可预读的历史内容"));
+        assert.ok(text.includes(String.raw`本轮附带的文档 ID：[\"${doc.id}\"]`));
         assert.ok(!text.includes(doc.storageKey) && !text.includes("data:image/") && !text.includes("样例"));
         const step = requests++;
         if (!step) assert.doesNotMatch(text, /1258/);
@@ -908,7 +911,7 @@ test("Agent 文档调用协议仅发送清单，按工具请求读取指定单�
         const chunk = (delta: object, finish_reason: string | null) => `data: ${JSON.stringify({ id: "reply", object: "chat.completion.chunk", model: "writer", created: 1, choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
         return new Response(chunk(delta, null) + chunk({}, step < 2 ? "tool_calls" : "stop") + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
     });
-    await runAgent({ id: "doc-test", documents: [doc], binding: { engineId: "system", textModel: model }, save() {} }, {
+    await runAgent({ id: "doc-test", documents: [old, doc], currentDocuments: [doc], binding: { engineId: "system", textModel: model }, save() {} }, {
         config, capability: "text", signal: new AbortController().signal, messages: [{ role: "user", content: "核对金额" }],
     });
     assert.equal(requests, 3);

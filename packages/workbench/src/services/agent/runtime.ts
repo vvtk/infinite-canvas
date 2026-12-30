@@ -30,6 +30,7 @@ type AgentScenario = Omit<RunPluginArgs, "config" | "script" | "onAgentEvent" | 
 };
 type Session = {
     documents?: AgentDocument[];
+    currentDocuments?: AgentDocument[];
     recordContext?: string;
     resumeGoal?: boolean; goalResult?: string;
     binding: AgentSessionBinding; id: string; approvalId?: string; snapshotRun?: AgentRun; referenceRun?: AgentRun; member?: string; source?: string;
@@ -566,7 +567,7 @@ export function runAgent(session: Session, scenario: AgentScenario) {
     if (!scenario.compactContext && session.documents && (session.documents.length || session.binding.engineId === "codex")) {
         const documents = [...new Map(session.documents.map(doc => [doc.id, doc])).values()];
         session = { ...session, documents };
-        const access = documentTools(documents, session.binding.engineId === "codex", scenario.signal);
+        const access = documentTools(documents, session.binding.engineId === "codex", scenario.signal, session.currentDocuments);
         hasDocumentImage = access.hasImage;
         const map = scenario.mapAgentStepMessages;
         scenario = { ...scenario, tools: { ...scenario.tools, ...access.tools },
