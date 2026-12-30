@@ -1,8 +1,8 @@
 import { isPreparing } from "../plugins/progress.js";
-import { nativeOpening, nativePreparation } from "../native-preparation.js";
+import { fingerprint, nativeOpening, nativePreparation, prepareNativeCopy } from "../native-preparation.js";
 import { nativeTrace, nativeFailure, nativePending } from "../native-operation.js";
 import { createReadStream } from "node:fs";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { copyFile, constants, lstat, mkdir, open, realpath } from "node:fs/promises";
 import { basename, extname, join, relative } from "node:path";
 import { waitForLock } from "fs-native-extensions";
@@ -45,11 +45,6 @@ async function verified(path: string) {
     const stat = await lstat(path);
     if (!stat.isFile() || stat.nlink !== 1 || !stat.size || relative(path, await realpath(path))) throw unavailable();
     return stat;
-}
-async function fingerprint(file: string) {
-    const hash = createHash("sha256");
-    for await (const chunk of createReadStream(file)) hash.update(chunk);
-    return hash.digest("hex");
 }
 async function checkDwg(path: string) {
     const stat = await verified(path);
@@ -318,21 +313,21 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
             await recheck();
             const dxf = source && /\.dxf$/i.test(source) ? join(folder, `${id}.dxf`) : undefined;
             if (prep && !prep.row.copied) {
-                if (relative(join(cwd, "AutoCAD"), await realpath(join(cwd, "AutoCAD")))) throw unavailable();
                 owner.status("正在创建工作副本");
-                await mkdir(folder);
-                if (source) {
-                    if (dxf) await verified(source); else await checkDwg(source);
-                    await copyFile(source, dxf || target, constants.COPYFILE_EXCL);
-                    if (await fingerprint(source) !== await fingerprint(dxf || target)) throw unavailable();
-                }
+                await prepareNativeCopy(dxf || target, source, dxf ? verified : checkDwg, trace.flags);
                 if (node && dxf) prep.row.dxfKey = `file:${randomUUID()}`;
                 prep.row.copied = true;
+                trace.flags.step = "copy_commit";
                 await prep.save();
+                delete trace.flags.step;
             }
             if (relative(folder, await realpath(folder))) throw unavailable();
             const convert = (dxf || blank) && !(await barrier.lookup(intent.operationId!, "convert", {})).completed;
             if (!convert) await checkDwg(target);
+            else {
+                if (dxf) await verified(dxf);
+                if (await lstat(target).catch(error => { if (error.code !== "ENOENT") throw error; })) throw unavailable();
+            }
             trace.stage = "open";
             const resume = opening && opening.row.phase !== "prepared";
             const inputFile = { blank: convert && blank, dxf: convert ? dxf : undefined };

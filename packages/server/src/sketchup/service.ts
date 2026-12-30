@@ -1,7 +1,7 @@
 import { isPreparing } from "../plugins/progress.js";
-import { nativeOpening, nativePreparation } from "../native-preparation.js";
+import { fingerprint, nativeOpening, nativePreparation, prepareNativeCopy } from "../native-preparation.js";
 import { createReadStream } from "node:fs";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { copyFile, constants, lstat, mkdir, open, realpath } from "node:fs/promises";
 import { basename, extname, join, relative } from "node:path";
 import { waitForLock } from "fs-native-extensions";
@@ -46,11 +46,6 @@ async function verified(path: string) {
     const stat = await lstat(path);
     if (!stat.isFile() || stat.nlink !== 1 || !stat.size || relative(path, await realpath(path))) throw unavailable();
     return stat;
-}
-async function fingerprint(file: string) {
-    const hash = createHash("sha256");
-    for await (const chunk of createReadStream(file)) hash.update(chunk);
-    return hash.digest("hex");
 }
 async function checkSkp(path: string) {
     const stat = await verified(path);
@@ -279,17 +274,12 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
                     if (!prep.row.copied) {
                         owner.status("正在创建工作副本");
                         const original = source || (launchYear ? await windowsTemplate(launchYear) : undefined);
-                        if (relative(join(cwd, "SketchUp"), await realpath(join(cwd, "SketchUp")))) throw unavailable();
-                        await mkdir(folder);
-                        if (original) {
-                            await checkSkp(original);
-                            await copyFile(original, target, constants.COPYFILE_EXCL);
-                            const digest = await fingerprint(original);
-                            if (digest !== await fingerprint(target)) throw unavailable();
-                            if (!source) prep.row.templateDigest = digest;
-                        }
+                        const digest = await prepareNativeCopy(target, original, checkSkp, trace.flags);
+                        if (!source && original) prep.row.templateDigest = digest;
                         prep.row.copied = true;
+                        trace.flags.step = "copy_commit";
                         await prep.save();
+                        delete trace.flags.step;
                     }
                     if (relative(folder, await realpath(folder))) throw unavailable();
                 }

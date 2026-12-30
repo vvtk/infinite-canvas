@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { link, lstat, mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -10,7 +10,7 @@ import { CadClient } from "../autocad/client.js";
 import { mountAutoCad } from "../autocad/service.js";
 import { prepareSketchupExtension } from "../sketchup/desktop.js";
 import { mountSketchup } from "../sketchup/service.js";
-import { nativePreparation } from "../native-preparation.js";
+import { nativePreparation, prepareNativeCopy } from "../native-preparation.js";
 import { nativePending, NativeError } from "../native-operation.js";
 import { readDiskJson, writeDiskJson } from "../storage/records.js";
 
@@ -229,9 +229,25 @@ for (const mac of [false, true]) for (const cad of [true, false]) {
         assert.equal((await send(id, "auto")).code, "unsaved");
         assert.equal(opened.length, 0);
         active.modified = false;
+        const prep = await readDiskJson<{ id: string }>(join(root, "preparations", `${id}.json`));
+        const folder = join(cwd, cad ? "AutoCAD" : "SketchUp", prep!.id);
+        await mkdir(folder);
+        const interrupted = join(folder, `原件-${prep!.id.slice(0, 8)}.${cad ? "dwg" : "skp"}`);
+        if (mac) {
+            await writeFile(interrupted, Buffer.concat([bytes, Buffer.from("changed")]));
+            assert.equal((await send(id, "auto")).code, "switched");
+            assert.ok((await readFile(interrupted)).length > bytes.length);
+            await rm(interrupted);
+            await link(source, interrupted);
+            assert.equal((await send(id, "auto")).code, "switched");
+            await rm(interrupted);
+            await writeFile(interrupted, bytes);
+        }
+        const inode = mac && (await lstat(interrupted, { bigint: true })).ino;
         if (mac) {
             const lost = await send(id, "auto");
             assert.equal(lost.code, "connection");
+            assert.equal((await lstat(interrupted, { bigint: true })).ino, inode);
             assert.equal(lost.outcome, "unknown");
             pid = 2;
             assert.equal((await send(crypto.randomUUID(), "auto")).code, "instance_changed");
@@ -272,6 +288,15 @@ for (const mac of [false, true]) for (const cad of [true, false]) {
         assert.equal((await send(request, "blank"))[key].id, explicit.id);
         assert.equal(probes, 3);
         assert.equal(created, 2);
+        if (cad) {
+            active.path = join(cwd, "原件.dxf");
+            await writeFile(active.path, "DXF");
+            const dxfId = crypto.randomUUID();
+            const imported = (await send(dxfId, "auto"))[key];
+            assert.equal((await send(dxfId, "auto"))[key].id, imported.id);
+            assert.equal(created, 3);
+            assert.equal(await readFile(join(cwd, "AutoCAD", imported.id, `${imported.id}.dxf`), "utf8"), "DXF");
+        }
         assert.deepEqual(await readFile(source), bytes);
     });
 }
@@ -316,3 +341,21 @@ for (const op of ["layer", "create_layer"]) {
         assert.equal(tickets.length, 2);
     });
 }
+
+
+test("副本准备拒绝链接目录、空白目标及额外文件，模板恢复校验摘要", async t => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "native-copy-")));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const source = join(root, "template.skp"), folder = join(root, "copy"), target = join(folder, "test.skp");
+    await writeFile(source, "template");
+    const prepare = (original?: string) => prepareNativeCopy(target, original, path => lstat(path), {});
+    const digest = await prepare(source);
+    assert.match(digest!, /^[a-f0-9]{64}$/);
+    assert.equal(await prepare(source), digest);
+    await assert.rejects(prepare(), { code: "switched" });
+    await writeFile(join(folder, "existing.dwg"), "user");
+    await assert.rejects(prepare(source), { code: "switched" });
+    const junction = join(root, "linked");
+    await symlink(folder, junction, "junction");
+    await assert.rejects(prepareNativeCopy(join(junction, "test.skp"), source, path => lstat(path), {}), { code: "switched" });
+});

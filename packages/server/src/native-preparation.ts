@@ -1,7 +1,42 @@
 import { createHash, randomUUID } from "node:crypto";
-import { join } from "node:path";
-import { NativeError } from "./native-operation.js";
+import { createReadStream } from "node:fs";
+import { constants, copyFile, lstat, mkdir, readdir, realpath } from "node:fs/promises";
+import { basename, dirname, join, relative } from "node:path";
+import { NativeError, type CadDiagnostic } from "./native-operation.js";
 import { readDiskJson, writeDiskJson } from "./storage/records.js";
+
+export async function fingerprint(file: string) {
+    const hash = createHash("sha256");
+    for await (const chunk of createReadStream(file)) hash.update(chunk);
+    return hash.digest("hex");
+}
+
+// Only before copied is committed. After dispatch the working file may legitimately differ.
+export async function prepareNativeCopy(target: string, source: string | undefined, verify: (path: string) => Promise<unknown>,
+    flags: Partial<CadDiagnostic>) {
+    const folder = dirname(target);
+    const conflict = () => new NativeError("工作副本目录或文件已改变，未覆盖已有内容。", "switched");
+    flags.step = "copy_directory";
+    if (relative(dirname(folder), await realpath(dirname(folder)))) throw conflict();
+    try { await mkdir(folder, { mode: 0o700 }); }
+    catch (error: any) { if (error.code !== "EEXIST") throw error; }
+    if (!(await lstat(folder)).isDirectory() || relative(folder, await realpath(folder))) throw conflict();
+    const entries = await readdir(folder);
+    if (entries.some(name => !source || name !== basename(target))) throw conflict();
+    if (source) {
+        flags.step = "copy_verify";
+        await verify(source);
+        if (!entries.length) {
+            flags.step = "copy_file";
+            await copyFile(source, target, constants.COPYFILE_EXCL);
+        }
+        flags.step = "copy_verify";
+        await verify(target);
+        const digest = await fingerprint(source);
+        if (digest !== await fingerprint(target)) throw conflict();
+        return digest;
+    }
+}
 
 type Intent = { operationId?: string; source?: "auto" | "blank" | "pick"; existing?: boolean };
 type Preparation = { id: string; scope: string; source?: string | null; copied?: boolean; dxfKey?: string; templateDigest?: string };
