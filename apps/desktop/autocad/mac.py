@@ -7,6 +7,7 @@ import subprocess
 import time
 import unicodedata
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 import server as mac
@@ -35,6 +36,15 @@ def begin_request(op):
         request_state['openDispatched'] = False
     seconds = 120 if op == 'launch' else 300 if op in ('open', 'convert', 'save') else 60
     deadline = time.monotonic() + seconds
+
+
+@contextmanager
+def timed(field):
+    start = time.monotonic()
+    try:
+        yield
+    finally:
+        request_state[field] = request_state.get(field, 0) + round((time.monotonic() - start) * 1000)
 
 
 def remaining(step):
@@ -102,6 +112,7 @@ def check_dialog():
         raise AutomationError('dialog', 'dialog')
 
 
+@timed('focusMs')
 def wait_focus():
     global focus_deadline
     focus_deadline = time.monotonic() + 3
@@ -197,20 +208,30 @@ def lisp(code, timeout=60):
             raise AutomationError('busy', 'windows')
         mac.LSP.write_text(mac._wrap(code), encoding='utf-8')
         send_keys(f'(load {quote(mac.LSP.as_posix())})')
-        until = time.monotonic() + min(timeout, remaining('receipt'))
-        while not mac.DONE.exists():
-            if time.monotonic() >= until:
-                raise TimeoutError()
-            pause('receipt')
-            if not mac.DONE.exists():
-                check_dialog()
-        result = mac.OUT.read_text(encoding='utf-8', errors='replace').strip()
+        with timed('receiptMs'):
+            until = time.monotonic() + min(timeout, remaining('receipt'))
+            while not mac.DONE.exists():
+                if time.monotonic() >= until:
+                    raise TimeoutError()
+                pause('receipt')
+                if not mac.DONE.exists():
+                    check_dialog()
+            try:
+                result = mac.OUT.read_text(encoding='utf-8').strip()
+            except (FileNotFoundError, UnicodeDecodeError):
+                raise AutomationError('operation', 'receipt') from None
         if result.startswith('ERROR:'):
             raise RuntimeError('operation')
         if result == '"IC_WRONG_DOCUMENT"':
             raise RuntimeError('switched')
         return result
-    except TimeoutError:
+    except (TimeoutError, AutomationError) as exc:
+        # Both the individual command and the shared deadline can expire here.
+        if isinstance(exc, AutomationError) and (exc.step != 'receipt' or str(exc) != 'busy'):
+            raise
+        request_state['receiptFiles'] = 'output_only' if mac.OUT.is_file() else 'no_output'
+        if isinstance(exc, AutomationError):
+            raise
         check_dialog()
         raise AutomationError('busy', 'receipt') from None
     finally:
@@ -242,18 +263,37 @@ def checked(target, code, timeout=60):
     return result
 
 
+SNAPSHOT = ('(strcat (itoa (getvar "DWGTITLED")) "|" '
+            '(itoa (getvar "DBMOD")) "|" (itoa (getvar "WRITESTAT")) "|" ' + full_name + ')')
+
+
+def document_snapshot():
+    raw = lisp(SNAPSHOT)
+    try:
+        value = json.loads(raw)
+        parts = value.split('|', 3) if isinstance(value, str) else []
+        if (len(parts) != 4 or parts[0] not in ('0', '1') or not re.fullmatch(r'[0-9]+', parts[1])
+                or parts[2] not in ('0', '1') or not parts[3]):
+            raise ValueError()
+        # Keep the whole DBMOD bitmask: two different dirty states are not a stable snapshot.
+        return parts[3], parts[0] == '1', int(parts[1]), parts[2] == '1'
+    except (TypeError, ValueError):
+        raise AutomationError('wrong_document', 'document_identity') from None
+
+
+@timed('documentMs')
 def active_file():
     if not documents():
         return '{}'
-    current = active()
-    info = {'path': current if lisp('(getvar "DWGTITLED")') == '1' else '',
-            'modified': lisp('(getvar "DBMOD")') != '0', 'readOnly': lisp('(getvar "WRITESTAT")') != '1'}
-    if current != active():
-        raise RuntimeError('switched')
-    request_state['windowState'] = 'drawing' if info['path'] else 'untitled'
-    return json.dumps(info, ensure_ascii=False)
+    snapshot = document_snapshot()
+    current, titled, modified, writable = snapshot
+    if snapshot != document_snapshot():
+        raise AutomationError('wrong_document', 'document_identity')
+    request_state['windowState'] = 'drawing' if titled else 'untitled'
+    return json.dumps({'path': current if titled else '', 'modified': bool(modified), 'readOnly': not writable}, ensure_ascii=False)
 
 
+@timed('documentMs')
 def confirm_document(source, blank, before, previous, resume, proof):
     # A title is only a hint. A delayed switch may leave the old drawing active.
     while True:
@@ -262,14 +302,15 @@ def confirm_document(source, blank, before, previous, resume, proof):
         if not titles:
             pause('document_wait')
             continue
-        current = active()
+        snapshot = document_snapshot()
+        current, titled, modified, writable = snapshot
         if blank:
             if not resume and current == previous:
                 pause('document_wait')
                 continue
             if not resume and identity(Path(current).stem) in identity(before):
                 raise AutomationError('wrong_document', 'document_identity')
-            if lisp('(getvar "DWGTITLED")') != '0' or lisp('(getvar "DBMOD")') != '0':
+            if titled or modified:
                 raise AutomationError('wrong_document', 'document_identity')
             signature = hashlib.sha256(f'{process_id}:{current}'.encode()).hexdigest()
             if resume and (not proof.is_file() or proof.read_text() != signature):
@@ -279,9 +320,9 @@ def confirm_document(source, blank, before, previous, resume, proof):
                 pause('document_wait')
                 continue
             raise AutomationError('wrong_document', 'document_identity')
-        if lisp('(getvar "WRITESTAT")') != '1':
+        if not writable:
             raise AutomationError('read_only', 'writable')
-        if current != active():
+        if snapshot != document_snapshot():
             raise AutomationError('wrong_document', 'document_identity')
         if blank and not resume:
             proof.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -302,17 +343,18 @@ def open_doc(target, data):
     if not resume and (blank or not previous or identity(previous) != identity(source)):
         if previous and lisp('(getvar "DBMOD")') != '0':
             raise AutomationError('unsaved', 'document_identity')
-        if blank:
-            # Mark only immediately before issuing Cmd-N; failure after that is ambiguous.
-            keystroke('keystroke "n" using command down', opening=True)
-        else:
-            request_state['openDispatched'] = True
-            try:
-                subprocess.run(['open', '-b', mac.BUNDLE, str(source)], check=True, timeout=remaining('open_request'))
-            except subprocess.CalledProcessError:
-                raise AutomationError('open_rejected', 'open_request') from None
-            except subprocess.TimeoutExpired:
-                raise AutomationError('busy', 'open_request') from None
+        with timed('openDispatchMs'):
+            if blank:
+                # Mark only immediately before issuing Cmd-N; failure after that is ambiguous.
+                keystroke('keystroke "n" using command down', opening=True)
+            else:
+                request_state['openDispatched'] = True
+                try:
+                    subprocess.run(['open', '-b', mac.BUNDLE, str(source)], check=True, timeout=remaining('open_request'))
+                except subprocess.CalledProcessError:
+                    raise AutomationError('open_rejected', 'open_request') from None
+                except subprocess.TimeoutExpired:
+                    raise AutomationError('busy', 'open_request') from None
     if not request_state['openDispatched']:
         previous = None
     current = confirm_document(source, blank, before, previous, resume, proof)

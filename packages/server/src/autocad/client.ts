@@ -71,7 +71,9 @@ export class CadClient {
                 const notStarted = reply.not_started === true;
                 const transient = this.mac ? code === "busy" && notStarted : code === "switched" || code === "busy" || (code === "operation" && canRepeat) || (code === "focus" && notStarted && diagnostic?.step !== "focus_wait");
                 const number = diagnostic?.appleScriptNumber;
-                const message = code === "applescript" && number != null ? `AutoCAD 自动化脚本执行失败（诊断编号 ${number}）。` : failures[code];
+                const message = code === "busy" && diagnostic?.step === "receipt"
+                    ? "等待 AutoCAD 命令回执超时，请检查目标图纸、命令行和脚本加载提示，再在原对话继续。"
+                    : code === "applescript" && number != null ? `AutoCAD 自动化脚本执行失败（诊断编号 ${number}）。` : failures[code];
                 throw new CadError(message, code, transient, notStarted, diagnostic);
             }
             if (report) {

@@ -133,6 +133,20 @@ test("SketchUp 拒绝打开、模板身份异常和状态查询断线均不重�
         "copy", { ...request, blank: true }, true, signal, () => {}), { code: "wrong_document" });
 });
 
+test("AutoCAD 已派发但仅有输出时保留诊断，不判定完成或重发", async () => {
+    const cad = new CadClient(true);
+    const reply = { ok: false, error: "busy", step: "receipt", receiptFiles: "output_only", openDispatched: true,
+        receiptMs: 60000, not_started: false, path: "secret" };
+    Object.assign(cad, { client: { close: async () => {}, callTool: async () => ({ content: [{ type: "text", text: JSON.stringify(reply) }] }) } });
+    await assert.rejects(cad.call("open", "copy", {}, signal), error => {
+        const failure = nativeFailure(error, "open", true);
+        assert.equal(failure.outcome, "unknown");
+        assert.equal(failure.retryable, false);
+        assert.deepEqual(failure.diagnostic, { step: "receipt", receiptFiles: "output_only", openDispatched: true, receiptMs: 60000 });
+        return true;
+    });
+});
+
 test("AutoCAD 外层 MCP 先超时时保留失败环节，已派发请求不重试", async () => {
     for (const [op, step] of [["launch", "startup"], ["open", "document_wait"], ["save", "receipt"]]) {
         const cad = new CadClient(true);
@@ -148,6 +162,11 @@ test("原生连接反馈仅保留受控阶段、匿名关联与派发回执状�
         target: "/Users/private/secret.dwg", title: "private", command: "(load private)", stderr: "https://private:key@host" };
     const detail = (extra = {}) => parseLine("native", JSON.stringify({ ...row, ...extra }))?.detail;
     assert.equal(detail(), "autocad open wrong_document attempt=2 step=document_identity osa=-1728 instanceMatched=true targetMatched=false openDispatched=true editDispatched=false receiptReceived=false window=drawing operation=abcdef0123456789 elapsedMs=760 outcome=unknown");
+    for (const receiptFiles of ["output_only", "no_output"]) {
+        const timing = detail({ receiptFiles, openDispatchMs: 0, focusMs: 3, documentMs: 200, receiptMs: 100 });
+        assert.ok(timing?.includes(`receiptFiles=${receiptFiles} openDispatchMs=0 focusMs=3 documentMs=200 receiptMs=100`));
+    }
+    assert.doesNotMatch(detail({ receiptFiles: row.target, documentMs: -1 })!, /receiptFiles|documentMs|secret/);
     assert.equal(detail({ code: row.target }), undefined);
     assert.doesNotMatch(detail({ operation: row.target, outcome: row.target, step: row.command, targetMatched: row.target })!, /private|secret/);
 });

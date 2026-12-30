@@ -1,4 +1,5 @@
 """Exercise the desktop adapter without launching an application or sending system events."""
+import json
 import runpy
 import sys
 import tempfile
@@ -42,6 +43,7 @@ class MacAdapter(unittest.TestCase):
         g['process_query'] = lambda *_: 'false'
         self.error('focus', 'focus_wait', g['wait_focus'])
         self.assertEqual(self.clock, 3.5)
+        self.assertEqual(g['request_state']['focusMs'], 3500)
         g['process_query'] = lambda *_: 'true'
         self.error('dialog', 'dialog', g['wait_focus'])
         self.assertEqual(self.clock, 3.5)
@@ -67,28 +69,69 @@ class MacAdapter(unittest.TestCase):
         self.error('busy', 'receipt', g['lisp'], 'mock')
         self.assertEqual(self.clock, 360)
         g['send_keys'].assert_called_once()
+        self.assertEqual(g['request_state']['receiptFiles'], 'no_output')
+        self.assertEqual(g['request_state']['receiptMs'], 50)
+
+    def test_partial_receipt(self):
+        g = self.g
+        g.update(check_dialog=Mock(), documents=lambda: 'test.dwg',
+                 send_keys=Mock(side_effect=lambda _: g['mac'].OUT.write_text('partial')))
+        self.error('busy', 'receipt', g['lisp'], 'mock', .2)
+        self.assertEqual(g['request_state']['receiptFiles'], 'output_only')
+        self.assertEqual(g['request_state']['receiptMs'], 200)
+        g['send_keys'].assert_called_once()
+        self.assertFalse(g['mac'].OUT.exists())
+        g['begin_request']('open')
+        g['send_keys'] = lambda _: g['mac'].DONE.touch()
+        self.error('operation', 'receipt', g['lisp'], 'mock')
+        self.assertNotIn('receiptFiles', g['request_state'])
+        g['send_keys'] = lambda _: g['wait_focus']()
+        g['process_query'] = lambda *_: 'false'
+        self.error('focus', 'focus_wait', g['lisp'], 'mock')
+        self.assertNotIn('receiptFiles', g['request_state'])
+
+    def test_snapshot(self):
+        g = self.g
+        path = '/drawing/A|中文.dwg'
+        raw = json.dumps('1|1|0|' + path)
+        g.update(documents=lambda: 'test.dwg', lisp=Mock(return_value=raw))
+        self.assertEqual(json.loads(g['active_file']()), {'path': path, 'modified': True, 'readOnly': True})
+        self.assertEqual(g['lisp'].call_count, 2)
+        for bad in ('', 'null', '"1|0|1"', '"1|x|1|file"', '"2|0|1|file"', '"1|0|2|file"', '"1|0|1|"'):
+            g['lisp'] = Mock(return_value=bad)
+            self.error('wrong_document', 'document_identity', g['active_file'])
+        for changed in ['1|2|0|' + path, '1|1|1|' + path, '1|1|0|other']:
+            g['lisp'] = Mock(side_effect=[raw, json.dumps(changed)])
+            self.error('wrong_document', 'document_identity', g['active_file'])
 
     def test_drawing_identity(self):
         g = self.g
         other = str(self.target.parent / 'other' / self.target.name)
-        g.update(check_dialog=Mock(), documents=lambda: 'test.dwg', active=Mock(side_effect=[other, other] + [str(self.target)] * 3),
-                 lisp=lambda code: '1' if 'WRITESTAT' in code else '0')
+        target = str(self.target)
+        snapshot = (target, True, 0, True)
+        g.update(check_dialog=Mock(), documents=lambda: 'test.dwg', active=Mock(side_effect=[other, target]),
+                 document_snapshot=Mock(side_effect=[(other, True, 0, True), snapshot, snapshot]), lisp=lambda _: '0')
         g['open_doc'](self.target, {})
-        self.assertGreater(self.clock, 0)
-        g['active'] = lambda: other
+        self.assertEqual(g['request_state']['documentMs'], 200)
+        self.assertIn('openDispatchMs', g['request_state'])
+        g['document_snapshot'] = lambda: (other, True, 0, True)
         self.error('wrong_document', 'document_identity', g['open_doc'], self.target, {'resume': True})
-        g['active'] = lambda: str(self.target)
+        g['active'] = lambda: target
+        g['document_snapshot'] = lambda: snapshot
         g['open_doc'](self.target, {'resume': True})
         g['open_doc'](self.target, {})
-        g['lisp'] = lambda _: '0'
+        g['document_snapshot'] = lambda: (target, True, 0, False)
         self.error('read_only', 'writable', g['open_doc'], self.target, {})
+        g['document_snapshot'] = Mock(side_effect=[snapshot, (target, True, 1, True)])
+        self.error('wrong_document', 'document_identity', g['open_doc'], self.target, {})
         g['subprocess'].run.assert_called_once()
 
     def test_blank_resume(self):
         g = self.g
         data = {'blank': True, 'operationId': str(uuid.uuid4())}
         g.update(check_dialog=Mock(), documents=Mock(side_effect=['', 'Drawing1']), keystroke=Mock(),
-                 active=lambda: 'Drawing1.dwg', lisp=lambda code: '1' if 'WRITESTAT' in code else '0')
+                 active=lambda: 'Drawing1.dwg', lisp=lambda _: '0',
+                 document_snapshot=lambda: (g['active'](), False, 0, True))
         g['open_doc'](self.target, data)
         data['resume'] = True
         g['documents'] = lambda: 'Drawing1'

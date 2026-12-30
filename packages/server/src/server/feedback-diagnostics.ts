@@ -57,6 +57,10 @@ export function parseLine(source: Source, line: string) {
         const fields = ["instanceMatched", "targetMatched", "openDispatched", "editDispatched", "receiptReceived"]
             .filter(key => typeof row[key] === "boolean").map(key => `${key}=${row[key]}`);
         if (diagnostic?.startupError) fields.push(`startupError=${diagnostic.startupError}`);
+        if (diagnostic?.receiptFiles) fields.push(`receiptFiles=${diagnostic.receiptFiles}`);
+        for (const key of ["openDispatchMs", "focusMs", "documentMs", "receiptMs"] as const) {
+            if (diagnostic?.[key] !== undefined) fields.push(`${key}=${diagnostic[key]}`);
+        }
         if (diagnostic?.windowState) fields.push(`window=${diagnostic.windowState}`);
         if (typeof row.operation === "string" && /^[a-f0-9]{16}$/.test(row.operation)) fields.push(`operation=${row.operation}`);
         if (Number.isSafeInteger(row.elapsedMs) && row.elapsedMs >= 0) fields.push(`elapsedMs=${row.elapsedMs}`);
