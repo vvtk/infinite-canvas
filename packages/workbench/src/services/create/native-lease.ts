@@ -45,6 +45,7 @@ export function nativeErrorStatus(error: unknown) {
         case "focus": return "无法确认 AutoCAD 前台窗口";
         case "applescript": return "自动化脚本执行失败";
         case "architecture": return "请换用 ARM64 版无限画布";
+        case "template": case "document_unknown":
         case "extension": case "authentication": return error.message;
         case "awaiting_target_activation": return "请激活 SketchUp 工作副本";
         case "open_rejected": return "工作副本打开失败";

@@ -150,7 +150,11 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
             if (opening) {
                 trace.operationId = opening.row.operationId;
                 trace.flags.editDispatched = false;
-                if (opening.row.phase !== "prepared") owner.status("正在恢复工作副本连接");
+                if (opening.row.phase !== "prepared") {
+                    trace.possibleDispatch = true;
+                    trace.flags.openDispatched = true;
+                    owner.status("正在恢复工作副本连接");
+                }
             }
             const prep = creating ? await nativePreparation(root, intent, context) : undefined;
             const id = binding?.id ?? prep!.row.id;
@@ -269,7 +273,7 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
                         if (launchYear) return {};
                         const current = await client.call("active", "", {}, signal);
                         if (mac && !intent.existing && !current?.modified && !current?.path && current?.noDocument !== true) {
-                            throw new SketchupError("无法确认当前模型，请先保存或明确选择新建空白模型。", "unsaved");
+                            throw new SketchupError("无法确认当前模型，请先保存或明确选择新建空白模型。", "document_unknown");
                         }
                         return current;
                     }, () => ask<string>(signal, "pick"));
@@ -279,7 +283,7 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
                     await recheck();
                     if (opening?.row.phase === "prepared") await opening.save("prepared");
                     if (mac && !source) {
-                        owner.status("正在创建空白 SKP 文件");
+                        if (!prep.row.copied) owner.status("正在创建空白 SKP 文件");
                         await prepareMacBlank("skp", target, prep, checkSkp, trace.flags);
                     } else if (!prep.row.copied) {
                         owner.status("正在创建工作副本");
@@ -328,7 +332,7 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
                 row.pid = ready.pid; row.instance = ready.instance;
                 const request = { operationId: row.operationId, pid: ready.pid, blank: !!blank, adopt: row.launched };
                 signal.throwIfAborted();
-                await opening.save("sent");
+                await opening.save(resume ? row.phase : "sent");
                 try {
                     trace.possibleDispatch = true;
                     trace.flags.step = resume ? "open_status" : "open_request";
@@ -339,6 +343,8 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
                     });
                     trace.flags.step = "document_identity";
                     trace.flags.targetMatched = true;
+                    await opening.save("activated");
+                    owner.status("正在确认文件身份");
                     await recheck();
                     if (blank) await prepareMacBlank("skp", target, prep, checkSkp, trace.flags);
                     else await checkSkp(target);
@@ -362,11 +368,12 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
             }
             if (opening) trace.flags.step = "bound";
             await opening?.save("bound");
+            if (opening && creating) owner.status("工作副本已就绪");
             owner.model = id;
             active = { path: target, pid: ready.pid };
             res.json({ model: info, pending: !!await barrier.read(), screenshot: ready.screenshot === true });
         } catch (error) {
-            failure = nativeFailure(error, trace.stage, trace.possibleDispatch);
+            failure = nativeFailure(error, trace.stage, trace.possibleDispatch, trace.flags.openDispatched);
             res.status(failure.code === "script" || failure.code === "parameters" ? 422 : 400).json(failure);
         } finally {
             trace.finish(failure?.code ?? (signal.aborted ? "cancelled" : "ok"), failure?.outcome, failure?.diagnostic);

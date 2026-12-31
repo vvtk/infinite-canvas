@@ -70,6 +70,7 @@ export async function prepareMacBlank(kind: keyof typeof blankDigests, target: s
     if (prep.row.copied && prep.row.fileIdentity !== identity || await fingerprint(target) !== digest) {
         throw new NativeError("空白工作副本已改变，请重新确认目标文件。", "switched");
     }
+    flags.step = "writable";
     await access(target, constants.W_OK);
     if (!prep.row.copied) {
         flags.step = "copy_commit";
@@ -104,15 +105,16 @@ export async function nativePreparation(root: string, intent: Intent, context: o
 
 // A lease or HTTP request may end after the desktop received open. A new chat turn
 // has a different request ID, but must continue the same private copy and dispatch.
-type Opening = Intent & { operationId: string; phase: "prepared" | "sent" | "bound"; pid?: number; instance?: string; launched?: boolean };
+type Opening = Intent & { operationId: string; phase: "prepared" | "sent" | "activated" | "bound"; pid?: number; instance?: string; launched?: boolean };
 export async function nativeOpening(root: string, context: object, intent: Intent, model?: string) {
     const key = createHash("sha256").update(JSON.stringify([context, model])).digest("hex");
     const path = join(root, "openings", `${key}.json`);
     const previous = await readDiskJson<Opening>(path);
     // A plain “continue” can follow a pick/blank request. An explicit change of source is a new intent.
     const changedSource = intent.source && intent.source !== "auto" && intent.source !== previous?.source;
+    const freshBlank = previous?.phase === "bound" && intent.source === "blank";
     const reuse = previous && (previous.operationId === intent.operationId ||
-        (model ? previous.phase !== "bound" : !changedSource));
+        (model ? previous.phase !== "bound" : !changedSource && !freshBlank));
     const row: Opening = reuse ? previous : {
         operationId: intent.operationId ?? randomUUID(), source: intent.source, existing: intent.existing, phase: "prepared",
     };

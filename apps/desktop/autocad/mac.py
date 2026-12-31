@@ -33,7 +33,7 @@ def begin_request(op):
     request_state.clear()
     if op == 'open':
         request_state['openDispatched'] = False
-    seconds = 120 if op == 'launch' else 300 if op in ('open', 'convert', 'save') else 60
+    seconds = 120 if op in ('probe', 'launch') else 300 if op in ('open', 'convert', 'save') else 60
     deadline = time.monotonic() + seconds
 
 
@@ -417,9 +417,9 @@ def inspect(data):
 
 def execute(op, target, data):
     global pending
-    if op == 'launch':
+    if op in ('probe', 'launch'):
         request_state['openDispatched'] = False
-        return launch(data.get('expectedPid'), data.get('probe'), target if data.get('withFile') else None)
+        return launch(data.get('expectedPid'), op == 'probe', target if data.get('withFile') else None)
     if op == 'active':
         return active_file()
     if op == 'open':

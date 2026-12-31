@@ -10,7 +10,7 @@ import { cadRoot } from "../autocad/install.js";
 import { sketchupRoot } from "../sketchup/install.js";
 
 const stages = new Set(["fork", "create", "prepare", "resume", "begin", "tool", "confirm", "snapshot", "viewport", "reveal", "export", "connect", "open", "new", "convert", ...Object.keys(cadInputs), ...Object.keys(sketchupInputs)]);
-const codes = new Set(["accessibility", "applescript", "architecture", "automation", "busy", "dialog", "focus", "ok", "ambiguous", "cancelled", "connection", "extension", "invalid", "operation", "parameters", "pending", "permission", "receipt", "script", "storage", "switched", "open_rejected", "awaiting_target_activation", "wrong_document", "instance_changed", "read_only", "unsaved", "save", "template", "missing", "authentication", "version", "image_size"]);
+const codes = new Set(["accessibility", "applescript", "architecture", "automation", "busy", "dialog", "focus", "ok", "ambiguous", "cancelled", "connection", "extension", "invalid", "operation", "parameters", "pending", "permission", "receipt", "script", "storage", "switched", "open_rejected", "awaiting_target_activation", "wrong_document", "document_unknown", "instance_changed", "read_only", "unsaved", "save", "template", "missing", "authentication", "version", "image_size"]);
 const installPhase = /^(?:(?:install|download-uv|download-source|python-install|venv-create|dependency-sync|mcp-check|extension-install)-(?:start|complete|failed)|ready-written)$/;
 
 const installSources = new Set(["tuna", "tencent", "github", "pypi", "cache"]);

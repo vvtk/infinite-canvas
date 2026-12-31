@@ -5,7 +5,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { CadError, runtime, bridge } from "./install.js";
 
-const deadlines: Record<string, number> = { launch: 120_000, open: 300_000, convert: 300_000, save: 300_000 };
+const deadlines: Record<string, number> = { probe: 120_000, launch: 120_000, open: 300_000, convert: 300_000, save: 300_000 };
 const failures: Record<string, string> = {
     ambiguous: "检测到多个 AutoCAD 实例，无法唯一确定目标，请指定实例。",
     missing: "未检测到可自动化的 AutoCAD，请从 Autodesk 安装并激活完整版后重试。",
@@ -62,7 +62,7 @@ export class CadClient {
         try {
             const result = await this.client.callTool({ name: "canvas_cad", arguments: { op, target, ticket, input } }, undefined, { signal, timeout: deadlines[op] ?? 60_000 });
             const first = Array.isArray(result.content) && result.content[0];
-            const canRepeat = this.mac ? !withFile && ["launch", "active", "inspect"].includes(op) : ["launch", "active", "open", "inspect", "viewport", "zoom"].includes(op);
+            const canRepeat = this.mac ? !withFile && ["probe", "launch", "active", "inspect"].includes(op) : ["launch", "active", "open", "inspect", "viewport", "zoom"].includes(op);
             if (result.isError || first?.type !== "text") throw new CadError(failures.operation, "operation", canRepeat);
             const reply = JSON.parse(first.text);
             if (reply.error === "missing") throw new AutoCadMissing(failures.missing);
@@ -87,11 +87,11 @@ export class CadClient {
             if (error instanceof CadError) throw error;
             // The MCP timer can win the race with the adapter's own deadline.
             if (this.mac && (signal.reason?.name === "TimeoutError" || !signal.aborted && error instanceof McpError && error.code === ErrorCode.RequestTimeout)) {
-                if (op === "launch") throw new CadError("AutoCAD 启动超时，请检查软件是否就绪。", "busy", false, !withFile, { step: "startup" });
+                if (op === "launch" || op === "probe") throw new CadError("AutoCAD 启动超时，请检查软件是否就绪。", "busy", false, !withFile, { step: "startup" });
                 if (op === "open") throw new CadError("等待目标图纸激活超时，请切换到工作副本后继续。", "busy", false, false, { step: "document_wait" });
                 throw new CadError("等待 AutoCAD 命令回执超时，请先核实当前图纸。", "busy", false, false, { step: "receipt" });
             }
-            if (op === "launch" && this.mac) {
+            if ((op === "launch" || op === "probe") && this.mac) {
                 throw new CadError("AutoCAD 启动超时或连接中断，请检查软件是否就绪。", "connection", !withFile, !withFile, { step: "startup" });
             }
             if (op === "open" && this.mac) {

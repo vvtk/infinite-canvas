@@ -25,7 +25,7 @@ export class NativeError extends Error {
         readonly diagnostic?: CadDiagnostic) { super(message); }
 }
 
-export function nativeFailure(error: unknown, stage: string, dispatched = false) {
+export function nativeFailure(error: unknown, stage: string, dispatched = false, opened = false) {
     const permission = error instanceof Error && "code" in error && (error.code === "EACCES" || error.code === "EPERM");
     const known = error instanceof NativeError ? error
         : error instanceof ZodError ? new NativeError(`工具参数无效，请检查 ${error.issues[0]?.path.join(".") || "输入字段"}。`, "parameters")
@@ -33,9 +33,9 @@ export function nativeFailure(error: unknown, stage: string, dispatched = false)
         : new NativeError("无法操作本机工作副本，请检查文件和项目归属。", "storage");
     return {
         message: known.message, diagnostic: known.diagnostic,
-        code: known.code, stage, retryable: known.retryable,
+        code: known.code, stage, retryable: !opened && known.retryable,
         outcome: known.code === "receipt" || known.code === "script" ? "completed"
-            : known.code === "pending" || dispatched && !known.notStarted ? "unknown" : "not_started",
+            : known.code === "pending" || opened || dispatched && !known.notStarted ? "unknown" : "not_started",
     };
 }
 
