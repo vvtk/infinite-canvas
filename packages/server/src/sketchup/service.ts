@@ -266,7 +266,7 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
                 if (op === "eval_ruby" && ruby?.rubyError) throw new SketchupError(ruby.rubyError, "script");
                 return void res.json({ value: result.value, bytes: result.bytes, pending: !!await barrier.read() });
             }
-            const prepare = async (launchYear?: string) => {
+            const prepare = async (launchYear?: string, major = Number(launchYear) - 2000) => {
                 if (prep) {
                     const source = await prep.select(async () => {
                         owner.status("正在识别当前文件");
@@ -284,7 +284,7 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
                     if (opening?.row.phase === "prepared") await opening.save("prepared");
                     if (mac && !source) {
                         if (!prep.row.copied) owner.status("正在创建空白 SKP 文件");
-                        await prepareMacBlank("skp", target, prep, checkSkp, trace.flags);
+                        await prepareMacBlank("skp", target, prep, checkSkp, trace.flags, major);
                     } else if (!prep.row.copied) {
                         owner.status("正在创建工作副本");
                         const original = source || (launchYear ? await windowsTemplate(launchYear) : undefined);
@@ -317,7 +317,7 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
                         trace.flags.openDispatched = true;
                     },
                 }));
-            if (!ready.launched) await prepare();
+            if (!ready.launched) await prepare(undefined, ready.major);
             const blank = prep && !prep.row.source && (mac || !(await barrier.lookup(intent.operationId!, "new", {})).completed);
             if (opening) {
                 trace.stage = "open";
@@ -346,7 +346,7 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
                     await opening.save("activated");
                     owner.status("正在确认文件身份");
                     await recheck();
-                    if (blank) await prepareMacBlank("skp", target, prep, checkSkp, trace.flags);
+                    if (blank) await prepareMacBlank("skp", target, prep, checkSkp, trace.flags, ready.major);
                     else await checkSkp(target);
                     budget.throwIfAborted();
                 } catch (error) {

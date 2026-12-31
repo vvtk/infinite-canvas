@@ -180,11 +180,13 @@ for (const mac of [false, true]) for (const cad of [true, false]) {
         let pid = 1, cold = false;
         const env = cad ? "INFINITE_CANVAS_CAD" : "INFINITE_CANVAS_SKETCHUP";
         const assets = fileURLToPath(new URL(`../../../../apps/desktop/${app}/`, import.meta.url));
-        const template = join(assets, cad ? "blank.dwg" : "blank.skp");
-        const original = await readFile(template);
+        const templateName = cad ? "blank.dwg" : mac ? "blank-2024.skp" : "blank.skp";
+        const template = join(assets, templateName);
+        let original = await readFile(template);
         const old = process.env[env];
         t.after(() => { if (old === undefined) delete process.env[env]; else process.env[env] = old; });
-        const ready = () => ({ pid, instance: "guard-10", screenshot: true });
+        let major = 24;
+        const ready = () => ({ pid, instance: "guard-10", screenshot: true, major });
         const startFile = async (file: string) => {
             assert.notEqual(file, template);
             assert.deepEqual(await readFile(file), original);
@@ -298,7 +300,7 @@ for (const mac of [false, true]) for (const cad of [true, false]) {
             cold = true;
             process.env[env] = cwd;
             assert.equal((await send(blankId, "blank")).code, "template");
-            await writeFile(join(cwd, cad ? "blank.dwg" : "blank.skp"), Buffer.concat([original, bytes]));
+            await writeFile(join(cwd, templateName), Buffer.concat([original, bytes]));
             assert.equal((await send(blankId, "blank")).code, "template");
             assert.equal(opened.length, 1);
             process.env[env] = assets;
@@ -334,6 +336,13 @@ for (const mac of [false, true]) for (const cad of [true, false]) {
             assert.equal((await send(auto, "auto")).code, "switched");
             assert.equal(opened.length, 4);
             assert.deepEqual(await readFile(source), bytes);
+            if (!cad) {
+                session = crypto.randomUUID();
+                major = 23;
+                original = await readFile(join(assets, "blank.skp"));
+                assert.ok((await send(crypto.randomUUID(), "blank")).model.id);
+                assert.deepEqual(await readFile(opened[4]), original);
+            }
             return;
         }
         assert.equal((await send(id, "auto")).code, "busy");

@@ -42,18 +42,21 @@ type Intent = { operationId?: string; source?: "auto" | "blank" | "pick"; existi
 type Preparation = { id: string; scope: string; source?: string | null; copied?: boolean; dxfKey?: string; templateDigest?: string; fileIdentity?: string };
 
 const blankDigests = {
-    dwg: "a48342ef123ebe1a5b9c3775adb703cddf5c2a69296f7d482d309460f3640e7e",
-    skp: "2c07de55afca1e395aa1c28ebc2b5b46d691355acf4023e685383e1da5b22446",
+    "blank.dwg": "a48342ef123ebe1a5b9c3775adb703cddf5c2a69296f7d482d309460f3640e7e",
+    "blank-2024.skp": "ff6e309189d818003908586e05b50749a5844ac54f3df9889134444a418d06f9",
+    "blank.skp": "2c07de55afca1e395aa1c28ebc2b5b46d691355acf4023e685383e1da5b22446",
 };
 
 // Only for a new, unbound Mac copy. Never restore the template over user edits.
-export async function prepareMacBlank(kind: keyof typeof blankDigests, target: string, prep: Awaited<ReturnType<typeof nativePreparation>>,
-    verify: (path: string) => Promise<unknown>, flags: Partial<CadDiagnostic>) {
-    const digest = blankDigests[kind];
+export async function prepareMacBlank(kind: "dwg" | "skp", target: string, prep: Awaited<ReturnType<typeof nativePreparation>>,
+    verify: (path: string) => Promise<unknown>, flags: Partial<CadDiagnostic>, sketchupMajor = 0) {
+    // SketchUp 2024 blocks activation on the 2018 warning and rejects our 2025 template.
+    const name = kind === "dwg" ? "blank.dwg" : sketchupMajor >= 24 ? "blank-2024.skp" : "blank.skp";
+    const digest = blankDigests[name];
     if (!prep.row.copied) {
         flags.step = "template_read";
         const assets = kind === "dwg" ? process.env.INFINITE_CANVAS_CAD : process.env.INFINITE_CANVAS_SKETCHUP;
-        const template = join(assets ?? "", `blank.${kind}`);
+        const template = join(assets ?? "", name);
         try {
             if (!assets) throw new Error();
             await verify(template);
