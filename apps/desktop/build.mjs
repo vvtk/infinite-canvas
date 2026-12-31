@@ -79,7 +79,10 @@ async function installer() {
 
 try {
     for (const file of ['main.mjs', 'cloud.mjs', 'workbench.mjs', 'tray.png', 'preload.cjs', 'autocad', 'sketchup', 'native_receipt.py', 'update', 'splash']) {
-        await cp(new URL(file, import.meta.url), join(temporary, file), { recursive: true });
+        await cp(new URL(file, import.meta.url), join(temporary, file), {
+            recursive: true,
+            filter: path => process.platform === 'darwin' || !/[/\\]blank\.(dwg|skp)$/.test(path),
+        });
     }
     await cp(join(root, 'packages/workbench/public/logo.svg'), join(temporary, 'splash/logo.svg'));
     await writeFile(join(temporary, 'package.json'), JSON.stringify({ name: 'infinite-canvas', productName, version: pkg.version, type: 'module', main: 'main.mjs', author: 'LLMRoam', description: '无限画布桌面工作台' }));

@@ -10,7 +10,7 @@ export const startupError = z.enum(["dependency", "syntax", "permission", "syste
 const duration = z.number().int().nonnegative().safe().optional();
 export const cadDiagnostic = z.object({
     step: z.enum([...extensionStep.options, "extension_wait", "extension_version", "extension_handshake",
-        "copy_directory", "copy_file", "copy_verify", "copy_commit", "permissions", "instance", "startup", "activate", "focus", "focus_wait", "dialog", "windows", "keystroke", "lisp", "open_request", "document_wait", "document_identity", "writable", "receipt", "open_status", "bound"]),
+        "template_read", "file_launch", "copy_directory", "copy_file", "copy_verify", "copy_commit", "permissions", "instance", "startup", "activate", "focus", "focus_wait", "dialog", "windows", "keystroke", "lisp", "open_request", "document_wait", "document_identity", "writable", "receipt", "open_status", "bound"]),
     startupError: startupError.optional(),
     receiptFiles: z.enum(["no_output", "output_only"]).optional(),
     openDispatchMs: duration, focusMs: duration, documentMs: duration, receiptMs: duration,

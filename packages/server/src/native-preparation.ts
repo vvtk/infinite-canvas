@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { constants, copyFile, lstat, mkdir, readdir, realpath } from "node:fs/promises";
+import { access, constants, copyFile, lstat, mkdir, readdir, realpath } from "node:fs/promises";
 import { basename, dirname, join, relative } from "node:path";
 import { NativeError, type CadDiagnostic } from "./native-operation.js";
 import { readDiskJson, writeDiskJson } from "./storage/records.js";
@@ -39,7 +39,45 @@ export async function prepareNativeCopy(target: string, source: string | undefin
 }
 
 type Intent = { operationId?: string; source?: "auto" | "blank" | "pick"; existing?: boolean };
-type Preparation = { id: string; scope: string; source?: string | null; copied?: boolean; dxfKey?: string; templateDigest?: string };
+type Preparation = { id: string; scope: string; source?: string | null; copied?: boolean; dxfKey?: string; templateDigest?: string; fileIdentity?: string };
+
+const blankDigests = {
+    dwg: "a48342ef123ebe1a5b9c3775adb703cddf5c2a69296f7d482d309460f3640e7e",
+    skp: "2c07de55afca1e395aa1c28ebc2b5b46d691355acf4023e685383e1da5b22446",
+};
+
+// Only for a new, unbound Mac copy. Never restore the template over user edits.
+export async function prepareMacBlank(kind: keyof typeof blankDigests, target: string, prep: Awaited<ReturnType<typeof nativePreparation>>,
+    verify: (path: string) => Promise<unknown>, flags: Partial<CadDiagnostic>) {
+    const digest = blankDigests[kind];
+    if (!prep.row.copied) {
+        flags.step = "template_read";
+        const assets = kind === "dwg" ? process.env.INFINITE_CANVAS_CAD : process.env.INFINITE_CANVAS_SKETCHUP;
+        const template = join(assets ?? "", `blank.${kind}`);
+        try {
+            if (!assets) throw new Error();
+            await verify(template);
+            if (await fingerprint(template) !== digest) throw new Error();
+        } catch {
+            throw new NativeError(`内置空白 ${kind.toUpperCase()} 模板缺失、损坏或无法读取，请重新安装无限画布。`, "template");
+        }
+        await prepareNativeCopy(target, template, verify, flags);
+    }
+    flags.step = "copy_verify";
+    await verify(target);
+    const stat = await lstat(target, { bigint: true });
+    const identity = `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`;
+    if (prep.row.copied && prep.row.fileIdentity !== identity || await fingerprint(target) !== digest) {
+        throw new NativeError("空白工作副本已改变，请重新确认目标文件。", "switched");
+    }
+    await access(target, constants.W_OK);
+    if (!prep.row.copied) {
+        flags.step = "copy_commit";
+        Object.assign(prep.row, { copied: true, fileIdentity: identity });
+        await prep.save();
+    }
+    delete flags.step;
+}
 
 // 仅本机私有目录保存选取结果；重试不得重新根据前台文件选择目标。
 export async function nativePreparation(root: string, intent: Intent, context: object) {
