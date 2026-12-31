@@ -21,7 +21,7 @@ class MacAdapter(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.target = Path(folder.name) / 'test.dwg'
-        runtime = Path(folder.name) / 'runtime'
+        runtime = Path(folder.name) / 'runtime with spaces'
         runtime.mkdir()
         cwd = patch.object(Path, 'cwd', return_value=runtime)
         cwd.start()
@@ -75,10 +75,12 @@ class MacAdapter(unittest.TestCase):
     def test_load_failure(self):
         g = self.g
         def reject(command):
-            self.assertIn("vl-catch-all-apply 'load", command)
-            self.assertIn(str(g['mac'].LSP.as_posix()), command)
+            self.assertNotRegex(command, r'\s')
+            self.assertIn('(vl-catch-all-apply(read"load")(list(strcat""ic-path)))', command)
+            self.assertIn('(strcat""ic-path".failed")', command)
+            self.assertIn(g['mac'].LSP.as_posix().replace(' ', r'\040'), command)
             g['mac'].LSP.with_suffix('.lsp.failed').touch()
-        g.update(check_dialog=Mock(), documents=lambda: 'test.dwg', send_keys=Mock(side_effect=reject))
+        g.update(quote=json.dumps, check_dialog=Mock(), documents=lambda: 'test.dwg', send_keys=Mock(side_effect=reject))
         self.error('lisp_load', 'lisp', g['lisp'], 'mock')
         self.assertEqual(self.clock, 0)
         g['send_keys'].assert_called_once()

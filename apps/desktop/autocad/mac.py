@@ -223,9 +223,11 @@ def lisp(code, timeout=60):
         if not documents():
             raise AutomationError('busy', 'windows')
         mac.LSP.write_text(mac._wrap(code), encoding='utf-8')
-        # A cancelled security prompt can throw instead of returning load's onfailure value.
-        send_keys("((lambda (ic-path) (if (vl-catch-all-error-p (vl-catch-all-apply 'load (list ic-path))) "
-                  f'(close (open (strcat ic-path ".failed") "w")))) {quote(mac.LSP.as_posix())})')
+        # AutoCAD for Mac can drop typed spaces (list ic-path -> listic-path).
+        # Empty strings delimit the symbol; octal escapes keep spaces inside the path.
+        path = quote(mac.LSP.as_posix()).replace(' ', r'\040')
+        send_keys('((lambda(ic-path)(if(vl-catch-all-error-p(vl-catch-all-apply(read"load")(list(strcat""ic-path))))'
+                  f'(close(open(strcat""ic-path".failed")"w")))){path})')
         with timed('receiptMs'):
             until = time.monotonic() + min(timeout, remaining('receipt'))
             while not mac.DONE.exists():
