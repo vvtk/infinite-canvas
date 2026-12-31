@@ -431,6 +431,30 @@ const fixtures: Fixture[] = [
             result: { data: "AA==" },
         }],
     },
+    {
+        id: "gemini-omni-video",
+        cases: [{
+            name: "文生视频以 JSON 提交并保留生成要求",
+            steps: [{
+                method: "post", url: root + "/v1/videos", headers: bearer,
+                data: {
+                    model: "test-model", seconds: "6", size: "1280x720",
+                    prompt: [
+                        "测试提示词", "", "【生成补充要求】",
+                        "严格遵循用户描述中的主体、动作、镜头、场景、风格与声音要求；以下补充仅用于未明确的细节，不改变原意，不擅自增加剧情。",
+                        "保持主体身份、外观、服装与场景的跨帧连续性，动作自然，运镜平稳；除非用户明确要求特殊效果，避免闪烁、形变及突兀跳切。",
+                    ].join("\n"),
+                },
+                response: { code: 0, data: { id: "task-1" } },
+            }],
+            result: { id: "task-1" },
+        }, {
+            name: "查询完成后返回视频地址",
+            input: { taskId: "task-1" },
+            steps: [{ method: "get", url: root + "/v1/videos/task-1", headers: bearer, response: { status: "completed", video_url: videoUrl } }],
+            result: { status: "completed", result: { url: videoUrl } },
+        }],
+    },
 ];
 
 type VideoFixture = {
