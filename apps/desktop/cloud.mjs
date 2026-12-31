@@ -74,8 +74,14 @@ export async function connectDesktopCloud(window, host, origin, canInteract) {
     const file = join(app.getPath("userData"), "cloud-session.bin");
     const secret = token();
     const contents = window.webContents;
-    const secure = safeStorage.isEncryptionAvailable() && (process.platform !== "linux" || safeStorage.getSelectedStorageBackend() !== "basic_text");
-    const saved = secure ? await readFile(file).then(bytes => safeStorage.decryptString(bytes)).catch(() => null) : null;
+    // macOS 与 Chromium 共用异步加密器；没有本地会话时不为云登录访问钥匙串。
+    const mac = process.platform === "darwin";
+    const secure = () => safeStorage.isEncryptionAvailable() && (process.platform !== "linux" || safeStorage.getSelectedStorageBackend() !== "basic_text");
+    const saved = await readFile(file).then(async bytes => {
+        if (!bytes.length) return null;
+        if (mac) return (await safeStorage.decryptStringAsync(bytes)).result;
+        return secure() ? safeStorage.decryptString(bytes) : null;
+    }).catch(() => null);
     let active;
     let dialogs = new AbortController();
     let pending;
@@ -120,14 +126,18 @@ export async function connectDesktopCloud(window, host, origin, canInteract) {
     });
     ipcMain.handle("canvas:login", async event => {
         if (!canInteract() || event.senderFrame !== contents.mainFrame || new URL(contents.getURL()).origin !== origin) throw new Error("无效的登录来源");
-        if (!secure) return "系统安全存储不可用，暂时无法登录。";
         pending?.abort();
         const attempt = pending = new AbortController();
         const signal = AbortSignal.any([attempt.signal, AbortSignal.timeout(15 * 60 * 1000)]);
         let authorized = false;
         try {
+            const available = mac ? await safeStorage.isAsyncEncryptionAvailable().catch(() => false) : secure();
+            signal.throwIfAborted();
+            if (!available) return "系统安全存储不可用，暂时无法登录。";
             await authorize(signal, async session => {
-                await writeFile(file, safeStorage.encryptString(session), { mode: 0o600 });
+                const encrypted = mac ? await safeStorage.encryptStringAsync(session) : safeStorage.encryptString(session);
+                signal.throwIfAborted();
+                await writeFile(file, encrypted, { mode: 0o600 });
                 await install(session);
                 signal.throwIfAborted();
             });
