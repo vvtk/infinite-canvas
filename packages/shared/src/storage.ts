@@ -28,6 +28,8 @@ export interface StorageCollection {
  */
 export interface StorageAdapter {
     readonly kind: StorageMode;
+    /** 本地工作区尚未收到持久化回执，不能自动退出。 */
+    readonly saving?: boolean;
     readonly state: StorageCollection;
     /** 仅 Web 宿主保存原渠道凭据的摘要；普通项目文档与插件均不携带它。 */
     canvasVideoConnection?(task: CanvasWebVideoTask, identity: string, originalFingerprint?: string): Promise<string | null>;

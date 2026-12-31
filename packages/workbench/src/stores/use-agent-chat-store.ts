@@ -173,6 +173,8 @@ function saveThread(thread: AgentThread) {
     if (!useAgentChatStore.getState().storageError) void writeThread(write);
 }
 
+export const chatWritesBusy = () => dirty.size > 0 || pending.size > 0;
+
 async function flushChatWrites(projectId?: string) {
     await agentHistoryReady;
     if (loadFailed) await loadChatHistory();

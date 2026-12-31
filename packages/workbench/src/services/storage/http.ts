@@ -15,6 +15,7 @@ export function createHttpStorage(): StorageAdapter {
     const clientId = crypto.randomUUID();
     const listeners = new Map<string, Set<(key: string | null) => void>>();
     const collections = new Map<string, StorageCollection>();
+    let imports = 0;
     const writes = new Map<string, Promise<unknown>>();
     const closeSocket = openLocalSocket("/api/storage/events", (type, data) => {
         if (type === "ready") return listeners.forEach((callbacks) => callbacks.forEach((listener) => listener(null)));
@@ -39,6 +40,9 @@ export function createHttpStorage(): StorageAdapter {
         const pending = Promise.all(names.map((name) => writes.get(name))).then(action);
         const settled = pending.catch(() => undefined);
         for (const name of names) writes.set(name, settled);
+        void settled.then(() => {
+            for (const name of names) if (writes.get(name) === settled) writes.delete(name);
+        });
         return pending;
     }
 
@@ -136,6 +140,7 @@ export function createHttpStorage(): StorageAdapter {
     };
     const preferences = localforage.createInstance({ name: appDatabase, storeName: "device_preferences", driver: localforage.INDEXEDDB });
     return {
+        get saving() { return writes.size > 0 || imports > 0; },
         editAssetLibrary(edits) {
             const body = JSON.stringify(edits);
             return writeInOrder("library", async () => {
@@ -204,12 +209,15 @@ export function createHttpStorage(): StorageAdapter {
             },
         },
         async installArchive(input, devicePreferences) {
-            const [install, view] = structuredClone([input, devicePreferences] as const);
-            const body = await encodeArchiveInstall(install, view);
-            await request("/api/archive/install", {
-                method: "POST", headers: { "content-type": "application/zip", "x-canvas-client-id": clientId }, body,
-            });
-            if (view && install.target.kind === "canvas") await saveArchivePreferences(preferences, install.target.document.id, view);
+            imports++;
+            try {
+                const [install, view] = structuredClone([input, devicePreferences] as const);
+                const body = await encodeArchiveInstall(install, view);
+                await request("/api/archive/install", {
+                    method: "POST", headers: { "content-type": "application/zip", "x-canvas-client-id": clientId }, body,
+                });
+                if (view && install.target.kind === "canvas") await saveArchivePreferences(preferences, install.target.document.id, view);
+            } finally { imports--; }
         },
         pluginFiles: (id) => collection(`plugin-files:${id}`),
         pluginData: (id) => collection(`plugin:${id}`),

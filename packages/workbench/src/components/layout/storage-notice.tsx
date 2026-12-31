@@ -9,6 +9,9 @@ import { workspaceConfigWrites } from "@workbench/stores/use-workspace-config-st
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import { useCanvasProjectActions } from "@workbench/hooks/use-canvas-project-actions";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
+import { storage } from "@workbench/services/storage/runtime";
+import { chatWritesBusy } from "@workbench/stores/use-agent-chat-store";
+import { assetWritesBusy } from "@workbench/stores/use-asset-store";
 import { useProjectRuns } from "@workbench/stores/use-creative-project-store";
 import { useVideoTrimJobStore } from "@workbench/stores/canvas/use-video-trim-job-store";
 import { useInstallStore } from "@workbench/stores/use-install-store";
@@ -36,6 +39,7 @@ export function StorageNotice({ children }: { children: (open: boolean) => React
             const savingSettings = channelWrites.saving || workspaceConfigWrites.saving;
             if (savingSettings) void flushSettings();
             const updateBlocked = window.canvasDesktop?.platform === "darwin" && window.canvasDesktop.updating() && (
+                storage.saving || chatWritesBusy() || assetWritesBusy() ||
                 Object.keys(useProjectRuns.getState()).length || Object.keys(useVideoTrimJobStore.getState().jobs).length ||
                 useInstallStore.getState().tasks.some(installing) || nativeBusy() || agentQueueBusy() || nodeTasksBusy() || generationBusy() || getStorageError()
             );

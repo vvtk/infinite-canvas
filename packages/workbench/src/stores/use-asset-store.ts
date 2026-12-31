@@ -156,6 +156,8 @@ function savePendingAssetWrites() {
     return saved;
 }
 
+export const assetWritesBusy = () => pendingWrites.length > 0 || !!assetWrite;
+
 export async function flushAssetWrites() {
     try { await assetWrite; } catch { /* 显式保存可重试尚未收到回执的编辑。 */ }
     if (pendingWrites.length) await savePendingAssetWrites();
