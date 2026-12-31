@@ -79,7 +79,7 @@ async function installer() {
     const path = join(output, artifactName);
     if (mac) {
         const team = process.env.APPLE_TEAM_ID;
-        const identity = `anchor apple generic and certificate leaf[subject.OU] = "${team}" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists`;
+        const identity = `=anchor apple generic and certificate leaf[subject.OU] = "${team}" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists`;
         const verify = (target, requirement = identity) => execFileSync('codesign', ['--verify', '--strict', '-R', requirement, target]);
         verify(macApp, `${identity} and identifier "${appId}"`);
         execFileSync('codesign', ['--verify', '--deep', '--strict', macApp]);
