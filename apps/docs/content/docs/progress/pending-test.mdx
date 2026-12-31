@@ -122,6 +122,30 @@ description: 已实现、仍需人工确认的关键场景
 - 模拟缺包、三源均失败、新包哈希不符、磁盘不可写、依赖冲突和取消。核对提示区分故障，校验失败、本机错误或取消不继续换源；启动等待上限不变。反馈预览中只显示受控来源、序号、缓存状态及原因，不含命令行、地址、私有路径或凭据。
 - 依赖同步失败后再试，核对缓存的 wheel 或原版 ZIP / TAR.GZ 重新校验、提取，损坏缓存不会被执行。通过自检后再核对真实 DWG 和 SKP 工作副本连接。
 
+## Mac 桌面端兼容性报告
+
+**结论：** Intel Mac 的文件打开和部分桥接读取已通过，尚无完整通过「桌面新建、绘制、保存重开、升级后权限复用」的 Mac 组合。当前安装的 v1.0.55 不含以下本地修复，首次迁移仍要手动安装一次正式签名的 DMG。
+
+| 环境 / 环节 | 实测证据 | 判断及下一步 |
+| --- | --- | --- |
+| Intel、macOS 14.4、无限画布 v1.0.55 | 安装版为临时签名，无 Team ID；挂载的 v1.0.52 至 v1.0.55 的指定要求分别绑定 `35d254c0`、`b2ff9a17`、`034ccbc1`、`54384861` 开头的不同 cdhash | 应用身份随版本变化是重复授权的高可能原因，不代表所有失败都由签名引起。首次切换团队身份可能需要再授权一次。 |
+| 权限归属 | 源码调用链是桌面程序 → 本地服务 → Python 桥 → `osascript` → 系统事件。系统隐私日志中的脚本访问分别归属于 `com.infinitecanvas.desktop` 和 `com.apple.sshd-keygen-wrapper` | SSH 与桌面身份不同。记录中的监听事件不是自动化授权证明，需在桌面分别核对辅助功能和 Apple Events；不重置隐私权限。 |
+| AutoCAD 2024、`24.3.61.182` | 冷启动持有 DWG 副本及锁文件；SSH 桥能列工具，权限探测无有效回执。历史诊断有权限、阻塞弹窗和命令回执等待。签名显示 `Fakesign` 且严格校验失败 | **未通过完整连接验收**。首发版早于 Sonoma 兼容修补，签名完整性是独立风险。保留当前环境，另经确认后用官方 2024.1 或更高兼容补丁做同样测试。 |
+| SketchUp 2024.0.1、`24.0.554` | 无模型窗口时无端点；打开隔离 SKP 后同进程就绪，guard 9 核实活动路径、未修改、实体数 0，图层可读。签名显示 `TNT` | **仅此组合的桥接读取通过**。待验证 guard 10；官方 2024.0.2 修复 Intel 上的 C API 叠加层崩溃，不能据此认定是端点缺失的原因。 |
+| 两个测试副本 | 复查 DWG、SKP 的 SHA256 与仓库空白模板分别一致 | 证明未改写模板内容，不证明从桌面新建成功或保存成功。 |
+| 正式签名双版本、官方 CAD/SU 对照 | 尚未生成或安装测试包，未更换第三方软件 | P0 待测。先测当前软件，再按下方隔离升级流程验证两次启动与授权，最后做官方软件对照。 |
+| Apple Silicon、Rosetta、Windows x64 | 本轮覆盖 Windows 和 Mac 宿主模拟，没有执行真实替换安装 | P1 待测。ARM64 原生与 Rosetta 分开核实；Windows 复测既有安装版、便携版和原生连接。 |
+
+### 本地修复与验证范围
+
+- `421b5cd2`、`b8694f6a`、`829ef4ba`、`b027457a`：空白 DWG/SKP 从模板独占复制并校验后再打开；已派发时只核验原副本。`ca45cacc`、`6dffbe9e`：权限无响应与启动等待分开，桌面辅助功能状态不替代自动化授权。
+- `c5f27cea`、`3f747307`：固定 Bundle ID，以配置的团队验证 Developer ID、签名、公证和票据；本机已验证内联签名要求可执行，临时签名不能满足正式要求。`816828c9`、`5cd50583`：双架构 ZIP、兼容 DMG 的发行清单和隔离测试构建。`c615861a`、`21d05475`：旧版只打开或定位 DMG；新流程先检查任务和保存回执，等待 CLI 正常退出后才向原生更新器交接。
+- 原生宿主与 Mac 插件回归 25 项通过，无失败或跳过。一次性本地探针验证历史清单、旧读取器、错架构与未签名 ZIP 拒绝、测试源隔离、回环服务路径和方法限制、字节校验、失败清理、阻止忙时安装、重试复用缓存及指定版本清理。原生更新事件和关闭回调为模拟，未验证 Apple 公证、真实应用替换、重启或图形界面。
+- 构建前由仓库管理员在 GitHub Actions Secrets 配置 `MAC_CSC_LINK`、`MAC_CSC_KEY_PASSWORD`、`APPLE_ID`、`APPLE_APP_SPECIFIC_PASSWORD`、`APPLE_TEAM_ID`，后续沿用同一团队。未经确认不推送测试分支，不执行正式发布。
+- 实机操作前先确认所有工作已保存。创作页、画布节点分别用系统 Agent 和内置 Codex 测冷启动、欢迎页及已有其他文档；只在独立项目副本写入。CAD 核对图纸身份、命令行焦点、中文输入法、AutoLISP 安全加载和回执，再建测试图层、矩形与圆；SU 核对 guard 10 的实例、进程、版本和空模型，再建标签与立方体、读取相机、导出视口。保存后关闭重开，逐项读回并核对未影响其他文档。更新后再测连接及扩展未变时不重装。遇到安全或保存弹窗由用户处理，结果未明不得重发。
+
+依据：[Apple 代码身份与指定要求](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements)、[Electron 原生更新器](https://www.electronjs.org/docs/latest/api/auto-updater)、[Autodesk 版本对照](https://www.autodesk.com/support/technical/article/caas/sfdcarticles/sfdcarticles/How-to-tie-the-Product-Version-or-Build-number-with-the-AutoCAD-MAC-update.html)、[SketchUp 2024.0.1](https://help.sketchup.com/en/release-notes/sketchup-desktop-202401) 和 [2024.0.2](https://help.sketchup.com/en/release-notes/sketchup-202402) 发行说明。
+
 ## macOS SketchUp 安装与 AutoCAD 权限诊断
 
 已在 Windows 上按 Python 3.12.13 对三个目标平台做依赖解析，核对 Intel Mac 清单中 29 个预编译包的 SHA256。以下场景仍需实机验收：
