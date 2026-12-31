@@ -3,12 +3,13 @@ import { once } from "node:events";
 import { link, lstat, mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import express from "express";
 import { pendingInstall, publishInstalls, finishPreflight } from "./progress.js";
 import { CadClient } from "../autocad/client.js";
 import { mountAutoCad } from "../autocad/service.js";
-import { prepareSketchupExtension } from "../sketchup/desktop.js";
+import { type connectSketchup, prepareSketchupExtension } from "../sketchup/desktop.js";
 import { mountSketchup } from "../sketchup/service.js";
 import { nativePreparation, prepareNativeCopy } from "../native-preparation.js";
 import { nativePending, NativeError } from "../native-operation.js";
@@ -173,35 +174,64 @@ for (const mac of [false, true]) for (const cad of [true, false]) {
             directory: cwd, read: async () => ({ value: { pendingFile: mode } }),
             projectOperation: (run: (folders: { workingDirectory(): { cwd: string } }) => unknown) => run({ workingDirectory: () => ({ cwd }) }),
         };
-        let active = { path: source, modified: true };
+        let active: { path: string; modified: boolean; noDocument?: boolean } = { path: source, modified: true };
         let probes = 0, created = 0, fail = true;
         const opened: string[] = [], queries: string[] = [];
-        let pid = 1, ticket = "";
+        let pid = 1, cold = false;
+        const env = cad ? "INFINITE_CANVAS_CAD" : "INFINITE_CANVAS_SKETCHUP";
+        const assets = fileURLToPath(new URL(`../../../../apps/desktop/${app}/`, import.meta.url));
+        const template = join(assets, cad ? "blank.dwg" : "blank.skp");
+        const original = await readFile(template);
+        const old = process.env[env];
+        t.after(() => { if (old === undefined) delete process.env[env]; else process.env[env] = old; });
+        const ready = () => ({ pid, instance: "guard-10", screenshot: true });
+        const startFile = async (file: string) => {
+            assert.notEqual(file, template);
+            assert.deepEqual(await readFile(file), original);
+            opened.push(file);
+            cold = false;
+            throw new NativeError("启动已派发，握手中断", "connection", false, !cad);
+        };
+        const connect: typeof connectSketchup = async (_client, _ask, _signal, _status, prepare, expected, resume, _install, macLaunch) => {
+            if (cold) {
+                assert.ok(macLaunch?.explicitBlank && !resume);
+                const file = await prepare("2024");
+                await macLaunch.sent();
+                await macLaunch.sent(pid);
+                await startFile(file);
+            }
+            if (resume && expected !== pid) throw new NativeError("实例已变化", "instance_changed");
+            return { ...ready(), launched: false };
+        };
         const client = {
-            mcp: { connect: async () => ({ pid, instance: "guard-9", screenshot: true }) }, close: async () => {},
-            async call(op: string, file: string, data: { resume?: boolean; operationId: string; blank?: boolean }, signal: AbortSignal, ack: string) {
-                if (op === "launch") return String(pid);
+            mcp: { connect: async (_signal: AbortSignal, start: () => Promise<unknown>) => mac && !cad ? start() : ready() }, close: async () => {},
+            async call(op: string, file: string, data: { resume?: boolean; operationId: string; blank?: boolean; withFile?: boolean; adopt?: boolean }) {
+                if (op === "probe") return String(cold ? 0 : pid);
+                if (op === "launch") {
+                    if (cold) {
+                        assert.equal(data.withFile, true);
+                        await startFile(file);
+                    }
+                    return String(pid);
+                }
                 if (mac && ["open", "open_request", "open_status"].includes(op)) {
                     assert.notEqual(file, source);
                     if (data.resume || op === "open_status") queries.push(data.operationId);
                     else {
                         opened.push(file);
-                        if (!cad && data.blank) await writeFile(file, bytes, { flag: "wx" });
+                        if (data.blank) assert.deepEqual(await readFile(file), original);
                         if (fail) { fail = false; throw new NativeError("已派发，未确认", "connection"); }
                     }
-                    if (cad) return "";
-                    return data.blank ? { state: "active", templateDigest: "a".repeat(64) } : { state: "bound" };
+                    if (cad) { assert.ok(!data.blank); return ""; }
+                    if (data.blank && op === "open_status") assert.equal(data.adopt, true);
+                    return { state: "bound", dispatched: true };
                 }
                 if (op === "active") { probes++; return cad ? JSON.stringify(active) : active; }
                 assert.notEqual(file, source);
                 if (op === "new" || op === "convert") {
                     created++;
-                    if (cad || !mac) await writeFile(file, bytes, { flag: "wx" });
-                    if (mac) {
-                        assert.ok(!signal.aborted && ack);
-                        ticket = ack;
-                        throw new NativeError("断线", "connection");
-                    }
+                    assert.equal(mac, false, "Mac 空白文件不应清空或另存");
+                    await writeFile(file, bytes, { flag: "wx" });
                 } else if (op === "open") {
                     opened.push(file);
                     if (fail) { fail = false; throw new NativeError("忙", "busy", true); }
@@ -210,7 +240,8 @@ for (const mac of [false, true]) for (const cad of [true, false]) {
         };
         const api = express();
         api.use(express.json());
-        (cad ? mountAutoCad : mountSketchup)(api, storage as never, client as never, root, mac);
+        if (cad) mountAutoCad(api, storage as never, client as never, root, mac);
+        else mountSketchup(api, storage as never, client as never, root, mac, connect);
         const server = api.listen(0, "127.0.0.1");
         await once(server, "listening");
         const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/api/agent/${app}`;
@@ -219,7 +250,7 @@ for (const mac of [false, true]) for (const cad of [true, false]) {
             await new Promise<void>(resolve => server.close(() => resolve()));
             await rm(cwd, { recursive: true, force: true });
         });
-        const session = crypto.randomUUID();
+        let session = crypto.randomUUID();
         const post = (suffix: string, body: object) => fetch(url + suffix, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session, ...body }) });
         const send = async (operationId: string, source: string) => {
             const reader = (await post("/lock", {})).body!.pipeThrough(new TextDecoderStream()).getReader();
@@ -264,16 +295,44 @@ for (const mac of [false, true]) for (const cad of [true, false]) {
             assert.equal(opened.length, 1);
             assert.deepEqual(await readFile(opened[0]), bytes);
             const blankId = crypto.randomUUID();
-            assert.equal((await send(blankId, "blank")).code, "pending");
-            assert.equal((await send(crypto.randomUUID(), "auto")).code, "pending");
-            await writeDiskJson(join(root, "acks", `${ticket}.json`), { outcome: "completed" });
+            cold = true;
+            process.env[env] = cwd;
+            assert.equal((await send(blankId, "blank")).code, "template");
+            await writeFile(join(cwd, cad ? "blank.dwg" : "blank.skp"), Buffer.concat([original, bytes]));
+            assert.equal((await send(blankId, "blank")).code, "template");
+            assert.equal(opened.length, 1);
+            process.env[env] = assets;
+            const failed = await send(blankId, "blank");
+            assert.equal(failed.code, "connection");
+            assert.equal(failed.outcome, "unknown");
+            const before = await lstat(opened[1], { bigint: true });
             const blank = (await send(crypto.randomUUID(), "auto"))[key];
             assert.notEqual(blank.id, copy.id);
             assert.equal((await send(blankId, "blank"))[key].id, blank.id);
             assert.deepEqual(queries, [id, blankId, blankId]);
             assert.equal(probes, 2);
             assert.equal(opened.length, 2);
-            assert.equal(created, 1);
+            assert.equal((await lstat(opened[1], { bigint: true })).ino, before.ino);
+            const next = (await send(crypto.randomUUID(), "blank"))[key];
+            assert.notEqual(next.id, blank.id);
+            assert.equal(opened.length, 3);
+            assert.deepEqual(await readFile(opened[2]), original);
+            assert.deepEqual(await readFile(template), original);
+            assert.equal(created, 0);
+            session = crypto.randomUUID();
+            assert.equal((await send(crypto.randomUUID(), "auto")).code, "document_unknown");
+            assert.equal(opened.length, 3);
+            active.noDocument = true;
+            fail = true;
+            const auto = crypto.randomUUID();
+            assert.equal((await send(auto, "auto")).outcome, "unknown");
+            assert.deepEqual(await readFile(opened[3]), original);
+            // A byte-identical replacement is still not the file originally dispatched.
+            await link(opened[3], join(cwd, "held"));
+            await rm(opened[3]);
+            await writeFile(opened[3], original);
+            assert.equal((await send(auto, "auto")).code, "switched");
+            assert.equal(opened.length, 4);
             assert.deepEqual(await readFile(source), bytes);
             return;
         }

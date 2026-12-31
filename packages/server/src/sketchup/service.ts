@@ -59,7 +59,7 @@ async function checkSkp(path: string) {
 }
 
 /** 仅挂在桌面凭证中间件之后。流连接持有整轮文件锁，刷新/退出/停止释放，不能跨会话借用。 */
-export function mountSketchup(app: Express, storage: FsStorage, client = new SketchupClient(), root = sketchupRoot, mac = process.platform === "darwin") {
+export function mountSketchup(app: Express, storage: FsStorage, client = new SketchupClient(), root = sketchupRoot, mac = process.platform === "darwin", connect = connectSketchup) {
     type Owner = { id: string; session: string; signal: AbortSignal; model?: string; busy?: Promise<void>; status: (text: string) => void };
     let current: Owner | undefined;
     let active: { path: string; pid: number } | undefined;
@@ -302,7 +302,7 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
                 return target;
             };
             trace.stage = "connect";
-            const ready = await client.mcp.connect(signal, () => connectSketchup(client,
+            const ready = await client.mcp.connect(signal, () => connect(client,
                 (op, fields) => ask(signal, op, { ...fields, session }), signal, owner.status, prepare,
                 opening?.row.pid ?? (active?.path === target ? active.pid : undefined), !!opening && opening.row.phase !== "prepared", allowInstall,
                 opening && {

@@ -75,6 +75,16 @@ test("SketchUp 激活滞后时只打开一次，等待期间仅查询，已激�
     assert.equal(calls.length, 4);
 });
 
+test("SketchUp 接管系统已打开的空白文件只查状态，不打开或初始化两次", async () => {
+    const calls: string[] = [];
+    await openMacModel({ async call(op, _file, data) {
+        calls.push(op);
+        assert.deepEqual(data, { ...request, blank: true, adopt: true });
+        return { state: calls.length === 1 ? "waiting" : "bound", dispatched: true };
+    } }, "copy.skp", { ...request, blank: true, adopt: true }, true, signal, () => {});
+    assert.deepEqual(calls, ["open_status", "open_status"]);
+});
+
 test("SketchUp 同一打开请求已在等待或仍显示其他模型时只查询状态", async () => {
     for (const first of ["waiting", "wrong_document"]) {
         const calls: string[] = [], progress: string[] = [];
@@ -187,6 +197,10 @@ test("原生连接反馈仅保留受控阶段、匿名关联与派发回执状�
         target: "/Users/private/secret.dwg", title: "private", command: "(load private)", stderr: "https://private:key@host" };
     const detail = (extra = {}) => parseLine("native", JSON.stringify({ ...row, ...extra }))?.detail;
     assert.equal(detail(), "autocad open wrong_document attempt=2 step=document_identity osa=-1728 instanceMatched=true targetMatched=false openDispatched=true editDispatched=false receiptReceived=false window=drawing operation=abcdef0123456789 elapsedMs=760 outcome=unknown");
+    for (const step of ["template_read", "file_launch"]) {
+        assert.ok(detail({ step, code: "template" })?.includes(`step=${step}`));
+        assert.doesNotMatch(detail({ step })!, /private|secret/);
+    }
     for (const receiptFiles of ["output_only", "no_output"]) {
         const timing = detail({ receiptFiles, openDispatchMs: 0, focusMs: 3, documentMs: 200, receiptMs: 100 });
         assert.ok(timing?.includes(`receiptFiles=${receiptFiles} openDispatchMs=0 focusMs=3 documentMs=200 receiptMs=100`));

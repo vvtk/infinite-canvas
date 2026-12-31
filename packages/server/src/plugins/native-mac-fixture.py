@@ -1,5 +1,6 @@
 """Exercise the desktop adapter without launching an application or sending system events."""
 import json
+import plistlib
 import runpy
 import sys
 import tempfile
@@ -124,6 +125,22 @@ class MacAdapter(unittest.TestCase):
         g['document_snapshot'] = Mock(side_effect=[snapshot, (target, True, 1, True)])
         self.error('wrong_document', 'document_identity', g['open_doc'], self.target, {})
         g['subprocess'].run.assert_called_once()
+
+    def test_file_launch(self):
+        g = self.g
+        app = self.target.parent / 'AutoCAD 2024.app'
+        (app / 'Contents').mkdir(parents=True)
+        (app / 'Contents/Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier': 'com.autodesk.AutoCAD2024'}))
+        g['subprocess'].check_output.return_value = ''
+        g.update(osa=Mock(side_effect=['true', '0', 'true', '0', '1', '42', '']),
+                 process_query=Mock(return_value='true'), wait_focus=Mock())
+        with patch.object(Path, 'glob', lambda root, pattern: [app] if str(root).endswith('Autodesk') and pattern == 'AutoCAD*.app' else []):
+            self.assertEqual(g['execute']('probe', Path(), {}), '0')
+            g['subprocess'].run.assert_not_called()
+            self.assertEqual(g['execute']('launch', self.target, {'withFile': True}), '42')
+            self.assertTrue(g['request_state']['openDispatched'])
+            g['subprocess'].run.assert_called_once()
+            self.assertEqual(g['subprocess'].run.call_args.args[0], ['/usr/bin/open', '-a', str(app), str(self.target)])
 
     def test_blank_resume(self):
         g = self.g
