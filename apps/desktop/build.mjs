@@ -127,7 +127,7 @@ try {
     for (const file of ['main.mjs', 'cloud.mjs', 'workbench.mjs', 'tray.png', 'preload.cjs', 'autocad', 'sketchup', 'native_receipt.py', 'update', 'splash']) {
         await cp(new URL(file, import.meta.url), join(temporary, file), {
             recursive: true,
-            filter: path => process.platform === 'darwin' || !/[/\\]blank\.(dwg|skp)$/.test(path),
+            filter: path => process.platform === 'darwin' || !/[/\\]blank(?:\.dwg|(?:-2024)?\.skp)$/.test(path),
         });
     }
     await cp(join(root, 'packages/workbench/public/logo.svg'), join(temporary, 'splash/logo.svg'));
