@@ -217,15 +217,20 @@ def lisp(code, timeout=60):
     folder.mkdir(mode=0o700, exist_ok=True)
     key = uuid.uuid4().hex
     mac.LSP, mac.OUT, mac.DONE = [folder / (key + ext) for ext in ['.lsp', '.out', '.done']]
+    failed = mac.LSP.with_suffix('.lsp.failed')
     try:
         # Use the pinned adapter's wrapper, but cap its reply wait *after* activation.
         if not documents():
             raise AutomationError('busy', 'windows')
         mac.LSP.write_text(mac._wrap(code), encoding='utf-8')
-        send_keys(f'(load {quote(mac.LSP.as_posix())})')
+        # A cancelled security prompt can throw instead of returning load's onfailure value.
+        send_keys("((lambda (ic-path) (if (vl-catch-all-error-p (vl-catch-all-apply 'load (list ic-path))) "
+                  f'(close (open (strcat ic-path ".failed") "w")))) {quote(mac.LSP.as_posix())})')
         with timed('receiptMs'):
             until = time.monotonic() + min(timeout, remaining('receipt'))
             while not mac.DONE.exists():
+                if failed.exists():
+                    raise AutomationError('lisp_load', 'lisp')
                 if time.monotonic() >= until:
                     raise TimeoutError()
                 pause('receipt')
@@ -250,7 +255,7 @@ def lisp(code, timeout=60):
         check_dialog()
         raise AutomationError('busy', 'receipt') from None
     finally:
-        for file in (mac.LSP, mac.OUT, mac.DONE):
+        for file in (mac.LSP, mac.OUT, mac.DONE, failed):
             file.unlink(missing_ok=True)
 
 

@@ -44,6 +44,7 @@ export function nativeErrorStatus(error: unknown) {
         case "dialog": return "请处理 AutoCAD 弹窗";
         case "focus": return "无法确认 AutoCAD 前台窗口";
         case "applescript": return "自动化脚本执行失败";
+        case "lisp_load": return "请检查 AutoCAD 脚本加载提示";
         case "architecture": return "请换用 ARM64 版无限画布";
         case "template": case "document_unknown":
         case "extension": case "authentication": return error.message;

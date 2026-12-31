@@ -192,6 +192,22 @@ test("AutoCAD 未收到系统事件权限检查结果时不误报启动中或授
     });
 });
 
+test("AutoCAD 加载脚本失败保留派发状态，不自动重发", async () => {
+    for (const not_started of [true, false]) {
+        const cad = new CadClient(true);
+        const reply = { ok: false, error: "lisp_load", step: "lisp", not_started };
+        Object.assign(cad, { client: { close: async () => {}, callTool: async () => ({ content: [{ type: "text", text: JSON.stringify(reply) }] }) } });
+        await assert.rejects(cad.call("draw", "copy", {}, signal), error => {
+            const failure = nativeFailure(error, "draw", true);
+            assert.equal(failure.code, "lisp_load");
+            assert.match(failure.message, /AutoLISP.*核实图纸/);
+            assert.equal(failure.retryable, false);
+            assert.equal(failure.outcome, not_started ? "not_started" : "unknown");
+            return true;
+        });
+    }
+});
+
 test("AutoCAD 已派发但仅有输出时保留诊断，不判定完成或重发", async () => {
     const cad = new CadClient(true);
     const reply = { ok: false, error: "busy", step: "receipt", receiptFiles: "output_only", openDispatched: true,

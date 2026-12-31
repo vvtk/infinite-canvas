@@ -885,7 +885,7 @@ for (const mode of ["cad", "sketchup"] as const) {
         assert.equal(second.problem().stop, true);
         assert.equal(requests.length, 2);
         second.close();
-        for (const code of ["instance_changed", "wrong_document", ...(mode === "cad" ? ["dialog", "focus", "read_only"] : ["awaiting_target_activation", "open_rejected"])]) {
+        for (const code of ["instance_changed", "wrong_document", ...(mode === "cad" ? ["dialog", "lisp_load", "focus", "read_only"] : ["awaiting_target_activation", "open_rejected"])]) {
             blocked = code;
             const before = requests.length;
             const third = await nativeFileTools(run, thread, async () => assert.fail());

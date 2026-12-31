@@ -21,6 +21,7 @@ const failures: Record<string, string> = {
     dialog: "请先处理 AutoCAD 中的弹窗，再在原对话继续。",
     focus: "无法确认当前 AutoCAD 窗口，请将目标窗口切到前台后继续。",
     applescript: "AutoCAD 自动化脚本执行失败，请查看连接诊断。",
+    lisp_load: "AutoCAD 加载 AutoLISP 失败或被取消。请检查命令行和安全加载提示，先核实图纸再继续，不要关闭安全加载。",
     busy: process.platform === "darwin" ? "AutoCAD 正在启动或暂时无响应，请检查软件状态后继续。" : "AutoCAD 正忙或有待处理的对话框，请先回到软件检查，再继续。",
     save: "未确认 DWG 已保存，请在 AutoCAD 检查图纸与写入权限。",
     operation: "AutoCAD 未确认操作完成，可能已部分执行。请先核实图纸。",

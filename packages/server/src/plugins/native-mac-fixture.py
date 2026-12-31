@@ -72,6 +72,18 @@ class MacAdapter(unittest.TestCase):
         self.assertEqual(g['request_state']['receiptFiles'], 'no_output')
         self.assertEqual(g['request_state']['receiptMs'], 50)
 
+    def test_load_failure(self):
+        g = self.g
+        def reject(command):
+            self.assertIn("vl-catch-all-apply 'load", command)
+            self.assertIn(str(g['mac'].LSP.as_posix()), command)
+            g['mac'].LSP.with_suffix('.lsp.failed').touch()
+        g.update(check_dialog=Mock(), documents=lambda: 'test.dwg', send_keys=Mock(side_effect=reject))
+        self.error('lisp_load', 'lisp', g['lisp'], 'mock')
+        self.assertEqual(self.clock, 0)
+        g['send_keys'].assert_called_once()
+        self.assertFalse(list(g['mac'].LSP.parent.iterdir()))
+
     def test_partial_receipt(self):
         g = self.g
         g.update(check_dialog=Mock(), documents=lambda: 'test.dwg',
