@@ -45,5 +45,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: darwin-${{ matrix.arch }}
-          path: apps/desktop/dist/InfiniteCanvas-*-darwin-${{ matrix.arch }}.dmg*
+          path: |
+            apps/desktop/dist/InfiniteCanvas-*-darwin-${{ matrix.arch }}.dmg*
+            apps/desktop/dist/InfiniteCanvas-*-darwin-${{ matrix.arch }}.zip*
           if-no-files-found: error

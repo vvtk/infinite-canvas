@@ -1,8 +1,8 @@
 import { existsSync, openAsBlob, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { AwsClient } from 'aws4fetch';
 import { protect } from '../../../scripts/desktop/sign.mjs';
-import { cdnOrigin, filename, matches, platforms, validate } from '../update/manifest.mjs';
+import { cdnOrigin, filename, matches, packageFiles, validate } from '../update/manifest.mjs';
 import { checkFile } from './sources.mjs';
 
 const bucket = 'https://147fe6441ac4b1cc752af9ea002a9f84.r2.cloudflarestorage.com/llmroamcanvasrelease';
@@ -27,7 +27,7 @@ export async function connectR2(backfill = false) {
     if (!check.ok) throw Error(`R2 存储桶访问失败 HTTP ${check.status}`);
     console.log('R2 存储桶可访问，下载域名', origin);
     return async (version, platform, path, file) => {
-        const name = file.packageName ?? filename(version, platform);
+        const name = file.packageName ?? filename(version, platform, file.zip === true);
         const key = `${version}/${name}`;
         const url = `${bucket}/${key}`;
         const head = await request(url, { method: 'HEAD' });
@@ -54,9 +54,9 @@ export async function connectR2(backfill = false) {
 
 export async function backfillR2(output) {
     const { version, platforms: files } = validate(JSON.parse(readFileSync(join(output, 'latest.json'), 'utf8')));
-    const path = p => join(output, filename(version, p));
-    for (const p of platforms) if (!await matches(path(p), files[p])) throw Error(`${p} 与已签名的安装包不符`);
+    const packages = [...packageFiles(files)].map(({ platform, zip, file }) => ({ platform, file, path: join(output, filename(version, platform, zip)) }));
+    for (const { path, file } of packages) if (!await matches(path, file)) throw Error(`${path} 与已签名的安装包不符`);
     console.log(`${version} 本地安装包与签名清单一致`);
     const upload = await connectR2(true);
-    for (const p of platforms) await upload(version, p, path(p), files[p]);
+    for (const { platform, path, file } of packages) await upload(version, platform, path, { ...file, packageName: basename(path) });
 }

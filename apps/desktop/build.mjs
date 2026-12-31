@@ -104,8 +104,12 @@ async function installer() {
             { env: { ...process.env, CANVAS_INSTALLER: path }, windowsHide: true });
     }
     const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
-    const info = { version, platform, commit, signed, ...await digest(createReadStream(path)) };
-    await writeFile(`${path}.json`, JSON.stringify(info));
+    for (const zip of mac ? [false, true] : [false]) {
+        const file = join(output, filename(version, platform, zip));
+        if (zip) execFileSync('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', macApp, file]);
+        const info = { version, platform, commit, signed, zip, ...await digest(createReadStream(file)) };
+        await writeFile(`${file}.json`, JSON.stringify(info));
+    }
 }
 
 try {

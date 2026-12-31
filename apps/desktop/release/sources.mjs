@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { openAsBlob, readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { request } from '../update/download.mjs';
-import { digest, downloadUrls, mirrors, official, repo, sources, validate } from '../update/manifest.mjs';
+import { digest, downloadUrls, mirrors, official, packageFiles, repo, sources, validate } from '../update/manifest.mjs';
 
 export const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 export const source = 'vvtk/infinite-canvas';
@@ -95,8 +95,7 @@ export async function checkFile(url, file) {
 }
 export async function verifyAssets(doc) {
     const data = validate(doc);
-    for (const platform of Object.keys(data.platforms)) {
-        const file = data.platforms[platform];
+    for (const { file } of packageFiles(data.platforms)) {
         for (const url of downloadUrls(file)) await checkFile(url, file);
     }
 }
@@ -112,7 +111,7 @@ export async function verifyOnline(expected) {
             const data = validate(doc);
             signature ??= doc.signature;
             if (signature !== doc.signature) throw Error('各源清单不一致');
-            if (!expected) for (const file of Object.values(data.platforms)) for (const url of downloadUrls(file)) urls.set(url, file);
+            if (!expected) for (const { file } of packageFiles(data.platforms)) for (const url of downloadUrls(file)) urls.set(url, file);
             console.log(base, data.version);
         } catch (e) { errors.push(`${base} ${e.message}`); }
     }
@@ -146,7 +145,7 @@ export async function publishAsset(site, state, path, file) {
             await api(gitee ? target : `${target}?name=${name}`, { method: 'POST', upload: path });
         }
     }
-    const url = mirrors(version, file.platform)[site];
+    const url = mirrors(version, file.platform, file.zip)[site];
     await checkFile(url, file);
     return url;
 }

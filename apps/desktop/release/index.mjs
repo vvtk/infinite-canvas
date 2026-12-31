@@ -7,7 +7,7 @@ import { resolveInstalledBinary } from 'pnpm/native-binary.mjs';
 import extract from '@electron-internal/extract-zip';
 import semver from 'semver';
 import { loadSigner } from '../../../scripts/desktop/sign.mjs';
-import { filename, platforms, matches, sources, validate, validateMinimum } from '../update/manifest.mjs';
+import { filename, platforms, packageFiles, matches, sources, validate, validateMinimum } from '../update/manifest.mjs';
 import { backfillR2, connectR2 } from './r2.mjs';
 import { api, git, source, preflight, publishAsset, publishText, verifyAssets, verifyOnline } from './sources.mjs';
 
@@ -93,22 +93,26 @@ async function artifacts(state, uploadR2) {
     if (!/^v\d+\.\d+\.\d+$/.test(tag) || !/^[0-9a-f]{40}$/.test(state.commit)) throw Error('本地发行记录无效');
     if (!git('tag', '--list', tag)) git('tag', tag, state.commit);
     if (git('rev-parse', `${tag}^{commit}`) !== state.commit || git('rev-parse', 'HEAD') !== state.commit || read('VERSION').trim() !== tag) throw Error('请切回本地发行提交');
-    const path = platform => join(output, filename(tag, platform));
-    const ready = async platform => {
-        const file = path(platform);
+    const packages = [...packageFiles()].map(({ platform, zip }) => ({ platform, zip, file: join(output, filename(tag, platform, zip)) }));
+    const ready = async ({ platform, zip, file }) => {
         if (!existsSync(file) || !existsSync(`${file}.json`)) return false;
         const info = json(`${file}.json`);
-        return info.platform === platform && info.commit === state.commit && info.version === tag && await matches(file, info);
+        return info.platform === platform && info.commit === state.commit && info.version === tag && info.zip === zip &&
+            (platform === 'win32-x64' || info.signed === true) && await matches(file, info);
     };
-    if (!await ready(platforms[0])) {
+    if (!await ready(packages[0])) {
         execFileSync(resolveInstalledBinary(), ['build:cli'], { stdio: 'inherit' });
         execFileSync(process.execPath, ['apps/desktop/build.mjs', '--installer'], { stdio: 'inherit' });
     }
-    if (!await ready(platforms[1]) || !await ready(platforms[2])) await macBuild(state);
-    for (const p of platforms) if (!await ready(p)) throw Error(`${p} 版本、提交或摘要不符`);
+    for (const item of packages.slice(1)) {
+        if (!await ready(item)) {
+            await macBuild(state);
+            break;
+        }
+    }
+    for (const item of packages) if (!await ready(item)) throw Error(`${item.file} 签名、版本、提交或摘要不符`);
     const files = {};
-    for (const p of platforms) {
-        const file = path(p);
+    for (const { platform: p, zip, file } of packages) {
         const info = json(`${file}.json`);
         const { size, sha256, signed } = info;
         const mirrors = [];
@@ -120,7 +124,9 @@ async function artifacts(state, uploadR2) {
                 console.warn(`${p} Gitee 不可用，使用备用线路`, e.message);
             }
         }
-        files[p] = { size, sha256, signed, mirrors, cdn };
+        const asset = { size, sha256, signed, mirrors, cdn };
+        if (zip) files[p].zip = asset;
+        else files[p] = asset;
     }
     return files;
 }
