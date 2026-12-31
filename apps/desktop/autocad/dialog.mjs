@@ -1,4 +1,4 @@
-import { app, dialog, shell } from "electron";
+import { app, dialog, shell, systemPreferences } from "electron";
 
 // Only the service can request native file paths. No path-taking API is exposed to the renderer.
 export async function cadDialog(window, { action, file, name }) {
@@ -25,10 +25,14 @@ export async function cadDialog(window, { action, file, name }) {
         const automation = action === "automation";
         const name = automation ? "自动化" : "辅助功能";
         const path = `系统设置 → 隐私与安全性 → ${name}`;
+        // 只查询当前桌面进程，不请求授权。辅助功能与发送 Apple Events 是两种独立权限。
+        const trusted = systemPreferences.isTrustedAccessibilityClient(false);
         const result = await dialog.showMessageBox(window, {
             type: "info", defaultId: 0, cancelId: 0, buttons: ["取消", `打开${name}设置`],
             message: `本次 AutoCAD 控制未通过${name}检查。`,
-            detail: [path, automation ? "请允许无限画布控制系统事件或 AutoCAD。" : "请允许无限画布使用辅助功能。",
+            detail: [path, automation ? "请允许无限画布控制系统事件或 AutoCAD。辅助功能的开关不能替代自动化授权。"
+                : trusted ? "桌面进程已获辅助功能权限，但系统事件未能控制 AutoCAD。请核对实际请求方和系统弹窗，不要删除已有授权。" : "请允许无限画布使用辅助功能。",
+                `桌面进程辅助功能：${trusted ? "已授权" : "未授权"}。连接组件通过 Python 和 osascript 调用系统事件。`,
                 `当前运行版本：${app.getVersion()}\n程序位置：${app.getPath("exe")}`,
                 "如果开关已打开，请核对是否为上面这份应用。保存工作后，完全退出无限画布，从同一位置重开并在原对话继续。无需重置所有权限。",
             ].join("\n\n"),

@@ -148,8 +148,10 @@ test("AutoCAD 权限提示显示实际运行程序，取消不跳转，确认只
     const source = await readFile(new URL("../../../../apps/desktop/autocad/dialog.mjs", import.meta.url), "utf8");
     const opened: string[] = [];
     let response = 0;
+    let trusted = false;
     let prompt: { message: string; detail: string; cancelId: number };
     const show = runInNewContext(source.replace(/^import .* from "electron";/, "").replace("export async", "async") + "\ncadDialog", {
+        systemPreferences: { isTrustedAccessibilityClient(ask: boolean) { assert.equal(ask, false); return trusted; } },
         process: { platform: "darwin" }, app: { getVersion: () => "1.2.3", getPath: (name: string) => `/private/${name}` },
         dialog: { showMessageBox(_: unknown, options: typeof prompt) { prompt = options; return { response }; } },
         shell: { openExternal: (url: string) => opened.push(url) },
@@ -166,6 +168,13 @@ test("AutoCAD 权限提示显示实际运行程序，取消不跳转，确认只
         await show(parent, { action });
         assert.ok(opened.pop()?.endsWith(`?Privacy_${target}`));
     }
+    trusted = true;
+    response = 0;
+    await show(parent, { action: "accessibility" });
+    assert.match(prompt!.detail, /已获辅助功能权限.*不要删除已有授权/);
+    await show(parent, { action: "automation" });
+    assert.match(prompt!.detail, /不能替代自动化授权/);
+    assert.equal(opened.length, 0);
 });
 
 test("AutoCAD 未收到系统事件权限检查结果时不误报启动中或授权被拒", async () => {
