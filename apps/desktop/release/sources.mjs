@@ -52,7 +52,7 @@ export async function api(path, { method = 'GET', data, upload, optional, artifa
     if (response.status === 204 || response.headers.get('content-length') === '0') return null;
     return response.json();
 }
-export async function preflight() {
+export async function preflight(rollback) {
     if (git('remote', 'get-url', '--push', 'origin').replace(/\.git$/, '') !== `https://github.com/${source}`) throw Error('请核实 origin 推送地址');
     const checks = await Promise.allSettled([
         api(source).then(info => { if (!info.permissions.push) throw Error('无构建分支权限'); }),
@@ -68,10 +68,12 @@ export async function preflight() {
     if (errors.length) throw Error(errors.join('\n'));
     const win = process.env.WIN_CSC_LINK || process.env.CSC_LINK || process.env.WIN_CERT_SHA1;
     console.log('Windows 系统签名', win ? '已配置，安装包生成后验证' : '未配置，Windows 可能提示确认');
-    const { secrets } = await api(`${source}/actions/secrets`).catch(() => ({}));
-    const names = new Set(secrets?.map(item => item.name));
-    if (names.has('MAC_CSC_LINK') && !['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID'].every(key => names.has(key))) throw Error('已配置 Mac 证书，请补齐公证配置');
-    console.log('Mac 系统签名', !secrets ? '无法读取配置状态' : names.has('MAC_CSC_LINK') ? '已配置，构建后验证' : '未配置，需手动打开');
+    if (!rollback) {
+        const { secrets } = await api(`${source}/actions/secrets?per_page=100`);
+        const names = new Set(secrets.map(item => item.name));
+        const missing = ['MAC_CSC_LINK', 'MAC_CSC_KEY_PASSWORD', 'APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID'].filter(key => !names.has(key));
+        if (missing.length) throw Error(`缺少 Mac 签名或公证配置：${missing.join('、')}`);
+    }
     console.log('构建仓库、Actions、发行仓库及官方目录检查通过');
 }
 export async function checkFile(url, file) {

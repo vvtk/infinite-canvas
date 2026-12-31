@@ -34,7 +34,12 @@ async function installer() {
     const artifactName = filename(version, platform);
     const signed = Boolean(mac ? process.env.CSC_LINK : process.env.WIN_CSC_LINK || process.env.CSC_LINK || process.env.WIN_CERT_SHA1);
     if (!signed) process.env.CSC_IDENTITY_AUTO_DISCOVERY = 'false';
-    if (mac && !signed) delete process.env.CSC_LINK;
+    if (mac) {
+        for (const key of ['CSC_LINK', 'CSC_KEY_PASSWORD', 'APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID']) {
+            if (!process.env[key]?.trim()) throw Error(`Mac 正式签名和公证缺少 ${key}`);
+        }
+        if (!/^[A-Z0-9]{10}$/.test(process.env.APPLE_TEAM_ID)) throw Error('Apple 团队标识无效');
+    }
     let macApp;
     await build({
         projectDir: temporary, publish: 'never',
@@ -49,7 +54,15 @@ async function installer() {
                 asarUnpack: ['autocad/**/*', 'sketchup/**/*', 'native_receipt.py'],
             },
             nsis: { oneClick: false, perMachine: false, deleteAppDataOnUninstall: false, include: installCheck },
-            mac: { extendInfo: { NSAppleEventsUsageDescription: '在您选择图纸后，允许工作台通过系统事件操作 AutoCAD 工作副本。' }, identity: signed ? undefined : '-', notarize: signed, hardenedRuntime: signed },
+            dmg: { sign: true },
+            mac: {
+                hardenedRuntime: true, notarize: true,
+                entitlements: join(root, 'apps/desktop/entitlements.mac.plist'),
+                extendInfo: {
+                    NSAppleEventsUsageDescription: '在您选择图纸后，允许工作台通过系统事件操作 AutoCAD 工作副本。',
+                    NSAppTransportSecurity: { NSAllowsLocalNetworking: true },
+                },
+            },
             afterPack: async ({ appOutDir }) => {
                 if (mac) {
                     macApp = join(appOutDir, `${productName}.app`);
@@ -65,8 +78,26 @@ async function installer() {
     });
     const path = join(output, artifactName);
     if (mac) {
+        const team = process.env.APPLE_TEAM_ID;
+        const identity = `anchor apple generic and certificate leaf[subject.OU] = "${team}" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists`;
+        const verify = (target, requirement = identity) => execFileSync('codesign', ['--verify', '--strict', '-R', requirement, target]);
+        verify(macApp, `${identity} and identifier "${appId}"`);
         execFileSync('codesign', ['--verify', '--deep', '--strict', macApp]);
-        if (signed) execFileSync('spctl', ['--assess', '--type', 'execute', macApp]);
+        verify(join(macApp, `Contents/Resources/app/cli/node_modules/fs-native-extensions/prebuilds/${platform}/fs-native-extensions.node`));
+        execFileSync('xcrun', ['stapler', 'validate', macApp]);
+        execFileSync('spctl', ['--assess', '--type', 'execute', macApp]);
+        verify(path);
+        // electron-builder 已公证应用；外层签名映像需单独提交。
+        try {
+            const result = execFileSync('xcrun', ['notarytool', 'submit', path, '--wait', '--output-format', 'json',
+                '--apple-id', process.env.APPLE_ID, '--password', process.env.APPLE_APP_SPECIFIC_PASSWORD, '--team-id', team],
+                { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+            if (JSON.parse(result).status !== 'Accepted') throw Error();
+        } catch { throw Error('Apple 未接受 DMG 公证，请检查凭据和公证记录'); }
+        execFileSync('xcrun', ['stapler', 'staple', path]);
+        execFileSync('xcrun', ['stapler', 'validate', path]);
+        execFileSync('spctl', ['--assess', '--type', 'open', '--context', 'context:primary-signature', path]);
+        verify(path);
     } else if (signed) {
         execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
             'if ((Get-AuthenticodeSignature -LiteralPath $env:CANVAS_INSTALLER).Status -ne "Valid") { exit 1 }'],

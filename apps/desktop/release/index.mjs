@@ -130,7 +130,7 @@ async function main() {
     if (!['check', 'publish', 'resume', 'rollback'].includes(command) || process.platform !== 'win32' || process.arch !== 'x64') throw Error('请在 Windows x64 使用桌面发行命令');
     const uploadR2 = command === 'rollback' ? undefined : await connectR2();
     const sign = loadSigner();
-    await preflight();
+    await preflight(command === 'rollback');
     clean();
     if (command === 'check') return console.log('发布密钥与工作区检查通过');
     mkdirSync(output, { recursive: true });
