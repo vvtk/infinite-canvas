@@ -7,7 +7,7 @@ import { basename, dirname, join } from 'node:path';
 import semver from 'semver';
 import { checkMacApp, stageMacUpdate } from './mac.mjs';
 import { download, request } from './download.mjs';
-import { filename, matches, sources, validate } from './manifest.mjs';
+import { filename, matches, sources, testPlatform, validate } from './manifest.mjs';
 
 const platform = `${process.platform}-${process.arch}`;
 async function latest(deadline) {
@@ -15,7 +15,7 @@ async function latest(deadline) {
     for (const base of Object.values(sources)) {
         try {
             const timeout = AbortSignal.timeout(8000);
-            const response = await request(`${base}/latest.json`, 0, deadline ? AbortSignal.any([deadline, timeout]) : timeout);
+            const response = await request(`${base}/${testPlatform ? 'mac-test-latest' : 'latest'}.json`, 0, deadline ? AbortSignal.any([deadline, timeout]) : timeout);
             if (response.ok) {
                 const data = validate(await response.json());
                 deadline?.throwIfAborted();
@@ -30,8 +30,8 @@ async function latest(deadline) {
 }
 
 export function createUpdates(closeForInstall) {
-    const skipped = join(app.getPath('userData'), 'skipped-version');
-    const updates = join(app.getPath('userData'), 'updates');
+    const skipped = join(app.getPath('userData'), testPlatform ? 'test-skipped-version' : 'skipped-version');
+    const updates = join(app.getPath('userData'), testPlatform ? 'test-updates' : 'updates');
     const attempted = join(updates, 'installing-version');
     const windowsInstaller = app.isPackaged && platform === 'win32-x64' &&
         existsSync(join(dirname(process.execPath), `Uninstall ${basename(process.execPath)}`));

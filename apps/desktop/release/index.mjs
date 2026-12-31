@@ -97,7 +97,7 @@ async function artifacts(state, uploadR2) {
     const ready = async ({ platform, zip, file }) => {
         if (!existsSync(file) || !existsSync(`${file}.json`)) return false;
         const info = json(`${file}.json`);
-        return info.platform === platform && info.commit === state.commit && info.version === tag && info.zip === zip &&
+        return info.channel === 'production' && info.platform === platform && info.commit === state.commit && info.version === tag && info.zip === zip &&
             (platform === 'win32-x64' || info.signed === true) && await matches(file, info);
     };
     if (!await ready(packages[0])) {

@@ -1,7 +1,7 @@
 name: Desktop macOS
 on:
   push:
-    branches: ['desktop-build/v*']
+    branches: ['desktop-build/v*', 'desktop-test/mac-*']
 permissions:
   contents: read
 jobs:
@@ -22,30 +22,26 @@ jobs:
           node-version: 24
       - uses: pnpm/action-setup@v4
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: pnpm build:cli
-      - run: node apps/desktop/build.mjs --installer
+      - if: startsWith(github.ref, 'refs/heads/desktop-build/')
+        run: pnpm build:cli
+      - name: Sign and notarize desktop packages
+        run: |
+          if [[ "$GITHUB_REF" == refs/heads/desktop-test/mac-* ]]; then
+            node apps/desktop/release/mac-test.mjs
+          else
+            node apps/desktop/build.mjs --installer
+          fi
         env:
           CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-      - name: Verify application, native module and DMG
-        run: |
-          app=(apps/desktop/dist/mac*/无限画布.app/Contents)
-          cpu=$TARGET_ARCH
-          if [ "$cpu" = x64 ]; then cpu=x86_64; fi
-          exe=$(plutil -extract CFBundleExecutable raw "${app[0]}/Info.plist")
-          lipo "${app[0]}/MacOS/$exe" -verify_arch "$cpu"
-          lipo "${app[0]}/Resources/app/cli/node_modules/fs-native-extensions/prebuilds/darwin-$TARGET_ARCH/fs-native-extensions.node" -verify_arch "$cpu"
-          for helper in "${app[0]}"/Frameworks/*.app; do
-            codesign --verify --strict "$helper"
-          done
-          hdiutil verify apps/desktop/dist/*.dmg
       - uses: actions/upload-artifact@v4
         with:
-          name: darwin-${{ matrix.arch }}
+          name: ${{ startsWith(github.ref, 'refs/heads/desktop-test/') && 'test-' || '' }}darwin-${{ matrix.arch }}
           path: |
             apps/desktop/dist/InfiniteCanvas-*-darwin-${{ matrix.arch }}.dmg*
             apps/desktop/dist/InfiniteCanvas-*-darwin-${{ matrix.arch }}.zip*
+            apps/desktop/dist/mac-test-latest.json
           if-no-files-found: error

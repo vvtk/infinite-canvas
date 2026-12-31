@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createReadStream } from 'node:fs';
-import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +14,9 @@ if (`v${pkg.version}` !== version) throw Error('请先统一桌面版与 VERSION
 const temporary = await mkdtemp(join(tmpdir(), 'infinite-canvas-desktop-'));
 const output = fileURLToPath(new URL('dist/', import.meta.url));
 const appId = 'com.infinitecanvas.desktop';
+const testKey = process.env.MAC_TEST_PUBLIC_KEY;
+const macTestPlatform = testKey ? `darwin-${process.env.TARGET_ARCH}` : undefined;
+if (testKey && (process.platform !== 'darwin' || !process.env.GITHUB_REF?.startsWith('refs/heads/desktop-test/mac-'))) throw Error('仅测试分支可生成隔离应用');
 const electronVersion = pkg.devDependencies.electron;
 const productName = pkg.productName;
 const semverDir = dirname(fileURLToPath(import.meta.resolve('semver')));
@@ -78,12 +81,19 @@ async function installer() {
     });
     const path = join(output, artifactName);
     if (mac) {
+        const cpu = arch === 'x64' ? 'x86_64' : arch;
+        const native = join(macApp, `Contents/Resources/app/cli/node_modules/fs-native-extensions/prebuilds/${platform}/fs-native-extensions.node`);
+        for (const target of [join(macApp, 'Contents/MacOS', productName), native]) execFileSync('lipo', [target, '-verify_arch', cpu]);
         const team = process.env.APPLE_TEAM_ID;
         const identity = `=anchor apple generic and certificate leaf[subject.OU] = "${team}" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists`;
         const verify = (target, requirement = identity) => execFileSync('codesign', ['--verify', '--strict', '-R', requirement, target]);
         verify(macApp, `${identity} and identifier "${appId}"`);
         execFileSync('codesign', ['--verify', '--deep', '--strict', macApp]);
-        verify(join(macApp, `Contents/Resources/app/cli/node_modules/fs-native-extensions/prebuilds/${platform}/fs-native-extensions.node`));
+        const frameworks = join(macApp, 'Contents/Frameworks');
+        const helpers = (await readdir(frameworks)).filter(name => name.endsWith('.app'));
+        if (!helpers.length) throw Error('缺少 Electron Helper');
+        for (const helper of helpers) verify(join(frameworks, helper));
+        verify(native);
         execFileSync('xcrun', ['stapler', 'validate', macApp]);
         execFileSync('spctl', ['--assess', '--type', 'execute', macApp]);
         verify(path);
@@ -98,6 +108,7 @@ async function installer() {
         execFileSync('xcrun', ['stapler', 'validate', path]);
         execFileSync('spctl', ['--assess', '--type', 'open', '--context', 'context:primary-signature', path]);
         verify(path);
+        execFileSync('hdiutil', ['verify', path]);
     } else if (signed) {
         execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
             'if ((Get-AuthenticodeSignature -LiteralPath $env:CANVAS_INSTALLER).Status -ne "Valid") { exit 1 }'],
@@ -107,7 +118,7 @@ async function installer() {
     for (const zip of mac ? [false, true] : [false]) {
         const file = join(output, filename(version, platform, zip));
         if (zip) execFileSync('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', macApp, file]);
-        const info = { version, platform, commit, signed, zip, ...await digest(createReadStream(file)) };
+        const info = { version, platform, commit, signed, zip, channel: testKey ? 'test' : 'production', ...await digest(createReadStream(file)) };
         await writeFile(`${file}.json`, JSON.stringify(info));
     }
 }
@@ -120,7 +131,8 @@ try {
         });
     }
     await cp(join(root, 'packages/workbench/public/logo.svg'), join(temporary, 'splash/logo.svg'));
-    await writeFile(join(temporary, 'package.json'), JSON.stringify({ name: 'infinite-canvas', productName, version: pkg.version, type: 'module', main: 'main.mjs', author: 'LLMRoam', description: '无限画布桌面工作台' }));
+    if (testKey) await writeFile(join(temporary, 'update/public.pem'), testKey);
+    await writeFile(join(temporary, 'package.json'), JSON.stringify({ macTestPlatform, name: 'infinite-canvas', productName, version: pkg.version, type: 'module', main: 'main.mjs', author: 'LLMRoam', description: '无限画布桌面工作台' }));
     if (process.argv.includes('--installer')) await installer();
     else {
         const { packager } = await import('@electron/packager');
