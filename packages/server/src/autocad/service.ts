@@ -1,5 +1,5 @@
 import { isPreparing } from "../plugins/progress.js";
-import { fingerprint, nativeOpening, nativePreparation, prepareNativeCopy } from "../native-preparation.js";
+import { fingerprint, nativeOpening, nativePreparation, prepareMacBlank, prepareNativeCopy } from "../native-preparation.js";
 import { nativeTrace, nativeFailure, nativePending } from "../native-operation.js";
 import { createReadStream } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -158,13 +158,21 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
                 await mkdir(join(cwd, "AutoCAD"), { recursive: true });
                 if (relative(join(cwd, "AutoCAD"), await realpath(join(cwd, "AutoCAD")))) throw unavailable();
             }
-            const connect = async () => {
+            let stopped = false;
+            let startup = signal;
+            const connect = async (probe = false) => {
                 trace.stage = "connect";
                 owner.status("正在连接 AutoCAD");
                 await cad.mcp.connect(signal, () => cad.connect(() => allowInstall ? Promise.resolve(true) : ask<boolean>(signal, "install"), signal));
                 owner.status(opening ? "正在等待 AutoCAD 窗口激活" : "正在启动或连接 AutoCAD");
                 const expectedPid = opening && opening.row.phase !== "prepared" ? opening.row.pid : undefined;
-                const pid = Number(await cad.call("launch", "", expectedPid ? { expectedPid } : {}, signal));
+                if (probe) startup = AbortSignal.any([signal, AbortSignal.timeout(120_000)]);
+                const pid = Number(await cad.call("launch", "", { expectedPid, probe: probe || undefined }, startup));
+                if (probe && pid === 0) {
+                    if (opening?.row.phase !== "prepared") throw new CadError("AutoCAD 实例已改变，请重新确认连接。", "instance_changed");
+                    stopped = true;
+                    return;
+                }
                 if (opening) {
                     if (!Number.isSafeInteger(pid) || pid <= 0 || expectedPid && pid !== expectedPid) {
                         throw new CadError("AutoCAD 实例已改变，请重新确认连接。", "instance_changed");
@@ -176,9 +184,14 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
             };
             let connected = false;
             const source = await prep?.select(async () => {
-                await connect(); connected = true;
+                await connect(mac); connected = !stopped;
+                if (stopped) return {};
                 owner.status("正在识别当前文件");
-                return JSON.parse(await cad.call("active", "", {}, signal));
+                const current = JSON.parse(await cad.call("active", "", {}, signal));
+                if (mac && !intent.existing && !current?.modified && !current?.path && current?.noDocument !== true) {
+                    throw new CadError("无法确认当前图纸，请先保存或明确选择新建空白图纸。", "unsaved");
+                }
+                return current;
             }, () => ask<string>(signal, "pick"));
             if (prep && opening?.row.phase === "prepared") await opening.save("prepared");
             const blank = creating && !source;
@@ -311,10 +324,32 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
                 return void res.json({ value, pending: !!await barrier.read() });
             }
             if (!creating) await checkDwg(target);
-            if (!connected) await connect();
+            const macBlank = mac && blank && !!prep && !!opening;
+            if (!connected && !(macBlank && stopped)) await connect(!!macBlank);
             await recheck();
             const dxf = source && /\.dxf$/i.test(source) ? join(folder, `${id}.dxf`) : undefined;
-            if (prep && !prep.row.copied) {
+            if (macBlank) {
+                owner.status("正在创建空白 DWG 文件");
+                await prepareMacBlank("dwg", target, prep, checkDwg, trace.flags);
+                await recheck();
+                owner.status("正在打开 AutoCAD 工作副本");
+                if (stopped) {
+                    startup.throwIfAborted();
+                    trace.flags.step = "file_launch";
+                    await opening.save("sent");
+                    trace.possibleDispatch = true;
+                    try {
+                        const pid = Number(await cad.call("launch", target, { withFile: true }, startup));
+                        if (!Number.isSafeInteger(pid) || pid <= 0) throw unavailable();
+                        opening.row.pid = pid;
+                        trace.flags.instanceMatched = trace.flags.openDispatched = true;
+                        await opening.save("sent");
+                    } catch (error) {
+                        if (error instanceof CadError && error.notStarted) await opening.save("prepared");
+                        throw error;
+                    }
+                }
+            } else if (prep && !prep.row.copied) {
                 owner.status("正在创建工作副本");
                 await prepareNativeCopy(dxf || target, source, dxf ? verified : checkDwg, trace.flags);
                 if (node && dxf) prep.row.dxfKey = `file:${randomUUID()}`;
@@ -324,7 +359,7 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
                 delete trace.flags.step;
             }
             if (relative(folder, await realpath(folder))) throw unavailable();
-            const convert = (dxf || blank) && !(await barrier.lookup(intent.operationId!, "convert", {})).completed;
+            const convert = (dxf || !mac && blank) && !(await barrier.lookup(intent.operationId!, "convert", {})).completed;
             if (!convert) await checkDwg(target);
             else {
                 if (dxf) await verified(dxf);
@@ -339,11 +374,11 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
             let note: string;
             try {
                 if (opening) {
-                    owner.status("正在确认目标图纸");
+                    owner.status(macBlank ? "正在等待目标文件激活" : "正在确认目标图纸");
                     trace.flags.step = resume ? "document_identity" : "open_request";
                     trace.possibleDispatch = true;
                 }
-                note = await cad.call("open", target, opening ? { ...inputFile, operationId: intent.operationId, resume } : inputFile,
+                note = await cad.call("open", target, opening ? { ...inputFile, operationId: intent.operationId, resume, launched: stopped && !!macBlank } : inputFile,
                     budget, undefined, info => Object.assign(trace.flags, info));
                 if (opening) trace.flags.targetMatched = true;
             } catch (error) {
@@ -359,7 +394,10 @@ export function mountAutoCad(app: Express, storage: FsStorage, cad = new CadClie
                 await barrier.perform(intent.operationId, "convert", {}, ticket => trace.edit(() => cad.call("convert", target, { dxf }, budget, ticket)), () => checkDwg(target));
             }
             await recheck();
-            await checkDwg(target);
+            if (macBlank) {
+                owner.status("正在确认文件身份");
+                await prepareMacBlank("dwg", target, prep, checkDwg, trace.flags);
+            } else await checkDwg(target);
             const cadDrawing: CadDrawing = { id, name, origin: node };
             if (creating) await writeDiskJson(mapping(id), {
                 ...cadDrawing, project, session, relative: relative(cwd, target),

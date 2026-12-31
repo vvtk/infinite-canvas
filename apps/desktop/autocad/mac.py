@@ -1,5 +1,4 @@
 """macOS adapter for medjbilou/autocad-mac-mcp. Never approve AutoCAD dialogs on the user's behalf."""
-import hashlib
 import json
 import plistlib
 import re
@@ -131,17 +130,13 @@ def activate():
     wait_focus()
 
 
-def keystroke(*commands, opening=False):
+def keystroke(*commands):
     activate()
     # Never send Escape, click dialogs, or type if focus has moved elsewhere.
-    if opening:
-        request_state['openDispatched'] = True
     guard = f'if (unix id of first process whose frontmost is true) is not {process_id} then return "focus"'
     result = osa('keystroke', 'tell application "System Events"',
                  *[line for command in commands for line in (guard, command)], 'end tell')
     if result == 'focus':
-        if opening:
-            request_state['openDispatched'] = False
         raise AutomationError('focus', 'keystroke')
 
 
@@ -149,7 +144,19 @@ def send_keys(text):
     keystroke(f'keystroke {quote(text)}', 'key code 36')
 
 
-def launch(expected_pid=None):
+def open_file(source):
+    with timed('openDispatchMs'):
+        timeout = remaining('file_launch')
+        request_state['openDispatched'] = True
+        try:
+            subprocess.run(['/usr/bin/open', '-a', str(mac.APP), str(source)], check=True, timeout=timeout)
+        except subprocess.CalledProcessError:
+            raise AutomationError('open_rejected', 'file_launch') from None
+        except subprocess.TimeoutExpired:
+            raise AutomationError('busy', 'file_launch') from None
+
+
+def launch(expected_pid=None, probe=False, source=None):
     global process_id
     candidates = []
     running = subprocess.check_output(['ps', '-axo', 'command='], text=True, timeout=remaining('instance'))
@@ -162,12 +169,12 @@ def launch(expected_pid=None):
             bundle = metadata.get('CFBundleIdentifier', '')
             if re.fullmatch(r'com\.autodesk\.AutoCAD[0-9.]*', bundle, re.I):
                 version = tuple(map(int, re.findall(r'\d+', metadata.get('CFBundleShortVersionString', ''))))
-                candidates.append((str(app) + '/Contents/MacOS/' in running, version, app.name, bundle))
+                candidates.append((str(app) + '/Contents/MacOS/' in running, version, app, bundle))
     if not candidates:
         raise RuntimeError('missing')
     if sum(1 for live, *_ in candidates if live) > 1:
         raise RuntimeError('ambiguous')
-    live, _, _, mac.BUNDLE = max(candidates)
+    live, _, mac.APP, mac.BUNDLE = max(candidates)
     # Query through the same System Events channel that will actually control CAD.
     if osa('permissions', 'tell application "System Events" to return UI elements enabled') != 'true':
         raise AutomationError('accessibility', 'permissions')
@@ -175,8 +182,16 @@ def launch(expected_pid=None):
     count = int(osa('instance', f'tell application "System Events" to count ({processes})'))
     if expected_pid and not count:
         raise AutomationError('instance_changed', 'instance')
+    if source and (live or count):
+        # A different instance started between the probe and the exclusive copy.
+        raise AutomationError('instance_changed', 'instance')
     if not live and not count:
-        subprocess.run(['open', '-b', mac.BUNDLE], check=True, timeout=remaining('startup'))
+        if probe:
+            return '0'
+        if source:
+            open_file(source)
+        else:
+            subprocess.run(['open', '-a', str(mac.APP)], check=True, timeout=remaining('startup'))
     while not count:
         pause('startup')
         count = int(osa('startup', f'tell application "System Events" to count ({processes})'))
@@ -284,7 +299,7 @@ def document_snapshot():
 @timed('documentMs')
 def active_file():
     if not documents():
-        return '{}'
+        return json.dumps({'noDocument': True})
     snapshot = document_snapshot()
     current, titled, modified, writable = snapshot
     if snapshot != document_snapshot():
@@ -294,7 +309,7 @@ def active_file():
 
 
 @timed('documentMs')
-def confirm_document(source, blank, before, previous, resume, proof):
+def confirm_document(source, previous, resume):
     # A title is only a hint. A delayed switch may leave the old drawing active.
     while True:
         check_dialog()
@@ -304,18 +319,7 @@ def confirm_document(source, blank, before, previous, resume, proof):
             continue
         snapshot = document_snapshot()
         current, titled, modified, writable = snapshot
-        if blank:
-            if not resume and current == previous:
-                pause('document_wait')
-                continue
-            if not resume and identity(Path(current).stem) in identity(before):
-                raise AutomationError('wrong_document', 'document_identity')
-            if titled or modified:
-                raise AutomationError('wrong_document', 'document_identity')
-            signature = hashlib.sha256(f'{process_id}:{current}'.encode()).hexdigest()
-            if resume and (not proof.is_file() or proof.read_text() != signature):
-                raise AutomationError('wrong_document', 'document_identity')
-        elif identity(current) != identity(source):
+        if identity(current) != identity(source) or (source.suffix.lower() == '.dwg' and not titled):
             if not resume and (current == previous or not previous and identity(source.stem) not in identity(titles)):
                 pause('document_wait')
                 continue
@@ -324,47 +328,29 @@ def confirm_document(source, blank, before, previous, resume, proof):
             raise AutomationError('read_only', 'writable')
         if snapshot != document_snapshot():
             raise AutomationError('wrong_document', 'document_identity')
-        if blank and not resume:
-            proof.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            proof.write_text(signature)
         return current
 
 
 def open_doc(target, data):
     global pending
     pending = None
-    blank, resume = data.get('blank'), data.get('resume')
+    resume = data.get('resume')
     source = Path(data.get('dxf') or target)
-    proof = Path.cwd().parent / 'openings' / (str(uuid.UUID(data['operationId'])) + '.blank') if blank else None
     request_state['openDispatched'] = bool(resume)
     check_dialog()
-    before = documents()
-    previous = active() if before and not resume else None
-    if not resume and (blank or not previous or identity(previous) != identity(source)):
+    previous = active() if not resume and documents() else None
+    if not resume and (not previous or identity(previous) != identity(source)):
         if previous and lisp('(getvar "DBMOD")') != '0':
             raise AutomationError('unsaved', 'document_identity')
-        with timed('openDispatchMs'):
-            if blank:
-                # Mark only immediately before issuing Cmd-N; failure after that is ambiguous.
-                keystroke('keystroke "n" using command down', opening=True)
-            else:
-                request_state['openDispatched'] = True
-                try:
-                    subprocess.run(['open', '-b', mac.BUNDLE, str(source)], check=True, timeout=remaining('open_request'))
-                except subprocess.CalledProcessError:
-                    raise AutomationError('open_rejected', 'open_request') from None
-                except subprocess.TimeoutExpired:
-                    raise AutomationError('busy', 'open_request') from None
-    if not request_state['openDispatched']:
-        previous = None
-    current = confirm_document(source, blank, before, previous, resume, proof)
-    pending = (target, current) if blank or data.get('dxf') else None
+        open_file(source)
+    current = confirm_document(source, previous if request_state['openDispatched'] else None, resume and not data.get('launched'))
+    pending = (target, current) if data.get('dxf') else None
     refs = lisp('''(setq ic-b (tblnext "BLOCK" T) ic-missing nil)
       (while ic-b (if (and (/= 0 (logand 4 (cdr (assoc 70 ic-b)))) (= 0 (logand 32 (cdr (assoc 70 ic-b))))) (setq ic-missing T))
         (setq ic-b (tblnext "BLOCK"))) ic-missing''')
     if current != active():
         raise AutomationError('wrong_document', 'document_identity')
-    request_state['windowState'] = 'untitled' if blank else 'drawing'
+    request_state['windowState'] = 'drawing'
     return '检测到未解析的外部参照，请在 AutoCAD 中检查引用路径。' if refs == 'T' else ''
 
 
@@ -432,7 +418,8 @@ def inspect(data):
 def execute(op, target, data):
     global pending
     if op == 'launch':
-        return launch(data.get('expectedPid'))
+        request_state['openDispatched'] = False
+        return launch(data.get('expectedPid'), data.get('probe'), target if data.get('withFile') else None)
     if op == 'active':
         return active_file()
     if op == 'open':
@@ -442,8 +429,7 @@ def execute(op, target, data):
             raise RuntimeError('switched')
         current = pending[1]
         pending = None
-        blank_guard = '' if data.get('dxf') else ' (= 0 (getvar "DWGTITLED")) (= 0 (getvar "DBMOD"))'
-        lisp(f'(if (and (= {full_name} {quote(current)}) (= 1 (getvar "WRITESTAT")){blank_guard}) (command-s "_.SAVEAS" "" {quote(str(target))}) "IC_WRONG_DOCUMENT")', 300)
+        lisp(f'(if (and (= {full_name} {quote(current)}) (= 1 (getvar "WRITESTAT"))) (command-s "_.SAVEAS" "" {quote(str(target))}) "IC_WRONG_DOCUMENT")', 300)
         if identity(active()) != identity(target):
             raise RuntimeError('save')
         return

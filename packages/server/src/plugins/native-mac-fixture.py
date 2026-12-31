@@ -4,7 +4,6 @@ import runpy
 import sys
 import tempfile
 import unittest
-import uuid
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -12,7 +11,7 @@ from unittest.mock import Mock, patch
 
 class MacAdapter(unittest.TestCase):
     def setUp(self):
-        sys.modules['server'] = SimpleNamespace(_lsp_str=str, BUNDLE='mock', _wrap=str)
+        sys.modules['server'] = SimpleNamespace(_lsp_str=str, APP='/Applications/AutoCAD 2024.app', BUNDLE='mock', _wrap=str)
         script = Path(__file__).resolve().parents[4] / 'apps/desktop/autocad/mac.py'
         self.g = runpy.run_path(str(script))['open_doc'].__globals__
         self.clock = 0
@@ -49,7 +48,7 @@ class MacAdapter(unittest.TestCase):
         self.assertEqual(self.clock, 3.5)
         g['osa'] = Mock(side_effect=['', 'false', 'true', 'focus'])
         g['process_query'] = lambda step, *_: g['osa'](step)
-        self.error('focus', 'keystroke', lambda: g['keystroke']('mock', opening=True))
+        self.error('focus', 'keystroke', lambda: g['keystroke']('mock'))
         self.assertIn('is not 42', g['osa'].call_args.args[2])
         self.assertFalse(g['request_state']['openDispatched'])
 
@@ -58,7 +57,7 @@ class MacAdapter(unittest.TestCase):
         g['check_dialog'] = Mock()
         for title, state in [('', 'empty'), ('AutoCAD 2024 - Welcome', 'welcome'), ('欢迎', 'welcome')]:
             g['process_query'] = Mock(return_value=title)
-            self.assertEqual(g['active_file'](), '{}')
+            self.assertEqual(json.loads(g['active_file']()), {'noDocument': True})
             self.assertEqual(g['request_state']['windowState'], state)
         self.clock = 299.95
         self.error('busy', 'document_wait', g['open_doc'], self.target, {'resume': True})
@@ -128,17 +127,17 @@ class MacAdapter(unittest.TestCase):
 
     def test_blank_resume(self):
         g = self.g
-        data = {'blank': True, 'operationId': str(uuid.uuid4())}
-        g.update(check_dialog=Mock(), documents=Mock(side_effect=['', 'Drawing1']), keystroke=Mock(),
-                 active=lambda: 'Drawing1.dwg', lisp=lambda _: '0',
-                 document_snapshot=lambda: (g['active'](), False, 0, True))
-        g['open_doc'](self.target, data)
-        data['resume'] = True
-        g['documents'] = lambda: 'Drawing1'
-        g['open_doc'](self.target, data)
-        g['active'] = lambda: 'Drawing2.dwg'
-        self.error('wrong_document', 'document_identity', g['open_doc'], self.target, data)
-        g['keystroke'].assert_called_once()
+        target = str(self.target)
+        g.update(check_dialog=Mock(), documents=Mock(side_effect=['', '', 'test.dwg']), keystroke=Mock(),
+                 active=lambda: target, lisp=lambda _: '0', document_snapshot=lambda: (target, True, 0, True))
+        g['open_doc'](self.target, {})
+        g['documents'] = lambda: 'test.dwg'
+        g['open_doc'](self.target, {'resume': True})
+        g['document_snapshot'] = lambda: (target, False, 0, True)
+        self.error('wrong_document', 'document_identity', g['open_doc'], self.target, {'resume': True})
+        g['subprocess'].run.assert_called_once()
+        self.assertEqual(g['subprocess'].run.call_args.args[0], ['/usr/bin/open', '-a', g['mac'].APP, target])
+        g['keystroke'].assert_not_called()
         self.assertIsNone(g['pending'])
 
 
