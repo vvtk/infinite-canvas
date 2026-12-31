@@ -1,5 +1,5 @@
 import { isPreparing } from "../plugins/progress.js";
-import { fingerprint, nativeOpening, nativePreparation, prepareNativeCopy } from "../native-preparation.js";
+import { fingerprint, nativeOpening, nativePreparation, prepareMacBlank, prepareNativeCopy } from "../native-preparation.js";
 import { createReadStream } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { copyFile, constants, lstat, mkdir, open, realpath } from "node:fs/promises";
@@ -266,14 +266,22 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
                 if (prep) {
                     const source = await prep.select(async () => {
                         owner.status("正在识别当前文件");
-                        return launchYear ? {} : await client.call("active", "", {}, signal);
+                        if (launchYear) return {};
+                        const current = await client.call("active", "", {}, signal);
+                        if (mac && !intent.existing && !current?.modified && !current?.path && current?.noDocument !== true) {
+                            throw new SketchupError("无法确认当前模型，请先保存或明确选择新建空白模型。", "unsaved");
+                        }
+                        return current;
                     }, () => ask<string>(signal, "pick"));
                     if (source && !/\.skp$/i.test(source)) throw new SketchupError("请选择 SKP 文件");
                     name = `${source ? basename(source, extname(source)) : "未命名"}-${id.slice(0, 8)}.skp`;
                     target = join(folder, name);
                     await recheck();
                     if (opening?.row.phase === "prepared") await opening.save("prepared");
-                    if (!prep.row.copied) {
+                    if (mac && !source) {
+                        owner.status("正在创建空白 SKP 文件");
+                        await prepareMacBlank("skp", target, prep, checkSkp, trace.flags);
+                    } else if (!prep.row.copied) {
                         owner.status("正在创建工作副本");
                         const original = source || (launchYear ? await windowsTemplate(launchYear) : undefined);
                         const digest = await prepareNativeCopy(target, original, checkSkp, trace.flags);
@@ -290,36 +298,51 @@ export function mountSketchup(app: Express, storage: FsStorage, client = new Ske
                 return target;
             };
             trace.stage = "connect";
-            const ready = await client.mcp.connect(signal, () =>
-                connectSketchup(client, (op, fields) => ask(signal, op, { ...fields, session }), signal, owner.status, prepare, opening?.row.pid ?? (active?.path === target ? active.pid : undefined), opening?.row.phase === "sent", allowInstall));
+            const ready = await client.mcp.connect(signal, () => connectSketchup(client,
+                (op, fields) => ask(signal, op, { ...fields, session }), signal, owner.status, prepare,
+                opening?.row.pid ?? (active?.path === target ? active.pid : undefined), !!opening && opening.row.phase !== "prepared", allowInstall,
+                opening && {
+                    explicitBlank: intent.source === "blank",
+                    automatic: !!prep && prep.row.source === undefined && (!intent.source || intent.source === "auto"),
+                    async sent(pid) {
+                        trace.flags.step = "file_launch";
+                        opening.row.launched = true;
+                        opening.row.pid = pid;
+                        await opening.save("sent");
+                        trace.possibleDispatch = true;
+                        trace.flags.openDispatched = true;
+                    },
+                }));
             if (!ready.launched) await prepare();
-            const blank = prep && !prep.row.source && !(await barrier.lookup(intent.operationId!, "new", {})).completed;
+            const blank = prep && !prep.row.source && (mac || !(await barrier.lookup(intent.operationId!, "new", {})).completed);
             if (opening) {
                 trace.stage = "open";
                 const row = opening.row;
                 const resume = row.phase !== "prepared";
-                if (resume && (ready.pid !== row.pid || ready.instance !== row.instance)) {
+                if (resume && (row.pid !== undefined && row.pid !== ready.pid || row.instance !== undefined && ready.instance !== row.instance)) {
                     throw new SketchupError("SketchUp 实例已改变，请重新确认连接。", "instance_changed");
                 }
                 await recheck();
-                if (!blank) await checkSkp(target);
+                await checkSkp(target);
                 trace.flags.instanceMatched = true;
                 row.pid = ready.pid; row.instance = ready.instance;
-                const request = { operationId: row.operationId, pid: ready.pid, blank: !!blank };
+                const request = { operationId: row.operationId, pid: ready.pid, blank: !!blank, adopt: row.launched };
                 signal.throwIfAborted();
                 await opening.save("sent");
                 try {
                     trace.possibleDispatch = true;
                     trace.flags.step = resume ? "open_status" : "open_request";
-                    const { templateDigest, budget } = await openMacModel(client, target, request, resume, signal, owner.status, dispatched => {
+                    if (!resume) owner.status("正在打开 SketchUp 工作副本");
+                    const { budget } = await openMacModel(client, target, request, resume, signal, owner.status, dispatched => {
                         trace.flags.step = "open_status";
                         trace.flags.openDispatched = dispatched;
                     });
                     trace.flags.step = "document_identity";
                     trace.flags.targetMatched = true;
-                    await recheck(); await checkSkp(target);
+                    await recheck();
+                    if (blank) await prepareMacBlank("skp", target, prep, checkSkp, trace.flags);
+                    else await checkSkp(target);
                     budget.throwIfAborted();
-                    if (blank) await dispatch("new", { ...request, launched: true, templateDigest }, budget);
                 } catch (error) {
                     if (error instanceof SketchupError && error.code === "open_rejected") trace.flags.openDispatched = true;
                     if (!resume && error instanceof SketchupError && error.notStarted && trace.flags.step === "open_request") {

@@ -56,7 +56,7 @@ export class SketchupClient {
                 throw new SketchupError(failures.instance_changed, "instance_changed", false, true, { step: "instance" });
             }
             if (ready.version !== "0.5.0") throw new SketchupError(failures.authentication, "extension", false, true, { step: "extension_version" });
-            if (ready.guard !== 9) throw new SketchupError("请保存工作并重启 SketchUp，加载更新后的「无限画布 SketchUp」扩展。", "extension", false, true, { step: "extension_version" });
+            if (ready.guard !== (process.platform === "darwin" ? 10 : 9)) throw new SketchupError("请保存工作并重启 SketchUp，加载更新后的「无限画布 SketchUp」扩展。", "extension", false, true, { step: "extension_version" });
             this.instance = ready.instance;
             return ready;
         } catch (error) {
@@ -118,23 +118,23 @@ export class SketchupClient {
     }
 }
 
-// Return to SketchUp’s UI loop between calls. Only the final, ticketed new may edit the model.
+// Return to SketchUp’s UI loop between calls. An OS launch is only ever queried.
 export async function openMacModel(client: Pick<SketchupClient, "call">, target: string,
-    request: { operationId: string; pid: number; blank: boolean }, resume: boolean, signal: AbortSignal, status: (text: string) => void, onOpen?: (dispatched: boolean) => void) {
+    request: { operationId: string; pid: number; blank: boolean; adopt?: boolean }, resume: boolean, signal: AbortSignal, status: (text: string) => void, onOpen?: (dispatched: boolean) => void) {
     const budget = AbortSignal.any([signal, AbortSignal.timeout(300_000)]);
     budget.throwIfAborted();
     let state = resume ? undefined : await client.call("open_request", target, request, budget);
-    if (!resume && !["accepted", "waiting", "wrong_document", "bound", "active"].includes(state?.state)) throw new SketchupError(failures.operation);
+    if (!resume && !["accepted", "waiting", "wrong_document", "bound"].includes(state?.state)) throw new SketchupError(failures.operation);
     if (state) onOpen?.(state.dispatched === true);
     const wait = AbortSignal.any([budget, AbortSignal.timeout(10_000)]);
     try {
-        if (state?.state !== "bound" && state?.state !== "active") status("正在等待 SketchUp 激活工作副本");
-        while (state?.state !== "bound" && state?.state !== "active") {
+        if (state?.state !== "bound") status("正在等待 SketchUp 激活工作副本");
+        while (state?.state !== "bound") {
             if (state) await delay(250, undefined, { signal: wait });
             wait.throwIfAborted();
             state = await client.call("open_status", target, request, wait);
             wait.throwIfAborted();
-            if (!["waiting", "wrong_document", "bound", "active"].includes(state?.state)) throw new SketchupError(failures.operation);
+            if (!["waiting", "wrong_document", "bound"].includes(state?.state)) throw new SketchupError(failures.wrong_document, "wrong_document");
             onOpen?.(state.dispatched === true);
         }
     } catch (error) {
@@ -148,8 +148,5 @@ export async function openMacModel(client: Pick<SketchupClient, "call">, target:
     }
     budget.throwIfAborted();
     status("正在确认 SketchUp 模型身份");
-    if (request.blank ? state.state !== "active" || !/^[a-f0-9]{64}$/.test(state.templateDigest) : state.state !== "bound") {
-        throw new SketchupError(failures.wrong_document, "wrong_document");
-    }
-    return { templateDigest: state.templateDigest as string | undefined, budget };
+    return { budget };
 }

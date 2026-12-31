@@ -104,7 +104,7 @@ export async function nativePreparation(root: string, intent: Intent, context: o
 
 // A lease or HTTP request may end after the desktop received open. A new chat turn
 // has a different request ID, but must continue the same private copy and dispatch.
-type Opening = Intent & { operationId: string; phase: "prepared" | "sent" | "bound"; pid?: number; instance?: string };
+type Opening = Intent & { operationId: string; phase: "prepared" | "sent" | "bound"; pid?: number; instance?: string; launched?: boolean };
 export async function nativeOpening(root: string, context: object, intent: Intent, model?: string) {
     const key = createHash("sha256").update(JSON.stringify([context, model])).digest("hex");
     const path = join(root, "openings", `${key}.json`);

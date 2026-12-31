@@ -151,12 +151,24 @@ export async function prepareSketchupExtension(plugins: string, installed: strin
     return { launch, updated };
 }
 
+type MacLaunch = {
+    explicitBlank: boolean;
+    automatic: boolean;
+    sent(pid?: number): Promise<void>;
+};
+
+async function processStarted(pid: number, signal: AbortSignal) {
+    return run("/bin/ps", ["-p", String(pid), "-o", "lstart="], {
+        signal, env: { LC_ALL: "C" },
+    }).then(({ stdout }) => Date.parse(stdout.trim()), () => NaN);
+}
+
 export async function connectSketchup(client: SketchupClient, ask: Dialog, signal: AbortSignal, status: (text: string) => void,
-    prepareLaunch: (year: string) => Promise<string>, preferredPid?: number, requireRunning = false, allowInstall = false) {
+    prepareLaunch: (year: string) => Promise<string>, preferredPid?: number, requireRunning = false, allowInstall = false, mac?: MacLaunch) {
     checkSketchupArchitecture();
     const saved = await readDiskJson<Installation>(preferred);
     let app = await detect(saved?.file, signal, preferredPid);
-    if (requireRunning && (!app?.pid || app.pid !== preferredPid)) {
+    if (requireRunning && (!app?.pid || preferredPid !== undefined && app.pid !== preferredPid)) {
         throw new SketchupError("SketchUp 实例已改变，请重新确认连接。", "instance_changed");
     }
     if (!app) {
@@ -169,35 +181,52 @@ export async function connectSketchup(client: SketchupClient, ask: Dialog, signa
     const plugins = join(base, windows ? "SketchUp" : "", `SketchUp ${year}`, "SketchUp/Plugins");
     const installed = join(sketchupRoot, `extension-${year}.json`);
     const { launch, updated } = await prepareSketchupExtension(plugins, installed, () => ask<boolean>("install", { name: year }), signal, status, runtime, allowInstall);
-    if (updated && app.pid) throw new SketchupError("扩展已安装。请保存工作并重启 SketchUp，按提示启用「无限画布 SketchUp」后在原对话继续。", "extension", false, true, { step: "extension_version" });
+    let started = !windows && app.pid ? await processStarted(app.pid, signal) : undefined;
+    const endpoint = !windows && app.pid ? await lstat(join(sketchupRoot, `instance-${app.pid}.json`)).catch(() => null) : null;
+    const noEndpoint = !windows && app.pid && (!endpoint || endpoint.mtimeMs < started!);
+    // A missing endpoint alone is not proof there is no document. Only an explicit
+    // blank request may use Launch Services before the extension becomes available.
+    const welcomeOpen = noEndpoint && mac?.explicitBlank && !requireRunning;
+    if (updated && app.pid && !welcomeOpen) throw new SketchupError("扩展已安装。请保存工作并重启 SketchUp，按提示启用「无限画布 SketchUp」后在原对话继续。", "extension", false, true, { step: "extension_version" });
     await writeDiskJson(preferred, { file, year });
     if (app.welcome) throw new SketchupError("SketchUp 正停在欢迎页，请退出 SketchUp 后重试，或选择模板进入建模界面后在原对话继续。");
-    const startupFile = windows && !app.pid ? await prepareLaunch(year) : undefined;
+    if (noEndpoint && mac?.automatic && !requireRunning) {
+        throw new SketchupError("无法确认当前 SketchUp 模型，请进入模型窗口后继续，或明确选择新建空白模型。", "extension");
+    }
+    const startupFile = !app.pid || welcomeOpen ? await prepareLaunch(year) : undefined;
     const startup = AbortSignal.any([signal, AbortSignal.timeout(120_000)]);
     let pid = app.pid;
-    if (!pid) {
-        status("正在启动 SketchUp");
+    if (startupFile) {
+        status(windows ? "正在启动 SketchUp" : "正在打开 SketchUp 工作副本");
         startup.throwIfAborted();
-        if (startupFile) {
+        if (windows) {
             const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(INFINITE_CANVAS_|ELECTRON_|NODE_OPTIONS$|NODE_CHANNEL_|CODEX_)/i.test(key)));
             const child = spawn(file, [startupFile], { detached: true, stdio: "ignore", env });
             await once(child, "spawn", { signal: startup });
             child.unref();
             pid = child.pid;
         } else {
-            await run("/usr/bin/open", [file], { signal: startup });
+            if (!mac) throw new SketchupError("无法确认工作副本归属。", "switched");
+            await mac.sent(pid);
+            try {
+                await run("/usr/bin/open", ["-a", file, startupFile], { signal: startup });
+            } catch {
+                startup.throwIfAborted();
+                throw new SketchupError("SketchUp 未能打开工作副本，请检查文件和软件状态。", "open_rejected");
+            }
             while (!pid) {
                 await delay(250, undefined, { signal: startup });
                 const running = await detect(file, startup);
                 if (running?.file === file) pid = running.pid;
             }
+            if (!app.pid) {
+                await mac.sent(pid);
+                started = await processStarted(pid, startup);
+            }
         }
     }
     if (!pid) throw new SketchupError("无法启动 SketchUp");
     status("正在连接");
-    const started = windows ? undefined : await run("/bin/ps", ["-p", String(pid), "-o", "lstart="], {
-        signal: startup, env: { LC_ALL: "C" },
-    }).then(({ stdout }) => Date.parse(stdout.trim()), () => NaN);
     await waitForSketchupEndpoint(sketchupRoot, pid, started, startup, signal, status);
     const ready = await client.connect(launch, pid, startup);
     return { ...ready, launched: !!startupFile };

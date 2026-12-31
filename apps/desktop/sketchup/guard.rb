@@ -15,22 +15,15 @@ module InfiniteCanvasSketchup
       return { error: 'operation', not_started: true } unless request
       @opening ||= {}
       entry = @opening[target]
-      if op == 'open_request' && (!entry || entry[:id] != request)
+      # Launch Services may have delivered the file before the extension existed.
+      adopt = op == 'open_status' && data['adopt'] == true
+      if (adopt && !entry) || (op == 'open_request' && (!entry || entry[:id] != request))
         return { error: 'unsaved', not_started: true } if model && model.modified? && !same_model?(model, target)
-        if data['blank']
-          require 'digest/sha2'
-          template = Sketchup.template
-          return { error: 'template', not_started: true } unless template && File.file?(template)
-          return { error: 'wrong_document', not_started: true } if File.exist?(target)
-          File.open(target, 'wbx') { |file| IO.copy_stream(template, file) }
-          digest = Digest::SHA256.file(template).hexdigest
-          return { error: 'wrong_document' } unless Digest::SHA256.file(target).hexdigest == digest
-        end
         stat = File.lstat(target)
         return { error: 'wrong_document', not_started: true } unless stat.file? && stat.nlink == 1
         return { error: 'permission', not_started: true } unless File.writable?(target)
-        entry = @opening[target] = { id: request, digest: digest, dev: stat.dev, ino: stat.ino }
-        unless same_model?(model, target)
+        entry = @opening[target] = { id: request, dispatched: adopt, dev: stat.dev, ino: stat.ino }
+        unless adopt || same_model?(model, target)
           entry[:dispatched] = true
           unless Sketchup.open_file(target)
             entry[:rejected] = true
@@ -47,10 +40,9 @@ module InfiniteCanvasSketchup
       stat = File.stat(target)
       return { error: 'wrong_document' } unless stat.dev == entry[:dev] && stat.ino == entry[:ino]
       return { error: 'permission' } unless File.writable?(target)
-      if entry[:digest]
-        return { error: 'operation' } if entry[:initializing]
+      if data['blank']
         return { error: 'unsaved' } if model.modified?
-        return { ok: true, value: { state: 'active', dispatched: !!entry[:dispatched], templateDigest: entry[:digest] } }
+        return { error: 'wrong_document' } unless model.entities.length.zero?
       end
       @candidate = nil unless @bound_model.equal?(model)
       @bound_model = model
@@ -63,21 +55,15 @@ module InfiniteCanvasSketchup
       op, target, data = params.values_at('op', 'target', 'data')
       model = Sketchup.active_model
       if op == 'ready'
-        return { ok: true, value: { pid: Process.pid, instance: INSTANCE, guard: 9, version: Core::Compat::SERVER_VERSION,
+        return { ok: true, value: { pid: Process.pid, instance: INSTANCE, guard: (Sketchup.platform == :platform_osx ? 10 : 9), version: Core::Compat::SERVER_VERSION,
                                     major: Sketchup.version.to_i, screenshot: Sketchup::View.method_defined?(:write_image) } }
       end
       mac = Sketchup.platform == :platform_osx
       return { error: mac ? 'instance_changed' : 'switched', not_started: true } unless data.delete('instance') == INSTANCE
       return open_on_mac(op, target, data, model) if mac && %w[open_request open_status].include?(op)
-      if mac && op == 'new'
-        entry = @opening && @opening[target]
-        return { error: 'wrong_document', not_started: true } unless params['ticket'].to_s.match?(/\A[0-9a-f-]{36}\z/) &&
-          data['launched'] && entry && entry[:digest] &&
-          !entry[:initializing] && entry[:id] == data['operationId'] && entry[:digest] == data['templateDigest'] && data['pid'] == Process.pid &&
-          same_model?(model, target) && !model.modified? && File.stat(target).ino == entry[:ino] && File.stat(target).dev == entry[:dev]
-      end
+      return { error: 'operation', not_started: true } if mac && %w[new open].include?(op)
       if op == 'active'
-        return { ok: true, value: { path: model&.path, modified: !!model&.modified? } }
+        return { ok: true, value: { path: model&.path, modified: !!model&.modified?, noDocument: model.nil? } }
       end
       if data['launched'] && (op == 'new' || op == 'open')
         # The command line already opened the copy. Never switch files or clear a changed model.
@@ -107,14 +93,9 @@ module InfiniteCanvasSketchup
       case op
       when 'open', 'new'
         if op == 'new'
-          entry[:initializing] = true if mac
           model.entities.clear! unless model.entities.length.zero?
           return { error: 'switched' } unless Sketchup.active_model.equal?(model) && same_model?(model, target)
           return { error: 'save' } unless model.entities.length.zero? && model.save && !model.modified?
-          if mac
-            stat = File.stat(target)
-            entry.update(digest: nil, dev: stat.dev, ino: stat.ino)
-          end
         end
         @candidate = nil unless @bound_model.equal?(model)
         @bound_model = model
