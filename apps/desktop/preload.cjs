@@ -21,6 +21,7 @@ if (process.isMainFrame) contextBridge.exposeInMainWorld("canvasDesktop", {
             return () => { ipcRenderer.off("canvas:tray-navigate", listener); };
         },
     } : undefined,
+    updating: () => process.platform === "darwin" && ipcRenderer.sendSync("canvas:updating"),
     update: action => ipcRenderer.send("canvas:update", action),
     onInstallProgress(callback) {
         const listener = (_, event) => callback(event);

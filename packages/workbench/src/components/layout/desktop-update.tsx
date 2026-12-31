@@ -20,6 +20,7 @@ export type UpdateState = {
     size?: number;
     signed?: boolean;
     windowsInstaller?: boolean;
+    macInstaller?: boolean;
     required?: boolean;
     installOnExit?: boolean;
     error?: string;
@@ -49,6 +50,7 @@ export function DesktopUpdate({ returnFocus }: { returnFocus: () => void }) {
     const { received = 0, speed = 0, waiting, site } = state;
     const downloading = status === "downloading";
     const autoInstall = status === "ready" && state.installOnExit;
+    const mac = state.macInstaller;
     const installLabel = state.windowsInstaller ? "重启并更新" : state.signed ? "立即安装" : "退出并查看安装包";
     const percent = downloading ? Math.floor(received * 100 / (size || 1)) : 100;
     const progress = downloading || status === "verifying" || status === "ready";
@@ -59,7 +61,7 @@ export function DesktopUpdate({ returnFocus }: { returnFocus: () => void }) {
         <DialogContent data-canvas-shortcuts-ignore className="max-h-[90vh] gap-5 overflow-y-auto sm:max-w-md [-webkit-app-region:no-drag]"
             onCloseAutoFocus={event => { event.preventDefault(); returnFocus(); }}>
             <DialogHeader>
-                <DialogTitle aria-live="polite">{titles[status]}</DialogTitle>
+                <DialogTitle aria-live="polite">{mac && status === "failed" ? "更新未完成" : titles[status]}</DialogTitle>
                 <DialogDescription>当前版本 {APP_VERSION}</DialogDescription>
             </DialogHeader>
             {version && <div className="flex items-center justify-between gap-2 text-sm">
@@ -74,6 +76,7 @@ export function DesktopUpdate({ returnFocus }: { returnFocus: () => void }) {
                     </li>)}
                 </ul>
             </section>}
+            {mac && status === "available" && <p className="text-sm text-muted-foreground">请先保存工作。更新包校验通过且任务完成后，工作台将自动退出、安装并重启。</p>}
             {progress && <div className="space-y-3 text-sm tabular-nums">
                 <ProgressBar label="下载进度" percent={percent} />
                 {downloading && <>
@@ -84,7 +87,7 @@ export function DesktopUpdate({ returnFocus }: { returnFocus: () => void }) {
                     {state.reset && <p className="text-muted-foreground">无法续传，已从头下载。</p>}
                 </>}
             </div>}
-            {status === "ready" && <div className="space-y-2 text-sm leading-relaxed">
+            {!mac && status === "ready" && <div className="space-y-2 text-sm leading-relaxed">
                 <p>{autoInstall ? "安装包已通过校验。正常退出工作台时会自动安装，隐藏到托盘可继续工作。" : "安装包已通过完整性校验。安装更新需要关闭当前工作台。"}</p>
                 {state.windowsInstaller ? <div className="flex items-center justify-between gap-2 text-muted-foreground">
                     <span>{!state.signed && "安装包未使用系统代码签名，Windows 可能提示确认。"}</span>
@@ -95,11 +98,12 @@ export function DesktopUpdate({ returnFocus }: { returnFocus: () => void }) {
             {state.error && <p role="alert" className="text-sm text-destructive">{state.error}</p>}
             <DialogFooter>
                 {!state.required && (status === "available" || autoInstall) && <Button className="mr-auto" variant="ghost" onClick={() => update("skip")}>跳过此版本</Button>}
-                <Button variant="outline" onClick={close}>{downloading || status === "verifying" ? "后台下载" : status === "available" ? "稍后提醒" : autoInstall ? "退出时安装" : status === "ready" ? "稍后安装" : "关闭"}</Button>
+                {mac && state.error && (status === "available" || status === "failed") && <Button variant="outline" onClick={() => update("recover")}>下载 DMG</Button>}
+                {!(mac && state.required) && <Button variant="outline" onClick={close}>{downloading || status === "verifying" ? "后台下载" : status === "available" ? "稍后提醒" : autoInstall ? "退出时安装" : status === "ready" ? "稍后安装" : "关闭"}</Button>}
                 {downloading && <Button variant="ghost" onClick={() => update("cancel")}>取消下载</Button>}
-                {state.packaged && (status === "available" || status === "failed") && <Button onClick={() => update("download")}><Download />{status === "failed" ? "重试下载" : "立即下载"}</Button>}
-                {status === "ready" && state.packaged && <Button onClick={() => update("install")}>{installLabel}</Button>}
-                {status === "failed" && <Button variant="ghost" onClick={() => update("recheck")}>重新检测</Button>}
+                {state.packaged && (status === "available" || status === "failed") && <Button onClick={() => update("download")}><Download />{mac ? (status === "failed" ? "重试更新" : "立即更新") : status === "failed" ? "重试下载" : "立即下载"}</Button>}
+                {!mac && status === "ready" && state.packaged && <Button onClick={() => update("install")}>{installLabel}</Button>}
+                {status === "failed" && !(mac && state.required) && <Button variant="ghost" onClick={() => update("recheck")}>重新检测</Button>}
                 {status === "error" && <Button onClick={() => update("check")}>重新检测</Button>}
             </DialogFooter>
         </DialogContent>

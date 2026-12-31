@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, shell } from "electron";
+import { app, autoUpdater, BrowserWindow, dialog, shell } from "electron";
 import { createWorkbenchTray, showWorkbench } from "./workbench.mjs";
 import { createUpdates } from "./update/controller.mjs";
 import { createDesktopInstalls } from "./splash/installs.mjs";
@@ -17,6 +17,7 @@ let stopping = false;
 let restarting = false;
 let startupError;
 let pendingInstall;
+let installing = false;
 let updates;
 let startup;
 let installs;
@@ -47,6 +48,7 @@ async function showNativeDialog(parent, message) {
 
 app.on("window-all-closed", () => app.quit());
 app.on("will-quit", (event) => {
+    if (installing) return event.preventDefault();
     if (host) {
         event.preventDefault();
         stopping = true;
@@ -56,7 +58,19 @@ app.on("will-quit", (event) => {
         event.preventDefault();
         const install = pendingInstall;
         pendingInstall = undefined;
-        void install().catch(() => dialog.showErrorBox("无法安装更新", "请重新打开工作台，检测更新后重试。")).finally(() => app.quit());
+        installing = true;
+        const failed = error => {
+            installing = false;
+            const detail = process.platform === "darwin" ? `${error.message}\n请重新打开工作台重试，或下载恢复用 DMG。` : "请重新打开工作台，检测更新后重试。";
+            dialog.showErrorBox("无法安装更新", detail);
+            app.quit();
+        };
+        void install().then(relaunch => {
+            installing = false;
+            if (!relaunch) return app.quit();
+            autoUpdater.once("error", failed);
+            relaunch();
+        }).catch(failed);
     }
 });
 
@@ -143,7 +157,15 @@ async function openWorkbench(origin) {
     contents.session.setPermissionRequestHandler((sender, permission, callback, details) => {
         callback(sender === contents && details.isMainFrame && local(details.requestingUrl) && window.isFocused() && ["clipboard-read", "clipboard-sanitized-write", "fullscreen"].includes(permission));
     });
+    if (process.platform === "darwin") contents.ipc.on("canvas:updating", event => {
+        event.returnValue = !!pendingInstall && event.senderFrame === contents.mainFrame && local(contents.getURL());
+    });
     contents.on("will-prevent-unload", (event) => {
+        if (pendingInstall && process.platform === "darwin") {
+            pendingInstall = undefined;
+            updates.blocked();
+            return;
+        }
         const choice = dialog.showMessageBoxSync(window, {
             type: "warning", message: "工作台还有修改尚未保存。", detail: "可以返回工作台等待保存，或放弃未保存的修改。",
             buttons: ["返回工作台", "放弃修改并离开"], defaultId: 0, cancelId: 0,
@@ -185,15 +207,23 @@ if (!app.requestSingleInstanceLock()) {
 
 function startDesktop() {
     updates = createUpdates(install => {
-        if (stopping || pendingInstall || (!window && !startup)) return;
+        if (stopping || pendingInstall || (!window && !startup)) return false;
+        if (process.platform === "darwin" && (!host?.connected || installs.busy())) return false;
         pendingInstall = install;
         if (window) window.close();
         else app.quit();
+        return true;
     });
     startup = createSplash(updates, () => {
         startup = undefined;
         window.show();
         window.focus();
+        void updates.confirmMacVersion().then(updated => {
+            if (updated) {
+                sendNativeMcp();
+                if (Object.values(nativeMcp).includes("error")) dialog.showErrorBox("更新后连接组件异常", "工作区已打开，请检查 CAD 和 SketchUp 的连接状态。");
+            }
+        }).catch(() => dialog.showErrorBox("更新缓存清理失败", "工作区已打开，请检查应用数据目录的写入权限。"));
     }, loadWorkbench);
     installs = createDesktopInstalls(event => {
         if (window && !window.isDestroyed() && window.webContents.getURL().startsWith(`${workbenchUrl}/`)) {
@@ -251,7 +281,11 @@ function startDesktop() {
             });
         }
     });
-    const hostExited = () => {
+    const hostExited = code => {
+        if (process.platform === "darwin" && pendingInstall && code !== 0) {
+            pendingInstall = undefined;
+            dialog.showErrorBox("已取消安装", "本地服务未正常退出，请重新打开并检查工作区后再更新。");
+        }
         installs.dispose();
         host = undefined;
         nativeMcp.cad = nativeMcp.sketchup = "error";

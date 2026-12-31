@@ -57,6 +57,7 @@ function serial(key: string, action: () => Promise<void>) {
     writes.set(key, tail);
     return result;
 }
+export const nodeTasksBusy = () => tasks.size || writes.size;
 export function waitNodeWrites(id: string) { return writes.get(markerKey(id)); }
 export function deleteNodeMarkers(id: string) {
     const key = markerKey(id), signal = getSessionSignal();

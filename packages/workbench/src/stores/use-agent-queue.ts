@@ -52,6 +52,7 @@ export function setNodeRemoved(canvasId: string, ids: Set<string>, removed: bool
         if (queue.scope === `canvas:${canvasId}` && ids.has(JSON.parse(key)[1])) queue.detach(removed ? removedReason : restoredReason);
     }
 }
+export const agentQueueBusy = () => branching.size || deleting.size || [...queues.values()].some(queue => queue.busy);
 export function queueBusy(key: string) { return queues.get(key)?.busy ?? false; }
 export function nodeQueueBusy(canvasId: string, ids: Set<string>) {
     for (const [key, queue] of queues) {

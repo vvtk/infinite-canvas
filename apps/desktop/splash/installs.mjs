@@ -39,6 +39,7 @@ export function createDesktopInstalls(send, splash) {
     }
     return {
         receive,
+        busy: () => [...tasks.values()].some(task => !['completed', 'failed', 'cancelled'].includes(task.status)),
         replay() { send({ tasks: [...tasks.values()] }); },
         loaded(id, success) {
             if (tasks.get(id)?.status !== 'loading') return;

@@ -74,16 +74,22 @@ function disconnected() {
     return Object.assign(new LocalAgentError("本机连接中断"), { code: "connection", retryable: true });
 }
 
+let leases = 0;
+export const nativeBusy = () => leases > 0;
+
 export async function nativeLease<Reply>(app: "autocad" | "sketchup", session: string, signal: AbortSignal, status?: (text: string) => void) {
     const controller = new AbortController();
     const active = AbortSignal.any([signal, controller.signal, getSessionSignal()]);
+    active.throwIfAborted();
+    leases++;
+    active.addEventListener("abort", () => { leases--; }, { once: true });
     // Queue before fetching: pending sessions must not occupy every HTTP connection.
     await new Promise<void>((ready, reject) => {
         void navigator.locks.request(`canvas-${app}`, { signal: active }, () => new Promise<void>(release => {
             if (active.aborted) { reject(active.reason); release(); return; }
             active.addEventListener("abort", () => release(), { once: true });
             ready();
-        })).catch(reject);
+        })).catch(error => { controller.abort(); reject(error); });
     });
     const response = await nativeRequest(`${app}/lock`, { session }, active).catch(error => { controller.abort(); throw error; });
     if (!response.body) { controller.abort(); throw disconnected(); }

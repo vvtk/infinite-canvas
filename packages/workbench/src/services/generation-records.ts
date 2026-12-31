@@ -10,6 +10,7 @@ export const submittingRecords = new Set<string>();
 
 const recordWrites = new Map<string, Promise<unknown>>();
 
+export const generationBusy = () => submittingRecords.size || recordWrites.size;
 export async function flushGenerationRecordWrites() {
     while (recordWrites.size) await Promise.all([...recordWrites.values()]);
 }

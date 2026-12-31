@@ -23,7 +23,8 @@ declare global {
         canvasDesktop?: {
             platform: string; arch: string;
             startup(phase: "projects" | "plugins" | "rendering" | "ready" | "failed"): void;
-            update(action: "check" | "recheck" | "skip" | "close" | "download" | "cancel" | "install" | "show"): void;
+            updating(): boolean;
+            update(action: "check" | "recheck" | "skip" | "close" | "download" | "cancel" | "install" | "show" | "recover"): void;
             onUpdate(callback: (state: UpdateState) => void): () => void;
             onInstallProgress(callback: (event: import("@infinite-canvas/shared/install-progress").InstallEvent) => void): () => void;
             finishPluginLoad(id: string, success: boolean): void;

@@ -18,6 +18,7 @@ window.addEventListener('DOMContentLoaded', () => {
     const send = action => ipcRenderer.send('splash:action', action);
     byId('exit').onclick = () => send('exit');
     byId('retry').onclick = () => send('retry');
+    byId('recover').onclick = () => send('recover');
     byId('confirm').onclick = () => send('update');
     let previous;
     function showUpdate(update, current) {
@@ -27,7 +28,7 @@ window.addEventListener('DOMContentLoaded', () => {
         if (!previous) {
             byId('title').textContent = required ? '需要更新无限画布' : '发现新版本';
             byId('details').textContent = `当前版本 ${current}` + (version ? `　最新版本 ${version}　·　${(size / 1e6).toFixed(1)} MB` : '');
-            const install = windowsInstaller ? '更新后将自动重启。' : !signed ? '退出后请在文件夹中手动打开安装包。'
+            const install = windowsInstaller || update.macInstaller ? '更新后将自动重启。' : !signed ? '退出后请在文件夹中手动打开安装包。'
                 : update.platform.startsWith('darwin') ? '请将新版拖入「应用程序」并替换旧版。' : '退出后请按提示手动安装。';
             byId('notice').textContent = (required ? '当前版本已停止支持，请更新后继续使用。' : '') + (version ? install : '');
             for (const item of update.changelog ?? []) {
@@ -52,8 +53,9 @@ window.addEventListener('DOMContentLoaded', () => {
         }
         byId('secondary').textContent = exitOnly ? '退出' : '稍后再说';
         byId('secondary').onclick = () => send(exitOnly ? 'exit' : 'later');
+        byId('recover').hidden = !update.macInstaller || busy || !error;
         byId('confirm').hidden = busy || status === 'error';
-        byId('confirm').textContent = status === 'failed' ? '重试下载' : '立即更新';
+        byId('confirm').textContent = status === 'failed' ? (update.macInstaller ? '重试更新' : '重试下载') : '立即更新';
         if (previous !== status && !busy) byId(required && version ? 'confirm' : 'secondary').focus();
         previous = status;
     }
