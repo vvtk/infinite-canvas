@@ -40,7 +40,7 @@ export function nativeErrorStatus(error: unknown) {
         case "unsaved": return "当前文件有未保存修改";
         case "connection": case "receipt": return "自动恢复未成功";
         case "installing": return "连接组件正在安装";
-        case "busy": return "软件繁忙";
+        case "busy": return error.stage === "connect" ? error.message : "软件繁忙";
         case "dialog": return "请处理 AutoCAD 弹窗";
         case "focus": return "无法确认 AutoCAD 前台窗口";
         case "applescript": return "自动化脚本执行失败";

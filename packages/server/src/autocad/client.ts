@@ -72,7 +72,9 @@ export class CadClient {
                 const notStarted = reply.not_started === true;
                 const transient = this.mac ? code === "busy" && notStarted : code === "switched" || code === "busy" || (code === "operation" && canRepeat) || (code === "focus" && notStarted && diagnostic?.step !== "focus_wait");
                 const number = diagnostic?.appleScriptNumber;
-                const message = code === "busy" && diagnostic?.step === "receipt"
+                const message = code === "busy" && diagnostic?.step === "permissions"
+                    ? "未收到 macOS「系统事件」的权限检查结果。请检查系统授权弹窗，并在「隐私与安全性」中核对无限画布的自动化和辅助功能权限后重试。"
+                    : code === "busy" && diagnostic?.step === "receipt"
                     ? "等待 AutoCAD 命令回执超时，请检查目标图纸、命令行和脚本加载提示，再在原对话继续。"
                     : code === "applescript" && number != null ? `AutoCAD 自动化脚本执行失败（诊断编号 ${number}）。` : failures[code];
                 throw new CadError(message, code, transient, notStarted, diagnostic);

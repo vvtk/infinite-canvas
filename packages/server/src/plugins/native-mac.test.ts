@@ -168,6 +168,21 @@ test("AutoCAD 权限提示显示实际运行程序，取消不跳转，确认只
     }
 });
 
+test("AutoCAD 未收到系统事件权限检查结果时不误报启动中或授权被拒", async () => {
+    const cad = new CadClient(true);
+    const reply = { ok: false, error: "busy", step: "permissions", appleScriptNumber: -609, not_started: true };
+    Object.assign(cad, { client: { close: async () => {}, callTool: async () => ({ content: [{ type: "text", text: JSON.stringify(reply) }] }) } });
+    await assert.rejects(cad.call("probe", "", {}, signal), error => {
+        const failure = nativeFailure(error, "connect");
+        assert.match(failure.message, /未收到.*系统事件.*权限检查/);
+        assert.equal(failure.code, "busy");
+        assert.equal(failure.retryable, true);
+        assert.equal(failure.outcome, "not_started");
+        assert.deepEqual(failure.diagnostic, { step: "permissions", appleScriptNumber: -609 });
+        return true;
+    });
+});
+
 test("AutoCAD 已派发但仅有输出时保留诊断，不判定完成或重发", async () => {
     const cad = new CadClient(true);
     const reply = { ok: false, error: "busy", step: "receipt", receiptFiles: "output_only", openDispatched: true,
