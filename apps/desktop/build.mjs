@@ -35,9 +35,12 @@ async function installer() {
     const mac = process.platform === 'darwin';
     const installCheck = join(temporary, 'verify-install.nsh');
     const artifactName = filename(version, platform);
+    // Only this approved release uses ad-hoc apps in manual DMGs, never the signed ZIP channel.
+    const manualDmg = mac && !testKey && version === 'v1.0.56' && process.env.GITHUB_REF === 'refs/heads/desktop-build/v1.0.56';
+    if (manualDmg) delete process.env.CSC_LINK;
     const signed = Boolean(mac ? process.env.CSC_LINK : process.env.WIN_CSC_LINK || process.env.CSC_LINK || process.env.WIN_CERT_SHA1);
     if (!signed) process.env.CSC_IDENTITY_AUTO_DISCOVERY = 'false';
-    if (mac) {
+    if (mac && !manualDmg) {
         for (const key of ['CSC_LINK', 'CSC_KEY_PASSWORD', 'APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID']) {
             if (!process.env[key]?.trim()) throw Error(`Mac 正式签名和公证缺少 ${key}`);
         }
@@ -57,9 +60,9 @@ async function installer() {
                 asarUnpack: ['autocad/**/*', 'sketchup/**/*', 'native_receipt.py'],
             },
             nsis: { oneClick: false, perMachine: false, deleteAppDataOnUninstall: false, include: installCheck },
-            dmg: { sign: true },
+            dmg: { sign: !manualDmg },
             mac: {
-                hardenedRuntime: true, notarize: true,
+                identity: manualDmg ? '-' : undefined, hardenedRuntime: !manualDmg, notarize: !manualDmg,
                 entitlements: join(root, 'apps/desktop/entitlements.mac.plist'),
                 extendInfo: {
                     NSAppleEventsUsageDescription: '在您选择图纸后，允许工作台通过系统事件操作 AutoCAD 工作副本。',
@@ -84,11 +87,14 @@ async function installer() {
         const cpu = arch === 'x64' ? 'x86_64' : arch;
         const native = join(macApp, `Contents/Resources/app/cli/node_modules/fs-native-extensions/prebuilds/${platform}/fs-native-extensions.node`);
         for (const target of [join(macApp, 'Contents/MacOS', productName), native]) execFileSync('lipo', [target, '-verify_arch', cpu]);
+        execFileSync('codesign', ['--verify', '--deep', '--strict', macApp]);
+        if (manualDmg) execFileSync('hdiutil', ['verify', path]);
+    }
+    if (mac && signed) {
         const team = process.env.APPLE_TEAM_ID;
         const identity = `=anchor apple generic and certificate leaf[subject.OU] = "${team}" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists`;
         const verify = (target, requirement = identity) => execFileSync('codesign', ['--verify', '--strict', '-R', requirement, target]);
         verify(macApp, `${identity} and identifier "${appId}"`);
-        execFileSync('codesign', ['--verify', '--deep', '--strict', macApp]);
         const frameworks = join(macApp, 'Contents/Frameworks');
         const helpers = (await readdir(frameworks)).filter(name => name.endsWith('.app'));
         if (!helpers.length) throw Error('缺少 Electron Helper');
@@ -115,7 +121,7 @@ async function installer() {
             { env: { ...process.env, CANVAS_INSTALLER: path }, windowsHide: true });
     }
     const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
-    for (const zip of mac ? [false, true] : [false]) {
+    for (const zip of mac && signed ? [false, true] : [false]) {
         const file = join(output, filename(version, platform, zip));
         if (zip) execFileSync('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', macApp, file]);
         const info = { version, platform, commit, signed, zip, channel: testKey ? 'test' : 'production', ...await digest(createReadStream(file)) };

@@ -88,17 +88,21 @@ async function macBuild(state) {
         await extract(archive, { dir: output });
     }
 }
+function manualMacRelease(state) {
+    return state.version === 'v1.0.56' && state.macDmgOnly === true;
+}
 async function artifacts(state, uploadR2) {
     const tag = state.version;
     if (!/^v\d+\.\d+\.\d+$/.test(tag) || !/^[0-9a-f]{40}$/.test(state.commit)) throw Error('本地发行记录无效');
     if (!git('tag', '--list', tag)) git('tag', tag, state.commit);
     if (git('rev-parse', `${tag}^{commit}`) !== state.commit || git('rev-parse', 'HEAD') !== state.commit || read('VERSION').trim() !== tag) throw Error('请切回本地发行提交');
-    const packages = [...packageFiles()].map(({ platform, zip }) => ({ platform, zip, file: join(output, filename(tag, platform, zip)) }));
+    const manual = manualMacRelease(state);
+    const packages = [...packageFiles()].filter(item => !manual || !item.zip).map(({ platform, zip }) => ({ platform, zip, file: join(output, filename(tag, platform, zip)) }));
     const ready = async ({ platform, zip, file }) => {
         if (!existsSync(file) || !existsSync(`${file}.json`)) return false;
         const info = json(`${file}.json`);
         return info.channel === 'production' && info.platform === platform && info.commit === state.commit && info.version === tag && info.zip === zip &&
-            (platform === 'win32-x64' || info.signed === true) && await matches(file, info);
+            (platform === 'win32-x64' || info.signed === !manual) && await matches(file, info);
     };
     if (!await ready(packages[0])) {
         execFileSync(resolveInstalledBinary(), ['build:cli'], { stdio: 'inherit' });
@@ -136,7 +140,8 @@ async function main() {
     if (!['check', 'publish', 'resume', 'rollback'].includes(command) || process.platform !== 'win32' || process.arch !== 'x64') throw Error('请在 Windows x64 使用桌面发行命令');
     const uploadR2 = command === 'rollback' ? undefined : await connectR2();
     const sign = loadSigner();
-    await preflight(command === 'rollback');
+    const resume = command === 'resume' ? json(record) : undefined;
+    await preflight(command === 'rollback' || !!resume && manualMacRelease(resume));
     clean();
     if (command === 'check') return console.log('发布密钥与工作区检查通过');
     mkdirSync(output, { recursive: true });
@@ -150,7 +155,7 @@ async function main() {
         await publishText('latest.json', latest);
         return verifyOnline(doc);
     }
-    const state = command === 'resume' ? json(record) : prepare();
+    const state = resume ?? prepare();
     if (state.completed) return verifyOnline();
     if (!state.manifest) {
         const files = await artifacts(state, uploadR2);

@@ -52,7 +52,7 @@ export async function api(path, { method = 'GET', data, upload, optional, artifa
     if (response.status === 204 || response.headers.get('content-length') === '0') return null;
     return response.json();
 }
-export async function preflight(rollback) {
+export async function preflight(skipMacSigning) {
     if (git('remote', 'get-url', '--push', 'origin').replace(/\.git$/, '') !== `https://github.com/${source}`) throw Error('请核实 origin 推送地址');
     const checks = await Promise.allSettled([
         api(source).then(info => { if (!info.permissions.push) throw Error('无构建分支权限'); }),
@@ -68,7 +68,7 @@ export async function preflight(rollback) {
     if (errors.length) throw Error(errors.join('\n'));
     const win = process.env.WIN_CSC_LINK || process.env.CSC_LINK || process.env.WIN_CERT_SHA1;
     console.log('Windows 系统签名', win ? '已配置，安装包生成后验证' : '未配置，Windows 可能提示确认');
-    if (!rollback) {
+    if (!skipMacSigning) {
         const { secrets } = await api(`${source}/actions/secrets?per_page=100`);
         const names = new Set(secrets.map(item => item.name));
         const missing = ['MAC_CSC_LINK', 'MAC_CSC_KEY_PASSWORD', 'APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID'].filter(key => !names.has(key));
