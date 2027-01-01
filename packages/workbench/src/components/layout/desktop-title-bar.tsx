@@ -162,7 +162,7 @@ export function DesktopTitleBar({ canvas, collapsed, onToggle }: { canvas: boole
             <Dialog open={aboutOpen} onOpenChange={setAboutOpen}>
                 <DialogContent className="justify-items-center gap-2 py-8 sm:max-w-xs [-webkit-app-region:no-drag]"
                     onCloseAutoFocus={event => { event.preventDefault(); helpTrigger.current?.focus(); }}>
-                    <span aria-hidden className="mb-1 size-12 bg-foreground" style={{ mask: "url(/logo.svg) center / contain no-repeat" }} />
+                    <img src="/logo.svg" alt="" className="mb-1 size-12" />
                     <DialogTitle>无限画布</DialogTitle>
                     <DialogDescription>桌面版 {APP_VERSION}</DialogDescription>
                 </DialogContent>

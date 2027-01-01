@@ -1,4 +1,8 @@
-<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <path d="M32 8L58 54H46L32 29L18 54H6L32 8Z" fill="currentColor"/>
-  <path d="M32 40L40 54H24L32 40Z" fill="currentColor"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 -284.2 954.8 954.8" fill="#EF8641">
+  <rect width="109.3" height="386.4"/>
+  <circle cx="193.7" cy="277.9" r="56.2"/>
+  <path d="M228 0H274.1L456.5 386.4H343.4L193.7 71Z"/>
+  <path d="M389.9 0H436L618.4 386.4H505.4L355.6 71Z"/>
+  <rect x="621.5" width="118.7" height="386.4"/>
+  <path d="M761.6 0a193.2 193.2 0 0 1 0 386.4Z"/>
 </svg>

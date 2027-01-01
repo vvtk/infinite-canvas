@@ -12,7 +12,7 @@ export function useSiteLayout() {
     useEffect(() => { if (session) document.title = window.canvasDesktop ? `${siteName} · 本地工作台` : siteName; }, [siteName, session]);
     const logo = settings?.logoUrl;
     const brand = settings && <Link to="/" className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-base font-medium tracking-tight">
-        {logo && (/^https?:\/\//i.test(logo) || /^\/api\/library\/media\/[\w-]+$/.test(logo)) ? <img src={logo} alt="" className="size-5 object-contain" /> : <span className="size-5 bg-current" style={{ mask: "url(/logo.svg) center / contain no-repeat" }} />}{siteName}
+        <img src={logo && (/^https?:\/\//i.test(logo) || /^\/api\/library\/media\/[\w-]+$/.test(logo)) ? logo : "/logo.svg"} alt="" className="size-5 object-contain" />{siteName}
     </Link>;
     const options: UserLayoutSiteProps = {
         brand, notice: settings?.announcement,

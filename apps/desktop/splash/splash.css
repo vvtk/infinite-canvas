@@ -23,7 +23,6 @@ button:hover { opacity: .8; }
 #exit:hover { background: var(--line); color: var(--ink); }
 #startup { text-align: center; padding-top: 43px; animation: appear .35s ease-out; }
 .logo { display: block; width: 56px; height: 56px; margin: 0 auto 7px; animation: breathe 2.8s ease-in-out infinite; }
-:root[data-theme="dark"] .logo { filter: brightness(0) invert(.94); }
 h1 { font-size: 23px; line-height: 1.4; letter-spacing: .12em; padding-left: .12em; font-weight: 600; }
 .english { font-size: 11px; text-transform: uppercase; letter-spacing: .22em; color: var(--muted); margin-top: 3px; }
 .track { margin: 27px auto 12px; width: 156px; height: 2px; background: var(--line); overflow: hidden; }
