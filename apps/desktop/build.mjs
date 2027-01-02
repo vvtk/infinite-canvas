@@ -36,7 +36,7 @@ async function installer() {
     const installCheck = join(temporary, 'verify-install.nsh');
     const artifactName = filename(version, platform);
     // Only this approved release uses ad-hoc apps in manual DMGs, never the signed ZIP channel.
-    const manualDmg = mac && !testKey && version === 'v1.0.56' && process.env.GITHUB_REF === 'refs/heads/desktop-build/v1.0.56';
+    const manualDmg = mac && !testKey && version === 'v1.0.57' && process.env.GITHUB_REF === 'refs/heads/desktop-build/v1.0.57';
     if (manualDmg) delete process.env.CSC_LINK;
     const signed = Boolean(mac ? process.env.CSC_LINK : process.env.WIN_CSC_LINK || process.env.CSC_LINK || process.env.WIN_CERT_SHA1);
     if (!signed) process.env.CSC_IDENTITY_AUTO_DISCOVERY = 'false';

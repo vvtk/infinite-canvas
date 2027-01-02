@@ -89,7 +89,7 @@ async function macBuild(state) {
     }
 }
 function manualMacRelease(state) {
-    return state.version === 'v1.0.56' && state.macDmgOnly === true;
+    return state.version === 'v1.0.57' && state.macDmgOnly === true;
 }
 async function artifacts(state, uploadR2) {
     const tag = state.version;
