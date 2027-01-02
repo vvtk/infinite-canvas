@@ -44,6 +44,7 @@ import { resolveNodeRetryTarget, setTextNodeContent, startNodeGenerationRequest,
 import { confirmNodeStop, type NodeStopConfirmation } from "@workbench/lib/canvas/confirm-node-stop";
 import { readWebVideoTaskResult, sameWebVideoTask, saveWebVideoTask } from "./web-video-task";
 import { createImageEditCommands, type ApplyCanvasImageResult, type ApplyCanvasImageResults } from "./image-edit-generation";
+import { cancelUpscale, hasUpscaleJob, retryUpscale } from "@workbench/stores/canvas/use-upscale-job-store";
 import { cancelVideoTrimJob, retryVideoTrimJob, useVideoTrimJobStore } from "@workbench/stores/canvas/use-video-trim-job-store";
 import type { OpenNodePanel } from "./use-plugin-host";
 
@@ -461,7 +462,7 @@ export function useNodeGeneration(session: CanvasSession, { foreground, containe
             const commitCanvas = (ops: CanvasDocumentOp[], nodeIds?: string[]) => commitHostTransaction(commandContext.canvas!, ops, nodeIds ? { selection: { nodeIds, connectionId: null } } : undefined);
             const sourceNode = nodesRef.current.find((node) => node.id === nodeId);
             if (!sourceNode) throw new PluginError("PLUGIN_NOT_FOUND");
-            if (generationRequestsRef.current.has(nodeId)) throw new PluginError("PLUGIN_INACTIVE");
+            if (generationRequestsRef.current.has(nodeId) || hasUpscaleJob(session, nodeId)) throw new PluginError("PLUGIN_INACTIVE");
             if (sourceNode.type === CanvasNodeType.Config && mode !== (sourceNode.metadata?.generationMode ?? "image")) throw new PluginError("PLUGIN_OPERATION_FAILED");
             const definition = getNodeDefinition(sourceNode.type);
             if ((definition?.useBuiltinPanel && definition.useBuiltinPanel.mode !== mode) || sourceNode.type === CanvasNodeType.Group) throw new PluginError("PLUGIN_OPERATION_FAILED");
@@ -828,6 +829,10 @@ export function useNodeGeneration(session: CanvasSession, { foreground, containe
     const handleRetryNode = useCallback(
         async (node: CanvasNodeData, commandContext: CommandContext, imageId?: string) => {
             const commitCanvas = (ops: CanvasDocumentOp[]) => commitHostTransaction(commandContext.canvas!, ops);
+            if (node.metadata?.upscale && !node.metadata.storageKey && !node.metadata.content) {
+                retryUpscale(session, node);
+                return;
+            }
             if (node.type === CanvasNodeType.Video && node.metadata?.videoTrim) {
                 await retryVideoTrimJob(session, node, commandContext.signal);
                 return;
@@ -1107,13 +1112,14 @@ export function useNodeGeneration(session: CanvasSession, { foreground, containe
         const contributions: PluginCommand<any, any>[] = [
             { command: nodeRetry, title: "重试节点生成", enabled: ({ nodeId, slotId }, context) => {
                 const node = getNode(nodeId, context);
-                return node.type !== CanvasNodeType.Group && !generationRequestsRef.current.has(nodeId) && (node.metadata?.videoTrim ? true : slotId === undefined || Boolean(node.metadata?.images?.some((image) => image.id === slotId)));
+                return node.type !== CanvasNodeType.Group && !hasUpscaleJob(session, nodeId) && !generationRequestsRef.current.has(nodeId) && (node.metadata?.videoTrim ? true : slotId === undefined || Boolean(node.metadata?.images?.some((image) => image.id === slotId)));
             }, run: async ({ nodeId, slotId }, context) => {
                 await handlers.current.handleRetryNode(getNode(nodeId, context), context, slotId);
                 return context.canvas!.getSnapshot();
             } },
-            { command: nodeStop, title: "停止节点生成", enabled: ({ nodeId }) => Boolean(useVideoTrimJobStore.getState().jobs[nodeId]) || [...generationRequestsRef.current.values()].some((request) => !request.controller.signal.aborted && [request.targetNodeId, request.originNodeId, request.runningNodeId].includes(nodeId)), run: async ({ nodeId, confirm }, context) => {
+            { command: nodeStop, title: "停止节点生成", enabled: ({ nodeId }) => hasUpscaleJob(session, nodeId) || Boolean(useVideoTrimJobStore.getState().jobs[nodeId]) || [...generationRequestsRef.current.values()].some((request) => !request.controller.signal.aborted && [request.targetNodeId, request.originNodeId, request.runningNodeId].includes(nodeId)), run: async ({ nodeId, confirm }, context) => {
                 getNode(nodeId, context);
+                if (cancelUpscale(session, nodeId)) return;
                 if (useVideoTrimJobStore.getState().jobs[nodeId]) {
                     cancelVideoTrimJob(session, nodeId);
                     return;
@@ -1145,6 +1151,6 @@ export function useNodeGeneration(session: CanvasSession, { foreground, containe
         return () => { for (const dispose of disposers) dispose(); };
     }, [session, foreground, placeNodes, setDialogNodeId, setReferencePickerNodeId, presentStop]);
 
-    const isGenerating = useCallback((nodeId: string) => runningNodeId === nodeId || Boolean(useVideoTrimJobStore.getState().jobs[nodeId]) || Boolean(generationRequestsRef.current.get(nodeId) && !generationRequestsRef.current.get(nodeId)!.controller.signal.aborted), [runningNodeId]);
+    const isGenerating = useCallback((nodeId: string) => runningNodeId === nodeId || hasUpscaleJob(session, nodeId) || Boolean(useVideoTrimJobStore.getState().jobs[nodeId]) || Boolean(generationRequestsRef.current.get(nodeId) && !generationRequestsRef.current.get(nodeId)!.controller.signal.aborted), [runningNodeId, session]);
     return { stopConfirmation: stopConfirmations[0], runningNodeId, setRunningNodeId, isGenerating, startGenerationRequest, finishGenerationRequest, generationRequestsRef, setGenerationNodes, applyImageResult, task };
 }

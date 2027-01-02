@@ -141,6 +141,12 @@ export const nodeMetadataSchema = z.object({
     bytes: z.number().optional(),
     durationMs: z.number().optional(),
     videoTrim: videoTrimSchema.optional(),
+    upscale: z.object({
+        sourceId: z.string(), slotId: z.string().optional(),
+        width: z.number().int().positive(), height: z.number().int().positive(),
+        mode: z.enum(["ai", "standard"]), algorithm: z.enum(["high", "bilinear", "nearest"]),
+        targetLongEdge: z.union([z.literal(1920), z.literal(2560), z.literal(3840), z.literal(7680)]),
+    }).optional(),
     tasks: z.array(z.object({ taskId: z.string(), projectId: z.string(), nodeId: z.string(), slotId: z.string().optional(), sourceId: z.string() })).optional(),
     webImageWrites: z.array(z.object({
         projectId: z.string(), nodeId: z.string(), storageKey: z.string().startsWith("image:"),

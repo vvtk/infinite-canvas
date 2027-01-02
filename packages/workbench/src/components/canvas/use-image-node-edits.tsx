@@ -3,7 +3,7 @@ import { useCallback, useLayoutEffect, useRef, useState, type Dispatch, type Set
 import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { nanoid } from "nanoid";
-import type { CommandContext, ImageCropRect, ImageSplitParams, ImageUpscaleParams, ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
+import type { CommandContext, ImageCropRect, ImageSplitParams, ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
 import type { ScopeBinding } from "@infinite-canvas/plugin-sdk/runtime";
 import { nodeOpenPanel } from "@infinite-canvas/plugin-sdk/builtin";
 import { getPluginErrorMessage, PluginError } from "@infinite-canvas/shared/plugins";
@@ -15,8 +15,7 @@ import { CanvasNodeSplitDialog } from "@workbench/components/canvas/canvas-node-
 import { CanvasNodeUpscaleDialog } from "@workbench/components/canvas/canvas-node-upscale-dialog";
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
 import { prepareImage } from "@workbench/lib/canvas/canvas-session-media";
-import { cropImage, splitImage, upscaleImage } from "@workbench/lib/canvas/canvas-image-data";
-import { fitNodeSize } from "@workbench/lib/canvas/canvas-node-size";
+import { cropImage, splitImage } from "@workbench/lib/canvas/canvas-image-data";
 import { getCanvasNodeCreationSpec, imageMetadata } from "@workbench/lib/canvas/canvas-node-factory";
 import { readNodeResource } from "@workbench/lib/canvas/node-registry";
 import { registerCanvasNodeAsset } from "@workbench/lib/canvas/register-canvas-asset";
@@ -27,7 +26,7 @@ import { CANVAS_IMAGE_PREVIEW_MAX_EDGE, createImageThumbnail } from "@workbench/
 import { loadImagePreview, previewUrlFor, readImageBlob } from "@workbench/services/image-storage";
 
 type ImageTool = "crop" | "split" | "upscale" | "angle" | "mask";
-type ImageEdit = { tool: "crop"; crop: ImageCropRect } | { tool: "split"; params: ImageSplitParams } | { tool: "upscale"; params: ImageUpscaleParams };
+type ImageEdit = { tool: "crop"; crop: ImageCropRect } | { tool: "split"; params: ImageSplitParams };
 type ImageSize = { width: number; height: number };
 type EditorRecord = { id: string; nodeId: string; slotId?: string; tool: ImageTool; scope: ScopeBinding; controller: AbortController; sourceUrl?: string; storageKey?: string; dataUrl?: string; image: ImageSize | null; loadingPreview: boolean; release: () => void; previewUrl?: string };
 
@@ -64,18 +63,18 @@ async function editImage(session: CanvasSession, nodeId: string, edit: ImageEdit
     });
     const unsubscribeRegistry = pluginRegistry.subscribeAll(check);
     try {
-        const pieces = edit.tool === "split" ? await splitImage(resource, edit.params, signal) : [{ row: 0, column: 0, blob: edit.tool === "crop" ? await cropImage(resource, edit.crop, signal) : await upscaleImage(resource, edit.params, signal) }];
+        const pieces = edit.tool === "split" ? await splitImage(resource, edit.params, signal) : [{ row: 0, column: 0, blob: await cropImage(resource, edit.crop, signal) }];
         signal.throwIfAborted();
         const results = await Promise.allSettled(pieces.map(async (piece) => {
             try {
                 const image = await prepareImage(piece.blob, signal);
-                const imageSpec = edit.tool === "crop" ? getCanvasNodeCreationSpec(CanvasNodeType.Image) : undefined;
-                const size = edit.tool === "split" ? { width: node.width / edit.params.columns, height: node.height / edit.params.rows } : imageSpec ?? fitNodeSize(image.width, image.height);
+                const imageSpec = getCanvasNodeCreationSpec(CanvasNodeType.Image);
+                const size = edit.tool === "split" ? { width: node.width / edit.params.columns, height: node.height / edit.params.rows } : imageSpec;
                 return {
                     ...size, id: nanoid(), type: CanvasNodeType.Image,
-                    title: edit.tool === "split" ? `${node.title || "图片"} ${piece.row + 1}-${piece.column + 1}` : edit.tool === "crop" ? "裁剪图片" : "放大图片",
+                    title: edit.tool === "split" ? `${node.title || "图片"} ${piece.row + 1}-${piece.column + 1}` : "裁剪图片",
                     position: { x: node.position.x + node.width + 96 + piece.column * (size.width + 16), y: node.position.y + piece.row * (size.height + 16) },
-                    metadata: { ...imageSpec?.metadata, ...imageMetadata(image), prompt },
+                    metadata: { ...(edit.tool === "crop" && imageSpec.metadata), ...imageMetadata(image), prompt },
                 } satisfies CanvasNodeData;
             } catch (error) { controller.abort(error); throw error; }
         }));
@@ -106,7 +105,6 @@ export function registerImageNodeEdits(session: CanvasSession, openEditor: (tool
         nodeOpenImageEditor: ({ nodeId, slotId, tool }, context) => { openEditor(tool, imageTarget(session, nodeId, context, slotId).node, context, slotId); },
         nodeCropImage: ({ nodeId, slotId, crop }, context) => editImage(session, nodeId, { tool: "crop", crop }, context, setDialogNodeId, slotId),
         nodeSplitImage: ({ nodeId, slotId, params }, context) => editImage(session, nodeId, { tool: "split", params }, context, setDialogNodeId, slotId),
-        nodeUpscaleImage: ({ nodeId, slotId, params }, context) => editImage(session, nodeId, { tool: "upscale", params }, context, setDialogNodeId, slotId),
     });
 }
 
@@ -194,6 +192,6 @@ export function useImageNodeEdits(session: CanvasSession, setDialogNodeId: Dispa
     };
     return <>{editors.map((record) => {
         const props: ImageNodeEditorProps = { nodeId: record.nodeId, slotId: record.slotId, scope: record.scope, dataUrl: record.dataUrl, image: record.image, loadingPreview: record.loadingPreview, open: true, onClose: () => close(record), onLoadPreview: () => { void loadPreview(record); } };
-        return record.tool === "crop" ? <CanvasNodeCropDialog key={record.id} {...props} signal={record.scope.signal} onConfirm={crop => hostActions.nodeCropImage({ nodeId: record.nodeId, slotId: record.slotId, crop }, record.scope.signal)} /> : record.tool === "split" ? <CanvasNodeSplitDialog key={record.id} {...props} /> : record.tool === "upscale" ? <CanvasNodeUpscaleDialog key={record.id} {...props} /> : record.tool === "angle" ? <CanvasNodeAngleDialog key={record.id} {...props} /> : <CanvasNodeMaskEditDialog key={record.id} {...props} />;
+        return record.tool === "crop" ? <CanvasNodeCropDialog key={record.id} {...props} signal={record.scope.signal} onConfirm={crop => hostActions.nodeCropImage({ nodeId: record.nodeId, slotId: record.slotId, crop }, record.scope.signal)} /> : record.tool === "split" ? <CanvasNodeSplitDialog key={record.id} {...props} /> : record.tool === "upscale" ? <CanvasNodeUpscaleDialog key={record.id} session={session} {...props} /> : record.tool === "angle" ? <CanvasNodeAngleDialog key={record.id} {...props} /> : <CanvasNodeMaskEditDialog key={record.id} {...props} />;
     })}</>;
 }

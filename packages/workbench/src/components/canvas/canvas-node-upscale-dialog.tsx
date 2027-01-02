@@ -3,7 +3,8 @@ import { LoaderCircle, ZoomIn } from "lucide-react";
 import type { ImageUpscaleParams } from "@infinite-canvas/plugin-sdk";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { MAX_UPSCALE_LONG_EDGE, resolveUpscaleSize, upscaleTargets } from "@workbench/lib/canvas/canvas-image-data";
-import { hostActions } from "@workbench/lib/canvas/host-actions";
+import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
+import { startUpscale } from "@workbench/stores/canvas/use-upscale-job-store";
 import { readMediaBlob } from "@workbench/services/file-storage";
 import type { CanvasVideoTool } from "@workbench/stores/canvas/use-canvas-video-tool-store";
 import { CanvasDialog } from "./canvas-dialog";
@@ -18,7 +19,7 @@ const algorithms = [
     { value: "nearest", label: "最近邻" },
 ] as const;
 
-export function CanvasNodeUpscaleDialog(props: Props) {
+export function CanvasNodeUpscaleDialog(props: Props & { session: CanvasSession }) {
     const { video, nodeId, open, onClose } = props;
     const [url, setUrl] = useState("");
     const [info, setInfo] = useState<{ width: number; height: number; duration: number }>();
@@ -27,7 +28,7 @@ export function CanvasNodeUpscaleDialog(props: Props) {
     const [submitting, setSubmitting] = useState(false);
     const [mode, setMode] = useState<ImageUpscaleParams["mode"]>("standard");
     const [algorithm, setAlgorithm] = useState<ImageUpscaleParams["algorithm"]>("high");
-    const [target, setTarget] = useState<number>();
+    const [target, setTarget] = useState<(typeof upscaleTargets)[number]["value"]>();
     const source = props.video ? info : props.image;
     const longEdge = source ? Math.max(source.width, source.height) : 0;
     const targetLongEdge = target && target > longEdge ? target : upscaleTargets.find(item => item.value > longEdge)?.value ?? MAX_UPSCALE_LONG_EDGE;
@@ -38,7 +39,7 @@ export function CanvasNodeUpscaleDialog(props: Props) {
     useEffect(() => {
         if (!video) return;
         const controller = new AbortController();
-        const signal = AbortSignal.any([video.controller.signal, video.source.signal, controller.signal]);
+        const signal = AbortSignal.any([video.controller.signal, controller.signal]);
         let preview = "";
         void readMediaBlob(video.source.storageKey, video.source.url, { signal }).then(blob => {
             signal.throwIfAborted();
@@ -49,10 +50,11 @@ export function CanvasNodeUpscaleDialog(props: Props) {
     }, [video]);
 
     async function confirm() {
-        if (!output || submitting || props.video || ai) return;
+        if (!source || !output || submitting || props.video) return;
         setSubmitting(true);
         try {
-            await hostActions.nodeUpscaleImage({ nodeId, slotId: props.slotId, params: { mode, targetLongEdge, algorithm } }, props.scope.signal);
+            props.scope.signal.throwIfAborted();
+            startUpscale(props.session, { sourceId: nodeId, slotId: props.slotId, width: source.width, height: source.height, mode, targetLongEdge, algorithm });
             onClose();
         } catch (reason) {
             setError(reason instanceof Error ? reason.message : "无法开始放大");
@@ -78,13 +80,13 @@ export function CanvasNodeUpscaleDialog(props: Props) {
             </div>
             <div className="space-y-5 text-sm">
                 <div className="space-y-2"><div>放大类型</div>
-                    <CanvasSegments label="放大类型" block value={mode} options={[{ value: "standard", label: "普通放大" }, { value: "ai", label: "AI 超分", disabled: true }]} onChange={setMode} />
+                    <CanvasSegments<typeof mode> label="放大类型" block value={mode} options={[{ value: "standard", label: "普通放大" }, { value: "ai", label: "AI 超分", disabled: Boolean(video) }]} onChange={setMode} />
                 </div>
                 <div className="space-y-2"><div>目标分辨率</div>
-                    <CanvasSegments label="目标分辨率" block value={targetLongEdge} options={upscaleTargets.map(item => ({ ...item, disabled: !source || longEdge >= item.value }))} onChange={setTarget} />
+                    <CanvasSegments<typeof targetLongEdge> label="目标分辨率" block value={targetLongEdge} options={upscaleTargets.map(item => ({ ...item, disabled: !source || longEdge >= item.value }))} onChange={setTarget} />
                 </div>
                 {!ai && !video && <div className="space-y-2"><div>放大算法</div>
-                    <CanvasSegments label="放大算法" block value={algorithm} options={algorithms} onChange={setAlgorithm} />
+                    <CanvasSegments<typeof algorithm> label="放大算法" block value={algorithm} options={algorithms} onChange={setAlgorithm} />
                 </div>}
                 {output && <div className="flex justify-between border-t pt-3"><span className="text-muted-foreground">输出尺寸</span><strong>{output.width} × {output.height} px</strong></div>}
                 {source && !output && <p role="status">素材已达到 8K，无需放大。</p>}

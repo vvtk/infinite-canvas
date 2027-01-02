@@ -1,4 +1,4 @@
-import type { CanvasNodeContext, CanvasClipboardFragment, Command, CanvasSnapshot, CommandContext, ImageAngleParams, ImageCropRect, ImageMaskEditParams, ImageSplitParams, ImageUpscaleParams, Position } from "@infinite-canvas/plugin-sdk";
+import type { CanvasNodeContext, CanvasClipboardFragment, Command, CanvasSnapshot, CommandContext, ImageAngleParams, ImageCropRect, ImageMaskEditParams, ImageSplitParams, Position } from "@infinite-canvas/plugin-sdk";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
 import { executeCommand } from "@workbench/lib/plugins/commands";
@@ -23,7 +23,6 @@ export type HostActionMap = {
     nodeOpenImageEditor: [ImageTarget & { tool: "crop" | "split" | "upscale" | "angle" | "mask" }, void];
     nodeCropImage: [ImageTarget & { crop: ImageCropRect }, CanvasSnapshot];
     nodeSplitImage: [ImageTarget & { params: ImageSplitParams }, CanvasSnapshot];
-    nodeUpscaleImage: [ImageTarget & { params: ImageUpscaleParams }, CanvasSnapshot];
     nodeGenerateImageAngle: [ImageTarget & { params: ImageAngleParams }, CanvasSnapshot];
     nodeEditImageMask: [ImageTarget & ImageMaskEditParams & { referenceFiles: readonly File[]; editorSignal: AbortSignal; onCommitted: () => void }, CanvasSnapshot];
     nodeOpenVideoTool: [Nodes & { mode: "capture" | "trim" | "upscale" }, void];

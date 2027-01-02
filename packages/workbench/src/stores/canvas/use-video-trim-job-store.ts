@@ -7,7 +7,7 @@ import { PluginError } from "@infinite-canvas/shared/plugins";
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
 import { readMediaBlob, uploadMediaFile } from "@workbench/services/file-storage";
 import { registerCanvasNodeAsset } from "@workbench/lib/canvas/register-canvas-asset";
-import { videoMetadata } from "@workbench/lib/canvas/canvas-node-factory";
+import { mediaOutputPosition, videoMetadata } from "@workbench/lib/canvas/canvas-node-factory";
 
 type Resource = CanvasNodeResource & { signal?: AbortSignal; contributionId?: string };
 type JobPhase = "创建中" | "编码视频" | "保存中" | "已中断" | "已取消" | "失败";
@@ -50,14 +50,6 @@ function sourceReference(source: Resource): CanvasMediaReference {
     if (source.storageKey) return { kind: "video", storageKey: source.storageKey };
     if (source.url) return { kind: "video", url: source.url };
     throw new PluginError("PLUGIN_NOT_FOUND");
-}
-
-function outputPosition(session: CanvasSession, sourceNode: CanvasNodeData) {
-    const graph = session.getSnapshot();
-    const x = sourceNode.position.x + sourceNode.width + 96;
-    let y = sourceNode.position.y;
-    while (graph.nodes.some((node) => node.id !== sourceNode.id && node.position.x < x + STANDARD_NODE_SIZE.width && node.position.x + node.width > x && node.position.y < y + STANDARD_NODE_SIZE.height && node.position.y + node.height > y)) y += STANDARD_NODE_SIZE.height + 24;
-    return { x, y };
 }
 
 function updateNode(session: CanvasSession, nodeId: string, patch: Record<string, unknown>) {
@@ -127,7 +119,7 @@ export function startVideoTrimJob(input: { session: CanvasSession; sourceNode: C
     if (!(end > start) || start < 0) throw new PluginError("PLUGIN_OPERATION_FAILED");
     const reference = sourceReference(source);
     const nodeId = nanoid();
-    const position = outputPosition(session, sourceNode);
+    const position = mediaOutputPosition(session.getSnapshot().nodes, sourceNode);
     const node: CanvasNodeData = {
         id: nodeId,
         type: CanvasNodeType.Video,

@@ -6,7 +6,7 @@ export const upscaleTargets = [
     { label: "2K", value: 2560 },
     { label: "4K", value: 3840 },
     { label: "8K", value: 7680 },
-];
+] as const;
 export const MAX_UPSCALE_LONG_EDGE = 7680;
 
 type ImageSplitPiece = {

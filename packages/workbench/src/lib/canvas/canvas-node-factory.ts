@@ -35,6 +35,13 @@ export function createCanvasNode(type: CanvasNodeTypeId, position: Position, met
     };
 }
 
+export function mediaOutputPosition(nodes: readonly CanvasNodeData[], sourceNode: CanvasNodeData) {
+    const x = sourceNode.position.x + sourceNode.width + 96;
+    let y = sourceNode.position.y;
+    while (nodes.some((node) => node.id !== sourceNode.id && node.position.x < x + STANDARD_NODE_SIZE.width && node.position.x + node.width > x && node.position.y < y + STANDARD_NODE_SIZE.height && node.position.y + node.height > y)) y += STANDARD_NODE_SIZE.height + 24;
+    return { x, y };
+}
+
 export function imageMetadata(image: Omit<UploadedImage, "url"> & { url?: string }): CanvasNodeMetadata {
     return { content: image.url, storageKey: image.storageKey, status: "success", naturalWidth: image.width, naturalHeight: image.height, bytes: image.bytes, mimeType: image.mimeType };
 }

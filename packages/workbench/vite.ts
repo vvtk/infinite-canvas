@@ -63,6 +63,7 @@ export function workbenchViteConfig(rootUrl: URL) {
     return defineConfig({
         root,
         build: { target: ["chrome107", "edge107", "firefox101", "safari16"] },
+        worker: { format: "es" },
         optimizeDeps: { exclude: ["@silurus/ooxml", "@silurus/ooxml-legacy-office"] },
         publicDir: resolve(workbenchDir, "public"),
         css: { postcss: { plugins: [tailwindcss()] } },

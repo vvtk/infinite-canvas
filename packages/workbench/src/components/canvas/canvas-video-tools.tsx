@@ -22,7 +22,7 @@ export function CanvasVideoTools({ session, ...view }: Props) {
     const snapshot = useSyncExternalStore(session.subscribeView, session.getViewSnapshot);
     const node = snapshot?.nodes.find(item => item.id === tool?.nodeId);
     if (!tool || tool.sessionId !== session.id || tool.controller.signal.aborted || !node) return null;
-    if (tool.mode === "upscale") return <CanvasNodeUpscaleDialog video={tool} nodeId={node.id} open onClose={useCanvasVideoToolStore.getState().close} />;
+    if (tool.mode === "upscale") return <CanvasNodeUpscaleDialog session={session} video={tool} nodeId={node.id} open onClose={useCanvasVideoToolStore.getState().close} />;
     return <VideoToolEditor key={`${tool.nodeId}:${tool.mode}`} tool={tool} node={node} session={session} {...view} />;
 }
 

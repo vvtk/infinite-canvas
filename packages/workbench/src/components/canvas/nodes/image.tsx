@@ -20,6 +20,7 @@ import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import { loadImagePreview, previewUrlFor, subscribeImagePreviews, getImagePreviewRevision } from "@workbench/services/image-storage";
+import { UpscaleProgress } from "./upscale-progress";
 import { CanvasNodeBatchFrame } from "../canvas-node-batch-frame";
 import { canvasContextMenuPanelClass, canvasMenuActionClass, canvasMenuIconClass } from "../canvas-menu-styles";
 import { buildImageSlotCopy, buildImageSlotRemoval, buildImageSlotSelection } from "./image-transactions";
@@ -102,7 +103,8 @@ export function ImageContent({ ctx }: CanvasNodeContentProps) {
     const primarySource = hasImage ? previewUrlFor(resource.storageKey) : undefined;
 
     let content;
-    if (!isBatchRoot && !primaryImage?.pack && node.metadata?.status === "loading" && !(node.metadata.layerSplitSource && hasImage)) content = (
+    if (node.metadata?.upscale && node.metadata.status === "loading" && !hasImage) content = <UpscaleProgress ctx={ctx} />;
+    else if (!isBatchRoot && !primaryImage?.pack && node.metadata?.status === "loading" && !(node.metadata.layerSplitSource && hasImage)) content = (
         <div className="flex h-full w-full flex-col items-center justify-center gap-3" style={{ color: theme.node.activeStroke }}>
             <div className="size-10 animate-spin rounded-full border-2" style={{ borderColor: theme.node.stroke, borderTopColor: theme.node.activeStroke }} />
             <span className="text-[10px] tracking-[0.2em]">生成中</span>
