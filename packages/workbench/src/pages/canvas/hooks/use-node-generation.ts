@@ -547,7 +547,7 @@ export function useNodeGeneration(session: CanvasSession, { foreground, containe
                 if (sourceNode.type === CanvasNodeType.Config) commitCanvas([{ type: "update_node", id: nodeId, metadata: { composerContent: prompt } }]);
                 const changes = { ...(mode === "image" && rootId !== nodeId ? { imageGenerationSourceId: nodeId } : {}), status: NODE_STATUS_LOADING, errorDetails: undefined, tasks: undefined, prompt: effectivePrompt, composerContent: prompt, ...metadata };
                 if (rootId === nodeId || connectedOutput) {
-                    commitCanvas([{ type: "update_node", id: rootId, metadata: changes }]);
+                    commitCanvas([{ type: "update_node", id: rootId, metadata: target.metadata?.upscale ? { ...changes, upscale: undefined } : changes }]);
                     if (rootId !== nodeId) startGenerationRequest(rootId, nodeId, nodeId, controller);
                 } else {
                     commitCanvas([

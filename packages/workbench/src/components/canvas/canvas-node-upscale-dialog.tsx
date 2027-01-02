@@ -53,7 +53,6 @@ export function CanvasNodeUpscaleDialog(props: Props & { session: CanvasSession 
 
     const duration = info && Number.isFinite(info.duration) && info.duration > 0 ? info.duration : undefined;
     useEffect(() => {
-        setEstimate(undefined);
         if (!source || (!ai && !video) || longEdge >= targetLongEdge) return;
         let active = true;
         const work = upscaleWork(source, targetLongEdge, ai, Boolean(video), duration);
@@ -97,10 +96,10 @@ export function CanvasNodeUpscaleDialog(props: Props & { session: CanvasSession 
             </div>
             <fieldset disabled={submitting} className="min-w-0 space-y-5 text-sm">
                 <div className="space-y-2"><div>放大类型</div>
-                    <CanvasSegments<typeof mode> label="放大类型" block value={mode} options={[{ value: "standard", label: "普通放大" }, { value: "ai", label: "AI 超分" }]} onChange={value => { setMode(value); setError(""); }} />
+                    <CanvasSegments<typeof mode> label="放大类型" block value={mode} options={[{ value: "standard", label: "普通放大" }, { value: "ai", label: "AI 超分" }]} onChange={value => { setMode(value); setEstimate(undefined); setError(""); }} />
                 </div>
                 <div className="space-y-2"><div>目标分辨率</div>
-                    <CanvasSegments<typeof targetLongEdge> label="目标分辨率" block value={targetLongEdge} options={upscaleTargets.map(item => ({ ...item, disabled: !source || longEdge >= item.value }))} onChange={value => { setTarget(value); setError(""); }} />
+                    <CanvasSegments<typeof targetLongEdge> label="目标分辨率" block value={targetLongEdge} options={upscaleTargets.map(item => ({ ...item, disabled: !source || longEdge >= item.value }))} onChange={value => { setTarget(value); setEstimate(undefined); setError(""); }} />
                 </div>
                 {!ai && !video && <div className="space-y-2"><div>放大算法</div>
                     <CanvasSegments<typeof algorithm> label="放大算法" block value={algorithm} options={algorithms} onChange={setAlgorithm} />
