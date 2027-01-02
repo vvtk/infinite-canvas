@@ -48,7 +48,7 @@ import { restoreWebImageWrites } from "@workbench/lib/canvas/web-image-writes";
 import { NodeAgents } from "@workbench/lib/canvas/node-agents";
 import { CanvasSession, type CanvasSessionSnapshot } from "@workbench/lib/canvas/canvas-session";
 import { nodeOpenPanel, canvasApply, canvasUndo, canvasRedo, canvasSelect, canvasViewport, canvasFocusNode, canvasDeleteNodes, canvasGroupNodes, canvasUngroupNodes, commands, nodePreviewImage, canvasImportMedia, canvasInsertAsset } from "@infinite-canvas/plugin-sdk/builtin";
-import type { CommandContext, PluginCommand } from "@infinite-canvas/plugin-sdk";
+import type { CommandContext, PluginCommand, ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
 import { executeCommand } from "@workbench/lib/plugins/commands";
 import { registerChangedCanvasAssets } from "@workbench/lib/canvas/register-canvas-asset";
 import { builtinPlugin, pluginRegistry, workspaceBinding } from "@workbench/lib/plugins/registry";
@@ -102,6 +102,7 @@ import { ConnectionCreateMenu, NodeCreateMenu, type PendingConnectionCreate } fr
 import { CanvasNodeType, type CanvasNodeData, type CanvasNodeMetadata, type Position } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { type ConnectionHandle, type ContextMenuState, type SelectionBox, type ViewportTransform } from "@workbench/types/canvas";
 import { pasteSystemClipboard } from "./clipboard";
+import { CanvasImagePreview, previewSlots, type ImagePreviewRecord } from "./canvas-image-preview";
 
 // Register built-in nodes in the shared registry once when the module loads.
 registerBuiltinNodes();
@@ -110,8 +111,6 @@ type ConnectionDropTarget = {
     nodeId: string | null;
     isNearNode: boolean;
 };
-
-type ImagePreviewRecord = { nodeId: string; title: string; url?: string; close: () => void };
 
 const CONNECTION_HANDLE_HIT_RADIUS = 40;
 const CONNECTION_NODE_HIT_PADDING = 32;
@@ -388,7 +387,7 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest, runtime }:
             media.signal.throwIfAborted();
             return { node, media };
         };
-        const capture = (input: { nodeId: string; slotId?: string }, context: CommandContext) => {
+        const capture = (input: { nodeId: string; slotId?: string }, context: CommandContext, valid?: (node: ReadonlyCanvasNode) => boolean) => {
             const { node, media } = resolve(input, context);
             const controller = new AbortController();
             const signal = AbortSignal.any([context.signal, session.signal, media.signal, controller.signal]);
@@ -396,8 +395,8 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest, runtime }:
             const check = () => {
                 if (signal.aborted) return;
                 try {
-                    const current = resolve(input, context).media;
-                    if (current.signal !== media.signal || current.kind !== media.kind || current.storageKey !== media.storageKey || current.url !== media.url) controller.abort(new PluginError("PLUGIN_NOT_FOUND"));
+                    const { node, media: current } = resolve(input, context);
+                    if (current.signal !== media.signal || current.kind !== media.kind || current.storageKey !== media.storageKey || current.url !== media.url || (valid && !valid(node))) controller.abort(new PluginError("PLUGIN_NOT_FOUND"));
                 } catch (error) { controller.abort(error); }
             };
             const unsubscribe = session.subscribe(check);
@@ -409,29 +408,35 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest, runtime }:
             return { node, media, signal, close };
         };
         const contributions: PluginCommand<{ nodeId: string; slotId?: string }, void>[] = [
-            { command: nodePreviewImage, title: "预览图片", enabled: (input, context) => resolve(input, context).media.kind === "image", run: async (input, context) => {
-                const access = capture(input, context);
-                if (access.media.kind !== "image") { access.close(); throw new PluginError("PLUGIN_NOT_FOUND"); }
+            { command: nodePreviewImage, title: "预览图片", enabled: (input, context) => resolve(input, context).media.kind === "image", run: (input, context) => {
+                const access = capture(input, context, (node): boolean => {
+                    if (!slots) return true;
+                    const current = new Map(previewSlots(node)?.map(image => [image.id, image]));
+                    return slots.every(image => {
+                        const next = current.get(image.id);
+                        return next && next.storageKey === image.storageKey && next.content === image.content;
+                    });
+                });
+                const slots = previewSlots(access.node);
+                if (access.media.kind !== "image" || slots?.length === 0) { access.close(); throw new PluginError("PLUGIN_NOT_FOUND"); }
                 let closed = false;
-                const record: ImagePreviewRecord = { nodeId: input.nodeId, title: access.node.title || "图片", close: () => {
-                    if (closed) return;
-                    closed = true;
-                    access.signal.removeEventListener("abort", record.close);
-                    access.close();
-                    if (record.url) URL.revokeObjectURL(record.url);
-                    if (imagePreviewRef.current === record) { imagePreviewRef.current = null; setImagePreview(null); }
-                } };
+                const record: ImagePreviewRecord = {
+                    id: nanoid(), title: access.node.title || "图片", signal: access.signal,
+                    items: slots?.map(image => ({ storageKey: image.storageKey, url: image.content })) ?? [access.media],
+                    start: Math.max(0, slots?.findIndex(image => image.id === input.slotId) ?? 0),
+                    close: () => {
+                        if (closed) return;
+                        closed = true;
+                        access.signal.removeEventListener("abort", record.close);
+                        access.close();
+                        if (imagePreviewRef.current === record) { imagePreviewRef.current = null; setImagePreview(null); }
+                    },
+                };
                 const previous = imagePreviewRef.current;
                 imagePreviewRef.current = record;
                 previous?.close();
                 access.signal.addEventListener("abort", record.close, { once: true });
                 setImagePreview(record);
-                try {
-                    const blob = await readImageBlob(access.media.storageKey, access.media.url, { signal: access.signal });
-                    access.signal.throwIfAborted();
-                    record.url = URL.createObjectURL(blob);
-                    setImagePreview({ ...record });
-                } catch (error) { record.close(); throw error; }
             } },
         ];
         const downloads = new Set<string>();
@@ -759,7 +764,7 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest, runtime }:
         setSelectionBox(null);
         setHoveredNodeId(null);
         setDialogNodeId(null);
-        setImagePreview(null);
+        imagePreviewRef.current?.close();
         setRunningNodeId(null);
     }, [cancelPendingConnectionCreate, setRunningNodeId]);
     useLayoutEffect(() => registerCanvasClear(session, onCleared), [session, onCleared]);
@@ -1421,11 +1426,7 @@ function InfiniteCanvasPage({ project, session, snapshot, fitRequest, runtime }:
                 {imageEditors}
                 {imageLayerEditor}
 
-                <CanvasDialog title="图片详情" open={Boolean(imagePreview)} onClose={() => imagePreview?.close()}>
-                    <div className="flex max-h-[80vh] items-center justify-center">
-                        {imagePreview?.url ? <img src={imagePreview.url} alt={imagePreview.title} className="max-h-[80vh] max-w-full object-contain" /> : imagePreview && <span className="p-6">正在读取图片…</span>}
-                    </div>
-                </CanvasDialog>
+                {imagePreview && <CanvasImagePreview key={imagePreview.id} preview={imagePreview} />}
 
                 {stopConfirmation && <CanvasDialog key={stopConfirmation.id} title="停止生成？" description="当前生成请求会被中断，已经生成完成的内容会保留。" open onClose={stopConfirmation.cancel}>
                     <footer className="mt-3 flex justify-end gap-2">
