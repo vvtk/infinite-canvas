@@ -1,115 +1,101 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
+import { LoaderCircle, ZoomIn } from "lucide-react";
+import type { ImageUpscaleParams } from "@infinite-canvas/plugin-sdk";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
-import { toast } from "sonner";
-import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
+import { MAX_UPSCALE_LONG_EDGE, resolveUpscaleSize, upscaleTargets } from "@workbench/lib/canvas/canvas-image-data";
+import { hostActions } from "@workbench/lib/canvas/host-actions";
+import { readMediaBlob } from "@workbench/services/file-storage";
+import type { CanvasVideoTool } from "@workbench/stores/canvas/use-canvas-video-tool-store";
 import { CanvasDialog } from "./canvas-dialog";
 import { CanvasSegments } from "./canvas-segments";
-import { ImagePlus, LoaderCircle } from "lucide-react";
+import type { ImageNodeEditorProps } from "./use-image-node-edits";
+import { formatVideoTime } from "./video-tool-media";
 
-import type { ImageUpscaleAlgorithm, ImageUpscaleParams } from "@infinite-canvas/plugin-sdk";
-import { getPluginErrorMessage } from "@infinite-canvas/shared/plugins";
-import { MAX_UPSCALE_LONG_EDGE, resolveUpscaleSize } from "@workbench/lib/canvas/canvas-image-data";
-import { hostActions } from "@workbench/lib/canvas/host-actions";
-import type { ImageNodeEditorProps } from "@workbench/components/canvas/use-image-node-edits";
+type Props = (ImageNodeEditorProps & { video?: never }) | { video: CanvasVideoTool; nodeId: string; open: boolean; onClose: () => void };
+const algorithms = [
+    { value: "high", label: "高清插值" },
+    { value: "bilinear", label: "双线性" },
+    { value: "nearest", label: "最近邻" },
+] as const;
 
-const algorithms: ImageUpscaleAlgorithm[] = ["high", "bilinear", "nearest"];
-
-const targetOptions = [
-    { label: "1K", value: 1024 },
-    { label: "2K", value: 2048 },
-    { label: "4K", value: MAX_UPSCALE_LONG_EDGE },
-];
-
-const defaultParams: ImageUpscaleParams = {
-    targetLongEdge: 2048,
-    algorithm: "high",
-};
-
-export function CanvasNodeUpscaleDialog({ nodeId, slotId, scope, dataUrl, image, loadingPreview, open, onClose, onLoadPreview }: ImageNodeEditorProps) {
-    const [submitting, setSubmitting] = useState(false);
+export function CanvasNodeUpscaleDialog(props: Props) {
+    const { video, nodeId, open, onClose } = props;
+    const [url, setUrl] = useState("");
+    const [info, setInfo] = useState<{ width: number; height: number; duration: number }>();
     const [failedPreview, setFailedPreview] = useState<string>();
-    const hasPreview = Boolean(dataUrl && dataUrl !== failedPreview && image);
-    const [params, setParams] = useState<ImageUpscaleParams>(defaultParams);
-    const sourceLongEdge = image ? Math.max(image.width, image.height) : 0;
-    const outputSize = useMemo(() => (image ? resolveUpscaleSize(image.width, image.height, params.targetLongEdge) : null), [image, params.targetLongEdge]);
-    const canUpscale = Boolean(image && sourceLongEdge < params.targetLongEdge && params.targetLongEdge <= MAX_UPSCALE_LONG_EDGE);
-    const reachedMax = Boolean(image && sourceLongEdge >= MAX_UPSCALE_LONG_EDGE);
+    const [error, setError] = useState("");
+    const [submitting, setSubmitting] = useState(false);
+    const [mode, setMode] = useState<ImageUpscaleParams["mode"]>("standard");
+    const [algorithm, setAlgorithm] = useState<ImageUpscaleParams["algorithm"]>("high");
+    const [target, setTarget] = useState<number>();
+    const source = props.video ? info : props.image;
+    const longEdge = source ? Math.max(source.width, source.height) : 0;
+    const targetLongEdge = target && target > longEdge ? target : upscaleTargets.find(item => item.value > longEdge)?.value ?? MAX_UPSCALE_LONG_EDGE;
+    const output = source && targetLongEdge > longEdge ? resolveUpscaleSize(source.width, source.height, targetLongEdge, Boolean(video)) : null;
+    const ai = mode === "ai";
+    const title = video ? "视频放大" : "图片放大";
 
     useEffect(() => {
-        if (!open) return;
-        setParams(defaultParams);
-    }, [dataUrl, open]);
+        if (!video) return;
+        const controller = new AbortController();
+        const signal = AbortSignal.any([video.controller.signal, video.source.signal, controller.signal]);
+        let preview = "";
+        void readMediaBlob(video.source.storageKey, video.source.url, { signal }).then(blob => {
+            signal.throwIfAborted();
+            preview = URL.createObjectURL(blob);
+            setUrl(preview);
+        }).catch(() => { if (!signal.aborted) setError("无法读取原视频"); });
+        return () => { controller.abort(); if (preview) URL.revokeObjectURL(preview); };
+    }, [video]);
 
-    useEffect(() => {
-        if (!image) return;
-        const nextTarget = targetOptions.find((option) => sourceLongEdge < option.value)?.value || MAX_UPSCALE_LONG_EDGE;
-        setParams((current) => ({ ...current, targetLongEdge: nextTarget }));
-    }, [image, sourceLongEdge]);
-    const confirm = async () => {
+    async function confirm() {
+        if (!output || submitting || props.video || ai) return;
         setSubmitting(true);
-        try { await hostActions.nodeUpscaleImage({ nodeId, slotId, params }, scope.signal); onClose(); }
-        catch (error) { if (!scope.signal.aborted) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); }
-        finally { if (!scope.signal.aborted) setSubmitting(false); }
-    };
+        try {
+            await hostActions.nodeUpscaleImage({ nodeId, slotId: props.slotId, params: { mode, targetLongEdge, algorithm } }, props.scope.signal);
+            onClose();
+        } catch (reason) {
+            setError(reason instanceof Error ? reason.message : "无法开始放大");
+            setSubmitting(false);
+        }
+    }
 
-    return (
-        <CanvasDialog title="图片放大" hideTitle open={open} onClose={onClose} width={820}>
-            <div className="generation-workspace-controls space-y-5">
-                <div>
-                    <h2 className="text-xl font-semibold">图片放大</h2>
+    return <CanvasDialog title={title} open={open} onClose={onClose} width={820}>
+        <div className="generation-workspace-controls mt-5 grid gap-6 md:grid-cols-[minmax(260px,1fr)_360px]">
+            <div>
+                <div className="grid min-h-64 place-items-center overflow-hidden rounded-lg bg-muted">
+                    {props.video ? url && <video className="max-h-80 w-full object-contain" src={url} controls playsInline muted preload="metadata"
+                        onLoadedMetadata={({ currentTarget: v }) => setInfo({ width: v.videoWidth, height: v.videoHeight, duration: v.duration })}
+                        onError={() => { setInfo(undefined); setError("视频无法解码，请检查文件格式"); }} />
+                        : props.dataUrl && props.dataUrl !== failedPreview && source
+                            ? <img src={props.dataUrl} alt="原图预览" className="max-h-80 max-w-full object-contain" draggable={false} onError={() => setFailedPreview(props.dataUrl)} />
+                            : <Button variant="outline" disabled={props.loadingPreview} onClick={props.onLoadPreview}>{props.loadingPreview && <LoaderCircle className="size-4 animate-spin" />}加载图片预览</Button>}
                 </div>
-                <div className="grid gap-6 md:grid-cols-[minmax(260px,1fr)_360px]">
-                    <div className="rounded-xl border p-4">
-                        <div className="grid min-h-[280px] place-items-center rounded-lg bg-black/5">
-                            {hasPreview ? <img src={dataUrl} alt="" className="max-h-[320px] max-w-full rounded-lg object-contain shadow-xl" draggable={false} onError={() => setFailedPreview(dataUrl)} /> : <Button variant="outline" aria-busy={loadingPreview} disabled={loadingPreview} onClick={onLoadPreview}>{loadingPreview && <LoaderCircle aria-hidden className="size-4 animate-spin" />}加载图片预览</Button>}
-                        </div>
-                        <div className="mt-3 flex items-center justify-between text-sm">
-                            <span className="opacity-60">源图</span>
-                            <span className="font-semibold">{image ? `${image.width} x ${image.height} px` : "读取中"}</span>
-                        </div>
-                    </div>
-                    <div className="space-y-6 py-2">
-                        <div className="space-y-2">
-                            <div className="font-medium opacity-75">目标像素</div>
-                            <CanvasSegments label="目标像素"
-                                block
-                                value={params.targetLongEdge}
-                                options={targetOptions.map((option) => ({ label: `${option.label} · ${option.value}px`, value: option.value, disabled: Boolean(image && sourceLongEdge >= option.value) }))}
-                                onChange={(value) => setParams((current) => ({ ...current, targetLongEdge: value }))}
-                            />
-                            {image && !canUpscale ? <div className="text-xs font-medium text-[#ef4444]">{reachedMax ? "图片已达到 4K，无需放大" : "图片已达到当前目标像素，无需放大"}</div> : null}
-                        </div>
-                        <div className="space-y-2">
-                            <div className="font-medium opacity-75">放大算法</div>
-                            <CanvasSegments label="放大算法"
-                                block
-                                value={params.algorithm}
-                                options={algorithms.map((algorithm) => ({
-                                    value: algorithm,
-                                    label: (
-                                        <span className="flex min-h-12 flex-col justify-center text-left leading-5">
-                                            <span className="font-medium">{({ "high": "高清插值", "bilinear": "双线性", "nearest": "最近邻" } as Record<string, string>)[algorithm]}</span>
-                                            <span className="text-xs opacity-55">{({ "high": "适合照片和细节图", "bilinear": "平滑、速度快", "nearest": "适合像素风格" } as Record<string, string>)[algorithm]}</span>
-                                        </span>
-                                    ),
-                                }))}
-                                onChange={(value) => setParams((current) => ({ ...current, algorithm: value }))}
-                            />
-                        </div>
-                        <div className="rounded-xl border px-4 py-3 text-sm">
-                            <div className="flex items-center justify-between">
-                                <span className="opacity-60">输出尺寸</span>
-                                <span className="font-semibold">{outputSize ? `${outputSize.width} x ${outputSize.height} px` : "未知"}</span>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-                <div className="flex justify-end">
-                    <Button size="lg" aria-busy={submitting} disabled={submitting || !hasPreview || !canUpscale} onClick={() => { void confirm(); }}>
-                        {submitting ? <LoaderCircle aria-hidden className="size-4 animate-spin" /> : <ImagePlus className="size-4" />}生成放大图
-                    </Button>
+                <div className="mt-3 flex justify-between text-sm text-muted-foreground">
+                    <span>{video ? "原视频" : "原图"} · {source ? `${source.width} × ${source.height} px` : "等待读取"}</span>
+                    {info && <span>{formatVideoTime(info.duration)}</span>}
                 </div>
             </div>
-        </CanvasDialog>
-    );
+            <div className="space-y-5 text-sm">
+                <div className="space-y-2"><div>放大类型</div>
+                    <CanvasSegments label="放大类型" block value={mode} options={[{ value: "standard", label: "普通放大" }, { value: "ai", label: "AI 超分", disabled: true }]} onChange={setMode} />
+                </div>
+                <div className="space-y-2"><div>目标分辨率</div>
+                    <CanvasSegments label="目标分辨率" block value={targetLongEdge} options={upscaleTargets.map(item => ({ ...item, disabled: !source || longEdge >= item.value }))} onChange={setTarget} />
+                </div>
+                {!ai && !video && <div className="space-y-2"><div>放大算法</div>
+                    <CanvasSegments label="放大算法" block value={algorithm} options={algorithms} onChange={setAlgorithm} />
+                </div>}
+                {output && <div className="flex justify-between border-t pt-3"><span className="text-muted-foreground">输出尺寸</span><strong>{output.width} × {output.height} px</strong></div>}
+                {source && !output && <p role="status">素材已达到 8K，无需放大。</p>}
+                {(ai || video) && <p className="text-xs leading-5 text-muted-foreground">{ai && video ? "逐帧超分可能耗时较长，画面可能有轻微闪烁。" : "分辨率越高，处理时间越长。"}可在后台处理，期间请勿关闭画布。</p>}
+                {error && <p role="alert" className="text-destructive">{error}</p>}
+            </div>
+        </div>
+        <div className="mt-5 flex justify-end">
+            <Button disabled={!output || submitting || Boolean(video)} onClick={() => void confirm()}>
+                {submitting ? <LoaderCircle className="size-4 animate-spin" /> : <ZoomIn className="size-4" />}{ai ? "开始超分" : "开始放大"}
+            </Button>
+        </div>
+    </CanvasDialog>;
 }

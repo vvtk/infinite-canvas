@@ -1,4 +1,4 @@
-import { Film, Scissors, Video } from "lucide-react";
+import { Film, Scissors, Video, ZoomIn } from "lucide-react";
 import { nanoid } from "nanoid";
 import type { CanvasNodeContext, NodeToolContribution, ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
 import { canvasApply, menus, nodeOpenPanel, nodeTools } from "@infinite-canvas/plugin-sdk/builtin";
@@ -32,6 +32,7 @@ export function registerBuiltinVideoShortcuts() {
     const tools: Array<[string, NodeToolContribution["resolve"]]> = [
         ["image-to-video", (ctx) => ctx.node.type === CanvasNodeType.Image && readNodeResource(ctx.node, "render", ctx.scope)?.kind === "image" ? { title: "用这张图片生成视频", label: "图生视频", icon: <Video className="size-4" />, defaultVisible: false, run: () => createTarget(ctx, CanvasNodeType.Video, [ctx.node]) } : null],
         ["video-trim", (ctx) => ctx.node.type === CanvasNodeType.Video && readNodeResource(ctx.node, "render", ctx.scope)?.kind === "video" ? { title: "裁剪视频", label: "裁剪", icon: <Scissors className="size-4" />, run: () => hostActions.nodeOpenVideoTool({ nodeId: ctx.node.id, mode: "trim" }) } : null],
+        ["video-upscale", (ctx) => ctx.node.type === CanvasNodeType.Video && readNodeResource(ctx.node, "render", ctx.scope)?.kind === "video" ? { title: "放大与 AI 超分", label: "放大", icon: <ZoomIn className="size-4" />, run: () => hostActions.nodeOpenVideoTool({ nodeId: ctx.node.id, mode: "upscale" }) } : null],
         ["video-merge", (ctx) => {
             if (ctx.node.type !== CanvasNodeType.Video || !getNodeDefinition(editorType)) return null;
             const selected = new Set(ctx.getSnapshot().selection.nodeIds);

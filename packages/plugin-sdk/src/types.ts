@@ -286,7 +286,7 @@ export type NodeToolContribution = { resolve(ctx: CanvasNodeContext): ResolvedNo
 export type VideoFramePosition = "first" | "last" | "current";
 export type ImageCropRect = { x: number; y: number; width: number; height: number };
 export type ImageUpscaleAlgorithm = "nearest" | "bilinear" | "high";
-export type ImageUpscaleParams = { targetLongEdge: number; algorithm: ImageUpscaleAlgorithm };
+export type ImageUpscaleParams = { mode: "standard" | "ai"; targetLongEdge: number; algorithm: ImageUpscaleAlgorithm };
 export type ImageSplitParams = { rows: number; columns: number; horizontalLines?: number[]; verticalLines?: number[] };
 export type ImageAngleParams = {
     /**

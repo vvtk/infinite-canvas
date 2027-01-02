@@ -1,7 +1,13 @@
 import type { CanvasNodeResource, ImageCropRect, ImageSplitParams, ImageUpscaleAlgorithm, ImageUpscaleParams } from "@infinite-canvas/plugin-sdk";
 import { readImageBlob } from "@workbench/services/image-storage";
 
-export const MAX_UPSCALE_LONG_EDGE = 4096;
+export const upscaleTargets = [
+    { label: "1080P", value: 1920 },
+    { label: "2K", value: 2560 },
+    { label: "4K", value: 3840 },
+    { label: "8K", value: 7680 },
+];
+export const MAX_UPSCALE_LONG_EDGE = 7680;
 
 type ImageSplitPiece = {
     row: number;
@@ -54,11 +60,13 @@ export async function upscaleImage(resource: Pick<CanvasNodeResource, "storageKe
     return pngBlob(params.algorithm === "high" ? drawStepUpscale(image, width, height) : drawResizeCanvas(image, image.width, image.height, width, height, params.algorithm));
 }
 
-export function resolveUpscaleSize(width: number, height: number, targetLongEdge: number) {
+export function resolveUpscaleSize(width: number, height: number, targetLongEdge: number, video = false) {
     const longEdge = Math.max(1, width, height);
     const target = Math.min(MAX_UPSCALE_LONG_EDGE, Math.max(1, Math.round(targetLongEdge)));
     const scale = target / longEdge;
-    return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
+    const unit = video ? 2 : 1;
+    const align = (size: number) => Math.max(1, Math.round(size * scale / unit)) * unit;
+    return { width: align(width), height: align(height) };
 }
 
 function drawCrop(image: HTMLImageElement, sx: number, sy: number, sw: number, sh: number) {

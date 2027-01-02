@@ -4,7 +4,7 @@ import type { CanvasNodeResource } from "@infinite-canvas/plugin-sdk";
 export type CanvasVideoTool = {
     sessionId: string;
     nodeId: string;
-    mode: "capture" | "trim";
+    mode: "capture" | "trim" | "upscale";
     source: CanvasNodeResource;
     controller: AbortController;
 };

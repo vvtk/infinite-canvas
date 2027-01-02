@@ -11,6 +11,7 @@ import { useCanvasVideoToolStore, type CanvasVideoTool } from "@workbench/stores
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import type { ViewportTransform } from "@workbench/types/canvas";
+import { CanvasNodeUpscaleDialog } from "./canvas-node-upscale-dialog";
 import { formatVideoTime, videoTimelineFrames } from "./video-tool-media";
 
 type Frame = { time: number; blob: Blob; url: string };
@@ -21,6 +22,7 @@ export function CanvasVideoTools({ session, ...view }: Props) {
     const snapshot = useSyncExternalStore(session.subscribeView, session.getViewSnapshot);
     const node = snapshot?.nodes.find(item => item.id === tool?.nodeId);
     if (!tool || tool.sessionId !== session.id || tool.controller.signal.aborted || !node) return null;
+    if (tool.mode === "upscale") return <CanvasNodeUpscaleDialog video={tool} nodeId={node.id} open onClose={useCanvasVideoToolStore.getState().close} />;
     return <VideoToolEditor key={`${tool.nodeId}:${tool.mode}`} tool={tool} node={node} session={session} {...view} />;
 }
 
