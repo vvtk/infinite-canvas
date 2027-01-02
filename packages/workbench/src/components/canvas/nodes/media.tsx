@@ -11,6 +11,7 @@ import { MediaPlayer } from "@workbench/components/media-player";
 import { readNodeResource } from "@workbench/lib/canvas/node-registry";
 import { mediaResultFields } from "@workbench/lib/canvas/node-media-results";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@infinite-canvas/plugin-sdk/ui/select";
+import { UpscaleProgress } from "./upscale-progress";
 import { useVideoTrimJobStore } from "@workbench/stores/canvas/use-video-trim-job-store";
 
 export function MediaContent({ ctx }: CanvasNodeContentProps) {
@@ -27,6 +28,7 @@ export function MediaContent({ ctx }: CanvasNodeContentProps) {
             if (!ctx.scope.signal.aborted) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error);
         });
     };
+    if (!playable && loading && metadata?.upscale) return <UpscaleProgress ctx={ctx} />;
     if (!playable && loading) return (
         <div className="flex h-full w-full flex-col items-center justify-center gap-3" style={{ color: theme.node.activeStroke }}>
             <div className="size-10 animate-spin rounded-full border-2" style={{ borderColor: theme.node.stroke, borderTopColor: theme.node.activeStroke }} />

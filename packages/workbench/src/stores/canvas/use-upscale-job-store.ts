@@ -4,12 +4,13 @@ import { CanvasNodeType, type CanvasNodeData, type CanvasNodeMetadata } from "@i
 import { STANDARD_NODE_SIZE } from "@infinite-canvas/shared/canvas/schema/node-specs";
 import { modelScale, runUpscale, type Progress, type Report } from "@infinite-canvas/video-runtime/upscale";
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
-import { canvasMediaReferences, imageMetadata, mediaOutputPosition } from "@workbench/lib/canvas/canvas-node-factory";
+import { canvasMediaReferences, imageMetadata, mediaOutputPosition, videoMetadata } from "@workbench/lib/canvas/canvas-node-factory";
 import { resolveUpscaleSize, upscaleImage, upscaleTargets } from "@workbench/lib/canvas/canvas-image-data";
 import { canvasBinding } from "@workbench/lib/plugins/runtime";
 import { readNodeResource } from "@workbench/lib/canvas/node-registry";
 import { prepareImage } from "@workbench/lib/canvas/canvas-session-media";
 import { registerCanvasNodeAsset } from "@workbench/lib/canvas/register-canvas-asset";
+import { readMediaBlob, uploadMediaFile } from "@workbench/services/file-storage";
 import { readImageBlob } from "@workbench/services/image-storage";
 
 type Recipe = NonNullable<CanvasNodeMetadata["upscale"]>;
@@ -70,7 +71,7 @@ export function startUpscale(session: CanvasSession, recipe: Recipe) {
     const source = nodes.find(node => node.id === recipe.sourceId);
     const resource = source && readNodeResource(source, "execute", canvasBinding(session), recipe.slotId);
     const target = upscaleTargets.find(item => item.value === recipe.targetLongEdge);
-    if (!source || source.type !== CanvasNodeType.Image || !resource || resource.kind !== "image" || !target || Math.max(recipe.width, recipe.height) >= target.value) throw new Error("请重新选择有效的素材和放大尺寸");
+    if (!source || !resource || (resource.kind !== "image" && resource.kind !== "video") || source.type !== resource.kind || !target || Math.max(recipe.width, recipe.height) >= target.value) throw new Error("请重新选择有效的素材和放大尺寸");
     const references = canvasMediaReferences(resource.kind, [resource]);
     if (!references.length) throw new Error("原素材不可用");
     const prompt = recipe.slotId ? source.metadata?.images?.find(slot => slot.id === recipe.slotId)?.generation?.prompt : source.metadata?.prompt;
@@ -130,16 +131,22 @@ function enqueue(session: CanvasSession, node: CanvasNodeData) {
     async function run() {
         try {
             signal.throwIfAborted();
-            if (!ref || ref.kind !== "image") throw new Error("缺少原始图片");
+            if (!ref || ref.kind !== node.type || (ref.kind !== "image" && ref.kind !== "video")) throw new Error("缺少原始素材");
             const resource = { storageKey: "storageKey" in ref ? ref.storageKey : undefined, url: "url" in ref ? ref.url : undefined };
-            const output = resolveUpscaleSize(recipe.width, recipe.height, recipe.targetLongEdge);
+            const video = ref.kind === "video";
+            const ai = recipe.mode === "ai";
+            const output = resolveUpscaleSize(recipe.width, recipe.height, recipe.targetLongEdge, video);
             const scale = modelScale(recipe.targetLongEdge / Math.max(recipe.width, recipe.height));
-            const blob = recipe.mode === "ai"
-                ? await runUpscale({ blob: await readImageBlob(resource.storageKey, resource.url, { signal }), source: recipe, output, scale }, signal, report)
-                : await upscaleImage(resource, recipe, signal);
+            let blob: Blob;
+            if (video || ai) {
+                const read = video ? readMediaBlob : readImageBlob;
+                const input = await read(resource.storageKey, resource.url, { signal });
+                blob = await runUpscale({ video, ai, blob: input, source: recipe, output, scale }, signal, report);
+            } else blob = await upscaleImage(resource, recipe, signal);
             signal.throwIfAborted();
             report({ phase: "保存中" });
-            const metadata = imageMetadata(await prepareImage(blob, signal));
+            const metadata = video ? videoMetadata(await uploadMediaFile(blob, "media", signal)) : imageMetadata(await prepareImage(blob, signal));
+            if (metadata.naturalWidth !== output.width || metadata.naturalHeight !== output.height) throw new Error("无法验证目标分辨率，请检查设备的编解码支持");
             signal.throwIfAborted();
             check();
             signal.throwIfAborted();

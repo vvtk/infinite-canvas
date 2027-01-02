@@ -23,7 +23,10 @@ async function processImage({ blob, source, output, scale }: UpscaleInput) {
 
 self.onmessage = async ({ data }: MessageEvent<UpscaleInput>) => {
     try {
-        send({ result: await processImage(data) });
+        const result = data.video
+            ? await (await import("./upscale-video")).processVideo(data, report)
+            : await processImage(data);
+        send({ result });
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         const cause = /out of memory|allocation failed|context lost|webgl.*lost/i.test(message) ? "内存或显存不足，请释放资源后重试" : message;

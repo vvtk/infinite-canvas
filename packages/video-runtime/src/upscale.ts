@@ -1,7 +1,7 @@
 export type Size = { width: number; height: number };
 export type Progress = { phase: string; backend?: "CPU" | "GPU"; progress?: number };
 export type Report = (event: Progress) => void;
-export type UpscaleInput = { blob: Blob; source: Size; output: Size; scale: 2 | 3 | 4 | 8 };
+export type UpscaleInput = { video: boolean; ai: boolean; blob: Blob; source: Size; output: Size; scale: 2 | 3 | 4 | 8 };
 export type UpscaleEvent = Progress | { result: Blob } | { error: string };
 
 export function modelScale(ratio: number) {

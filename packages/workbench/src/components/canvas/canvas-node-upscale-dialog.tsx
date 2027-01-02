@@ -50,11 +50,16 @@ export function CanvasNodeUpscaleDialog(props: Props & { session: CanvasSession 
     }, [video]);
 
     async function confirm() {
-        if (!source || !output || submitting || props.video) return;
+        if (!source || !output || submitting) return;
+        setError("");
         setSubmitting(true);
         try {
-            props.scope.signal.throwIfAborted();
-            startUpscale(props.session, { sourceId: nodeId, slotId: props.slotId, width: source.width, height: source.height, mode, targetLongEdge, algorithm });
+            if (props.video) {
+                const { checkVideoEncoder } = await import("@infinite-canvas/video-runtime/upscale-video");
+                await checkVideoEncoder(output);
+                props.video.controller.signal.throwIfAborted();
+            } else props.scope.signal.throwIfAborted();
+            startUpscale(props.session, { sourceId: nodeId, slotId: props.video ? undefined : props.slotId, width: source.width, height: source.height, mode, targetLongEdge, algorithm });
             onClose();
         } catch (reason) {
             setError(reason instanceof Error ? reason.message : "无法开始放大");
@@ -78,12 +83,12 @@ export function CanvasNodeUpscaleDialog(props: Props & { session: CanvasSession 
                     {info && <span>{formatVideoTime(info.duration)}</span>}
                 </div>
             </div>
-            <div className="space-y-5 text-sm">
+            <fieldset disabled={submitting} className="min-w-0 space-y-5 text-sm">
                 <div className="space-y-2"><div>放大类型</div>
-                    <CanvasSegments<typeof mode> label="放大类型" block value={mode} options={[{ value: "standard", label: "普通放大" }, { value: "ai", label: "AI 超分", disabled: Boolean(video) }]} onChange={setMode} />
+                    <CanvasSegments<typeof mode> label="放大类型" block value={mode} options={[{ value: "standard", label: "普通放大" }, { value: "ai", label: "AI 超分" }]} onChange={value => { setMode(value); setError(""); }} />
                 </div>
                 <div className="space-y-2"><div>目标分辨率</div>
-                    <CanvasSegments<typeof targetLongEdge> label="目标分辨率" block value={targetLongEdge} options={upscaleTargets.map(item => ({ ...item, disabled: !source || longEdge >= item.value }))} onChange={setTarget} />
+                    <CanvasSegments<typeof targetLongEdge> label="目标分辨率" block value={targetLongEdge} options={upscaleTargets.map(item => ({ ...item, disabled: !source || longEdge >= item.value }))} onChange={value => { setTarget(value); setError(""); }} />
                 </div>
                 {!ai && !video && <div className="space-y-2"><div>放大算法</div>
                     <CanvasSegments<typeof algorithm> label="放大算法" block value={algorithm} options={algorithms} onChange={setAlgorithm} />
@@ -92,10 +97,10 @@ export function CanvasNodeUpscaleDialog(props: Props & { session: CanvasSession 
                 {source && !output && <p role="status">素材已达到 8K，无需放大。</p>}
                 {(ai || video) && <p className="text-xs leading-5 text-muted-foreground">{ai && video ? "逐帧超分可能耗时较长，画面可能有轻微闪烁。" : "分辨率越高，处理时间越长。"}可在后台处理，期间请勿关闭画布。</p>}
                 {error && <p role="alert" className="text-destructive">{error}</p>}
-            </div>
+            </fieldset>
         </div>
         <div className="mt-5 flex justify-end">
-            <Button disabled={!output || submitting || Boolean(video)} onClick={() => void confirm()}>
+            <Button disabled={!output || submitting} onClick={() => void confirm()}>
                 {submitting ? <LoaderCircle className="size-4 animate-spin" /> : <ZoomIn className="size-4" />}{ai ? "开始超分" : "开始放大"}
             </Button>
         </div>
