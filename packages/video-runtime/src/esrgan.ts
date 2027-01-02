@@ -9,8 +9,8 @@ const models = {
     8: [new URL("../node_modules/@upscalerjs/esrgan-slim/models/x8/model.json", import.meta.url), new URL("../node_modules/@upscalerjs/esrgan-slim/models/x8/group1-shard1of1.bin", import.meta.url)],
 };
 
-function surface(width: number, height: number) {
-    const context = new OffscreenCanvas(width, height).getContext("2d");
+function surface(width: number, height: number, willReadFrequently = false) {
+    const context = new OffscreenCanvas(width, height).getContext("2d", { willReadFrequently });
     if (!context) throw new Error("无法分配画面缓冲区，请释放内存后重试");
     context.imageSmoothingQuality = "high";
     return context;
@@ -20,15 +20,17 @@ export async function createEnhancer(source: Size, output: Size, scale: keyof ty
     let gpu = false;
     try { gpu = await tf.setBackend("webgl"); } catch { /* Worker 中无法初始化 WebGL 时仍使用相同的模型。 */ }
     if (!gpu && !await tf.setBackend("cpu")) throw new Error("无法初始化本机推理设备");
+    // 避免 im2col 把末层高分辨率特征展开为超出 WebGL 纹理尺寸的矩阵。
+    if (gpu) tf.env().set("WEBGL_CONV_IM2COL", false);
     await tf.ready();
     report({ phase: "加载模型", backend: gpu ? "GPU" : "CPU" });
     const [manifest, weights] = models[scale];
     const model = await tf.loadLayersModel(manifest.href, { weightUrlConverter: async () => weights.href });
-    // Slim 的训练块为 128（3× 为 129）；留出卷积感受野，只拼接中心区域。
-    const patch = scale === 3 ? 129 : 128;
+    // 以 3× 的训练块输出作为分块基准，倍率越高，推理块越小；重叠区留出卷积感受野。
+    const patch = Math.min(scale === 3 ? 129 : 128, Math.floor(128 * 3 / scale));
     const padding = model.layers.filter(layer => layer.getClassName() === "Conv2D").length;
     const step = patch - padding * 2;
-    const tile = surface(patch, patch);
+    const tile = surface(patch, patch, true);
     const enlarged = surface(patch * scale, patch * scale);
     const result = surface(output.width, output.height);
     const cols = Math.ceil(source.width / step);
