@@ -51,7 +51,8 @@ export async function processVideo({ blob, source, output: size, scale, ai }: Up
                     return result;
                 },
             },
-            audio: audio ? { quality } : { discard: true },
+            // 指定音频 quality 会强制重编码并重排非连续时间戳，兼容 MP4 的音轨应直接复用。
+            audio: audio ? {} : { discard: true },
         });
         if (!conversion.isValid || !conversion.utilizedTracks.includes(video)) throw new Error("本机无法以目标尺寸编码该视频");
         if (audio && !conversion.utilizedTracks.includes(audio)) throw new Error("无法保留原视频主音轨");
