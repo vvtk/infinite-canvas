@@ -6,6 +6,7 @@ import { modelScale, runUpscale, type Progress, type Report } from "@infinite-ca
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
 import { canvasMediaReferences, imageMetadata, mediaOutputPosition, videoMetadata } from "@workbench/lib/canvas/canvas-node-factory";
 import { resolveUpscaleSize, upscaleImage, upscaleTargets } from "@workbench/lib/canvas/canvas-image-data";
+import { recordUpscaleSpeed, upscaleWork } from "@workbench/lib/canvas/upscale-estimate";
 import { canvasBinding } from "@workbench/lib/plugins/runtime";
 import { readNodeResource } from "@workbench/lib/canvas/node-registry";
 import { prepareImage } from "@workbench/lib/canvas/canvas-session-media";
@@ -22,10 +23,11 @@ type Job = {
     started?: boolean;
     run: () => Promise<void>;
 };
+type JobDisplay = Progress & { ahead?: number; remaining?: number };
 const queue: Job[] = [];
-export const useUpscaleJobStore = create<{ jobs: Record<string, Progress & { ahead?: number }> }>(() => ({ jobs: {} }));
+export const useUpscaleJobStore = create<{ jobs: Record<string, JobDisplay> }>(() => ({ jobs: {} }));
 
-function display(id: string, patch?: Progress & { ahead?: number }) {
+function display(id: string, patch?: JobDisplay) {
     useUpscaleJobStore.setState(({ jobs }) => {
         const next = { ...jobs };
         if (patch) next[id] = { ...jobs[id], ...patch };
@@ -102,7 +104,17 @@ function enqueue(session: CanvasSession, node: CanvasNodeData) {
     const signal = AbortSignal.any([controller.signal, session.signal]);
     const serial = recipe.mode === "ai" || node.type === CanvasNodeType.Video;
     const job: Job = { session, nodeId: id, controller, serial, run };
-    const report: Report = event => { if (!signal.aborted) display(id, event); };
+    let started: number | undefined;
+    let backend: Progress["backend"];
+    const report: Report = event => {
+        if (signal.aborted) return;
+        if (event.backend) backend = event.backend;
+        const fraction = event.progress;
+        if (fraction !== undefined) started ??= performance.now();
+        const remaining = fraction && fraction < 1 && started !== undefined
+            ? (performance.now() - started) / 1000 * (1 - fraction) / fraction : undefined;
+        display(id, { ...event, remaining });
+    };
     const current = () => session.getViewSnapshot()?.nodes.find(item => item.id === id);
     const pending = () => {
         const item = current();
@@ -137,11 +149,13 @@ function enqueue(session: CanvasSession, node: CanvasNodeData) {
             const ai = recipe.mode === "ai";
             const output = resolveUpscaleSize(recipe.width, recipe.height, recipe.targetLongEdge, video);
             const scale = modelScale(recipe.targetLongEdge / Math.max(recipe.width, recipe.height));
+            let elapsed = 0;
             let blob: Blob;
             if (video || ai) {
                 const read = video ? readMediaBlob : readImageBlob;
                 const input = await read(resource.storageKey, resource.url, { signal });
                 blob = await runUpscale({ video, ai, blob: input, source: recipe, output, scale }, signal, report);
+                if (started !== undefined) elapsed = (performance.now() - started) / 1000;
             } else blob = await upscaleImage(resource, recipe, signal);
             signal.throwIfAborted();
             report({ phase: "保存中" });
@@ -158,6 +172,10 @@ function enqueue(session: CanvasSession, node: CanvasNodeData) {
                     patchNode(session, id, { ...metadata, storageKey: undefined, status: "error", errorDetails: "画布保存失败，请检查存储空间后重试" });
                 }
                 throw error;
+            }
+            if (elapsed) {
+                const work = upscaleWork(recipe, recipe.targetLongEdge, ai, video, recipe.duration);
+                void recordUpscaleSpeed(work, backend, elapsed).catch(() => {});
             }
             const saved = current();
             if (saved && !session.tutorial && saved.metadata?.storageKey === metadata.storageKey) void registerCanvasNodeAsset(session.projectId, saved, node.title);

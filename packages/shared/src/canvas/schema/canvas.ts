@@ -142,7 +142,7 @@ export const nodeMetadataSchema = z.object({
     durationMs: z.number().optional(),
     videoTrim: videoTrimSchema.optional(),
     upscale: z.object({
-        sourceId: z.string(), slotId: z.string().optional(),
+        sourceId: z.string(), slotId: z.string().optional(), duration: z.number().finite().positive().optional(),
         width: z.number().int().positive(), height: z.number().int().positive(),
         mode: z.enum(["ai", "standard"]), algorithm: z.enum(["high", "bilinear", "nearest"]),
         targetLongEdge: z.union([z.literal(1920), z.literal(2560), z.literal(3840), z.literal(7680)]),

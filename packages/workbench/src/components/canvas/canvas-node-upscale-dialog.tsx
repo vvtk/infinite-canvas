@@ -5,6 +5,7 @@ import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { MAX_UPSCALE_LONG_EDGE, resolveUpscaleSize, upscaleTargets } from "@workbench/lib/canvas/canvas-image-data";
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
 import { startUpscale } from "@workbench/stores/canvas/use-upscale-job-store";
+import { formatUpscaleTime, readUpscaleEstimate, upscaleWork } from "@workbench/lib/canvas/upscale-estimate";
 import { readMediaBlob } from "@workbench/services/file-storage";
 import type { CanvasVideoTool } from "@workbench/stores/canvas/use-canvas-video-tool-store";
 import { CanvasDialog } from "./canvas-dialog";
@@ -24,6 +25,7 @@ export function CanvasNodeUpscaleDialog(props: Props & { session: CanvasSession 
     const [url, setUrl] = useState("");
     const [info, setInfo] = useState<{ width: number; height: number; duration: number }>();
     const [failedPreview, setFailedPreview] = useState<string>();
+    const [estimate, setEstimate] = useState<Awaited<ReturnType<typeof readUpscaleEstimate>>>();
     const [error, setError] = useState("");
     const [submitting, setSubmitting] = useState(false);
     const [mode, setMode] = useState<ImageUpscaleParams["mode"]>("standard");
@@ -49,6 +51,16 @@ export function CanvasNodeUpscaleDialog(props: Props & { session: CanvasSession 
         return () => { controller.abort(); if (preview) URL.revokeObjectURL(preview); };
     }, [video]);
 
+    const duration = info && Number.isFinite(info.duration) && info.duration > 0 ? info.duration : undefined;
+    useEffect(() => {
+        setEstimate(undefined);
+        if (!source || (!ai && !video) || longEdge >= targetLongEdge) return;
+        let active = true;
+        const work = upscaleWork(source, targetLongEdge, ai, Boolean(video), duration);
+        void readUpscaleEstimate(work).then(value => { if (active) setEstimate(value); }).catch(() => {});
+        return () => { active = false; };
+    }, [source, ai, video, duration, longEdge, targetLongEdge]);
+
     async function confirm() {
         if (!source || !output || submitting) return;
         setError("");
@@ -59,7 +71,7 @@ export function CanvasNodeUpscaleDialog(props: Props & { session: CanvasSession 
                 await checkVideoEncoder(output);
                 props.video.controller.signal.throwIfAborted();
             } else props.scope.signal.throwIfAborted();
-            startUpscale(props.session, { sourceId: nodeId, slotId: props.video ? undefined : props.slotId, width: source.width, height: source.height, mode, targetLongEdge, algorithm });
+            startUpscale(props.session, { sourceId: nodeId, slotId: props.video ? undefined : props.slotId, width: source.width, height: source.height, duration, mode, targetLongEdge, algorithm });
             onClose();
         } catch (reason) {
             setError(reason instanceof Error ? reason.message : "无法开始放大");
@@ -80,7 +92,7 @@ export function CanvasNodeUpscaleDialog(props: Props & { session: CanvasSession 
                 </div>
                 <div className="mt-3 flex justify-between text-sm text-muted-foreground">
                     <span>{video ? "原视频" : "原图"} · {source ? `${source.width} × ${source.height} px` : "等待读取"}</span>
-                    {info && <span>{formatVideoTime(info.duration)}</span>}
+                    {duration && <span>{formatVideoTime(duration)}</span>}
                 </div>
             </div>
             <fieldset disabled={submitting} className="min-w-0 space-y-5 text-sm">
@@ -93,9 +105,16 @@ export function CanvasNodeUpscaleDialog(props: Props & { session: CanvasSession 
                 {!ai && !video && <div className="space-y-2"><div>放大算法</div>
                     <CanvasSegments<typeof algorithm> label="放大算法" block value={algorithm} options={algorithms} onChange={setAlgorithm} />
                 </div>}
-                {output && <div className="flex justify-between border-t pt-3"><span className="text-muted-foreground">输出尺寸</span><strong>{output.width} × {output.height} px</strong></div>}
+                {output && <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 border-t pt-3 text-right tabular-nums [&>dt]:text-left [&>dt]:text-muted-foreground">
+                    <dt>输出尺寸</dt><dd className="font-medium">{output.width} × {output.height} px</dd>
+                    {ai && <><dt>处理方式</dt><dd>{estimate?.backend ? `上次使用本地 ${estimate.backend}` : "本地 GPU 优先，CPU 备用"}</dd></>}
+                    {(ai || video) && <><dt>预计耗时</dt><dd>{estimate?.seconds ? `约 ${formatUpscaleTime(estimate.seconds)}` : "首次处理后可预估耗时"}</dd></>}
+                </dl>}
                 {source && !output && <p role="status">素材已达到 8K，无需放大。</p>}
-                {(ai || video) && <p className="text-xs leading-5 text-muted-foreground">{ai && video ? "逐帧超分可能耗时较长，画面可能有轻微闪烁。" : "分辨率越高，处理时间越长。"}可在后台处理，期间请勿关闭画布。</p>}
+                {output && (ai || video) && <p className="text-xs leading-5 text-muted-foreground">
+                    {ai && video ? "逐帧超分可能耗时较长，画面可能有轻微闪烁。" : ai ? "AI 超分需要时间，分辨率越高，处理越久。" : "视频放大需要重新编码，可能耗时较长。"}
+                    可在后台处理，期间请勿关闭画布。预计耗时不含排队时间。
+                </p>}
                 {error && <p role="alert" className="text-destructive">{error}</p>}
             </fieldset>
         </div>
